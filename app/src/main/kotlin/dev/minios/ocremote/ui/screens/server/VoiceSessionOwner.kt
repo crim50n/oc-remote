@@ -467,6 +467,7 @@ internal class VoiceSessionOwner(
         }
         var activityJob: Job? = null
         var meterJob: Job? = null
+        var viewContextJob: Job? = null
         val plan = voiceMediaPlan(selectedSource, model.model, transport)
         val privateEvidence = rejectionCapture.start()
         val route = voiceStage(VoiceStage.CREDENTIAL) { if (selectedSource == VoiceCredentialSource.PHONE_OPENAI_KEY) {
@@ -485,6 +486,13 @@ internal class VoiceSessionOwner(
                 }
             }
             val engine = requireNotNull(VoiceEngine.of(model.model))
+            if (attachment != null && engine == VoiceEngine.LIVE && appLocation != null) {
+                viewContextJob = viewModelScope.launch {
+                    appLocation.state.collect { location ->
+                        if (current()) attachment.viewedSessionChanged(location)
+                    }
+                }
+            }
             val base = voiceSession(engine, instructions).let {
                 if (plan is VoiceMediaPlan.Rtc && plan.signaling == VoiceRtcSignaling.OPENAI_REALTIME)
                     voiceRealtimeRtcSession(it) else it
@@ -516,7 +524,7 @@ internal class VoiceSessionOwner(
                 })
         } finally {
             withContext(NonCancellable + Dispatchers.Main.immediate) {
-                activityJob?.cancel(); meterJob?.cancel()
+                activityJob?.cancel(); meterJob?.cancel(); viewContextJob?.cancel()
                 if (identity != null) {
                     controller.audioLevels(identity, dev.minios.ocremote.data.voice.VoiceAudioLevels())
                     controller.assistantWorking(identity, false)

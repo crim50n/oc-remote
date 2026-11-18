@@ -76,6 +76,24 @@ class VoiceAppLocationHubTest {
             .jsonObject["onScreenSession"]!!.jsonObject["session_id"]!!.jsonPrimitive.content)
     }
 
+    @Test fun liveProviderReceivesBoundedPassiveViewContextWithoutCodingInstructions() {
+        val hub = VoiceAppLocationHub()
+        hub.publish(VoiceAppPage.CHAT, VoiceViewedSession("server1", "ses_b", "/private/hidden",
+            "Session B"))
+        val proto = VoiceLiveClientProtocol()
+        val frame = proto.viewedSessionChanged(hub.state.value)
+        assertEquals("session.thinking.append", frame["type"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, frame["delegation_id"])
+        val content = frame["content"]!!.jsonPrimitive.content
+        assertTrue(content.contains("ses_b"))
+        assertTrue(content.contains("context only"))
+        assertFalse(content.contains("/private/hidden"))
+        assertFalse(content.contains("PASSWORD"))
+        assertFalse(content.contains("session.instructions.append"))
+        assertTrue(content.toByteArray(Charsets.UTF_8).size <= 480)
+        assertNotEquals(frame["event_id"], proto.viewedSessionChanged(hub.state.value)["event_id"])
+    }
+
     @Test fun impossibleChatPageWithoutSessionIsRejected() {
         assertThrows(IllegalArgumentException::class.java) {
             VoiceAppLocationHub().publish(VoiceAppPage.CHAT)

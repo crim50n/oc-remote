@@ -118,6 +118,7 @@ internal class VoiceMediaAttachment internal constructor(
     private sealed interface Command {
         class Raw(val root: JsonObject, val rejection: VoiceClientRejection?) : Command
         class Text(val id: String, val text: String) : Command
+        class View(val location: VoiceAppLocation) : Command
         class Output(val events: List<JsonObject>) : Command
         class Input(val event: VoiceDelegationInputEvent) : Command
         class Reason(val id: String, val input: VoiceReasoningInput) : Command
@@ -255,6 +256,13 @@ internal class VoiceMediaAttachment internal constructor(
         else { pendingTexts.remove(id); false }
     }
 
+    /** Queue a passive view delta for this already-running call; never creates an audio session. */
+    fun viewedSessionChanged(location: VoiceAppLocation): Boolean {
+        if (client == null || !isCurrent) return false
+        // A full queue drops this optional hint. Never compromise media or retry ambiguously.
+        return commands.trySend(Command.View(location)).isSuccess
+    }
+
     fun receive(root: JsonObject, rejection: VoiceClientRejection? = null) {
         if (!isCurrent) return
         if (!commands.trySend(Command.Raw(root, rejection)).isSuccess) throw VoiceFailure(VoiceFailure.Reason.PROTOCOL)
@@ -299,6 +307,16 @@ internal class VoiceMediaAttachment internal constructor(
                 if (closed.get() || !current()) break
                 if (!targetCurrent()) throw VoiceFailure(VoiceFailure.Reason.CONNECTION)
                 when (command) {
+                    is Command.View -> {
+                        if (client != null && isCurrent) synchronized(writes) {
+                            if (isCurrent) {
+                                val event = VoiceLiveClientProtocol().viewedSessionChanged(command.location)
+                                // Only the media pump writes to the voice provider. Context is bounded
+                                // and fire-once; a failed write never causes a duplicate coding task.
+                                if (!send(listOf(event))) report("Voice view context update not delivered")
+                            }
+                        }
+                    }
                     is Command.Text -> synchronized(writes) {
                         val accepted = if (!isCurrent) false else if (client != null)
                             client.typed(command.id, command.text)

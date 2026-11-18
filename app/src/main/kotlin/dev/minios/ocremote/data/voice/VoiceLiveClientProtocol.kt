@@ -107,6 +107,24 @@ internal class VoiceLiveClientProtocol {
         return result
     }
 
+    /**
+     * View-only update for the ongoing voice conversation. This is not a user utterance or a
+     * callable command. Use the same already-supported thinking-append route as typed context;
+     * never replace live session instructions or create a new provider session on navigation.
+     * The bound only includes app-owned display identifiers/title, not credentials or chat text.
+     */
+    fun viewedSessionChanged(location: VoiceAppLocation): JsonObject {
+        val prefix = "App navigation update (context only; not a new request; no reply required):\\n"
+        val view = voiceAppLocationContext(location).toString()
+        val excerpt = utf8Prefix(view, 480 - prefix.toByteArray(Charsets.UTF_8).size)
+        return buildJsonObject {
+            put("type", "session.thinking.append")
+            put("event_id", UUID.randomUUID().toString())
+            put("delegation_id", JsonNull)
+            put("content", prefix + excerpt)
+        }
+    }
+
     /** The user's exact typed turn is context for its result, never a second request or policy.
      * JSON quoting preserves boundaries/control characters; every fragment is independently bounded.
      * Keep this separate from result redaction: it is the input already submitted by this user. */
