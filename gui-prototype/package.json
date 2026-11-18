@@ -1,0 +1,21 @@
+{
+  "name": "oc-remote-context-prototype",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --conditions=browser test.mjs"
+  },
+  "dependencies": {
+    "solid-js": "1.9.17",
+    "effect": "4.0.6",
+    "@kobalte/core": "0.13.13",
+    "@solid-primitives/event-listener": "2.4.6"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.7",
+    "babel-preset-solid": "1.9.12",
+    "esbuild": "0.25.12",
+    "happy-dom": "21.0.4"
+  }
+}

@@ -7,6 +7,20 @@ import org.junit.Test
 import java.net.ProtocolException
 
 class ServerTerminalWorkspaceTest {
+    @Test fun busyAndInactiveTerminalsNeverOfferManualRecovery() {
+        for (state in listOf(TerminalTabState.Starting, TerminalTabState.Connecting,
+            TerminalTabState.Reconnecting, TerminalTabState.Inactive)) {
+            for (hasPty in listOf(false, true)) {
+                assertEquals("$state / hasPty=$hasPty", TerminalRecoveryAction.None,
+                    TerminalTabUi("one", "[1]", state, hasPty).recoveryAction)
+            }
+        }
+        assertEquals(TerminalRecoveryAction.None,
+            TerminalTabUi("one", "[1]", TerminalTabState.Exited, true, persistent = true).recoveryAction)
+        assertEquals(TerminalRecoveryAction.Restart,
+            TerminalTabUi("one", "[1]", TerminalTabState.Exited, true).recoveryAction)
+    }
+
     @Test
     fun `missing PTY handshake stops reconnect attempts`() {
         assertTrue(isMissingPtyFailure(ProtocolException("Expected HTTP 101 response but was '404 Not Found'")))

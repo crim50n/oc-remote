@@ -20,6 +20,8 @@ import io.ktor.client.plugins.websocket.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.json.Json
 import javax.inject.Singleton
+import dev.minios.ocremote.distribution.distributionTransport
+import dev.minios.ocremote.data.api.ownedStreamCalls
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "opencode_prefs")
 
@@ -41,6 +43,8 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideHttpClient(json: Json): HttpClient = HttpClient(OkHttp) {
+        ownedStreamCalls()
+        distributionTransport()
         install(ContentNegotiation) {
             json(json)
         }
@@ -69,6 +73,7 @@ object NetworkModule {
         
         engine {
             config {
+                distributionTransport()
                 // OkHttp-specific: disable response body buffering for streaming
                 retryOnConnectionFailure(true)
             }

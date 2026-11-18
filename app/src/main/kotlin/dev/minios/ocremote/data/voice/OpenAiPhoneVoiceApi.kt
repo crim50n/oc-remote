@@ -1,0 +1,271 @@
+package dev.minios.ocremote.data.voice
+
+import dev.minios.ocremote.data.api.V2LimitedInputStream
+import dev.minios.ocremote.data.api.V2ResponseLimits
+import dev.minios.ocremote.data.api.readV2Response
+import io.ktor.client.engine.HttpClientEngineFactory
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.request.header
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import io.ktor.utils.io.jvm.javaio.toInputStream
+import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.IOException
+
+/**
+ * Phone-owned OpenAI key -> short-lived Realtime credential -> existing media ticket.
+ * Fresh isolated no-redirect/no-auth-plugin client; no configured OpenCode URL or credentials accepted.
+ *
+ * Contract checked against official docs (2026-11-14), not inferred from APK URL strings:
+ * developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create
+ * developers.openai.com/api/reference/resources/realtime/subresources/calls/methods/create
+ * developers.openai.com/api/docs/guides/realtime-webrtc (ephemeral token, application/sdp variant)
+ * developers.openai.com/api/docs/guides/realtime-websocket (ephemeral credentials supported)
+ *
+ * Unlike a hosted application's backend key, this is the user's explicitly supplied BYOK secret.
+ * It goes ONLY to OpenAI's client_secrets endpoint. Never to a broker, URL, media socket or key check.
+ */
+class OpenAiPhoneVoiceApi internal constructor(
+    private val json: Json,
+    engineFactory: HttpClientEngineFactory<*> = OkHttp,
+    private val now: () -> Long = System::currentTimeMillis,
+    network: VoiceProxyRepository? = null,
+) : AutoCloseable {
+    internal constructor(json: Json, engineFactory: HttpClientEngineFactory<*>, now: () -> Long) :
+        this(json, engineFactory, now, null)
+
+    private val clients = VoiceProviderClients(engineFactory, network)
+
+    suspend fun session(
+        key: PhoneVoiceKey,
+        model: String,
+        session: JsonObject,
+        transport: String,
+        sdp: String? = null,
+        current: () -> Boolean,
+    ): VoiceTicket {
+        var stage = VoiceStage.CREDENTIAL
+        try {
+            if (model == "gpt-live-1") return liveSession(key, model, session, transport, sdp, current)
+            if (model !in REALTIME_MODELS || transport !in setOf("webrtc", "websocket"))
+                throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
+            require(session["type"] == JsonPrimitive("realtime"))
+            require(session["model"] == null || session["model"] == JsonPrimitive(model))
+            require(session.toString().length <= 64 * 1024)
+            require(if (transport == "webrtc") validSdp(sdp) else sdp == null)
+            checkCurrent(current)
+            val boundSession = if (transport == "webrtc") voiceRealtimeRtcSession(session) else session
+            val config = JsonObject(boundSession + ("model" to JsonPrimitive(model)))
+            val body = buildJsonObject {
+                putJsonObject("expires_after") { put("anchor", "created_at"); put("seconds", TOKEN_SECONDS) }
+                put("session", config)
+            }
+            stage = VoiceStage.PHONE_TOKEN
+            val credential = voiceStage(stage) { clients.current().preparePost(CLIENT_SECRETS) {
+                header(HttpHeaders.Authorization, key.authorization())
+                header(HttpHeaders.CacheControl, "no-store")
+                contentType(ContentType.Application.Json)
+                setBody(body.toString())
+            }.execute { response ->
+                rejectFailure(response, stage)
+                try {
+                    require(response.contentType()?.match(ContentType.Application.Json) == true)
+                    withContext(Dispatchers.IO) {
+                        V2LimitedInputStream(response.bodyAsChannel().toInputStream(), 256 * 1024L)
+                            .reader(Charsets.UTF_8).use { input ->
+                                val root = readV2Response(json, voiceResponseReader(input, VoiceStage.PHONE_TOKEN), "voice",
+                                    V2ResponseLimits(4096, 256 * 1024, 24, 128_000, rejectDuplicateKeys = true)).jsonObject
+                                parseCredential(root, model)
+                            }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: VoiceFailure) { throw e }
+                catch (e: Exception) {
+                    response.coroutineContext[Job]?.cancel()
+                    throw voiceFailure(e, VoiceStage.RESPONSE_PARSE, VoiceFailure.Reason.PROTOCOL)
+                }
+            } }
+            checkCurrent(current)
+            credential.requireUsable(now() / 1000)
+            if (transport == "websocket") {
+                val url = "https://api.openai.com/v1/realtime".toHttpUrl().newBuilder()
+                    .addQueryParameter("model", model).build().toString().replaceFirst("https://", "wss://")
+                return VoiceTicket("websocket", url = url, token = credential.value, expiresAt = credential.expiresAt)
+            }
+            // Session config is bound to the ephemeral credential; no multipart/long-lived key here.
+            stage = VoiceStage.PHONE_SDP
+            return voiceStage(stage) { clients.current().preparePost(CALLS) {
+                header(HttpHeaders.Authorization, "Bearer ${credential.value}")
+                header(HttpHeaders.CacheControl, "no-store")
+                contentType(ContentType("application", "sdp"))
+                setBody(requireNotNull(sdp))
+            }.execute { response ->
+                rejectFailure(response, stage)
+                try {
+                    // The GA WebRTC example consumes the answer as response.text(); it does not
+                    // require the response to repeat the offer's MIME. Still reject explicit
+                    // non-SDP representations before accepting a bounded, shape-checked answer.
+                    val type = response.contentType()
+                    require(type == null || type.match(ContentType("application", "sdp")) ||
+                        type.match(ContentType.Text.Plain))
+                    val answer = readPhoneVoiceSdp(response.bodyAsChannel())
+                    require(validSdp(answer))
+                    checkCurrent(current)
+                    VoiceTicket("webrtc", sdp = answer)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    response.coroutineContext[Job]?.cancel()
+                    throw voiceFailure(e, VoiceStage.RESPONSE_PARSE, VoiceFailure.Reason.PROTOCOL)
+                }
+            } }
+        } catch (e: CancellationException) { throw e }
+        catch (e: VoiceFailure) { throw e }
+        catch (e: PhoneVoiceKeyFailure) { throw voiceFailure(e, stage, VoiceFailure.Reason.AUTH) }
+        // No causes: HTTP/parser/TLS exception messages may contain headers, SDP or provider bodies.
+        catch (e: IOException) { throw voiceFailure(e, stage) }
+        catch (e: Exception) { throw voiceFailure(e, stage, VoiceFailure.Reason.PROTOCOL) }
+    }
+
+    /** Public Live WebRTC: user-supplied BYOK belongs to this trusted native client only.
+     * Official voice-webrtc guide and Live Console: JSON SDP exchange, in-band data channel,
+     * no Realtime client-secret mint, no hosted Responses backend and no subscription token. */
+    private suspend fun liveSession(key: PhoneVoiceKey, model: String, session: JsonObject,
+        transport: String, sdp: String?, current: () -> Boolean): VoiceTicket {
+        if (transport != "webrtc") throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
+        require(validSdp(sdp) && session.toString().length <= 64 * 1024)
+        require(session["model"] == null || session["model"] == JsonPrimitive(model))
+        require((session["delegation"] as? JsonObject)?.get("type") == JsonPrimitive("client"))
+        require(session["type"] == null && session["tools"] == null)
+        checkCurrent(current)
+        var ownedId: String? = null
+        try {
+            val root = clients.current().preparePost(LIVE_SESSIONS) {
+                header(HttpHeaders.Authorization, key.authorization())
+                header(HttpHeaders.CacheControl, "no-store")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("session", JsonObject(session + mapOf("model" to JsonPrimitive(model), "store" to JsonPrimitive(false))))
+                    putJsonObject("transport") { put("type", "webrtc"); put("sdp", sdp) }
+                }.toString())
+            }.execute { response ->
+                rejectFailure(response, VoiceStage.PHONE_SDP)
+                require(response.contentType()?.match(ContentType.Application.Json) == true)
+                withContext(Dispatchers.IO) {
+                    V2LimitedInputStream(response.bodyAsChannel().toInputStream(currentCoroutineContext()[Job]), 256 * 1024L)
+                        .reader(Charsets.UTF_8).use { input ->
+                            readV2Response(json, voiceResponseReader(input, VoiceStage.PHONE_SDP), "voice",
+                                V2ResponseLimits(4096, 256 * 1024, 24, 128_000, rejectDuplicateKeys = true)).jsonObject
+                                .also { value ->
+                                    ownedId = (value["session"] as? JsonObject)?.get("id")?.jsonPrimitive?.content
+                                        ?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,256}")) }
+                                }
+                        }
+                }
+            }
+            val id = requireNotNull(ownedId)
+            val resolved = root.getValue("session").jsonObject
+            require(resolved["model"] == null || resolved["model"] == JsonPrimitive(model))
+            val answer = root.getValue("transport").jsonObject
+            require(answer["type"] == JsonPrimitive("webrtc"))
+            val text = answer.getValue("sdp").jsonPrimitive.content
+            require(validSdp(text))
+            checkCurrent(current)
+            return VoiceTicket("webrtc", sdp = text, release = { hangupLive(key, id) })
+        } catch (e: Exception) {
+            ownedId?.let { hangupLive(key, it) }
+            throw e
+        }
+    }
+
+    private suspend fun hangupLive(key: PhoneVoiceKey, id: String) = withContext(NonCancellable) {
+        try {
+            withTimeout(5000) {
+                clients.current().preparePost("$LIVE_SESSIONS/$id/hangup") {
+                    header(HttpHeaders.Authorization, key.authorization())
+                    header(HttpHeaders.CacheControl, "no-store")
+                }.execute { response ->
+                    if (!response.status.isSuccess() && response.status.value != 404)
+                        throw VoiceFailure(VoiceFailure.Reason.CONNECTION)
+                }
+            }
+        } catch (_: Exception) {
+            dev.minios.ocremote.logging.AppLogger.e("Voice", "Direct Live session closure unconfirmed")
+        }
+    }
+
+    private fun parseCredential(root: JsonObject, model: String): Credential {
+        val value = root.getValue("value").jsonPrimitive
+        require(value.isString && value.content.startsWith("ek_") && value.content.length in 4..16_384)
+        require(value.content.all { it in '!'..'~' })
+        val expiry = root.getValue("expires_at").jsonPrimitive
+        require(!expiry.isString)
+        val expiresAt = expiry.long
+        // Reject unexpected long-lived/legacy responses instead of silently falling back to the raw key.
+        // Use receipt time, not request start: the provider may mint after a slow outbound handshake.
+        require(expiresAt <= now() / 1000 + TOKEN_SECONDS + CLOCK_SKEW_SECONDS)
+        val config = root.getValue("session").jsonObject
+        require(config["type"] == JsonPrimitive("realtime") && config["model"] == JsonPrimitive(model))
+        require(config.getValue("id").jsonPrimitive.let { it.isString && it.content.length in 1..256 })
+        return Credential(value.content, expiresAt).also { it.requireUsable(now() / 1000) }
+    }
+
+    private class Credential(val value: String, val expiresAt: Long) {
+        fun requireUsable(nowSeconds: Long) {
+            if (expiresAt <= nowSeconds + MIN_REMAINING_SECONDS) throw VoiceFailure(VoiceFailure.Reason.AUTH)
+        }
+        override fun toString() = "OpenAiRealtimeCredential(redacted)"
+    }
+
+    private suspend fun checkCurrent(current: () -> Boolean) {
+        currentCoroutineContext().ensureActive()
+        if (!current()) throw CancellationException("Voice credential route changed")
+    }
+
+    private suspend fun rejectFailure(response: HttpResponse, stage: VoiceStage) {
+        if (response.status.isSuccess()) return
+        throw voiceHttpFailure(response, stage, json)
+    }
+
+    override fun close() = clients.close()
+
+    companion object {
+        // Exact implemented routes; catalog membership is not a claim of account entitlement.
+        val REALTIME_MODELS: Set<String> = setOf(
+            "gpt-realtime", "gpt-realtime-1.5", "gpt-realtime-2", "gpt-realtime-2.1", "gpt-realtime-2.1-mini",
+            "gpt-realtime-2025-08-28", "gpt-realtime-mini", 
+            "gpt-realtime-mini-2025-12-15",
+        )
+        val SUPPORTED_MODELS: Set<String> = setOf("gpt-live-1") + REALTIME_MODELS
+        private const val LIVE_SESSIONS = "https://api.openai.com/v1/live/sessions"
+        private const val CLIENT_SECRETS = "https://api.openai.com/v1/realtime/client_secrets"
+        private const val CALLS = "https://api.openai.com/v1/realtime/calls"
+        private const val TOKEN_SECONDS = 60
+        private const val CLOCK_SKEW_SECONDS = 5
+        private const val MIN_REMAINING_SECONDS = 5
+
+        private fun validSdp(value: String?) = value != null && value.length in 1..128_000 &&
+            value.startsWith("v=0") && value.contains("\nm=") && '\u0000' !in value
+    }
+}
+
+/** Production answer-reader seam: bounded bytes, UTF-8, and cancellation of blocked native reads. */
+internal suspend fun readPhoneVoiceSdp(body: ByteReadChannel): String = withContext(Dispatchers.IO) {
+    V2LimitedInputStream(body.toInputStream(currentCoroutineContext()[Job]), 128_000L)
+        .reader(Charsets.UTF_8).use { it.readText() }
+}

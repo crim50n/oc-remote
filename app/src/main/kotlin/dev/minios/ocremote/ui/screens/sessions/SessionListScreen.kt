@@ -131,42 +131,8 @@ private fun PulsingDotsIndicator(
     dotSpacing: androidx.compose.ui.unit.Dp = 8.dp,
     color: Color = MaterialTheme.colorScheme.primary
 ) {
-    val transition = rememberInfiniteTransition(label = "pulsing_dots")
-    val scales2 = (0..2).map { index ->
-        transition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 0.4f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 1200
-                    val offset = index * 150
-                    0.4f at 0 + offset
-                    1.0f at 300 + offset
-                    0.4f at 600 + offset
-                    0.4f at 1200
-                },
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "dot_scale_$index"
-        )
-    }
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(dotSpacing),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        scales2.forEach { scale ->
-            Box(
-                modifier = Modifier
-                    .size(dotSize)
-                    .graphicsLayer {
-                        scaleX = scale.value
-                        scaleY = scale.value
-                        alpha = 0.3f + 0.7f * ((scale.value - 0.4f) / 0.6f)
-                    }
-                .background(color, CircleShape)
-            )
-        }
+    Box(modifier.size(dotSize * 3 + dotSpacing * 2, dotSize * 2), contentAlignment = Alignment.Center) {
+        dev.minios.ocremote.ui.components.LoadingIndicator(Modifier.size(dotSize * 2), color = color)
     }
 }
 
@@ -211,6 +177,18 @@ fun SessionListScreen(
 
     // Rename dialog state
     var showRenameDialog by remember { mutableStateOf(false) }
+    var archiveCandidate by remember { mutableStateOf<dev.minios.ocremote.domain.model.Session?>(null) }
+    val worktreeState by viewModel.worktrees.state.collectAsState()
+    val importState by viewModel.sessionImport.state.collectAsState()
+    val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
+    val legacyWorkspaceState by viewModel.legacyWorkspaces.state.collectAsState()
+    if (legacyWorkspaceState.visible) LegacyWorkspaceDialog(legacyWorkspaceState, isServerConnected, viewModel.legacyWorkspaces, viewModel::createWorkspaceSession)
+    if (importState.visible) SessionImportDialog(importState, isServerConnected, viewModel.sessionImport)
+    var serverActions by remember { mutableStateOf(false) }
+    fun changeArchive(session: dev.minios.ocremote.domain.model.Session) {
+        if (!session.isArchived && !uiState.canRestoreArchived) archiveCandidate = session
+        else viewModel.setArchived(session, !session.isArchived)
+    }
     var renameSessionId by remember { mutableStateOf("") }
     var renameText by remember { mutableStateOf("") }
 
@@ -312,6 +290,8 @@ fun SessionListScreen(
                                 text = uiState.serverName.ifEmpty { stringResource(R.string.sessions_title) },
                                 style = MaterialTheme.typography.titleMedium
                             )
+                            if (uiState.showingArchived) Text(stringResource(R.string.sessions_archive),
+                                style = MaterialTheme.typography.bodySmall)
                         }
                     },
                     navigationIcon = {
@@ -320,16 +300,27 @@ fun SessionListScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { viewModel.setGroupSessionsByProject(!groupByProject) }) {
-                             Icon(
-                                 imageVector = if (groupByProject) Lucide.List else Lucide.Folder,
-                                contentDescription = stringResource(
-                                    if (groupByProject) R.string.sessions_view_recent
-                                     else R.string.sessions_view_projects,
-                                 ),
-                                 modifier = if (groupByProject) Modifier.mirrorForRtl() else Modifier,
-                             )
+                        IconButton(onClick = { viewModel.worktrees.open() }, enabled = isServerConnected) {
+                            Icon(Lucide.GitBranch, stringResource(R.string.worktrees_title))
                         }
+                        IconButton(onClick = { viewModel.showArchived(!uiState.showingArchived) }) {
+                            Icon(if (uiState.showingArchived) Lucide.List else Lucide.Archive,
+                                stringResource(if (uiState.showingArchived) R.string.sessions_active else R.string.sessions_archive))
+                        }
+                         Box {
+                             IconButton(onClick = { serverActions = true }) { Icon(Lucide.EllipsisVertical, stringResource(R.string.session_import_more)) }
+                             dev.minios.ocremote.ui.components.AppDropdownMenu(serverActions, { serverActions = false }) {
+                                 dev.minios.ocremote.ui.components.AppDropdownMenuItem(
+                                     text = { Text(stringResource(if (groupByProject) R.string.sessions_view_single_list else R.string.sessions_view_projects)) },
+                                     onClick = { serverActions = false; viewModel.setGroupSessionsByProject(!groupByProject) })
+                                 if (additionalApiFeatures && viewModel.supportsSessionImport) dev.minios.ocremote.ui.components.AppDropdownMenuItem(
+                                     text = { Text(stringResource(R.string.session_import_title)) }, enabled = isServerConnected,
+                                     onClick = { serverActions = false; viewModel.sessionImport.open(uiState.projects.firstOrNull()?.worktree.orEmpty()) })
+                                 if (viewModel.supportsLegacyWorkspaces) dev.minios.ocremote.ui.components.AppDropdownMenuItem(
+                                     text = { Text(stringResource(R.string.legacy_workspaces_title)) }, enabled = isServerConnected,
+                                     onClick = { serverActions = false; viewModel.legacyWorkspaces.open() })
+                             }
+                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface
@@ -344,7 +335,7 @@ fun SessionListScreen(
             }
         },
         floatingActionButton = {
-            if (!uiState.isSelectionMode && isServerConnected) {
+            if (!uiState.isSelectionMode && isServerConnected && !uiState.showingArchived) {
                 FloatingActionButton(
                     onClick = {
                         // If there are known projects, show the quick dialog first;
@@ -383,6 +374,10 @@ fun SessionListScreen(
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding).readableContentWidth()) {
+        if (uiState.showingArchived && !uiState.canRestoreArchived && !uiState.isLoading) {
+            Text(stringResource(R.string.session_archive_v1_limit), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (!isServerConnected) {
             ServerConnectionBanner(
                 connecting = isServerConnecting,
@@ -453,7 +448,7 @@ fun SessionListScreen(
                             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                         )
                         Text(
-                            text = stringResource(R.string.sessions_empty),
+                            text = stringResource(if (uiState.showingArchived) R.string.sessions_archive_empty else R.string.sessions_empty),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )
@@ -543,6 +538,12 @@ fun SessionListScreen(
                                         showDeleteDialog = true
                                     },
                                     networkActionsEnabled = isServerConnected,
+                                    onArchive = { changeArchive(item.session) },
+                                    onMove = if (uiState.canMoveSessions && !item.session.isArchived) { { viewModel.worktrees.open(item.session) } } else null,
+                                    onTerminal = { onNavigateToChat(item.session.id, true) },
+                                    onWorkspace = if (viewModel.supportsLegacyWorkspaces) { { viewModel.legacyWorkspaces.open(item.session) } } else null,
+                                    archiveEnabled = isServerConnected && item.session.id !in uiState.archiveChanges &&
+                                        (!item.session.isArchived || uiState.canRestoreArchived),
                                 )
                             }
                         } else {
@@ -563,7 +564,7 @@ fun SessionListScreen(
                                         }
                                     },
                                     onNewSession = { viewModel.createNewSession(group.directory) },
-                                    newSessionEnabled = isServerConnected,
+                                     newSessionEnabled = isServerConnected && !uiState.showingArchived,
                                 )
                             }
                                 if (expanded) items(group.sessions, key = { it.session.id }) { item ->
@@ -603,6 +604,12 @@ fun SessionListScreen(
                                         showDeleteDialog = true
                                     },
                                     networkActionsEnabled = isServerConnected,
+                                    onArchive = { changeArchive(item.session) },
+                                    onMove = if (uiState.canMoveSessions && !item.session.isArchived) { { viewModel.worktrees.open(item.session) } } else null,
+                                    onTerminal = { onNavigateToChat(item.session.id, true) },
+                                    onWorkspace = if (viewModel.supportsLegacyWorkspaces) { { viewModel.legacyWorkspaces.open(item.session) } } else null,
+                                    archiveEnabled = isServerConnected && item.session.id !in uiState.archiveChanges &&
+                                        (!item.session.isArchived || uiState.canRestoreArchived),
                                 )
                                 }
                             }
@@ -679,7 +686,42 @@ fun SessionListScreen(
     }
 
     // Rename dialog
+    if (worktreeState.visible) WorktreeDialog(worktreeState, isServerConnected,
+        onDismiss = viewModel.worktrees::close, onProject = viewModel.worktrees::select,
+        onRefresh = { viewModel.worktrees.refresh(discover = worktreeState.v2) },
+        onCreate = viewModel.worktrees::create, onRemove = viewModel.worktrees::remove, onReset = viewModel.worktrees::reset,
+        onNewSession = { directory -> viewModel.createNewSession(directory); viewModel.worktrees.close() },
+        onMove = viewModel.worktrees::move,
+        onUpdateProject = { name, icon, color, start -> viewModel.worktrees.updateProject(name, icon, color, start) },
+        onInitializeGit = viewModel.worktrees::initializeGit,
+        onIncludeArchived = viewModel.worktrees::includeArchived,
+        onUpdateCanonicalProject = viewModel.worktrees::updateProject,
+        onInitializeVcs = viewModel.worktrees::initializeVcs,
+        additionalFeatures = additionalApiFeatures,
+        onBeginProjectEdit = viewModel.worktrees::beginProjectEdit)
+
+
+    archiveCandidate?.let { session ->
+        AppDialog(onDismissRequest = { archiveCandidate = null }, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(stringResource(R.string.session_archive), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.session_archive_v1_limit))
+                dev.minios.ocremote.ui.components.AppDialogActions(
+                    dismissText = stringResource(R.string.cancel), confirmText = stringResource(R.string.session_archive),
+                    onDismiss = { archiveCandidate = null },
+                    onConfirm = { viewModel.setArchived(session, true); archiveCandidate = null }, confirmEnabled = isServerConnected,
+                )
+            }
+        }
+    }
+
     if (showRenameDialog) {
+        val submitRename = {
+            if (showRenameDialog && renameText.isNotBlank()) {
+                showRenameDialog = false
+                viewModel.renameSession(renameSessionId, renameText)
+            }
+        }
         AppDialog(onDismissRequest = { showRenameDialog = false }, modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(24.dp),
@@ -689,11 +731,12 @@ fun SessionListScreen(
                         text = stringResource(R.string.session_rename),
                         style = MaterialTheme.typography.titleMedium
                     )
-                    OutlinedTextField(
+                    dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                         value = renameText,
                         onValueChange = { renameText = it },
                         label = { Text(stringResource(R.string.session_rename_title)) },
-                        singleLine = true,
+                        submitEnabled = renameText.isNotBlank(),
+                        onSubmit = submitRename,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(
@@ -704,10 +747,7 @@ fun SessionListScreen(
                             Text(stringResource(R.string.cancel))
                         }
                         AppPrimaryButton(
-                            onClick = {
-                                viewModel.renameSession(renameSessionId, renameText)
-                                showRenameDialog = false
-                            },
+                            onClick = submitRename,
                             enabled = renameText.isNotBlank()
                         ) {
                             Text(stringResource(R.string.session_rename_button))
@@ -1153,6 +1193,41 @@ private fun OpenProjectDialog(
     }
 
     if (showCreateFolderDialog) {
+        val createFolder = {
+            if (showCreateFolderDialog && !isCreatingFolder) {
+                val parent = currentDir ?: homeDir ?: "/"
+                val name = newFolderName.trim()
+                if (name.isBlank()) {
+                    createFolderError = context.getString(R.string.sessions_create_folder_invalid_name)
+                } else {
+                    isCreatingFolder = true
+                    scope.launch {
+                        try {
+                            val result = viewModel.createDirectory(parent, name)
+                            result.onSuccess { createdPath ->
+                                showCreateFolderDialog = false
+                                newFolderName = ""
+                                createFolderError = null
+                                searchQuery = ""
+                                currentDir = parent
+                                directories = viewModel.listDirectories(parent)
+                                Toast.makeText(context,
+                                    context.getString(R.string.sessions_create_folder_success, tildeReplace(createdPath)),
+                                    Toast.LENGTH_SHORT).show()
+                            }.onFailure { error ->
+                                createFolderError = context.getString(when (error) {
+                                    is IllegalArgumentException -> R.string.sessions_create_folder_invalid_name
+                                    is java.nio.file.FileAlreadyExistsException -> R.string.sessions_create_folder_conflict
+                                    else -> R.string.sessions_create_folder_failed
+                                })
+                            }
+                        } finally {
+                            isCreatingFolder = false
+                        }
+                    }
+                }
+            }
+        }
         AppDialog(
             onDismissRequest = {
                 if (!isCreatingFolder) showCreateFolderDialog = false
@@ -1168,13 +1243,13 @@ private fun OpenProjectDialog(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                         value = newFolderName,
                         onValueChange = {
                             newFolderName = it
                             createFolderError = null
                         },
-                        singleLine = true,
+                        onSubmit = createFolder,
                         enabled = !isCreatingFolder,
                         label = { Text(stringResource(R.string.sessions_create_folder_name_label)) },
                         placeholder = { Text(stringResource(R.string.sessions_create_folder_name_placeholder)) },
@@ -1200,41 +1275,11 @@ private fun OpenProjectDialog(
                         Text(stringResource(R.string.cancel))
                     }
                     AppPrimaryButton(
-                        onClick = {
-                            val parent = currentDir ?: homeDir ?: "/"
-                            val name = newFolderName.trim()
-                            if (name.isBlank()) {
-                                createFolderError = context.getString(R.string.sessions_create_folder_invalid_name)
-                                return@AppPrimaryButton
-                            }
-
-                            isCreatingFolder = true
-                            scope.launch {
-                                val result = viewModel.createDirectory(parent, name)
-                                isCreatingFolder = false
-                                result.onSuccess { createdPath ->
-                                    showCreateFolderDialog = false
-                                    newFolderName = ""
-                                    createFolderError = null
-                                    searchQuery = ""
-                                    currentDir = parent
-                                    directories = viewModel.listDirectories(parent)
-                                    Toast
-                                        .makeText(
-                                            context,
-                                            context.getString(R.string.sessions_create_folder_success, tildeReplace(createdPath)),
-                                            Toast.LENGTH_SHORT,
-                                        )
-                                        .show()
-                                }.onFailure { error ->
-                                    createFolderError = error.message ?: context.getString(R.string.sessions_create_folder_failed)
-                                }
-                            }
-                        },
+                        onClick = createFolder,
                         enabled = !isCreatingFolder,
                     ) {
                         if (isCreatingFolder) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            dev.minios.ocremote.ui.components.LoadingIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
                             Text(stringResource(R.string.sessions_create_folder_create))
                         }
@@ -1450,6 +1495,11 @@ private fun SessionRow(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     networkActionsEnabled: Boolean,
+    onArchive: () -> Unit,
+    archiveEnabled: Boolean,
+    onMove: (() -> Unit)?,
+    onTerminal: () -> Unit,
+    onWorkspace: (() -> Unit)?,
 ) {
     val isAmoled = isAmoledTheme()
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -1601,6 +1651,26 @@ private fun SessionRow(
                                     onRename()
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (item.session.isArchived) R.string.session_restore else R.string.session_archive)) },
+                                leadingIcon = { Icon(if (item.session.isArchived) Lucide.ArchiveRestore else Lucide.Archive, null) },
+                                enabled = archiveEnabled,
+                                onClick = { showActions = false; onArchive() },
+                            )
+                            if (onMove != null) DropdownMenuItem(
+                                text = { Text(stringResource(R.string.session_move)) },
+                                leadingIcon = { Icon(Lucide.FolderInput, null) },
+                                enabled = networkActionsEnabled,
+                                onClick = { showActions = false; onMove() },
+                            )
+                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.tool_terminal)) },
+                                leadingIcon = { Icon(Lucide.Terminal, null) }, enabled = networkActionsEnabled,
+                                 onClick = { showActions = false; onTerminal() },
+                             )
+                             if (onWorkspace != null) DropdownMenuItem(text = { Text(stringResource(R.string.legacy_workspaces_title)) },
+                                 leadingIcon = { Icon(Lucide.Boxes, null) }, enabled = networkActionsEnabled,
+                                 onClick = { showActions = false; onWorkspace() })
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = {

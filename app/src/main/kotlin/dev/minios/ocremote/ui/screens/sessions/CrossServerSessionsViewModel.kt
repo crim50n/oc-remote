@@ -3,7 +3,7 @@ package dev.minios.ocremote.ui.screens.sessions
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dev.minios.ocremote.data.repository.EventReducer
+import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
@@ -41,7 +41,7 @@ data class CrossServerSessionsUiState(
     val connectedServerCount: Int = 0,
 )
 
-private data class ServerSessionPreferences(
+internal data class ServerSessionPreferences(
     val favoriteIds: List<String>,
     val categoryAssignments: Map<String, String>,
 )
@@ -50,7 +50,7 @@ private data class ServerSessionPreferences(
 class CrossServerSessionsViewModel @Inject constructor(
     private val serverRepository: ServerRepository,
     private val settingsRepository: SettingsRepository,
-    private val eventReducer: EventReducer,
+    private val eventReducer: ServerEventStore,
     private val connectionStateRepository: ServerConnectionStateRepository,
 ) : ViewModel() {
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -110,10 +110,8 @@ class CrossServerSessionsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            uiState.map { state ->
-                state.items
-                    .filter(CrossServerSessionItem::isConnected)
-                    .associate { it.favoriteKey() to FavoriteSessionSnapshot.from(it.session) }
+            combine(sourceState, preferencesByServer, connectionStateRepository.connectedServerIds) { source, preferences, connected ->
+                favoriteSnapshotsForCache(source, preferences, connected)
             }.distinctUntilChanged().collect(settingsRepository::cacheFavoriteSessionSnapshots)
         }
     }
@@ -193,7 +191,7 @@ internal fun moveCrossServerFavoriteOrder(
     } + reordered.drop(existingVisibleCount)
 }
 
-private data class SourceState(
+internal data class SourceState(
     val servers: List<ServerConfig>,
     val sessions: List<Session>,
     val serverSessions: Map<String, Set<String>>,
@@ -201,14 +199,26 @@ private data class SourceState(
     val categories: List<SessionCategory>,
 )
 
-private fun buildCrossServerSessionsState(
+/** Cache known markers before filtering discovery, including favorites saved by older app versions. */
+internal fun favoriteSnapshotsForCache(
+    source: SourceState,
+    preferences: Map<String, ServerSessionPreferences>,
+    connectedIds: Set<String>,
+): Map<String, FavoriteSessionSnapshot> = source.sessions.asSequence().filter { session ->
+    val serverId = session.serverId ?: return@filter false
+    serverId in connectedIds && session.id in source.serverSessions[serverId].orEmpty() &&
+        session.id in preferences[serverId]?.favoriteIds.orEmpty() &&
+        (session.isVoiceReasoning || !session.isArchived && session.parentId == null)
+}.associate { "${it.serverId}:${it.id}" to FavoriteSessionSnapshot.from(it) }
+
+internal fun buildCrossServerSessionsState(
     source: SourceState,
     preferences: Map<String, ServerSessionPreferences>,
     connectedIds: Set<String>,
     favoriteOrder: List<String>,
     snapshots: Map<String, FavoriteSessionSnapshot>,
 ): CrossServerSessionsUiState {
-    val sessionsById = source.sessions.associateBy(Session::id)
+    val sessionsById = source.sessions.associateBy { "${it.serverId}:${it.id}" }
     val categoriesById = source.categories.associateBy(SessionCategory::id)
     val serverIndices = source.servers.withIndex().associate { it.value.id to it.index }
     val rawItems = source.servers
@@ -218,7 +228,9 @@ private fun buildCrossServerSessionsState(
             val isConnected = server.id in connectedIds
             val liveSessionIds = source.serverSessions[server.id].orEmpty()
             serverPreferences.favoriteIds.withIndex().asSequence().mapNotNull { (favoriteIndex, sessionId) ->
-                val session = sessionsById[sessionId]
+                val knownSession = sessionsById["${server.id}:$sessionId"]
+                if (knownSession?.isVoiceReasoning == true) return@mapNotNull null
+                val session = knownSession
                     ?.takeIf { sessionId in liveSessionIds }
                     ?: snapshots["${server.id}:$sessionId"]?.toSession()
                     ?: Session(
@@ -226,13 +238,13 @@ private fun buildCrossServerSessionsState(
                         time = Session.Time(created = 0, updated = 0),
                     )
                 session
-                    .takeUnless { it.isArchived || it.parentId != null }
+                    .takeUnless { it.isArchived || it.parentId != null || it.isVoiceReasoning }
                     ?: return@mapNotNull null
                 val category = serverPreferences.categoryAssignments[sessionId]?.let(categoriesById::get)
                 CrossServerSessionItem(
                     server = server,
                     session = session,
-                    status = source.statuses[sessionId] ?: SessionStatus.Idle,
+                    status = source.statuses["${server.id}:$sessionId"] ?: SessionStatus.Idle,
                     category = category,
                     isFavorite = true,
                     favoriteIndex = favoriteIndex,

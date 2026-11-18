@@ -10,7 +10,7 @@ import java.net.URLConnection
 
 data class WorkspaceDownloadDestination(val name: String, val mime: String)
 data class DownloadedWorkspaceFile(val uri: String, val mime: String, val name: String, val path: String)
-data class WorkspaceTransfer(val name: String, val bytes: Long = 0, val total: Long? = null)
+data class WorkspaceTransfer(val name: String, val bytes: Long = 0, val total: Long? = null, val uploading: Boolean = false)
 sealed interface WorkspaceFileEvent {
     data class Saved(val file: DownloadedWorkspaceFile) : WorkspaceFileEvent
     data class Open(val file: DownloadedWorkspaceFile, val share: Boolean) : WorkspaceFileEvent
@@ -28,6 +28,7 @@ internal fun workspaceMime(name: String, provided: String? = null, text: Boolean
 }
 
 internal fun workspaceOpenIntent(file: DownloadedWorkspaceFile, share: Boolean): Intent {
+    if (!share && isWorkspaceApk(file)) dev.minios.ocremote.distribution.DistributionPolicy.requireApkInstall()
     val uri = Uri.parse(file.uri)
     return Intent(if (share) Intent.ACTION_SEND else Intent.ACTION_VIEW).apply {
         if (share) { type = file.mime; putExtra(Intent.EXTRA_STREAM, uri) }
@@ -36,6 +37,10 @@ internal fun workspaceOpenIntent(file: DownloadedWorkspaceFile, share: Boolean):
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }
+
+internal fun isWorkspaceApk(file: DownloadedWorkspaceFile): Boolean =
+    file.mime.substringBefore(';').equals("application/vnd.android.package-archive", ignoreCase = true) ||
+        file.name.endsWith(".apk", ignoreCase = true) || file.path.endsWith(".apk", ignoreCase = true)
 
 class WorkspaceDownloadContract : ActivityResultContract<WorkspaceDownloadDestination, Uri?>() {
     override fun createIntent(context: Context, input: WorkspaceDownloadDestination) = Intent(Intent.ACTION_CREATE_DOCUMENT)

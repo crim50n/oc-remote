@@ -1,0 +1,181 @@
+{
+  "repository": "https://github.com/anomalyco/opencode",
+  "sha": "9bbb8ce18c80f099e0e448775f59d965ead40a21",
+  "files": [
+    {
+      "file": "LICENSE",
+      "sha256": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/plugin.ts",
+      "sha256": "6c423d324dca366acb30b2dd1e2d9f074b54c8929da9e79012b132d358b71429",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/core.ts",
+      "sha256": "441c02c8afa2fffed2d484b221f514fcfc220cb3818ba3b92c23d2d9314a185e",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/internal.ts",
+      "sha256": "b744c6da86ac8027d0d429e1fac691645050f03eed4c6ee912515beecad277b0",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/solid.ts",
+      "sha256": "e7d3ca38d59b7f11fc53b791196e5427a7a6086749086ed7335e3dd8d594b455",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/reactive.ts",
+      "sha256": "08b2a9b202bf013d60a7b3c72e2fce120b05950e6bfcec2d4a274d782cb81ffc",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/registries.ts",
+      "sha256": "37b82dbb471f107fead6bab0f7f9e30220bfefbbd86cd5881279e6e9b96b4424",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/builtin.ts",
+      "sha256": "68d6c16fd4619a2677d8702d6ef1aaaffcf6f0a12cfd99cbb91d552c02d93d7a",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/host.ts",
+      "sha256": "19a6abeb7b4f57d4b20d9bf6c6de526c86469c1977e0f0419664c7d1ddb052dc",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/scope.ts",
+      "sha256": "e73abfc486547fff4ef03f2795cab576a0db6ea6b488d41f607788b8801b5dc5",
+      "modified": false
+    },
+    {
+      "file": "packages/plugin/src/gui/modules.ts",
+      "sha256": "0b59c8ac625955298315a4a7fee9d657b30fbd60b2afe1268ee86d1cce094780",
+      "modified": false
+    },
+    {
+      "file": "packages/gui-plugins/src/context/renderer.tsx",
+      "sha256": "dec7406824410f234d7e0870911a2ecca1f2d5b3172beca0593b1deb9c86af24",
+      "modified": false
+    },
+    {
+      "file": "packages/gui-plugins/src/context/indicator.tsx",
+      "sha256": "ed8be6fdaee4d90e4b37986c4fe8ef1fc2838dcb270742f08b7b6a811ebdfd20",
+      "modified": false
+    },
+    {
+      "file": "packages/gui-plugins/src/context/catalog.ts",
+      "sha256": "e50e9cc35a4d8a0b2fa2211be63bbbed139258b2cc22f78d77e32310e0efc6ef",
+      "modified": false
+    },
+    {
+      "file": "packages/gui-plugins/src/context/format.ts",
+      "sha256": "af4b9578b67801affe8eaa66e7c7db48d1b59504a114f3068f20cfd0913dd71f",
+      "modified": false
+    },
+    {
+      "file": "packages/gui-plugins/src/context/i18n/en.ts",
+      "sha256": "2446fa23f815ae57a1971194553f7499a132e99775e3f1436ebb1ebba517a14e",
+      "modified": false
+    },
+    {
+      "file": "packages/gui-plugins/src/context/index.ts",
+      "sha256": "814a74c739445eeecf4d86afb2883018b7f6a00ddc948db62e473067afeaf37e",
+      "modified": true
+    },
+    {
+      "file": "packages/gui-plugins/src/context/tab.tsx",
+      "sha256": "9718594da91275403b2589ca602648f80c538a12604e1ed8252b1f23b00aa676",
+      "modified": true
+    },
+    {
+      "file": "packages/client/src/solid/usage.ts",
+      "sha256": "98674c01426cf654e0c211fe00e59a57ddfe0783bd494582b6e222599b5c07a7",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/actions/button/button.tsx",
+      "sha256": "aad1dec0ff2b312279a26ff868d7dabbff8001f88c42a94f663a9174913dd2ff",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/icons/icon/icon.tsx",
+      "sha256": "1d43c89d9a43f6614c5a2c1479cfb79708803e83074e39bb71602bfcfac39f9a",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/icons/catalog.ts",
+      "sha256": "3f1242b83b919c3350e30bbcfbac8d041e85aa33a97ebb647bd4b3921913a64a",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/icons/icon/additional-icons.ts",
+      "sha256": "7bb8c1912d26390802a20480f18cf2904fb1d97ab95046f95a27afb9f5970abd",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/icons/new-icons.ts",
+      "sha256": "072646cd98da8eeacf2533221176047dc356beecb573d3ef828a69c54827a8f7",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/icons/icon/icon.css",
+      "sha256": "2c8f42e86f3cdd3340c7c720470cb005a8a4f3a7fc1c2ca647552c9f5b6a69fb",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/actions/button/button.css",
+      "sha256": "b6327f7dd346a299e646b0544b60194297e4654dff0c5877f6be561fc2e4eb9a",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/actions/submit.css",
+      "sha256": "3689e826117e731ee80c8afd3f62d36aefceef36656f593b7a917d016baa7d89",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/navigation/menu/menu.tsx",
+      "sha256": "2f1b35c6a1192eb24ba10ed1dc1bbfd6ed841acb3cc693335fba9a21c16c5035",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/navigation/menu/menu.css",
+      "sha256": "961107dc07621ab9d0cbaa52df63c55570d88ebadba07151b58ecb31c7f28526",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/overlays/tooltip/tooltip.tsx",
+      "sha256": "abd9dcb0478ab31d63c9008809b0dacf860ee0931f3481f715ec2205c937e0ef",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/overlays/tooltip/tooltip.css",
+      "sha256": "dd5348b1860a46cb4ae485a85f945503fed9090f71beef5c347e1d5145c99a12",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/feedback/progress-circle/progress-circle.tsx",
+      "sha256": "a0525377dc19daa46bc702282bce05e3f82e4adf54146dec4114397faa5604c8",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/feedback/progress-circle/progress-circle.css",
+      "sha256": "57e71931880337c9a5aaa5c9f4ac03a9a3f3c6fc5f65ab75c35fc34a11c0b163",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/context/i18n.tsx",
+      "sha256": "4240256c1957a749f7736105e9245af4cb23845505717dcc822effef987428fe",
+      "modified": false
+    },
+    {
+      "file": "packages/ui/src/i18n/en.ts",
+      "sha256": "694c2aded020131edf168702b6a66440a880221fe353d7f181997f16cdeeadf1",
+      "modified": false
+    }
+  ]
+}

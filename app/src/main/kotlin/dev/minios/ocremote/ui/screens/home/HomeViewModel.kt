@@ -18,11 +18,28 @@ import dev.minios.ocremote.data.api.ServerAuthenticationException
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.ServerHealthHttpException
 import dev.minios.ocremote.data.repository.LocalServerManager
+import dev.minios.ocremote.data.repository.LocalRuntimeActionException
+import dev.minios.ocremote.data.repository.LocalRuntimeActionFailure
+import dev.minios.ocremote.data.repository.LocalRuntimeCommands
+import dev.minios.ocremote.data.repository.LocalRuntimeProbeException
+import dev.minios.ocremote.data.repository.localRuntimeFailureDiagnostic
+import dev.minios.ocremote.data.repository.LocalRuntimeLaunchConfiguration
+import dev.minios.ocremote.data.repository.LocalStartOutcome
+import dev.minios.ocremote.data.repository.LocalStartVerification
+import dev.minios.ocremote.data.repository.verifyLocalRuntimeStart
+import dev.minios.ocremote.data.repository.withLocalRuntimeStartDeadline
+import dev.minios.ocremote.data.repository.verifyLocalRuntimeStop
+import dev.minios.ocremote.data.repository.LocalStopOutcome
+import dev.minios.ocremote.domain.model.LocalRuntimeControlState
+import dev.minios.ocremote.domain.model.LocalRuntimeInstallation
+import dev.minios.ocremote.domain.model.LocalRuntimeMaintenance
+import dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure
+import dev.minios.ocremote.domain.model.LocalServerChannel
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.DiagnosticLogRepository
-import dev.minios.ocremote.data.repository.EventReducer
+import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.update.UpdateRepository
 import dev.minios.ocremote.data.update.UpdateState
 import dev.minios.ocremote.data.update.AvailableUpdate
@@ -31,7 +48,6 @@ import dev.minios.ocremote.service.OpenCodeConnectionService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,8 +55,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 import javax.inject.Inject
 
 private const val TAG = "HomeViewModel"
@@ -62,15 +81,21 @@ data class HomeUiState(
     val serverSettingsReadyIds: Set<String> = emptySet(),
     val connectingServerIds: Set<String> = emptySet(),
     val connectionErrors: Map<String, String> = emptyMap(),
-    val showAddServerDialog: Boolean = false,
-    val editingServer: ServerConfig? = null,
     val isLoading: Boolean = true,
     val termuxInstalled: Boolean = false,
+    val localControl: LocalRuntimeControlState = LocalRuntimeControlState(),
+    val localControlMessage: String? = null,
+    val localControlOutcomeMessage: String? = null,
+    val localControlIssue: dev.minios.ocremote.domain.model.LocalRuntimeIssue? = null,
+    val localControlOutcomeIsError: Boolean = false,
+    val localCheckRequested: Boolean = false,
+    val localCheckedAtMillis: Long? = null,
+    val localAvailableBytes: Long? = null,
+    val localResidentBytes: Long? = null,
+    val localProbeFailure: LocalRuntimeProbeFailure? = null,
+    val localLaunchRevision: Long = 0,
     val localRuntimeStatus: LocalRuntimeStatus = LocalRuntimeStatus.Unavailable,
     val localRuntimeMessage: String? = null,
-    val localRuntimeFixCommand: String? = null,
-    val localRuntimeNeedsOverlaySettings: Boolean = false,
-    val setupCommand: String? = null,
     val showLocalRuntime: Boolean = true,
     val localProxyEnabled: Boolean = false,
     val localProxyUrl: String = "",
@@ -83,13 +108,7 @@ data class HomeUiState(
     val localServerStartupTimeoutSec: Int = 30,
     val updateState: UpdateState = UpdateState.Idle,
     val hasFavoriteSessions: Boolean? = null,
-)
-
-private data class LocalRuntimeErrorInfo(
-    val message: String,
-    val fixCommand: String? = null,
-    val status: LocalRuntimeStatus = LocalRuntimeStatus.Error,
-    val requiresOverlaySettings: Boolean = false,
+    val backgroundWakeLockEnabled: Boolean = false,
 )
 
 @HiltViewModel
@@ -101,18 +120,58 @@ class HomeViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val diagnosticLogRepository: DiagnosticLogRepository,
     private val updateRepository: UpdateRepository,
-    private val eventReducer: EventReducer,
+    private val eventReducer: ServerEventStore,
 ) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(HomeUiState())
+    private val _uiState = MutableStateFlow(HomeUiState().let { initial ->
+        val termuxInstalled = dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && localServerManager.isTermuxInstalled()
+        val snapshot = localServerManager.observations.snapshot.takeIf { termuxInstalled }
+        initial.copy(
+            termuxInstalled = termuxInstalled,
+            localCheckedAtMillis = localServerManager.observations.checkedAtMillis.takeIf { termuxInstalled },
+            localAvailableBytes = snapshot?.availableBytes,
+            localResidentBytes = snapshot?.residentBytes,
+            localControl = initial.localControl.copy(installed = snapshot?.installation ?: LocalRuntimeInstallation(),
+                processState = snapshot?.runningState ?: "unknown"),
+            localRuntimeStatus = when {
+                snapshot?.runningState in listOf("owned", "running") -> LocalRuntimeStatus.Running
+                snapshot != null -> LocalRuntimeStatus.Stopped
+                termuxInstalled && localServerManager.observations.hasObservation -> LocalRuntimeStatus.Error
+                else -> LocalRuntimeStatus.Unavailable
+            },
+        )
+    })
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val serverForm = ServerFormController(
+        scope = viewModelScope,
+        persist = ::persistServer,
+        // Persistence exceptions can include serialized connection credentials. Keep logs and UI generic.
+        logFailure = { Log.e(TAG, "Failed to save server", IllegalStateException(it.javaClass.simpleName)) },
+    )
+    val serverFormState = serverForm.state
 
     private var serviceBinder: OpenCodeConnectionService.LocalBinder? = null
     private var sseObserverJob: Job? = null
     private val serverSettingsCheckJobs = mutableMapOf<String, Job>()
     private val connectionAttemptJobs = mutableMapOf<String, Job>()
     private val connectionAttemptGenerations = mutableMapOf<String, Int>()
-    private var localAutoStartTriggered = false
+    private var localAutoStartTriggered: Boolean
+        get() = localServerManager.observations.autoStartConsumed
+        set(value) { localServerManager.observations.autoStartConsumed = value }
+    private var localControlJob: Job? = null
+    private var localSettingsReady = false
+    private var forceLocalInspection = false
+    private var inspectLocalMemory = false
+    private val localLifecycle: LocalRuntimeLifecycle = LocalRuntimeLifecycle(viewModelScope) { localRefresh.drain() }
+    private var localStartAttemptId: String? = null
+    private var localUnconfirmedStartAttemptId: String? = null
+    private val localRefresh: LocalRuntimeRefreshQueue = LocalRuntimeRefreshQueue(
+        scope = viewModelScope,
+        allowed = { !localLifecycle.isActive && !_uiState.value.localControl.busy },
+        refresh = { refreshLocalRuntimeObservation() },
+        finished = { _uiState.update { it.copy(localControl = it.localControl.copy(checking = false), localCheckRequested = false) } },
+    )
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -137,11 +196,15 @@ class HomeViewModel @Inject constructor(
     }
 
     init {
+        viewModelScope.launch {
+            settingsRepository.backgroundWakeLock.collect { enabled ->
+                _uiState.update { it.copy(backgroundWakeLockEnabled = enabled) }
+            }
+        }
         loadServers()
         bindToService()
         observeSettings()
         observeFavoriteSessions()
-        refreshLocalRuntimeState()
         viewModelScope.launch {
             updateRepository.state.collect { state -> _uiState.update { it.copy(updateState = state) } }
         }
@@ -149,51 +212,25 @@ class HomeViewModel @Inject constructor(
 
     private fun observeSettings() {
         viewModelScope.launch {
+            settingsRepository.localRuntimeLaunchConfiguration.distinctUntilChanged().collect { config ->
+                updateLocalLaunchSettings { state -> state.copy(
+                    localControl = state.localControl.copy(selected = config.channel),
+                    localProxyEnabled = config.proxyEnabled,
+                    localProxyUrl = config.proxyUrl,
+                    localProxyNoProxy = config.noProxy,
+                    localServerAllowLan = config.allowLan,
+                    localServerUsername = config.username,
+                    localServerPassword = config.password,
+                    localServerRunInBackground = config.background,
+                    localServerStartupTimeoutSec = config.timeoutSec,
+                ) }
+                localSettingsReady = true
+                refreshLocalRuntimeState()
+            }
+        }
+        viewModelScope.launch {
             settingsRepository.showLocalRuntime.collect { enabled ->
                 _uiState.update { it.copy(showLocalRuntime = enabled) }
-            }
-        }
-        viewModelScope.launch {
-            settingsRepository.localProxyEnabled.collect { enabled ->
-                _uiState.update { it.copy(localProxyEnabled = enabled) }
-            }
-        }
-        viewModelScope.launch {
-            settingsRepository.localProxyUrl.collect { url ->
-                _uiState.update { it.copy(localProxyUrl = url) }
-            }
-        }
-        viewModelScope.launch {
-            settingsRepository.localProxyNoProxy.collect { value ->
-                _uiState.update { it.copy(localProxyNoProxy = value) }
-            }
-        }
-        viewModelScope.launch {
-            settingsRepository.localServerAllowLan.collect { enabled ->
-                _uiState.update { it.copy(localServerAllowLan = enabled) }
-            }
-        }
-        viewModelScope.launch {
-            settingsRepository.localServerUsername.collect { value ->
-                _uiState.update { it.copy(localServerUsername = value) }
-            }
-        }
-        viewModelScope.launch {
-            settingsRepository.localServerPassword.collect { value ->
-                _uiState.update { it.copy(localServerPassword = value) }
-            }
-        }
-        viewModelScope.launch {
-            settingsRepository.localServerRunInBackground.collect { enabled ->
-                _uiState.update { state ->
-                    state.copy(
-                        localServerRunInBackground = enabled,
-                        localServerAutoStart = if (enabled) state.localServerAutoStart else false,
-                    )
-                }
-                if (!enabled) {
-                    settingsRepository.setLocalServerAutoStart(false)
-                }
             }
         }
         viewModelScope.launch {
@@ -201,11 +238,14 @@ class HomeViewModel @Inject constructor(
                 _uiState.update { it.copy(localServerAutoStart = enabled) }
             }
         }
-        viewModelScope.launch {
-            settingsRepository.localServerStartupTimeoutSec.collect { seconds ->
-                _uiState.update { it.copy(localServerStartupTimeoutSec = seconds) }
-            }
-        }
+    }
+
+    private fun updateLocalLaunchSettings(change: (HomeUiState) -> HomeUiState) {
+        _uiState.update { before -> updateLocalLaunchConfiguration(before, change) }
+    }
+
+    private fun invalidatePendingLocalStart() {
+        if (localStartAttemptId != null) _uiState.update { it.copy(localLaunchRevision = it.localLaunchRevision + 1) }
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -342,53 +382,60 @@ class HomeViewModel @Inject constructor(
     }
 
     fun showAddServerDialog() {
-        _uiState.update { it.copy(showAddServerDialog = true, editingServer = null) }
+        serverForm.open()
     }
 
     fun showEditServerDialog(server: ServerConfig) {
-        _uiState.update { it.copy(showAddServerDialog = true, editingServer = server) }
+        serverForm.open(server)
     }
 
-    fun hideServerDialog() {
-        _uiState.update { it.copy(showAddServerDialog = false, editingServer = null) }
+    fun hideServerDialog(generation: Long = serverFormState.value.generation) {
+        serverForm.close(generation)
     }
+
+    suspend fun redeemPairing(input: String, serverUrl: String): dev.minios.ocremote.data.api.PairingCredentials =
+        api.redeemPairingLink(input, serverUrl)
 
     fun saveServer(
         name: String,
         url: String,
         username: String,
         password: String,
-        autoConnect: Boolean
+        autoConnect: Boolean,
+        formGeneration: Long,
     ) {
-        viewModelScope.launch {
-            val editingServer = _uiState.value.editingServer
-            
-            if (editingServer != null) {
-                val updatedServer = editingServer.copy(
-                    name = name,
-                    url = url,
-                    username = username,
-                    password = password,
-                    autoConnect = autoConnect
-                )
-                serverRepository.updateServer(updatedServer)
-                if (
-                    normalizeServerUrl(editingServer.url) != normalizeServerUrl(updatedServer.url) ||
-                    editingServer.username != updatedServer.username
-                ) {
-                    eventReducer.clearForServer(editingServer.id)
-                }
-            } else {
-                serverRepository.addServer(
-                    url = url,
-                    username = username,
-                    password = password,
-                    name = name,
-                    autoConnect = autoConnect
-                )
+        serverForm.submit(formGeneration, ServerFormValues(name, url, username, password, autoConnect))
+    }
+
+    private suspend fun persistServer(editingServer: ServerConfig?, values: ServerFormValues) {
+        val (name, url, username, password, autoConnect) = values
+        if (editingServer != null) {
+            val updatedServer = editingServer.copy(
+                name = name,
+                url = url,
+                username = username,
+                password = password,
+                autoConnect = autoConnect
+            )
+            val connectionChanged = editingServer.url != updatedServer.url ||
+                editingServer.username != updatedServer.username || editingServer.password != updatedServer.password
+            if (connectionChanged) disconnectFromServer(editingServer.id)
+            serverRepository.updateServer(updatedServer)
+            if (
+                normalizeServerUrl(editingServer.url) != normalizeServerUrl(updatedServer.url) ||
+                editingServer.username != updatedServer.username
+            ) {
+                eventReducer.clearForServer(editingServer.id)
+                dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.clearForServer(editingServer.id)
             }
-            
-            hideServerDialog()
+        } else {
+            serverRepository.addServer(
+                url = url,
+                username = username,
+                password = password,
+                name = name,
+                autoConnect = autoConnect
+            )
         }
     }
 
@@ -401,6 +448,7 @@ class HomeViewModel @Inject constructor(
             }
             serverRepository.deleteServer(serverId)
             eventReducer.clearForServer(serverId)
+            dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.clearForServer(serverId)
         }
     }
 
@@ -487,71 +535,155 @@ class HomeViewModel @Inject constructor(
         job.invokeOnCompletion { connectionAttemptJobs.remove(serverId, job) }
     }
 
-    fun refreshLocalRuntimeState() {
-        viewModelScope.launch {
+    fun refreshLocalRuntimeState(force: Boolean = false, includeMemory: Boolean = false) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        forceLocalInspection = forceLocalInspection || force
+        inspectLocalMemory = inspectLocalMemory || includeMemory
+        if (!localSettingsReady) return
+        localRefresh.request()
+    }
+
+    private suspend fun refreshLocalRuntimeObservation() {
+        // Keep publication and retry ownership in the serialized refresh queue.
+        run observation@ {
             val termuxInstalled = localServerManager.isTermuxInstalled()
             if (!termuxInstalled) {
+                localServerManager.observations.invalidate(forgetInstallation = true)
                 _uiState.update {
                     it.copy(
                         termuxInstalled = false,
+                        localCheckedAtMillis = null,
+                        localAvailableBytes = null,
+                        localResidentBytes = null,
                         localRuntimeStatus = LocalRuntimeStatus.Unavailable,
                         localRuntimeMessage = null,
-                        localRuntimeFixCommand = null,
-                        localRuntimeNeedsOverlaySettings = false,
-                        setupCommand = null,
+                        localProbeFailure = null,
+                        localControl = it.localControl.copy(installed = LocalRuntimeInstallation(), runningVersion = null,
+                            checking = false, ownedRunning = false, legacyRunning = false, legacyOffline = false, processState = "unknown"),
                     )
                 }
-                return@launch
+                return@observation
             }
 
-            val serverUsername = _uiState.value.localServerUsername.trim().ifBlank { "opencode" }
-            val serverPassword = _uiState.value.localServerPassword.trim().takeIf { it.isNotBlank() }
-            val healthy = localServerManager.isServerHealthy(
-                username = serverUsername,
-                password = serverPassword,
+            // Package presence is independent of runtime status and launch settings. Publish it
+            // before either async probe: a changed configuration can retire their results, but
+            // must not leave the initial "Termux missing" value on screen.
+            _uiState.update { it.copy(termuxInstalled = true) }
+            val captured = _uiState.value
+            val force = forceLocalInspection
+            if (force || !localServerManager.observations.hasObservation) {
+                _uiState.update { it.copy(localControl = it.localControl.copy(checking = true)) }
+            }
+            val configuration = captured.localLaunchConfiguration()
+            fun current(): Boolean = _uiState.value.isCurrentLocalLaunch(captured)
+            // Live connectivity does not wait for proot/version discovery.
+            val health = localServerManager.healthObservation(
+                username = configuration.username.trim().ifBlank { "opencode" },
+                password = configuration.password.trim().takeIf { it.isNotBlank() },
             )
-            if (healthy) {
-                // Server is running — mark setup as done (in case flag was never set)
-                settingsRepository.setLocalSetupCompleted(true)
-                _uiState.update {
-                    it.copy(
-                        termuxInstalled = true,
-                        localRuntimeStatus = LocalRuntimeStatus.Running,
-                        localRuntimeMessage = null,
-                        localRuntimeFixCommand = null,
-                        localRuntimeNeedsOverlaySettings = false,
-                        setupCommand = null,
-                    )
+            if (!current()) { localRefresh.request(); return@observation }
+            if (health.healthy) {
+                _uiState.update { it.copy(localRuntimeStatus = LocalRuntimeStatus.Running,
+                    localControl = it.localControl.copy(runningVersion = health.version)) }
+                val localServer = ensureLocalServerExists(configuration)
+                if (!current()) { localRefresh.request(); return@observation }
+                if (localServer.id !in _uiState.value.connectedServerIds &&
+                    localServer.id !in _uiState.value.connectingServerIds) connectToServer(localServer.id)
+            }
+            // Retired health/config observations must not consume an explicit Check (including A→B→A).
+            val inspectForced = forceLocalInspection
+            val measureMemory = inspectLocalMemory || inspectForced || !localServerManager.observations.hasObservation
+            forceLocalInspection = false
+            inspectLocalMemory = false
+            val inspection = localServerManager.installationObservation(configuration.observationKey(), inspectForced)
+            // A timeout does not uninstall OpenCode or retire the last useful disk observation.
+            var snapshot = inspection.getOrNull() ?: localServerManager.observations.snapshot
+            var processFailure: Throwable? = null
+            if (!health.healthy && snapshot?.ownedProcess == null &&
+                snapshot?.installation?.presence == dev.minios.ocremote.domain.model.LocalRuntimePresence.PRESENT) {
+                // Manual/old-client processes have no controller receipt, even when runtime.sh exists.
+                // This only reads /proc. Ordinary Home returns never repeat the proot/version probe.
+                val process = localServerManager.legacyProcessState()
+                processFailure = process.exceptionOrNull()
+                snapshot = snapshot?.copy(runningState = process.getOrDefault("unknown"))
+            } else if (health.healthy && snapshot?.ownedProcess == null) {
+                snapshot = snapshot?.copy(runningState = "running")
+            }
+            if (measureMemory && snapshot?.runningState in listOf("owned", "running") && current()) {
+                // The existing refresh queue owns cancellation and stale-result guards.
+                // This reads /proc only and is never repeated merely for returning Home.
+                snapshot = snapshot?.copy(residentBytes = localServerManager.residentMemoryBytes().getOrNull())
+            }
+            if (!current()) {
+                inspectLocalMemory = inspectLocalMemory || measureMemory
+                localRefresh.request()
+                _uiState.update { it.copy(localControl = it.localControl.copy(checking = false)) }
+                return@observation
+            }
+            snapshot?.let { localServerManager.observations.rememberProcess(it.runningState, it.residentBytes) }
+            val observed = snapshot
+            val fresh = inspection.getOrNull()
+            if (observed?.runningState == "stopped" ||
+                (localUnconfirmedStartAttemptId != null && fresh?.ownedProcess?.attemptId == localUnconfirmedStartAttemptId)) {
+                localUnconfirmedStartAttemptId = null
+            }
+            _uiState.update { it.copy(
+                localProbeFailure = ((inspection.exceptionOrNull() ?: processFailure) as? LocalRuntimeProbeException)?.reason,
+                localCheckedAtMillis = localServerManager.observations.checkedAtMillis,
+                localAvailableBytes = observed?.availableBytes,
+                localResidentBytes = observed?.residentBytes?.takeIf { observed.runningState in listOf("owned", "running") },
+                localControl = it.localControl.copy(
+                    installed = (observed?.installation ?: LocalRuntimeInstallation()).let {
+                        if (localUnconfirmedStartAttemptId != null) it.copy(lifecycleBusy = true) else it
+                    },
+                    runningVersion = health.version.takeIf { health.healthy },
+                    checking = false,
+                    ownedRunning = observed?.ownedProcess != null && observed.runningState == "owned",
+                    legacyRunning = observed?.ownedProcess == null && (health.healthy || observed?.runningState == "running"),
+                    legacyOffline = observed?.runningState == "stopped",
+                    processState = observed?.runningState ?: "unknown",
+                ),
+            ) }
+            if (health.healthy || observed?.runningState in listOf("owned", "running")) {
+                if (_uiState.value.localControl.ownedRunning) {
+                    settingsRepository.setLocalSetupCompleted(true)
+                    if (!current()) return@observation
                 }
-                // Auto-create local server entry and connect
-                val localServer = ensureLocalServerExists()
-                if (!_uiState.value.connectedServerIds.contains(localServer.id) &&
-                    !_uiState.value.connectingServerIds.contains(localServer.id)
-                ) {
-                    connectToServer(localServer.id)
-                }
-                return@launch
+                _uiState.update { it.copy(termuxInstalled = true, localRuntimeStatus = LocalRuntimeStatus.Running,
+                    localRuntimeMessage = null,
+                ).withLocalControlProbeMessage(when {
+                    health.httpStatus in listOf(401, 403) -> s(R.string.local_runtime_auth_failed)
+                    !health.healthy -> s(R.string.local_runtime_running_unreachable)
+                    else -> null
+                }) }
+                return@observation
+            }
+            val recovery = localRuntimeRecovery(snapshot, health)
+            if (recovery == LocalRuntimeRecovery.UNAVAILABLE) {
+                _uiState.update { it.copy(
+                    termuxInstalled = true,
+                    localRuntimeStatus = LocalRuntimeStatus.Error,
+                    localRuntimeMessage = s(R.string.local_runtime_control_unavailable),
+                ) }
+                return@observation
             }
 
-            // Server not healthy — check if setup was ever completed
-            val setupDone = settingsRepository.localSetupCompleted.first()
+            // Preferences are historical hints, never evidence that today's disk is installed.
+            val setupDone = recovery == LocalRuntimeRecovery.STOPPED
             _uiState.update {
                 it.copy(
                     termuxInstalled = true,
                     localRuntimeStatus = if (setupDone) LocalRuntimeStatus.Stopped else LocalRuntimeStatus.NeedsSetup,
                     localRuntimeMessage = null,
-                    localRuntimeFixCommand = null,
-                    localRuntimeNeedsOverlaySettings = false,
-                    setupCommand = if (!setupDone) localServerManager.getSetupCommand() else null,
-                )
+                ).withLocalControlProbeMessage(null)
             }
 
-            if (setupDone && !localAutoStartTriggered &&
+            if (setupDone && _uiState.value.localControlOutcomeMessage == null && !localAutoStartTriggered &&
                 settingsRepository.localServerRunInBackground.first() &&
                 settingsRepository.localServerAutoStart.first()
             ) {
                 localAutoStartTriggered = true
-                startLocalServer(getApplication())
+                if (_uiState.value.localControl.canStart) startLocalServer(getApplication())
             }
         }
     }
@@ -560,259 +692,385 @@ class HomeViewModel @Inject constructor(
      * Copy the setup command and open Termux so the user can paste it.
      */
     fun setupLocalServer(callerContext: Context) {
-        localServerManager.openTermux(callerContext)
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        if (!localServerManager.openTermux(callerContext)) {
+            _uiState.update { it.copy(localControlMessage = s(R.string.home_local_error_launch_failed)) }
+        }
     }
 
-    fun getLocalSetupCommand(): String = localServerManager.getSetupCommand()
+    fun getLocalSetupCommand(): String = localServerManager.getSetupCommand(_uiState.value.localControl.selected)
+
+    fun expectExternalLocalMaintenance() {
+        if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) localServerManager.observations.invalidate()
+    }
+
+    fun selectLocalChannel(channel: LocalServerChannel) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        if (_uiState.value.localControl.busy || _uiState.value.localControl.checking) return
+        invalidatePendingLocalStart()
+        viewModelScope.launch {
+            try {
+                settingsRepository.setLocalServerChannel(channel)
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not save local branch", IllegalStateException(e.javaClass.simpleName))
+                _uiState.update { it.copy(localControlMessage = s(R.string.local_runtime_save_failed)) }
+            }
+        }
+    }
+
+    fun checkLocalInstallation() {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        _uiState.update { it.copy(localCheckRequested = true).withLocalControlOutcome(null) }
+        refreshLocalRuntimeState(force = true)
+    }
+
+    fun maintainLocalRuntime(action: LocalRuntimeMaintenance, expected: LocalRuntimeControlState, target: LocalServerChannel = expected.installed.channel ?: expected.selected) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        if (!localSettingsReady) return
+        val current = _uiState.value.localControl
+        if (current != expected || !current.allows(action) || action == LocalRuntimeMaintenance.INSTALL) return
+        if (action == LocalRuntimeMaintenance.UPDATE && target != current.installed.channel) return
+        if (action == LocalRuntimeMaintenance.UPGRADE_V2 &&
+            (current.installed.channel != LocalServerChannel.V1 || target != LocalServerChannel.V2)) return
+        if (localLifecycle.isActive || localControlJob?.isCompleted == false) return
+        localRefresh.cancel()
+        _uiState.update { it.copy(localControl = it.localControl.copy(busy = true)).withLocalControlOutcome(null) }
+        localControlJob = viewModelScope.launch {
+            var stopped = false
+            var resumeClients = emptyList<String>()
+            try {
+                if (action != LocalRuntimeMaintenance.REFRESH_CONTROL) resumeClients = disconnectLocalClients()
+                var alreadyCurrent = false
+                val success = if (current.usesLegacyControl &&
+                    action in listOf(LocalRuntimeMaintenance.UPDATE, LocalRuntimeMaintenance.UPGRADE_V2)) {
+                    val installedVersion = checkNotNull(current.installed.version)
+                    val version = localServerManager.updateLegacyServer(checkNotNull(current.installed.channel), installedVersion,
+                        upgradeToV2 = action == LocalRuntimeMaintenance.UPGRADE_V2).getOrThrow()
+                    alreadyCurrent = version == installedVersion
+                    true
+                } else localServerManager.maintain(action, target)
+                stopped = success && !alreadyCurrent && action != LocalRuntimeMaintenance.REFRESH_CONTROL
+                if (success && action == LocalRuntimeMaintenance.UPGRADE_V2) settingsRepository.setLocalServerChannel(target)
+                _uiState.update { it.copy(
+                    // Recheck disk after any outcome: a lost callback is not proof of failure.
+                    localControl = it.localControl.copy(
+                        runningVersion = if (stopped) null else it.localControl.runningVersion),
+                    localRuntimeStatus = if (stopped) LocalRuntimeStatus.Stopped else it.localRuntimeStatus,
+                ).withLocalControlOutcome(s(when {
+                    alreadyCurrent -> R.string.update_up_to_date
+                    success -> R.string.local_runtime_command_done
+                    else -> R.string.local_runtime_command_uncertain
+                }), isError = !success) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Local maintenance failed: action=${action.name}, channel=${target.name}, " +
+                    "reason=${localRuntimeFailureDiagnostic(e)}")
+                _uiState.update { it.withLocalControlOutcome(localActionMessage(e),
+                    issue = dev.minios.ocremote.data.repository.localRuntimeIssue(e)) }
+            } finally {
+                _uiState.update { it.copy(localControl = it.localControl.copy(busy = false)) }
+                if (!stopped) resumeClients.forEach(::connectToServer)
+                refreshLocalRuntimeState(force = true)
+            }
+        }
+    }
+
+    fun cancelLocalControlWait() {
+        localRefresh.cancel()
+        localControlJob?.cancel()
+        _uiState.update { it.copy(
+            localControl = it.localControl.copy(busy = false, checking = false),
+        ).withLocalControlOutcome(s(R.string.local_runtime_command_uncertain)) }
+    }
 
     fun startLocalServer(callerContext: Context) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        if (!localSettingsReady) return
+        if (localLifecycle.isActive || _uiState.value.localControl.busy) return
+        if (!_uiState.value.localControl.canStart) {
+            _uiState.update { it.withLocalControlOutcome(s(R.string.local_runtime_process_unavailable)) }
+            return
+        }
+        if (_uiState.value.localControl.installed.channel == LocalServerChannel.V2 &&
+            _uiState.value.localServerPassword.isBlank()) {
+            val before = _uiState.value
+            localRefresh.cancel()
+            _uiState.update { it.copy(localControl = it.localControl.copy(busy = true)) }
+            localControlJob = viewModelScope.launch {
+                var prepared = false
+                try {
+                    val password = settingsRepository.ensureLocalV2Password()
+                    val current = withTimeoutOrNull(5_000) {
+                        uiState.first { it.localServerPassword == password }
+                    }
+                    prepared = current != null && current.localLaunchRevision == before.localLaunchRevision + 1 &&
+                        current.localLaunchConfiguration() == before.localLaunchConfiguration().copy(password = password) &&
+                        current.localControl.installed == before.localControl.installed
+                    if (!prepared) _uiState.update { it.withLocalControlOutcome(s(R.string.local_runtime_maintenance_unavailable)) }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    Log.e(TAG, "Could not prepare V2 authentication", IllegalStateException(e.javaClass.simpleName))
+                    _uiState.update { it.withLocalControlOutcome(s(R.string.local_runtime_save_failed)) }
+                } finally {
+                    _uiState.update { it.copy(localControl = it.localControl.copy(busy = false)) }
+                }
+                if (prepared) startLocalServer(callerContext)
+            }
+            return
+        }
+        localRefresh.cancel()
+        val captured = _uiState.value
+        if (!captured.localControl.usesLegacyControl) localServerManager.observations.invalidate()
+        // Start the installed branch; a previous maintenance choice cannot select another binary.
+        val configuration = captured.localLaunchConfiguration().copy(channel = checkNotNull(captured.localControl.installed.channel))
+        val attemptId = UUID.randomUUID().toString()
+        localStartAttemptId = attemptId
+        localAutoStartTriggered = true
+        fun isCurrent(): Boolean = localStartAttemptId == attemptId && _uiState.value.isCurrentLocalLaunch(captured)
         _uiState.update {
             it.copy(
                 localRuntimeStatus = LocalRuntimeStatus.Starting,
+                localControl = it.localControl.copy(runningVersion = null),
                 localRuntimeMessage = null,
-                localRuntimeFixCommand = null,
-                localRuntimeNeedsOverlaySettings = false,
-            )
+            ).withLocalControlOutcome(null)
         }
 
-        viewModelScope.launch {
-            if (!localServerManager.isTermuxInstalled()) {
-                _uiState.update {
-                    it.copy(
-                        termuxInstalled = false,
-                        localRuntimeStatus = LocalRuntimeStatus.Unavailable,
-                        localRuntimeMessage = null,
-                        localRuntimeFixCommand = null,
-                        localRuntimeNeedsOverlaySettings = false,
+        localLifecycle.launch lifecycle@ {
+            try {
+                if (!isCurrent()) { localStartUnconfirmed(); return@lifecycle }
+                val timeoutMs = configuration.timeoutSec * 1000L
+                val verification = withLocalRuntimeStartDeadline(timeoutMs) { deadline ->
+                    if (captured.localControl.usesLegacyControl) {
+                        val result = localServerManager.startExistingRuntime(callerContext, configuration,
+                            checkNotNull(captured.localControl.installed.version), deadline, ::isCurrent)
+                        return@withLocalRuntimeStartDeadline LocalStartVerification(LocalStartOutcome.READY,
+                            legacyVersion = result.getOrThrow())
+                    }
+                    val acknowledged = localServerManager.startServer(
+                        callerContext = callerContext,
+                        attemptId = attemptId,
+                        proxyUrl = configuration.proxyUrl.trim().takeIf { configuration.proxyEnabled && it.isNotBlank() },
+                        noProxyList = configuration.noProxy,
+                        hostName = if (configuration.allowLan) "0.0.0.0" else LocalServerManager.DEFAULT_LOCAL_HOST,
+                        serverUsername = configuration.username.trim().takeIf { it.isNotBlank() },
+                        serverPassword = configuration.password.trim().takeIf { it.isNotBlank() },
+                        runInBackground = configuration.background,
+                        channel = configuration.channel,
+                        deadline = deadline,
+                    )
+                    verifyLocalRuntimeStart(
+                        attemptId = attemptId,
+                        channel = configuration.channel,
+                        deadline = deadline,
+                        acknowledgement = acknowledged.getOrThrow(),
+                        isCurrent = ::isCurrent,
+                        observeOwnedProcess = {
+                            val snapshot = localServerManager.inspectRuntimeSnapshot(deadline).getOrNull()
+                            if (isCurrent()) _uiState.update { it.copy(localControl = it.localControl.copy(
+                                installed = snapshot?.installation ?: it.localControl.installed,
+                            )) }
+                            snapshot?.ownedProcess?.takeUnless { snapshot.installation.lifecycleBusy }
+                        },
+                        observeHealth = {
+                            localServerManager.healthObservation(configuration.username.trim().ifBlank { "opencode" },
+                                configuration.password.trim().takeIf { it.isNotBlank() }, deadline)
+                        },
                     )
                 }
-                return@launch
-            }
-
-            val proxyUrl = _uiState.value.localProxyUrl.trim().takeIf {
-                _uiState.value.localProxyEnabled && it.isNotBlank()
-            }
-            val noProxyList = _uiState.value.localProxyNoProxy
-            val hostName = if (_uiState.value.localServerAllowLan) {
-                "0.0.0.0"
-            } else {
-                LocalServerManager.DEFAULT_LOCAL_HOST
-            }
-            val serverUsername = _uiState.value.localServerUsername.trim().takeIf { it.isNotBlank() }
-            val serverPassword = _uiState.value.localServerPassword.trim().takeIf { it.isNotBlank() }
-            val runInBackground = _uiState.value.localServerRunInBackground
-            val startResult = localServerManager.startServer(
-                callerContext = callerContext,
-                proxyUrl = proxyUrl,
-                noProxyList = noProxyList,
-                hostName = hostName,
-                serverUsername = serverUsername,
-                serverPassword = serverPassword,
-                runInBackground = runInBackground,
-            )
-            if (startResult.isFailure) {
-                val errorInfo = mapLocalRuntimeError(startResult.exceptionOrNull()?.message)
-                diagnosticLogRepository.record(
-                    level = "ERROR",
-                    category = "Local runtime",
-                    message = errorInfo.message,
-                    details = mapOf(
-                        "stage" to "start",
-                        "proxyEnabled" to _uiState.value.localProxyEnabled.toString(),
-                        "proxyConfigured" to (!proxyUrl.isNullOrBlank()).toString(),
-                        "allowLan" to _uiState.value.localServerAllowLan.toString(),
-                    ),
-                )
-                if (errorInfo.status == LocalRuntimeStatus.NeedsSetup) {
-                    settingsRepository.setLocalSetupCompleted(false)
+                if (!isCurrent() || verification.outcome != LocalStartOutcome.READY) {
+                    localStartUnconfirmed(if (verification.outcome == LocalStartOutcome.TIMEOUT) s(R.string.local_runtime_start_timeout) else null,
+                        verification.issue)
+                    return@lifecycle
                 }
-                _uiState.update {
-                    it.copy(
-                        termuxInstalled = true,
-                        localRuntimeStatus = errorInfo.status,
-                        localRuntimeMessage = errorInfo.message,
-                        localRuntimeFixCommand = errorInfo.fixCommand,
-                        localRuntimeNeedsOverlaySettings = errorInfo.requiresOverlaySettings,
-                        setupCommand = if (errorInfo.status == LocalRuntimeStatus.NeedsSetup) {
-                            localServerManager.getSetupCommand()
-                        } else null,
-                    )
-                }
-                return@launch
-            }
-
-            val startupTimeoutMs = _uiState.value.localServerStartupTimeoutSec.coerceIn(10, 120) * 1000L
-            val ready = waitForLocalServerReady(
-                timeoutMs = startupTimeoutMs,
-                username = serverUsername ?: "opencode",
-                password = serverPassword,
-            )
-            if (!ready) {
-                diagnosticLogRepository.record(
-                    level = "ERROR",
-                    category = "Local runtime",
-                    message = s(R.string.home_local_error_timeout),
-                    details = mapOf(
-                        "stage" to "health-check",
-                        "timeoutSeconds" to _uiState.value.localServerStartupTimeoutSec.toString(),
-                        "proxyEnabled" to _uiState.value.localProxyEnabled.toString(),
-                        "proxyConfigured" to (!proxyUrl.isNullOrBlank()).toString(),
-                        "allowLan" to _uiState.value.localServerAllowLan.toString(),
-                    ),
-                )
-                _uiState.update {
-                    it.copy(
-                        termuxInstalled = true,
-                        localRuntimeStatus = LocalRuntimeStatus.Error,
-                        localRuntimeMessage = s(R.string.home_local_error_timeout),
-                        localRuntimeFixCommand = null,
-                        localRuntimeNeedsOverlaySettings = false,
-                    )
-                }
-                return@launch
-            }
-
-            settingsRepository.setLocalSetupCompleted(true)
-            val localServer = ensureLocalServerExists()
-            _uiState.update {
-                it.copy(
+                if (verification.legacyVersion != null) localServerManager.observations.rememberProcess("running")
+                settingsRepository.setLocalSetupCompleted(true)
+                if (!isCurrent()) { localStartUnconfirmed(); return@lifecycle }
+                val localServer = ensureLocalServerExists(configuration, updateCredentials = true)
+                if (!isCurrent()) { localStartUnconfirmed(); return@lifecycle }
+                _uiState.update { it.copy(
                     termuxInstalled = true,
                     localRuntimeStatus = LocalRuntimeStatus.Running,
+                    localControl = it.localControl.copy(
+                        runningVersion = verification.process?.version ?: verification.legacyVersion,
+                        ownedRunning = verification.process != null,
+                        legacyRunning = verification.legacyVersion != null,
+                        legacyOffline = false,
+                    ),
                     localRuntimeMessage = null,
-                    localRuntimeFixCommand = null,
-                    localRuntimeNeedsOverlaySettings = false,
-                )
-            }
-
-            if (!_uiState.value.connectedServerIds.contains(localServer.id) &&
-                !_uiState.value.connectingServerIds.contains(localServer.id)
-            ) {
-                connectToServer(localServer.id)
+                ) }
+                if (localServer.id !in _uiState.value.connectedServerIds && localServer.id !in _uiState.value.connectingServerIds) {
+                    connectToServer(localServer.id)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Local start could not be confirmed: ${localRuntimeFailureDiagnostic(e)}")
+                localStartUnconfirmed(localActionMessage(e), dev.minios.ocremote.data.repository.localRuntimeIssue(e))
+            } finally {
+                if (localStartAttemptId == attemptId) localStartAttemptId = null
+                // A normal legacy lifecycle changes process state, not the installed environment.
+                refreshLocalRuntimeState(force = !captured.localControl.usesLegacyControl ||
+                    _uiState.value.localRuntimeStatus == LocalRuntimeStatus.Error)
             }
         }
+    }
+
+    private fun localStartUnconfirmed(message: String? = null, issue: dev.minios.ocremote.domain.model.LocalRuntimeIssue? = null) {
+        localUnconfirmedStartAttemptId = localStartAttemptId
+        _uiState.update { it.copy(
+            localRuntimeStatus = LocalRuntimeStatus.Error,
+            localControl = it.localControl.copy(installed = it.localControl.installed.copy(lifecycleBusy = true), runningVersion = null),
+            localRuntimeMessage = message ?: s(R.string.local_runtime_command_uncertain),
+        ).withLocalControlOutcome(message ?: s(R.string.local_runtime_command_uncertain), issue = issue) }
     }
 
     fun stopLocalServer(callerContext: Context) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        if (!localSettingsReady) return
+        if (localLifecycle.isActive || _uiState.value.localControl.busy) return
+        if (!_uiState.value.localControl.canStop) {
+            _uiState.update { it.withLocalControlOutcome(s(R.string.local_runtime_process_unavailable)) }
+            return
+        }
+        localRefresh.cancel()
+        val captured = _uiState.value
+        if (captured.localControl.ownedRunning) localServerManager.observations.invalidate()
+        val configuration = captured.localLaunchConfiguration()
+        localAutoStartTriggered = true
+        fun current(): Boolean = _uiState.value.isCurrentLocalLaunch(captured)
         _uiState.update {
             it.copy(
                 localRuntimeStatus = LocalRuntimeStatus.Stopping,
+                localControl = it.localControl.copy(processState = "unknown", ownedRunning = false, legacyRunning = false),
                 localRuntimeMessage = null,
-                localRuntimeFixCommand = null,
-                localRuntimeNeedsOverlaySettings = false,
-            )
+            ).withLocalControlOutcome(null)
         }
 
-        viewModelScope.launch {
-            val stopResult = localServerManager.stopServer(callerContext)
-            if (stopResult.isFailure) {
-                val errorInfo = mapLocalRuntimeError(stopResult.exceptionOrNull()?.message)
-                _uiState.update {
-                    it.copy(
-                        localRuntimeStatus = LocalRuntimeStatus.Error,
-                        localRuntimeMessage = errorInfo.message,
-                        localRuntimeFixCommand = errorInfo.fixCommand,
-                        localRuntimeNeedsOverlaySettings = errorInfo.requiresOverlaySettings,
-                    )
-                }
-                return@launch
-            }
-
-            val localServerId = _uiState.value.servers.firstOrNull {
-                it.url == LocalServerManager.LOCAL_SERVER_URL
-            }?.id
-            if (localServerId != null) {
-                disconnectFromServer(localServerId)
-            }
-
-            repeat(6) {
-                delay(1000)
-                val username = _uiState.value.localServerUsername.trim().ifBlank { "opencode" }
-                val password = _uiState.value.localServerPassword.trim().takeIf { it.isNotBlank() }
-                if (!localServerManager.isServerHealthy(username = username, password = password)) {
-                    _uiState.update {
-                        it.copy(
-                            localRuntimeStatus = LocalRuntimeStatus.Stopped,
-                            localRuntimeMessage = null,
-                            localRuntimeFixCommand = null,
-                            localRuntimeNeedsOverlaySettings = false,
-                        )
-                    }
+        localLifecycle.launch {
+            var stopped = false
+            var resumeClients = emptyList<String>()
+            try {
+                resumeClients = disconnectLocalClients()
+                if (!captured.localControl.ownedRunning) {
+                    localServerManager.stopLegacyServer(configuration, ::current).getOrThrow()
+                    if (current()) {
+                        stopped = true
+                        localServerManager.observations.rememberProcess("stopped")
+                        _uiState.update { it.copy(localRuntimeStatus = LocalRuntimeStatus.Stopped,
+                            localControl = it.localControl.copy(runningVersion = null, ownedRunning = false,
+                                legacyRunning = false, legacyOffline = true, processState = "stopped"),
+                            localRuntimeMessage = null) }
+                    } else localStopUnconfirmed()
                     return@launch
                 }
-            }
-
-            _uiState.update {
-                it.copy(
-                    localRuntimeStatus = LocalRuntimeStatus.Stopped,
-                    localRuntimeMessage = s(R.string.home_local_message_stop_sent),
-                    localRuntimeFixCommand = null,
-                    localRuntimeNeedsOverlaySettings = false,
+                val verification = verifyLocalRuntimeStop(
+                    timeoutMs = configuration.timeoutSec.coerceIn(10, 120) * 1000L,
+                    isCurrent = ::current,
+                    dispatch = {
+                        val snapshot = localServerManager.inspectRuntimeSnapshot().getOrNull()
+                        val owner = snapshot?.ownedProcess?.takeUnless { snapshot.installation.lifecycleBusy }
+                        current() && owner != null && localServerManager.stopServer(callerContext, owner.attemptId).isSuccess
+                    },
+                    observeSnapshot = { localServerManager.inspectRuntimeSnapshot().getOrNull() },
+                    observeHealth = {
+                        localServerManager.healthObservation(configuration.username.trim().ifBlank { "opencode" },
+                            configuration.password.trim().takeIf { it.isNotBlank() })
+                    },
                 )
+                if (current() && verification.outcome == LocalStopOutcome.STOPPED) {
+                    stopped = true
+                    _uiState.update { it.copy(
+                        localRuntimeStatus = LocalRuntimeStatus.Stopped,
+                        localControl = it.localControl.copy(
+                            installed = verification.snapshot!!.installation,
+                            runningVersion = null, ownedRunning = false, legacyRunning = false, processState = "stopped",
+                        ),
+                        localRuntimeMessage = null,
+                    ) }
+                } else {
+                    localStopUnconfirmed()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Local stop could not be confirmed: ${localRuntimeFailureDiagnostic(e)}")
+                localStopUnconfirmed(localActionMessage(e), dev.minios.ocremote.data.repository.localRuntimeIssue(e))
+            } finally {
+                if (!stopped && current()) resumeClients.forEach(::connectToServer)
+                refreshLocalRuntimeState(force = captured.localControl.ownedRunning)
             }
         }
     }
 
-    fun setLocalProxyEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setLocalProxyEnabled(enabled)
+    /** Close local client streams before a requested Stop; retain active IDs for a failed/no-op operation. */
+    private fun disconnectLocalClients(): List<String> {
+        val state = _uiState.value
+        val local = state.servers.filter {
+            normalizeServerUrl(it.url) == normalizeServerUrl(LocalServerManager.LOCAL_SERVER_URL)
         }
+        val resume = local.filter { it.id in state.connectedServerIds || it.id in state.connectingServerIds }.map { it.id }
+        local.forEach { disconnectFromServer(it.id) }
+        return resume
     }
 
-    fun setLocalProxyUrl(url: String) {
-        viewModelScope.launch {
-            settingsRepository.setLocalProxyUrl(url)
-        }
+    private fun localStopUnconfirmed(message: String? = null, issue: dev.minios.ocremote.domain.model.LocalRuntimeIssue? = null) {
+        _uiState.update { it.copy(
+            localRuntimeStatus = LocalRuntimeStatus.Error,
+            localControl = it.localControl.copy(processState = "unknown", ownedRunning = false, legacyRunning = false),
+            localRuntimeMessage = message ?: s(R.string.local_runtime_command_uncertain),
+        ).withLocalControlOutcome(message ?: s(R.string.local_runtime_command_uncertain), issue = issue) }
     }
 
-    fun setLocalProxyNoProxy(value: String) {
-        viewModelScope.launch {
-            settingsRepository.setLocalProxyNoProxy(value)
+    private fun localActionMessage(error: Throwable): String {
+        val issue = dev.minios.ocremote.data.repository.localRuntimeIssue(error)
+        if (issue.reason != dev.minios.ocremote.domain.model.LocalRuntimeIssueReason.UNKNOWN) return s(localRuntimeIssueLabel(issue))
+        return s(when {
+        error is SecurityException -> R.string.local_runtime_probe_permission
+        error is LocalRuntimeProbeException -> when (error.reason) {
+            LocalRuntimeProbeFailure.PERMISSION_DENIED -> R.string.local_runtime_probe_permission
+            LocalRuntimeProbeFailure.TIMEOUT -> R.string.local_runtime_probe_timeout
+            LocalRuntimeProbeFailure.COMMAND_REJECTED -> R.string.local_runtime_probe_rejected
+            else -> R.string.local_runtime_control_unavailable
         }
+        error is LocalRuntimeActionException -> when (error.reason) {
+            LocalRuntimeActionFailure.PORT_IN_USE -> R.string.local_runtime_port_in_use
+            LocalRuntimeActionFailure.AUTHENTICATION -> R.string.local_runtime_auth_failed
+            LocalRuntimeActionFailure.NOT_READY -> R.string.local_runtime_running_unreachable
+            LocalRuntimeActionFailure.AMBIGUOUS_PROCESS -> R.string.local_runtime_process_ambiguous
+            LocalRuntimeActionFailure.PROCESS_UNAVAILABLE -> R.string.local_runtime_process_unavailable
+            LocalRuntimeActionFailure.TIMEOUT -> R.string.local_runtime_start_timeout
+            LocalRuntimeActionFailure.START_FAILED -> R.string.home_local_error_launch_failed
+            LocalRuntimeActionFailure.UPDATE_FAILED -> R.string.update_prepare_error
+            LocalRuntimeActionFailure.INSTALLATION_CHANGED -> R.string.local_runtime_maintenance_unavailable
+        }
+        else -> R.string.local_runtime_command_uncertain
+        })
     }
 
-    fun setLocalServerAllowLan(enabled: Boolean) {
+    fun saveLocalLaunchOptions(proxyEnabled: Boolean, proxyUrl: String, noProxy: String, allowLan: Boolean,
+        username: String, password: String, background: Boolean, autoStart: Boolean, timeout: Int) {
+        invalidatePendingLocalStart()
+        val configuration = _uiState.value.localLaunchConfiguration().copy(proxyEnabled = proxyEnabled,
+            proxyUrl = proxyUrl, noProxy = noProxy, allowLan = allowLan, username = username, password = password,
+            background = background, timeoutSec = timeout)
         viewModelScope.launch {
-            settingsRepository.setLocalServerAllowLan(enabled)
-        }
-    }
-
-    fun setLocalServerUsername(value: String) {
-        viewModelScope.launch {
-            settingsRepository.setLocalServerUsername(value)
-        }
-    }
-
-    fun setLocalServerPassword(value: String) {
-        viewModelScope.launch {
-            settingsRepository.setLocalServerPassword(value)
-        }
-    }
-
-    fun setLocalServerRunInBackground(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setLocalServerRunInBackground(enabled)
-            if (!enabled) {
-                settingsRepository.setLocalServerAutoStart(false)
+            try {
+                settingsRepository.setLocalLaunchOptions(configuration, autoStart)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Log.e(TAG, "Could not save local launch options", IllegalStateException(e.javaClass.simpleName))
+                _uiState.update { it.withLocalControlOutcome(s(R.string.local_runtime_save_failed)) }
             }
-        }
-    }
-
-    fun setLocalServerAutoStart(enabled: Boolean) {
-        viewModelScope.launch {
-            val runInBackground = settingsRepository.localServerRunInBackground.first()
-            settingsRepository.setLocalServerAutoStart(enabled && runInBackground)
-        }
-    }
-
-    fun setLocalServerStartupTimeoutSec(value: Int) {
-        viewModelScope.launch {
-            settingsRepository.setLocalServerStartupTimeoutSec(value)
         }
     }
 
     fun prepareInstall(release: AvailableUpdate) {
         viewModelScope.launch { updateRepository.prepareInstall(release) }
     }
+
+    fun cancelUpdateDownload() = updateRepository.cancelDownload()
+    fun dismissUpdateError() = updateRepository.dismissTransferError()
 
     fun installerLaunched() {
         updateRepository.markInstallerLaunched()
@@ -822,73 +1080,21 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { updateRepository.check(manual = true) }
     }
 
-    private suspend fun waitForLocalServerReady(
-        timeoutMs: Long = 30000L,
-        username: String,
-        password: String?,
-    ): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (localServerManager.isServerHealthy(username = username, password = password)) {
-                return true
-            }
-            delay(1500)
-        }
-        return false
-    }
-
-    private suspend fun ensureLocalServerExists(): ServerConfig {
-        val desiredUsername = _uiState.value.localServerUsername.trim().ifBlank { "opencode" }
-        val desiredPassword = _uiState.value.localServerPassword.trim().takeIf { it.isNotBlank() }
+    private suspend fun ensureLocalServerExists(configuration: LocalRuntimeLaunchConfiguration = _uiState.value.localLaunchConfiguration(),
+        updateCredentials: Boolean = false): ServerConfig {
+        val desiredUsername = configuration.username.trim().ifBlank { "opencode" }
+        val desiredPassword = configuration.password.trim().takeIf { it.isNotBlank() }
         val result = serverRepository.upsertLocalServer(
             url = LocalServerManager.LOCAL_SERVER_URL,
             username = desiredUsername,
             password = desiredPassword,
             defaultName = LOCAL_SERVER_NAME,
+            preserveExisting = !updateCredentials,
         )
         result.removedServerIds.forEach { duplicateId ->
             serviceBinder?.getService()?.disconnect(duplicateId)
         }
         return result.server
-    }
-
-    private fun mapLocalRuntimeError(rawMessage: String?): LocalRuntimeErrorInfo {
-        val raw = rawMessage.orEmpty()
-        val lower = raw.lowercase()
-        return when {
-            "allow-external-apps" in lower -> {
-                LocalRuntimeErrorInfo(
-                    message = s(R.string.home_local_error_termux_blocked_external),
-                    fixCommand = "mkdir -p ~/.termux && (grep -q '^allow-external-apps' ~/.termux/termux.properties 2>/dev/null && sed -i 's/^allow-external-apps.*/allow-external-apps = true/' ~/.termux/termux.properties || echo 'allow-external-apps = true' >> ~/.termux/termux.properties) && termux-reload-settings",
-                    status = LocalRuntimeStatus.NeedsSetup,
-                )
-            }
-
-            "display over other apps" in lower || "draw over other apps" in lower -> {
-                LocalRuntimeErrorInfo(
-                    message = s(R.string.home_local_error_termux_overlay_permission),
-                    requiresOverlaySettings = true,
-                )
-            }
-
-            "run_command" in lower && "without permission" in lower -> {
-                LocalRuntimeErrorInfo(s(R.string.home_local_error_run_command_permission))
-            }
-
-            "app is in background" in lower -> {
-                LocalRuntimeErrorInfo(s(R.string.home_local_error_background_launch))
-            }
-
-            "regular file not found" in lower && "opencode-local" in lower -> {
-                LocalRuntimeErrorInfo(
-                    message = s(R.string.home_local_error_not_installed),
-                    status = LocalRuntimeStatus.NeedsSetup,
-                )
-            }
-
-            raw.isNotBlank() -> LocalRuntimeErrorInfo(raw)
-            else -> LocalRuntimeErrorInfo(s(R.string.home_local_error_launch_failed))
-        }
     }
 
     private fun s(@StringRes id: Int, vararg args: Any): String =

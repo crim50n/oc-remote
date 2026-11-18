@@ -11,14 +11,20 @@ import io.ktor.utils.io.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
+import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "SseClient"
 private const val HEARTBEAT_TIMEOUT_MS = 90_000L
+// V1 part/diff snapshots and V2 completed text/tool content are not small deltas. Bound the
+// entire wire frame (including ignored fields), rather than Ktor's UTF-8 line character count.
+internal const val MAX_GLOBAL_SSE_FRAME_BYTES = 8 * 1024 * 1024
 
 data class ScopedSseEvent(
     val event: SseEvent,
@@ -85,11 +91,14 @@ class SseClient @Inject constructor(
             timeout {
                 requestTimeoutMillis = HttpTimeout.INFINITE_TIMEOUT_MS
                 connectTimeoutMillis = 10_000
-                socketTimeoutMillis = HttpTimeout.INFINITE_TIMEOUT_MS
+                // OkHttp reads the SSE body on a blocking source. A finite idle timeout also
+                // bounds cleanup if cancellation cannot interrupt that source immediately.
+                socketTimeoutMillis = HEARTBEAT_TIMEOUT_MS
             }
         }
 
         statement.execute { response ->
+            try {
             val statusCode = response.status.value
             Log.i(TAG, "SSE response: status=$statusCode, contentType=${response.headers["content-type"]}")
 
@@ -107,32 +116,26 @@ class SseClient @Inject constructor(
             }
 
             val channel = response.bodyAsChannel()
-            val decoder = SseFrameDecoder()
             var eventCount = 0
 
             Log.i(TAG, "SSE stream opened, reading events...")
             onOpen()
 
-            while (!channel.isClosedForRead) {
-                val line = withTimeoutOrNull(HEARTBEAT_TIMEOUT_MS) {
-                    channel.readUTF8Line(limit = DEFAULT_MAX_SSE_FRAME_SIZE + 1024)
-                }
-                    ?: if (channel.isClosedForRead) break else {
-                        throw SseConnectionException("SSE stream timed out")
-                    }
-                decoder.accept(line)?.let { data ->
-                    eventCount += processFrame(data, toolNames) { emit(it) }
-                }
-            }
-
-            decoder.finish()?.let { data ->
-                eventCount += processFrame(data, toolNames) { emit(it) }
+            readSseFrames(channel) { frame ->
+                // Global OpenCode streams carry their type/id in JSON. Wire id/retry fields
+                // do not opt this endpoint into replay or override the service's backoff.
+                eventCount += processFrame(frame.data, toolNames) { emit(it) }
             }
 
             if (currentCoroutineContext().isActive) {
                 Log.w(TAG, "SSE stream closed after $eventCount events")
             } else if (BuildConfig.DEBUG) {
                 Log.d(TAG, "SSE stream cancelled after $eventCount events")
+            }
+            } finally {
+                // SSE does not reach EOF when a collector stops early or the heartbeat expires.
+                // Cancel the response job before HttpStatement cleanup waits for its reader.
+                response.coroutineContext.cancel()
             }
         }
     }
@@ -142,19 +145,21 @@ class SseClient @Inject constructor(
         toolNames: MutableMap<String, String>,
         emitEvent: suspend (ScopedSseEvent) -> Unit,
     ): Int {
-        return try {
-            val event = parseEvent(data, toolNames) ?: return 0
-            if (event.event !is SseEvent.ServerHeartbeat) {
-                if (BuildConfig.DEBUG && !isHighFrequencySseEvent(event.event)) {
-                    Log.d(TAG, "Event: ${event.event::class.simpleName}")
-                }
-                emitEvent(event)
-            }
-            1
+        val event = try {
+            parseEvent(data, toolNames) ?: return 0
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e(TAG, "SSE event parse failed", e)
-            0
+            return 0
         }
+        if (event.event !is SseEvent.ServerHeartbeat) {
+            if (BuildConfig.DEBUG && !isHighFrequencySseEvent(event.event)) {
+                Log.d(TAG, "Event: ${event.event::class.simpleName}")
+            }
+            // Downstream failure/cancellation is not a parse error and must terminate the stream.
+            emitEvent(event)
+        }
+        return 1
     }
 
     /**
@@ -203,6 +208,7 @@ class SseClient @Inject constructor(
     ): SseEvent? {
         return try {
             when (type) {
+                "config.updated" -> SseEvent.ServerCatalogChanged
                 "server.connected" -> SseEvent.ServerConnected
                 "server.heartbeat" -> SseEvent.ServerHeartbeat
                 "server.instance.disposed" -> SseEvent.ServerInstanceDisposed(
@@ -614,6 +620,134 @@ class SseClient @Inject constructor(
         this[key]?.jsonPrimitive?.content ?: default
 }
 
+internal data class SseWireFrame(
+    val data: String,
+    val eventType: String,
+    val lastEventId: String,
+    val retryMillis: Long?,
+)
+
+/**
+ * Owns the response body until EOF, cancellation or failure. Reads bytes, never Ktor lines:
+ * a UTF-8 code point may span any number of network reads. Decode only complete lines.
+ *
+ * The budget counts UTF-8 wire bytes, including comments, unknown fields and line endings,
+ * excluding the terminating blank line. A cap failure is terminal, not a skipped event:
+ * continuing could leave the reducer silently missing an authoritative state update, while
+ * automatic reconnect can replay the same oversized snapshot forever. Manual reconnect
+ * starts a fresh parser after the server payload has been reduced / the client updated.
+ */
+internal suspend fun readSseFrames(
+    channel: ByteReadChannel,
+    maxFrameBytes: Int = MAX_GLOBAL_SSE_FRAME_BYTES,
+    readTimeoutMillis: Long = HEARTBEAT_TIMEOUT_MS,
+    onFrame: suspend (SseWireFrame) -> Unit,
+) {
+    require(maxFrameBytes > 0)
+    val parser = SseByteFrameParser(maxFrameBytes)
+    val bytes = ByteArray(8192)
+    try {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            // Idle timeout is refreshed by incoming bytes, including long lines/comments.
+            val count = withTimeoutOrNull(readTimeoutMillis) { channel.readAvailable(bytes) }
+                ?: throw SseConnectionException("SSE stream timed out waiting for bytes")
+            if (count == -1) break
+            parser.accept(bytes, count, onFrame)
+        }
+        // SSE dispatch requires a blank line. Never parse a truncated JSON event at EOF.
+    } finally {
+        channel.cancel()
+    }
+}
+
+private class SseByteFrameParser(private val maxFrameBytes: Int) {
+    private val line = ByteArrayOutputStream(minOf(4096, maxFrameBytes))
+    private val data = StringBuilder()
+    private var hasData = false
+    private var eventType = ""
+    private var lastEventId = ""
+    private var retryMillis: Long? = null
+    private var frameBytes = 0
+    private var firstLine = true
+    private var skipLf = false
+    private var countSkippedLf = false
+
+    suspend fun accept(bytes: ByteArray, count: Int, onFrame: suspend (SseWireFrame) -> Unit) {
+        for (index in 0 until count) {
+            val byte = bytes[index].toInt() and 0xff
+            if (skipLf) {
+                skipLf = false
+                if (byte == 10) {
+                    if (countSkippedLf) countByte()
+                    continue
+                }
+            }
+            if (byte == 13 || byte == 10) {
+                val blank = line.size() == 0
+                skipLf = byte == 13
+                countSkippedLf = !blank
+                if (blank) {
+                    val frame = if (hasData) {
+                        // Each data field appends one LF; dispatch removes only the last LF.
+                        SseWireFrame(
+                            data = data.substring(0, data.length - 1),
+                            eventType = eventType.ifEmpty { "message" },
+                            lastEventId = lastEventId,
+                            retryMillis = retryMillis,
+                        )
+                    } else null
+                    data.setLength(0)
+                    hasData = false
+                    eventType = ""
+                    frameBytes = 0
+                    if (frame != null) onFrame(frame)
+                } else {
+                    countByte()
+                    val text = line.toString("UTF-8")
+                    acceptLine(if (firstLine) text.removePrefix("\uFEFF") else text)
+                    line.reset()
+                }
+                firstLine = false
+            } else {
+                countByte()
+                line.write(byte)
+            }
+        }
+    }
+
+    private fun countByte() {
+        if (frameBytes == maxFrameBytes) {
+            throw SseConnectionException(
+                "SSE frame exceeds the $maxFrameBytes-byte safety limit. " +
+                    "Automatic reconnect stopped to avoid repeating the same oversized event. " +
+                    "Reduce server event/tool/attachment payloads or update the client, then reconnect manually.",
+                retryable = false,
+            )
+        }
+        frameBytes++
+    }
+
+    private fun acceptLine(text: String) {
+        if (text.startsWith(':')) return
+        val separator = text.indexOf(':')
+        val field = if (separator < 0) text else text.substring(0, separator)
+        var value = if (separator < 0) "" else text.substring(separator + 1)
+        if (value.startsWith(' ')) value = value.substring(1)
+        when (field) {
+            "data" -> {
+                data.append(value).append('\n')
+                hasData = true
+            }
+            "event" -> eventType = value
+            "id" -> if ('\u0000' !in value) lastEventId = value
+            "retry" -> if (value.isNotEmpty() && value.all { it in '0'..'9' }) {
+                value.toLongOrNull()?.let { retryMillis = it }
+            }
+        }
+    }
+}
+
 internal fun sseEventPath(protocol: ServerProtocol): String = when (protocol) {
     ServerProtocol.V1 -> "/global/event"
     ServerProtocol.V2 -> "/api/event"
@@ -639,7 +773,18 @@ internal fun parseV2SseEvent(
     val callId = str("id")
     val toolKey = "$sessionId:$messageId:$callId"
     return when (type) {
+        "config.updated", "credential.updated", "credential.switched", "integration.updated", "wellknown.updated",
+        "provider.updated", "model.updated", "agent.updated", "command.updated", "skill.updated", "plugin.updated",
+        "websearch.updated" -> SseEvent.ServerCatalogChanged
+        "artifact.updated" -> SseEvent.ArtifactsChanged((payload["location"] as? JsonObject)?.get("directory")?.jsonPrimitive?.contentOrNull)
+        "rpc.opencode.goal.changed" -> SseEvent.SessionDetailsChanged(sessionId)
+        "reference.updated" -> SseEvent.SessionDetailsChanged(null)
+        "shell.created", "shell.exited", "shell.deleted" -> SseEvent.SessionDetailsChanged(null)
         "server.connected" -> SseEvent.ServerConnected
+        "filesystem.changed" -> SseEvent.FileSystemChanged(
+            (payload["location"] as? JsonObject)?.get("directory")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            str("file"), str("event"),
+        )
         "location.shutdown" -> SseEvent.ServerInstanceDisposed(
             (payload["location"] as? JsonObject)?.get("directory")?.jsonPrimitive?.contentOrNull.orEmpty(),
         )
@@ -656,7 +801,25 @@ internal fun parseV2SseEvent(
         "session.deleted" -> SseEvent.SessionDeleted(V2Protocol.session(json,
             JsonObject(data + mapOf("id" to JsonPrimitive(sessionId), "created" to JsonPrimitive(timestamp))),
         ))
-        "session.renamed" -> SseEvent.SessionRenamed(sessionId, str("title"))
+        "session.renamed" -> SseEvent.SessionRenamed(sessionId, str("title"), timestamp)
+        "session.metadata.updated" -> {
+            if (sessionId.isBlank()) return null
+            val metadata = data["metadata"] as? JsonObject ?: return null
+            SseEvent.SessionMetadataUpdated(sessionId,
+                dev.minios.ocremote.domain.model.SessionMetadata.fromJson(metadata), timestamp)
+        }
+        "session.skill.activated" -> {
+            val eventId = payload["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+            val message = JsonObject(data + mapOf(
+                "id" to JsonPrimitive(eventId.replaceFirst(Regex("^evt_"), "msg_")),
+                "type" to JsonPrimitive("skill"), "skill" to JsonPrimitive(str("id")),
+                "time" to buildJsonObject { put("created", timestamp) },
+            ))
+            V2Protocol.message(json, message, sessionId)?.let { SseEvent.SkillActivated(it) }
+        }
+        "session.archived", "session.unarchived" -> SseEvent.SessionArchiveChanged(sessionId, type == "session.archived", timestamp)
+        "persistent-pty.added", "persistent-pty.removed", "persistent-pty.updated" ->
+            SseEvent.PersistentTerminalsChanged(sessionId)
         "session.agent.selected" -> SseEvent.SessionAgentSelected(sessionId, str("agent"), timestamp)
         "session.model.selected" -> SseEvent.SessionModelSelected(
             sessionId, json.decodeFromJsonElement<Session.Model>(obj("model")), timestamp,
@@ -671,12 +834,14 @@ internal fun parseV2SseEvent(
             obj("location")["directory"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             obj("location")["workspaceID"]?.jsonPrimitive?.contentOrNull,
             str("projectID"),
+            timestamp,
         )
         "session.status" -> SseEvent.SessionStatus(sessionId, V2Protocol.sessionStatus(obj("status")))
-        "session.execution.started" -> SseEvent.SessionStatus(sessionId, SessionStatus.Busy)
-        "session.execution.succeeded", "session.execution.interrupted", "session.idle" ->
-            SseEvent.SessionIdle(sessionId)
-        "session.execution.failed" -> parseSessionError(data, json)
+        "session.execution.started" -> SseEvent.SessionStatus(sessionId, SessionStatus.Busy, timestamp)
+        "session.execution.succeeded" -> SseEvent.SessionIdle(sessionId, "succeeded", timestamp)
+        "session.execution.interrupted" -> SseEvent.SessionIdle(sessionId, "interrupted", timestamp)
+        "session.idle" -> SseEvent.SessionIdle(sessionId)
+        "session.execution.failed" -> parseSessionError(data, json).copy(timestamp = timestamp)
         "session.retry.scheduled" -> SseEvent.SessionStatus(sessionId, SessionStatus.Retry(
             attempt = data["attempt"]?.jsonPrimitive?.intOrNull ?: 0,
             message = obj("error")["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -774,7 +939,7 @@ internal fun parseV2SseEvent(
                 SseEvent.QuestionAsked.Question(question.header, question.question, question.multiple,
                     question.custom, question.options.map { SseEvent.QuestionAsked.Option(it.label, it.description, it.value) },
                     question.key)
-            }, request.tool)
+            }, request.tool, request.nativeForm)
         }
         "form.replied" -> SseEvent.QuestionReplied(sessionId, callId)
         "form.cancelled" -> SseEvent.QuestionRejected(sessionId, callId)

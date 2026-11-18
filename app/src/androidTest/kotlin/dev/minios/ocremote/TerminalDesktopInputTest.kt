@@ -20,6 +20,26 @@ import org.junit.Test
 class TerminalDesktopInputTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun rightClickOffersPasteAndDismissesAfterPasting() {
+        var pastes = 0
+        val emulator = TerminalEmulator().apply { process("Ready") }
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.size(320.dp, 240.dp)) {
+                    SessionTerminalInline(emulator, emulator.version, true, remember { FocusRequester() },
+                        onSendInput = {}, onPaste = { pastes++ }, onResize = { _, _ -> },
+                        fontSizeSp = 13f, onFontSizeChange = {}, desktopInput = true)
+                }
+            }
+        }
+        val paste = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+            .getString(R.string.terminal_paste)
+        compose.onNodeWithTag("terminalViewport").performMouseInput { click(center, MouseButton.Secondary) }
+        compose.onNodeWithText(paste).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, pastes) }
+        compose.onNodeWithText(paste).assertDoesNotExist()
+    }
+
     @Test fun mouseFocusRoutesControlAndCursorKeysToTheTerminal() {
         val output = mutableListOf<String>()
         val emulator = TerminalEmulator().apply { process("\u001b[?1hHello") }

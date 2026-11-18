@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -519,7 +518,7 @@ fun SyncSettingsScreen(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (operation == SyncUiOperation.SAVING) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    dev.minios.ocremote.ui.components.LoadingIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.padding(horizontal = 4.dp))
                     Text(stringResource(R.string.sync_status_saving))
                 } else {
@@ -539,7 +538,7 @@ fun SyncSettingsScreen(
                     enabled = !working && !connectionChanged,
                 ) {
                     if (operation == SyncUiOperation.SYNCING) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        dev.minios.ocremote.ui.components.LoadingIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.padding(horizontal = 4.dp))
                         Text(stringResource(R.string.sync_status_syncing))
                     } else {

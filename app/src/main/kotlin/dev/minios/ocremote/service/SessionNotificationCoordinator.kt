@@ -26,13 +26,16 @@ internal fun shouldPostSessionNotification(
 ): Boolean = activeSession != serverId to sessionId
 
 internal object SessionNotificationCoordinator {
-    private var activeSession: Pair<String, String>? = null
+    private val visibility = SessionNotificationVisibility()
 
-    @Synchronized
-    fun activate(context: Context, serverId: String, sessionId: String) {
-        activeSession = serverId to sessionId
+    fun activate(context: Context, serverId: String, sessionId: String) = visibility.activate(serverId, sessionId) {
         val notificationManager = context.getSystemService(NotificationManager::class.java)
         sessionEventNotificationIds(serverId, sessionId).forEach(notificationManager::cancel)
+        notificationManager.activeNotifications.filter {
+            it.tag?.startsWith("permission:") == true &&
+                it.notification.extras.getString(PERMISSION_SERVER_EXTRA) == serverId &&
+                it.notification.extras.getString(PERMISSION_SESSION_EXTRA) == sessionId
+        }.forEach { notificationManager.cancel(it.tag, it.id) }
 
         val groupKey = "server_$serverId"
         val hasRemainingChildren = notificationManager.activeNotifications.any {
@@ -44,19 +47,10 @@ internal object SessionNotificationCoordinator {
         }
     }
 
-    @Synchronized
-    fun deactivate(serverId: String, sessionId: String) {
-        if (activeSession == serverId to sessionId) {
-            activeSession = null
-        }
-    }
+    fun deactivate(serverId: String, sessionId: String) = visibility.deactivate(serverId, sessionId)
 
-    @Synchronized
-    fun postUnlessActive(serverId: String, sessionId: String, post: () -> Unit): Boolean {
-        if (!shouldPostSessionNotification(activeSession, serverId, sessionId)) return false
-        post()
-        return true
-    }
+    fun postUnlessActive(serverId: String, sessionId: String, post: () -> Unit): Boolean =
+        visibility.postUnlessActive(serverId, sessionId, post)
 }
 
 internal fun serverGroupSummaryNotificationId(serverId: String): Int =

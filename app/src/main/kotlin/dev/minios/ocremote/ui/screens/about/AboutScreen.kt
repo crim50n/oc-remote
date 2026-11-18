@@ -59,6 +59,10 @@ fun AboutScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
+        bottomBar = { dev.minios.ocremote.ui.components.UpdateTransferBar(updateState,
+            onCancel = viewModel::cancelUpdateDownload, onDismiss = viewModel::dismissUpdateError,
+            onRetry = { (updateState as? UpdateState.Error)?.release?.let(viewModel::prepareInstall) },
+            onInstall = { (updateState as? UpdateState.ReadyToInstall)?.let { launchInstaller(it.apkPath) } }) },
         topBar = {
             if (showTopBar) TopAppBar(
                 title = { Text(stringResource(R.string.about_title)) },
@@ -125,23 +129,40 @@ fun AboutScreen(
 
             Spacer(Modifier.height(32.dp))
 
-            OutlinedCard(
+            if (!dev.minios.ocremote.distribution.DistributionPolicy.SELF_UPDATE) {
+                OutlinedCard(modifier = Modifier.fillMaxWidth(), shape = AppCardShape) {
+                    Text(stringResource(R.string.play_updates_description), modifier = Modifier.padding(16.dp))
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse(dev.minios.ocremote.distribution.DistributionPolicy.PLAY_LISTING))) }
+                            .onFailure { dev.minios.ocremote.logging.AppLogger.e("About", "Unable to open Play listing", it) }
+                    }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(stringResource(R.string.play_open_listing))
+                    }
+                }
+            } else OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = AppCardShape,
                 colors = CardDefaults.outlinedCardColors(containerColor = cardColor),
                 border = appAmoledBorder() ?: BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 ListItem(
-                    headlineContent = { Text(stringResource(R.string.about_check_updates)) },
+                    headlineContent = {
+                        Text(stringResource(when (val state = updateState) {
+                            UpdateState.Idle -> R.string.about_updates_title
+                            UpdateState.Checking -> R.string.update_checking
+                            UpdateState.UpToDate -> R.string.update_up_to_date
+                            is UpdateState.Available -> R.string.update_available_title
+                            is UpdateState.Error -> if (state.release != null) R.string.update_available_title else R.string.about_updates_title
+                        }))
+                    },
                     supportingContent = {
+                        if (updateState != UpdateState.Checking && updateState != UpdateState.UpToDate) {
                         Text(
                             when (val state = updateState) {
                                 UpdateState.Idle -> stringResource(R.string.about_check_updates_desc)
-                                UpdateState.Checking -> stringResource(R.string.update_checking)
-                                UpdateState.UpToDate -> stringResource(R.string.update_up_to_date)
-                                is UpdateState.Downloading -> state.progressPercent?.let {
-                                    stringResource(R.string.update_downloading_percent, it)
-                                } ?: stringResource(R.string.update_downloading)
+                                UpdateState.Checking, UpdateState.UpToDate -> ""
+                                is UpdateState.Downloading -> stringResource(R.string.update_available_message, state.release.versionName)
                                 is UpdateState.ReadyToInstall -> stringResource(R.string.update_available_message, state.release.versionName)
                                 is UpdateState.Available -> stringResource(R.string.update_available_message, state.release.versionName)
                                 is UpdateState.Error -> if (state.release != null) {
@@ -151,11 +172,12 @@ fun AboutScreen(
                                 }
                             },
                         )
+                        }
                     },
                     leadingContent = { Icon(Lucide.Download, contentDescription = null) },
                     trailingContent = {
                         if (updateState == UpdateState.Checking) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            dev.minios.ocremote.ui.components.LoadingIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         }
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -164,6 +186,12 @@ fun AboutScreen(
                 if (updateState is UpdateState.Available || (updateState as? UpdateState.Error)?.release != null) {
                     TextButton(onClick = onOpenUpdateDetails, modifier = Modifier.padding(horizontal = 16.dp)) {
                         Text(stringResource(R.string.update_whats_new))
+                    }
+                }
+                if ((updateState is UpdateState.Available && updateState !is UpdateState.Downloading &&
+                        updateState !is UpdateState.ReadyToInstall) || (updateState as? UpdateState.Error)?.release != null) {
+                    TextButton(onClick = viewModel::checkForUpdates, modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(stringResource(R.string.about_check_updates))
                     }
                 }
                 when (val state = updateState) {
@@ -178,16 +206,7 @@ fun AboutScreen(
                         modifier = buttonModifier,
                     ) { Text(stringResource(R.string.about_check_updates)) }
 
-                    is UpdateState.Downloading -> AppPrimaryButton(
-                        onClick = {},
-                        enabled = false,
-                        modifier = buttonModifier,
-                    ) { Text(stringResource(R.string.update_downloading)) }
-
-                    is UpdateState.ReadyToInstall -> AppPrimaryButton(
-                        onClick = { launchInstaller(state.apkPath) },
-                        modifier = buttonModifier,
-                    ) { Text(stringResource(R.string.update_opening_installer)) }
+                    is UpdateState.Downloading, is UpdateState.ReadyToInstall -> Unit
 
                     is UpdateState.Available -> AppPrimaryButton(
                         onClick = {
@@ -210,27 +229,11 @@ fun AboutScreen(
                         )
                     }
 
-                    is UpdateState.Error -> AppPrimaryButton(
-                        onClick = {
-                            state.release?.let { release ->
-                                if (UpdatePolicy.isInstallable(release)) {
-                                    viewModel.prepareInstall(release)
-                                } else {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseUrl)))
-                                }
-                            } ?: viewModel.checkForUpdates()
-                        },
+                    is UpdateState.Error -> if (state.release == null) AppPrimaryButton(
+                        onClick = viewModel::checkForUpdates,
                         modifier = buttonModifier,
                     ) {
-                        Text(
-                            stringResource(
-                                when {
-                                    state.release == null -> R.string.about_check_updates
-                                    UpdatePolicy.isInstallable(state.release) -> R.string.update_retry
-                                    else -> R.string.update_open_release
-                                },
-                            ),
-                        )
+                        Text(stringResource(R.string.about_check_updates))
                     }
                 }
             }

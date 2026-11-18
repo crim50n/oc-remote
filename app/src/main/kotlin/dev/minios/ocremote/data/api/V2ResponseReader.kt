@@ -18,6 +18,7 @@ internal data class V2ResponseLimits(
     val maxRetainedChars: Int = 8 * 1024 * 1024,
     val maxDepth: Int = 128,
     val maxLiteralChars: Int = 8 * 1024 * 1024,
+    val rejectDuplicateKeys: Boolean = false,
 )
 
 /** Deliberately excludes response contents and server-supplied field names. */
@@ -51,6 +52,7 @@ internal fun readV2Response(
 }
 
 private class ResponseBudget(private val limits: V2ResponseLimits) {
+    val rejectDuplicateKeys get() = limits.rejectDuplicateKeys
     private var nodes = 0
     private var chars = 0L
 
@@ -87,24 +89,45 @@ private val providerShape = Projection(
     fields("id", "name", "canonical", "integrationID", "activation", "package").fields!! +
         ("settings" to fields("baseURL")),
 )
+private val integrationShape = shape("id" to fullValue, "name" to fullValue,
+    "methods" to fields("id", "type", "label", "form"),
+    "metadata" to fields("source"), "connections" to Projection(
+        fields("type", "id", "label", "method", "name").fields!! +
+            ("status" to fields("status", "message", "url"))))
+private val typedModelShape = Projection(
+    fields("id", "modelID", "providerID", "name", "type", "status", "enabled").fields!! + mapOf(
+        "capabilities" to fields("tools", "input", "output", "temperature"),
+        "cost" to shape("input" to fullValue, "output" to fullValue,
+            "tier" to fields("type", "size"), "cache" to fields("read", "write")),
+        "variants" to fields("id"),
+    ),
+)
 private val modelReferenceShape = fields("id", "providerID", "variant")
 private val agentShape = Projection(
     fields("id", "name", "description", "mode", "hidden", "color").fields!! + ("model" to modelReferenceShape),
 )
 private val configShape = shape("info" to shape(
-    "model" to fields("providerID", "model", "variant"), "default_agent" to fullValue,
+    "model" to fields("providerID", "model", "variant"), "default_agent" to fullValue, "shell" to fullValue,
+    "experimental" to fields("schedules", "artifacts"),
 ))
-private val projectShape = fields("id", "canonical", "directory", "vcs", "name", "sandboxes")
+private val projectShape = Projection(
+    fields("id", "canonical", "directory", "vcs", "name", "sandboxes", "icon", "commands").fields!! +
+        ("time" to fields("created", "updated", "active", "archived")),
+)
 private val sessionShape = Projection(
-    fields("id", "sessionID", "parentID", "projectID", "title", "slug", "version", "created", "directory", "agent").fields!! + mapOf(
+    fields("id", "sessionID", "parentID", "projectID", "title", "slug", "version", "created", "directory", "agent", "outcome").fields!! + mapOf(
         "model" to modelReferenceShape,
-        "time" to fields("created", "updated", "idle", "viewed", "archived"),
+        "metadata" to fields("ocRemoteVoiceReasoning"),
+        "time" to fields("created", "updated", "busy", "idle", "viewed", "archived"),
         "location" to locationShape,
         "permissions" to fields("action", "resource", "effect"),
         "revert" to Projection(fields("messageID", "partID", "snapshot").fields!! +
             ("files" to fields("file", "status", "additions", "deletions", "patch"))),
     ),
 )
+private val persistentTerminalShape = Projection(fields("id", "sessionID", "title", "userTitle", "cwd", "status", "pid", "foregroundProcess").fields!! + mapOf(
+    "size" to fields("cols", "rows"), "output" to fields("head", "tail"),
+))
 
 private fun envelope(item: Projection) = Projection(mapOf(
     "data" to item,
@@ -115,10 +138,23 @@ private fun envelope(item: Projection) = Projection(mapOf(
 private fun projection(endpoint: String): Projection {
     val path = endpoint.substringBefore('?').trimEnd('/')
     return when {
+        path == "/gui-plugin-catalog" -> envelope(shape("id" to fullValue, "source" to fields("type"),
+            "features" to fields("gui"), "state" to fields("status")))
+        path == "/gui-plugin-envelope" -> envelope(fields("code", "revision", "options"))
+        path.startsWith("/api/experimental/persistent-pty/") && path.endsWith("/snapshot") ->
+            envelope(shape("info" to persistentTerminalShape, "text" to fullValue, "checkpoint" to fullValue, "cursor" to fields("x", "y")))
+        // Internal projection key, never a server URL. Subscription catalogs include large
+        // optional instructions/metadata; the phone picker only needs these three fields.
+        path == "/phone-subscription-models" -> shape("models" to fields("slug", "display_name", "visibility"))
         path == "/api/model" -> envelope(modelShape)
+        path == "/typed-model-catalog" -> envelope(typedModelShape)
         path == "/api/model/default" -> envelope(fields("id", "providerID"))
         path == "/api/provider" || path.startsWith("/api/provider/") && path.removePrefix("/api/provider/").let { '/' !in it } -> envelope(providerShape)
         path == "/api/agent" -> envelope(agentShape)
+        path == "/api/integration" || path.startsWith("/api/integration/") &&
+            path.removePrefix("/api/integration/").let { '/' !in it } -> envelope(integrationShape)
+        path == "/api/credential" -> envelope(shape("id" to fullValue, "integrationID" to fullValue,
+            "label" to fullValue, "active" to fullValue, "value" to fields("type")))
         path == "/api/config" -> configShape
         path == "/api/project" -> projectShape
         path == "/api/session" -> envelope(sessionShape)
@@ -135,8 +171,10 @@ private fun readValue(json: Json, reader: JsonReader, projection: Projection, bu
         JsonToken.BEGIN_OBJECT -> {
             reader.beginObject()
             val result = linkedMapOf<String, JsonElement>()
+            val seen = if (budget.rejectDuplicateKeys) hashSetOf<String>() else null
             while (reader.hasNext()) {
                 val name = reader.nextName()
+                if (seen != null && !seen.add(name)) throw IOException("Duplicate OpenCode response field")
                 val child = projection.fields?.get(name) ?: if (projection.fields == null) fullValue else null
                 if (child == null) {
                     reader.skipValue()

@@ -46,7 +46,19 @@ sealed class SseEvent {
     data class SessionUpdated(val info: Session) : SseEvent()
 
     @Serializable
-    data class SessionRenamed(val sessionId: String, val title: String) : SseEvent()
+    data class SessionRenamed(val sessionId: String, val title: String, val timestamp: Long = 0) : SseEvent()
+    data class SessionMetadataUpdated(
+        val sessionId: String,
+        val metadata: SessionMetadata,
+        val timestamp: Long,
+    ) : SseEvent()
+    data class SkillActivated(val message: MessageWithParts) : SseEvent()
+    data class FileSystemChanged(val directory: String, val file: String, val event: String) : SseEvent()
+    data class SessionArchiveChanged(val sessionId: String, val archived: Boolean, val timestamp: Long) : SseEvent()
+    data class PersistentTerminalsChanged(val sessionId: String) : SseEvent()
+    data object ServerCatalogChanged : SseEvent()
+    data class ArtifactsChanged(val directory: String?) : SseEvent()
+    data class SessionDetailsChanged(val sessionId: String?) : SseEvent()
 
     @Serializable
     data class SessionAgentSelected(val sessionId: String, val agent: String, val timestamp: Long = 0) : SseEvent()
@@ -69,6 +81,7 @@ sealed class SseEvent {
         val directory: String,
         val workspaceId: String? = null,
         val projectId: String = "",
+        val timestamp: Long = 0,
     ) : SseEvent()
 
     @Serializable
@@ -83,11 +96,16 @@ sealed class SseEvent {
     @Serializable
     data class SessionStatus(
         val sessionId: String,
-        val status: dev.minios.ocremote.domain.model.SessionStatus
+        val status: dev.minios.ocremote.domain.model.SessionStatus,
+        val timestamp: Long? = null,
     ) : SseEvent()
 
     @Serializable
-    data class SessionIdle(val sessionId: String) : SseEvent()
+    data class SessionIdle(
+        val sessionId: String,
+        val outcome: String? = null,
+        val timestamp: Long? = null,
+    ) : SseEvent()
 
     @Serializable
     data class SessionCompacted(val sessionId: String) : SseEvent()
@@ -96,6 +114,7 @@ sealed class SseEvent {
     data class SessionError(
         val sessionId: String?,
         val error: Message.Assistant.ErrorInfo,
+        val timestamp: Long? = null,
     ) : SseEvent()
 
     @Serializable
@@ -339,7 +358,8 @@ sealed class SseEvent {
         val id: String,
         val sessionId: String,
         val questions: List<Question>,
-        val tool: ToolRef? = null
+        val tool: ToolRef? = null,
+        val nativeForm: kotlinx.serialization.json.JsonObject? = null,
     ) : SseEvent() {
         @Serializable
         data class Question(
@@ -433,8 +453,21 @@ data class Project(
     val path: String = "", // legacy, may be absent
     val vcs: String? = null,
     val directory: String? = null,
-    val sandboxes: List<String> = emptyList()
+    val sandboxes: List<String> = emptyList(),
+    val icon: kotlinx.serialization.json.JsonObject? = null,
+    val commands: kotlinx.serialization.json.JsonObject? = null,
+    val time: Time? = null,
 ) {
+    @Serializable
+    data class Time(
+        val created: Long = 0,
+        val updated: Long = 0,
+        val active: Long? = null,
+        val archived: Long? = null,
+    )
+
+    val isArchived: Boolean get() = time?.archived != null
+
     /** Display name: explicit name, or last path segment of worktree, or id */
     val displayName: String
         get() = name?.takeIf { it.isNotEmpty() }

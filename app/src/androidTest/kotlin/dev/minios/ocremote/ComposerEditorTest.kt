@@ -1,0 +1,302 @@
+package dev.minios.ocremote
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import android.graphics.Rect
+import android.util.Log
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.geometry.Offset
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.filters.SdkSuppress
+import androidx.test.espresso.Espresso
+import dev.minios.ocremote.ui.screens.chat.ComposerExpandButton
+import dev.minios.ocremote.ui.screens.chat.FullScreenComposerEditor
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.After
+
+/** Shared value/selection, real full-window editor; no chat server, recognizer or send operation. */
+class ComposerEditorTest {
+    @get:Rule val compose = createComposeRule()
+    private fun text(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
+    private var originalAccessibilityFlags: Int? = null
+    private var rotated = false
+
+    @After fun restoreAutomation() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        originalAccessibilityFlags?.let { original ->
+            automation.serviceInfo = automation.serviceInfo.apply { flags = original }
+        }
+        if (rotated) automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+    }
+
+    @Test fun expansionAppearsOnlyWithTextAndCollapseRetainsEditedDraftAndSelection() {
+        var value by mutableStateOf(TextFieldValue(""))
+        compose.setContent {
+            MaterialTheme {
+                var expanded by remember { mutableStateOf(false) }
+                Column {
+                    BasicTextField(value, { value = it }, Modifier.testTag("normal_draft"))
+                    ComposerExpandButton(value.text) { expanded = true }
+                }
+                if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
+            }
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).assertDoesNotExist()
+        compose.onNodeWithTag("normal_draft").performTextInput("hello\nworld")
+        compose.runOnIdle { value = value.copy(selection = TextRange(2, 8)) }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("composer_fullscreen_text").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(TextRange(2, 8), value.selection) }
+        compose.onNodeWithTag("composer_fullscreen_text").performTextInput(" replacement\n")
+        compose.onNodeWithTag("composer_fullscreen_text").performSemanticsAction(SemanticsActions.SetSelection) {
+            it(1, 4, true)
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_collapse)).performClick()
+        compose.onNodeWithTag("composer_fullscreen_text").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("he replacement\nrld", value.text)
+            assertEquals(TextRange(1, 4), value.selection)
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        compose.runOnIdle {
+            assertEquals("he replacement\nrld", value.text)
+            assertEquals(TextRange(1, 4), value.selection)
+        }
+    }
+
+    @Test fun clearedTextDoesNotDismissAnEditorOrLoseItsCurrentValue() {
+        var value by mutableStateOf(TextFieldValue("draft"))
+        compose.setContent {
+            MaterialTheme {
+                var expanded by remember { mutableStateOf(false) }
+                ComposerExpandButton(value.text) { expanded = true }
+                if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
+            }
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        compose.onNodeWithTag("composer_fullscreen_text").performTextClearance()
+        compose.onNodeWithTag("composer_fullscreen_text").assertIsDisplayed()
+        compose.onNodeWithContentDescription(text(R.string.composer_collapse)).performClick()
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).assertDoesNotExist()
+        compose.runOnIdle { assertEquals("", value.text) }
+    }
+
+    @Test fun touchSelectedWordRetainsSelectionWhenCollapsingAndReopening() {
+        val draft = "alpha beta gamma\nsecond line"
+        var value by mutableStateOf(TextFieldValue(draft, TextRange(draft.length)))
+        compose.setContent {
+            MaterialTheme {
+                var expanded by remember { mutableStateOf(false) }
+                ComposerExpandButton(value.text) { expanded = true }
+                if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
+            }
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        compose.onNodeWithTag("composer_fullscreen_text").performTouchInput {
+            longClick(Offset(40f, 30f))
+        }
+        compose.waitUntil(10_000) { !value.selection.collapsed }
+        compose.runOnIdle { assertEquals(TextRange(0, 5), value.selection) }
+        compose.onNodeWithContentDescription(text(R.string.composer_collapse)).performClick()
+        compose.runOnIdle {
+            assertEquals(draft, value.text)
+            assertEquals(TextRange(0, 5), value.selection)
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        compose.runOnIdle { assertEquals(TextRange(0, 5), value.selection) }
+    }
+
+    @Test fun changingSessionClosesEditorWithoutCopyingTheOldDraftToTheNewOwner() {
+        var session by mutableStateOf("first")
+        val drafts = mutableStateMapOf(
+            "first" to TextFieldValue("first draft"),
+            "second" to TextFieldValue("second draft"),
+        )
+        compose.setContent {
+            MaterialTheme {
+                var expanded by remember(session) { mutableStateOf(false) }
+                val owner = session
+                ComposerExpandButton(drafts.getValue(owner).text) { expanded = true }
+                if (expanded) FullScreenComposerEditor(
+                    drafts.getValue(owner), { drafts[owner] = it }, false, { expanded = false },
+                )
+            }
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        compose.onNodeWithTag("composer_fullscreen_text").performTextReplacement("changed first draft")
+        compose.runOnIdle { session = "second" }
+        compose.onNodeWithTag("composer_fullscreen_text").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("changed first draft", drafts.getValue("first").text)
+            assertEquals("second draft", drafts.getValue("second").text)
+        }
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun longDraftKeepsCaretAboveRealKeyboardDuringInsertionPasteAndReopen() {
+        verifyLongDraftWithRealKeyboard()
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun landscapeLongDraftKeepsCaretAboveRealKeyboard() {
+        rotated = true
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        assertTrue(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90))
+        compose.waitUntil(10_000) {
+            val screenshot = automation.takeScreenshot() ?: return@waitUntil false
+            try {
+                screenshot.width > screenshot.height
+            } finally {
+                screenshot.recycle()
+            }
+        }
+        verifyLongDraftWithRealKeyboard()
+    }
+
+    private fun verifyLongDraftWithRealKeyboard() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        originalAccessibilityFlags = automation.serviceInfo.flags
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        val initial = (1..80).joinToString("\n") { "Line $it: a sufficiently long draft entry" }
+        var value by mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+        var clipboard: androidx.compose.ui.platform.ClipboardManager? = null
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Color.Magenta)) {
+                clipboard = LocalClipboardManager.current
+                var expanded by remember { mutableStateOf(false) }
+                ComposerExpandButton(value.text) { expanded = true }
+                if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
+            }
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        val editor = compose.onNodeWithTag("composer_fullscreen_text")
+
+        fun keyboardTop(): Int? {
+            val window = automation.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                ?: return null
+            val bounds = Rect()
+            window.getBoundsInScreen(bounds)
+            return bounds.top
+        }
+
+        compose.waitUntil(10_000) { keyboardTop() != null }
+
+        fun assertVisibleCaret(stage: String) {
+            var found = false
+            var firstFrame = true
+            fun fieldOnScreen(): androidx.compose.ui.geometry.Rect {
+                val origin = IntArray(2)
+                compose.runOnUiThread {
+                    WindowInspector.getGlobalWindowViews().single { it.hasWindowFocus() }
+                        .getLocationOnScreen(origin)
+                }
+                return editor.fetchSemanticsNode().boundsInWindow.translate(
+                    Offset(origin[0].toFloat(), origin[1].toFloat()),
+                )
+            }
+            val initialField = fieldOnScreen()
+            val initialImeTop = keyboardTop()
+            Log.i("ComposerEditorTest", "$stage fieldScreen=$initialField imeTop=$initialImeTop")
+            compose.waitUntil(10_000) {
+                val field = fieldOnScreen()
+                val imeTop = keyboardTop() ?: return@waitUntil false
+                val screenshot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+                    ?: return@waitUntil false
+                try {
+                    var minY = screenshot.height
+                    var maxY = -1
+                    for (y in field.top.toInt().coerceAtLeast(0) until field.bottom.toInt().coerceAtMost(screenshot.height)) {
+                        for (x in field.left.toInt().coerceAtLeast(0) until field.right.toInt().coerceAtMost(screenshot.width)) {
+                            val pixel = screenshot.getPixel(x, y)
+                            if (android.graphics.Color.red(pixel) > 220 &&
+                                android.graphics.Color.green(pixel) < 50 &&
+                                android.graphics.Color.blue(pixel) > 220
+                            ) {
+                                minY = minOf(minY, y)
+                                maxY = maxOf(maxY, y)
+                            }
+                        }
+                    }
+                    if (maxY >= 0) {
+                        Log.i("ComposerEditorTest", "$stage field=$field imeTop=$imeTop caret=$minY..$maxY")
+                        assertTrue("$stage field bottom $field overlaps IME top $imeTop", field.bottom <= imeTop + 1)
+                        assertTrue("$stage caret $minY..$maxY overlaps IME top $imeTop", maxY < imeTop)
+                        found = true
+                    }
+                    if (firstFrame || found) {
+                        val context = InstrumentationRegistry.getInstrumentation().targetContext
+                        val orientation = if (rotated) "landscape" else "portrait"
+                        java.io.File(context.cacheDir, "composer-$orientation-${stage.replace(' ', '-')}.png")
+                            .outputStream().use {
+                                screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                            }
+                        firstFrame = false
+                    }
+                } finally {
+                    screenshot.recycle()
+                }
+                found
+            }
+            assertTrue("$stage cursor was not visible in the field", found)
+        }
+
+        assertVisibleCaret("initial end")
+        editor.performTextInput("\nadded end line\nanother end line")
+        assertVisibleCaret("after end insertion")
+        val pasted = (1..20).joinToString("\n", prefix = "\n") { "Pasted line $it" }
+        compose.runOnIdle { clipboard!!.setText(AnnotatedString(pasted)) }
+        editor.performSemanticsAction(SemanticsActions.PasteText)
+        compose.runOnIdle { assertTrue(value.text.endsWith(pasted)) }
+        assertVisibleCaret("after paste")
+
+        val middle = initial.indexOf("Line 40")
+        // Match performTextInputSelection: offsets in the original text, not TalkBack's
+        // transformed-text/selection-toolbar mode.
+        editor.performSemanticsAction(SemanticsActions.SetSelection) { it(middle, middle, true) }
+        editor.performTextInput("middle insertion ")
+        assertVisibleCaret("after middle insertion")
+        editor.performSemanticsAction(SemanticsActions.SetSelection) { it(middle, middle + 6, true) }
+        compose.onNodeWithContentDescription(text(R.string.composer_collapse)).performClick()
+        compose.runOnIdle { assertEquals(TextRange(middle, middle + 6), value.selection) }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        compose.runOnIdle {
+            assertEquals(TextRange(middle, middle + 6), value.selection)
+            assertTrue(value.text.contains("middle insertion "))
+            assertTrue(value.text.endsWith(pasted))
+        }
+        editor.performSemanticsAction(SemanticsActions.SetSelection) {
+            it(value.text.length, value.text.length, true)
+        }
+        assertVisibleCaret("reopened end")
+        val retained = value
+        Espresso.pressBack()
+        compose.waitUntil(10_000) { keyboardTop() == null }
+        editor.assertIsDisplayed()
+        compose.runOnIdle { assertEquals(retained.text, value.text) }
+        Espresso.pressBack()
+        editor.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(retained.text, value.text)
+            assertEquals(retained.selection, value.selection)
+        }
+    }
+}

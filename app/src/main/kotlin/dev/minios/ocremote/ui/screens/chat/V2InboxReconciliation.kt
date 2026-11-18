@@ -39,7 +39,7 @@ internal fun V2InboxItem.toPendingPromptRecord(): PendingPromptRecord? {
             } else {
                 mime.stringOrNull()?.takeIf { it.isNotBlank() } ?: return null
             }
-            parts += PromptPart(type = "file", url = uri, filename = filename, mime = mimeType)
+            parts += PromptPart(type = "file", url = uri, filename = filename, mime = mimeType, source = file["source"]?.takeUnless { it == JsonNull })
         }
     }
     val agents = payload["agents"]

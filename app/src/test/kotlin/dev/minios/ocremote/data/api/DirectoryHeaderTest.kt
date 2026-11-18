@@ -7,6 +7,14 @@ import org.junit.Test
 
 class DirectoryHeaderTest {
     @Test
+    fun literalPercentSequencesSurviveExactlyOneServerDecode() {
+        for (directory in listOf("/repo/team%20archive", "/repo/100%", "C:\\repo\\%2Fdata", "/repo/%25")) {
+            val encoded = directoryHeaderValue(directory)
+            assertEquals(directory, java.net.URLDecoder.decode(encoded, "UTF-8"))
+            assertTrue("%25" in encoded)
+        }
+    }
+    @Test
     fun asciiDirectoryRemainsUnchanged() {
         val directory = "D:\\AI play\\OpenCode\\project"
 

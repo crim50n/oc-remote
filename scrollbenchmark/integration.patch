@@ -1,0 +1,52 @@
+diff --git a/build.gradle.kts b/build.gradle.kts
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -1,6 +1,7 @@
+ // Top-level build file
+ plugins {
+     id("com.android.application") version "8.10.1" apply false
++    id("com.android.test") version "8.10.1" apply false
+     id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+     id("com.google.dagger.hilt.android") version "2.51" apply false
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -16,4 +16,5 @@
+ }
+ 
+ rootProject.name = "OC Remote"
+ include(":app")
++include(":scrollbenchmark")
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -97,9 +97,17 @@
+             proguardFiles(
+                 getDefaultProguardFile("proguard-android-optimize.txt"),
+                 "proguard-rules.pro"
+             )
+         }
++        create("benchmark") {
++            initWith(getByName("release"))
++            applicationIdSuffix = ".benchmark"
++            manifestPlaceholders["appLabel"] = "OC Remote Benchmark"
++            signingConfig = signingConfigs.getByName("debug")
++            isDebuggable = false
++            matchingFallbacks += listOf("release")
++        }
+     }
+ 
+     compileOptions {
+         sourceCompatibility = JavaVersion.VERSION_17
+@@ -223,7 +231,9 @@
+     val manifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
+     val isPlay = variant.productFlavors.any { it.first == "distribution" && it.second == "play" }
+     val expectedId = "dev.minios.ocremote" + (if (isPlay) ".play" else "") +
+-        (if (variant.buildType == "debug") ".debug" else "")
++        (when (variant.buildType) {
++            "debug" -> ".debug"; "benchmark" -> ".benchmark"; else -> ""
++        })
+     tasks.register("verify${taskSuffix}Distribution") {
+         group = "verification"
+         description = "Verify ${variant.name} merged identity, permissions and entrypoints"

@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; font: 14px system-ui,sans-serif; --v2-text-text-base: CanvasText; --v2-text-text-faint: GrayText; --v2-icon-icon-base: CanvasText; --icon-base: CanvasText; --v2-background-bg-layer-04: GrayText; }
+body { margin: 0; background: transparent; color: CanvasText; }
+header { padding: 10px; border-bottom: 1px solid GrayText; }
+.tab { padding: 12px; border-bottom: 1px solid GrayText; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 18px; padding: 16px; overflow-wrap: anywhere; }
+.flex { display: flex; } .flex-col { flex-direction: column; } .items-center { align-items: center; } .justify-center { justify-content: center; }
+.gap-1 { gap: 4px; } .gap-2 { gap: 8px; } .whitespace-nowrap { white-space: nowrap; }
+.text-text-weak { color: GrayText; } button { cursor: pointer; color: inherit; } #status { padding: 8px; }

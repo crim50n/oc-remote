@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.screens.home.ServerCard
@@ -44,7 +46,7 @@ class HomeConnectionCancellationTest {
             }
         }
 
-        val connecting = compose.onNodeWithText(context.getString(R.string.home_connecting))
+        val connecting = compose.onNode(hasText(context.getString(R.string.home_connecting)) and hasClickAction())
             .assertIsDisplayed()
             .assertIsNotEnabled()
         val cancel = compose.onNodeWithText(context.getString(R.string.cancel))

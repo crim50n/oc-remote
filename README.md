@@ -37,7 +37,7 @@ Chat with your agent, explore your workspace, and open a real terminal from your
 | :--- | :--- | :--- |
 | Native streaming chat, model and agent selection, attachments, and readable tool results. | Browse files, preview changes, switch projects, and work in a full interactive terminal. | Answer questions, approve permissions, stop runs, and reconnect without losing your place. |
 
-Connect to your own remote servers, or run OpenCode on-device through **Termux**. Manage multiple connections and keep important sessions together in **Favorites**.
+Connect to your own remote servers, or run OpenCode on-device through **Termux** in the full build. Manage multiple connections and keep important sessions together in **Favorites**.
 
 ## Screenshots
 
@@ -108,7 +108,25 @@ Connect to your own remote servers, or run OpenCode on-device through **Termux**
 
 [Download the latest APK](https://github.com/crim50n/oc-remote/releases/latest) from GitHub Releases and open it on your Android device. If prompted, allow installation from the browser or file manager you used.
 
-Future updates can be checked from **About**. Automatic discovery also runs when you return to the app, subject to a 24-hour interval between completed checks; manual checks bypass the interval. **What's new** opens the release notes inside the app, with offline access after loading and a download/install button that stays visible while reading. In-app downloads are verified against their SHA-256, package/version, and signing certificate before Android's installer opens.
+The **full** GitHub download is named `oc-remote-<version>.apk`. Its future updates can be checked from **About**. Automatic discovery also runs when you return to the app, subject to a 24-hour interval between completed checks; manual checks bypass the interval. **What's new** opens the release notes inside the app, with offline access after loading and a download/install button that stays visible while reading. In-app downloads are verified against their SHA-256, package/version, and signing certificate before Android's installer opens.
+
+### Choose a distribution
+
+Both distributions use the same app code and support native remote chat, files, terminal, and server tools, subject to server capabilities.
+
+| | Full / GitHub | Google Play build |
+| :--- | :--- | :--- |
+| Application ID | `dev.minios.ocremote` | `dev.minios.ocremote.play` |
+| Local runtime setup and control through Termux | Available | Not included; connect to an already running server |
+| App updates | Verified GitHub APK installer | Store-managed; no GitHub APK updater or installer |
+| GUI plugins | Bundled prototype and supported downloaded server bundles | Bundled prototype only |
+| Battery settings | Direct exemption request where supported | Normal battery-settings list |
+| Server transport | HTTPS or user-configured HTTP | HTTPS/WSS off-device; cleartext allowed only for loopback |
+
+These are separate installations with separate app data. The Play AAB is a store-upload artifact, not a file to install directly; the Play APK is a separately signed test artifact. A Play Store listing and rollout require the maintainer's setup and review. See [distribution, signing, and testing](PLAY_DISTRIBUTION.md).
+
+Full retains its existing features and release identity. Play restrictions also apply after restoring
+settings: saved local-runtime, updater, or server-GUI preferences cannot enable those paths.
 
 ### 2. Start your server
 
@@ -123,9 +141,15 @@ opencode serve --port 4096 --hostname 0.0.0.0
 
 ### 3. Connect and work
 
-Open OC Remote, tap **+**, and enter your server URL, for example `http://192.168.0.10:4096`, along with the server's username and password if configured. Tap **Connect**, then **Sessions**.
+Open OC Remote, tap **+**, and enter your server URL, for example `https://opencode.example.com`, along with the server's username and password if configured. Tap **Connect**, then **Sessions**. The full build also supports a trusted-LAN URL such as `http://192.168.0.10:4096`; the Play build requires HTTPS for that off-device connection.
 
-Prefer to work entirely on your phone? The **Local OpenCode** card guides you through setup and launch using Termux.
+Prefer to work entirely on your phone? In the full build, the **Local OpenCode** card guides you through setup and launch using Termux. The Play build can connect to a loopback server you set up separately, but does not install, update, or control its runtime.
+
+For an existing installation, use **Manage local runtime → Update control scripts** to add the
+current controller without reinstalling Debian or OpenCode. The new controller is distributed as
+`scripts/opencode-local-runtime.sh` with its own checksum and installs `opencode-runtime` commands.
+The legacy `opencode-local-setup.sh` and existing launchers remain unchanged for older clients.
+Updating OpenCode within V1/V2 and switching between those branches remain separate, explicit actions.
 
 ## Features
 
@@ -135,12 +159,32 @@ Prefer to work entirely on your phone? The **Local OpenCode** card guides you th
 - **Reading mode:** translucent, blurred chat panels hide as you scroll toward newer messages and return on reverse scrolling or Back. Session activity remains visible, with optional hiding of Android system bars.
 - **Useful tool cards:** expandable results, selectable shell output, diffs, and a headers-only mode to reduce rendering memory.
 - **Files within reach:** open file links from chat, browse folders in a list or three-column grid, search filenames, and preview text, Markdown, images, PDFs, and static HTML. Back from a chat file link returns to chat; folder navigation stays within the project.
+- **Live file changes:** visible folder lists refresh periodically. Compatible V2 servers also watch opened files and offer refresh when they change. Editor text is preserved, with a warning before overwriting a remotely changed file.
+- **V2 media references:** compatible servers can send attachment references instead of embedding bytes in message history. Images load on demand into a verified disk cache; referenced attachments can be downloaded with progress and SHA-256 verification.
 - **File transfers:** download, open, and share files, including large APKs on compatible V1 servers. V2 adds streamed uploads and text editing; available actions depend on the server API.
-- **Project changes:** inspect working-tree and branch diffs, including deleted files, with colored additions/deletions, copying, line wrapping, and pinch zoom. V2 also supports committed-only comparisons.
+- **Transfer status:** a shared bottom panel shows preparation, byte progress, completion and errors for files, session exports, saved chat images and app updates, with cancellation, retry and Open/Share/Install actions where applicable.
+- **Project changes:** inspect working-tree and branch diffs, including deleted files, with colored additions/deletions, copying, line wrapping, and pinch zoom. V2 also supports committed-only comparisons, branch discovery, and an explicit review base (branch or ref).
+- **Project settings:** edit the project name, icon override/color, and workspace startup command from the worktrees dialog. V2 adds canonical-directory editing and an archived-project list filter. Initialize Git on V1/V2 or Mercurial on V2.
+- **V1 workspace patches:** preview/copy raw Git diffs, import/export UTF-8 patches through Android documents, and edit a draft before explicitly applying it. Patch size is limited to 2 MiB; larger previews are paged.
+- **V1 server diagnostics:** inspect tool IDs, provider/model-specific tool schemas, and LSP/formatter status for a selected directory/workspace.
+- **V2 integrations and sources:** add a well-known source on the server, discover its integrations, and connect using native key, OAuth, external or command methods.
+- **V2 generation:** generate temporary text, images or typed decisions from Server settings. The chat menu also offers generation from session context without changing its history. Image references use Android documents; results can be saved or shared. Explicit model IDs are supported when the suggestion catalog differs from the server's base configuration.
+- **V2 web search:** choose a directory and search provider, then browse paged results and open their links externally.
+- **Voice:** converse through a V2 server's providers or a separately supplied OpenAI device key. Device-key Realtime uses native WebRTC audio. Explicitly started calls can continue offscreen with ongoing notification End/Mute controls; calls never restart recording after process death.
+- **Linked voice coding:** GPT-Live uses an intermediate reasoning agent for ordinary answers and an explicit task tool for the linked coding session. Choose the session's current model, a server provider/model route, or a separate device Responses key. Server authentication stays on the server; model reuse does not pin an account. Realtime keeps its direct function tools. Permissions/questions still require the existing controls, never spoken approval. Live transcript matching uses a quiet-settle heuristic and needs device validation.
+- **GUI plugin host:** the session menu includes bundled Context statistics in both distributions. Full also offers Server plugin mode: select an active plugin and explicitly load/reload a compatible read-only window bundle. The sandbox supports session-header slots and a limited side panel; desktop main-process APIs and unsupported modules are rejected.
+- **V2 pairing:** paste a link from `opencode pair` in Add server, or enter its code with the server URL. Redeem it, then save the server with the returned credentials.
 - **Attachments and Android sharing:** send images, PDFs, text, source code, and configuration files from your device or another app.
 - **Model and agent controls:** searchable model picker, provider icons, variants, model visibility, and agent selection.
 - **Context visibility:** token breakdowns, cache usage, remaining context capacity, and session cost.
+- **Go / Console limits:** Server settings → Usage limits shows Go allowance windows and Console monthly budgets, model coverage, spend in USD and reset times on V2 servers exposing the usage API. Limits follow the selected server directory; missing authentication and unsupported endpoints are shown explicitly.
 - **Human-in-the-loop actions:** ordered permission and question prompts, retry controls, and Stop for active runs.
+- **Saved permissions on V2:** review rules in Server settings, filter by project ID, edit action/resource patterns, and remove saved grants. Duplicate-rule conflicts keep the editor open for correction.
+- **Native V2 forms:** answer typed numeric/boolean fields, constrained text and selections, conditional fields, and forms with defaults. External steps open in a browser and require explicit completion acknowledgement. Regex and supported format constraints are shown and validated by the server; unfamiliar form types retain the web-client fallback.
+- **Skills and plugins:** browse skill descriptions, source paths and instructions on V1/V2; activate a skill and resume the current session on V2. Inspect V2 plugin status/features, check package updates and update a selected package from Server settings or the session menu.
+- **Runtime MCP management:** add or replace remote HTTP servers and local commands on V1/V2 with headers/environment values. V2 adds runtime removal and resource/template catalogs. Operations follow the selected directory and do not rewrite the server configuration file.
+- **MCP authorization:** authorize supported V2 integrations through their native method forms and browser steps, with automatic status checks or manual code/callback submission. V1 also supports manual callback completion.
+- **Android MCP tools:** opt in to share the app version and foreground status with a V2 server while the app is visible. This client-hosted tool connection is separate from the server's configured MCP list and resource catalog.
 - **V2 request queue:** view pending requests, cancel queued messages, or switch their delivery between queue and steer.
 
 ### A Real Terminal
@@ -164,6 +208,13 @@ Volume Down also supports Ctrl aliases: `2` → NUL, `3` → Escape, `4` → Ctr
 
 Open an interactive **PTY terminal over WebSocket** without leaving the session.
 
+The session menu's **Terminal** opens one workspace for ordinary workspace PTYs and compatible V2
+session-owned persistent PTYs. V2's **New** action explicitly chooses Session or Workspace; V1 creates
+a workspace terminal directly. Selecting a persistent terminal requests available input control
+without taking it from another client; occupied terminals remain read-only observers. Closing the
+viewer detaches this client; explicit removal requires confirmation. History and event logs are
+secondary diagnostics, with event logs available through Additional API features.
+
 Wide windows can dock the terminal beside chat with a draggable divider or expand it to the full
 workspace. Physical keyboards use terminal escape sequences; Ctrl+Shift+C/V copy and paste,
 Ctrl+wheel changes text size, and Shift keeps mouse selection/scrolling local when a TUI captures
@@ -180,7 +231,10 @@ input honors bracketed-paste mode and requests no keyboard prediction or autocor
 - **Project organization:** search and group sessions, revisit recent directories, and handle Windows and Unicode project paths.
 - **Cross-server Favorites:** reorder sessions, filter by custom categories, and keep offline favorites visible.
 - **Session tabs:** switch between sessions across servers, pin and reorder tabs, close other tabs or tabs to the right, and restore from a saved history of the last 100 closed tabs. Wide windows use a browser-style strip with hover details and mouse context menus; narrow windows show session tabs in a fullscreen switcher. Ctrl+Tab / Ctrl+Shift+Tab switch tabs, Ctrl+W closes a tab, and Ctrl+Shift+T restores one when connected terminal input does not own focus. Closing tabs never deletes sessions or stops the agent.
-- **Session actions:** fork, compact, review, rename, revert, delete, and export JSON; sharing is available where supported by the server API.
+- **Session actions:** search source prompts when forking, compact, review, rename, revert, delete, and export JSON. Copy the ID or ordinary server link of the displayed main/child session, or choose In app / External browser for Open in Web. Public Share/Unshare actions are retired.
+- **Session archive:** archive a session from its menu and use the archive button in the server session list to browse archived conversations. V2 supports restoring sessions; the inspected V1 HTTP API supports archiving and archive listing, but not restoring. Older servers without the archive-list endpoint report it as unavailable.
+- **Worktrees:** use the branch button in the server session list to choose a project, list/create/remove worktrees, or start a session in a checkout. V2 can refresh the server's worktree inventory and queue a session move to another listed project directory or worktree. Removal requires confirmation; V2 requests never force removal of local changes.
+- **Worktree options:** V2 creation accepts an optional branch, source checkout and parent directory. V1 supports resetting a non-root worktree to the primary default branch, with confirmation that local and untracked changes will be discarded.
 - **Fast history:** show the newest 10 messages first, load the configured history target in the background, and fetch older pages on demand.
 - **Draft persistence:** preserve text, attachments, and confirmed file mentions across navigation and app restarts.
 - **Read-only subagents:** inspect child-session history and context without unsafe prompt controls.
@@ -204,6 +258,12 @@ The tab strip shrinks tabs to fit before enabling scrolling, and keeps the add b
 | **15 languages** | Reasoning expansion, turn dividers, and send confirmation | Local runtime authentication, LAN binding, proxy, and startup settings |
 
 Favorites, categories, and session tabs can each be disabled without deleting saved data. Power-related controls are grouped together in Settings. Toggle image compression from the session menu; resolution and quality remain in Settings. AMOLED uses black panels, file tiles, menus, and notification surfaces with contrasting borders.
+
+**Settings → General → Additional API features** is off by default. Enable it for additional
+API-only interfaces such as schedules, artifacts, shell jobs, standalone generation/search,
+advanced MCP and diagnostics. Server/version capability checks still apply. Turning it off
+preserves open drafts, results and active operations; it cannot override Play's distribution limits.
+Local-runtime preferences and controls are Full-only.
 
 <details>
 <summary><strong>All supported languages</strong></summary>
@@ -231,27 +291,39 @@ OC Remote detects **OpenCode V1 or V2 per connection**.
 | Server API | Availability |
 | :--- | :--- |
 | **V1** | Existing native chat, terminal, session, and server-management workflows |
-| **V2** | Initial integration based on `@opencode/cli` **2.0.30**, with filesystem support updated against **2.1.4** |
+| **V2** | Initial integration based on `@opencode/cli` **2.0.30**, with newer capabilities checked against **2.2.0** |
 
 > [!NOTE]
-> OC Remote does not implement V2 configuration writes or native MCP OAuth; V1-style session sharing is unavailable on V2. Unsupported forms offer a web-client fallback. End-to-end V2 device verification is still pending; automated tests do not establish full live-server compatibility.
+> V2 server configuration controls support shell selection and reset; other configuration fields are read-only. Public session sharing is retired in the app; ordinary server links do not publish a session. Full's server GUI bundles must fit the host's supported read-only window API; this is not universal desktop-plugin compatibility. Unsupported forms offer a web-client fallback. Isolated V1 1.19.5/V2 2.2.5 API checks and Android 14 UI tests have passed; real-account OAuth, provider audio and parts of the device lifecycle matrix remain unverified.
+
+Session logs may contain only a synchronized position when the server does not retain event payloads. The standard V2 2.2.5 CLI defaults to this behavior; it does not mean that chat history is missing.
 
 [Known issues](KNOWN_ISSUES.md) · [Release history](https://github.com/crim50n/oc-remote/releases)
 
 ## Build from Source
 
-Use **JDK 17** and the Android SDK, or open the project in **Android Studio**, sync Gradle, and run on a device or emulator.
+Use **JDK 17** and Android SDK **36**, or open the project in **Android Studio**, sync Gradle, and select a `full` or `play` variant. The project uses AGP **8.10.1** and Gradle **8.11.1**; the full build targets API **34**, and Play targets API **36**. Both require Android **8.0+**.
 
 ```bash
-# Build the development APK
-./gradlew assembleDebug
+# Build development APKs (debug keys; no release credentials needed)
+./gradlew :app:assembleFullDebug :app:assemblePlayDebug
 
-# Install on a connected device
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+# Install either or both debug variants on a connected test device
+adb install -r app/build/outputs/apk/full/debug/app-full-debug.apk
+adb install -r app/build/outputs/apk/play/debug/app-play-debug.apk
 
-# Run unit tests and Android lint
-./gradlew :app:test :app:lint
+# Run each variant's unit tests and lint
+./gradlew :app:testFullDebugUnitTest :app:testPlayDebugUnitTest \
+  :app:lintFullDebug :app:lintPlayDebug
+
+# Release artifacts (configure independent signing first)
+./gradlew :app:assembleFullRelease :app:bundlePlayRelease :app:assemblePlayRelease
+
+# Local structural validation only; explicitly ignore Play upload-key configuration
+./gradlew :app:verifyPlayReleaseNativeAlignment -PplayUnsigned=true
 ```
+
+For exact release paths, signing inputs, CI smoke builds, and Play Console preparation, see [PLAY_DISTRIBUTION.md](PLAY_DISTRIBUTION.md).
 
 ## Feedback and Contributions
 

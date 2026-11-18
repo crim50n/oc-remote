@@ -1,4 +1,6 @@
 package dev.minios.ocremote.data.api
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 import dev.minios.ocremote.logging.AppLogger as Log
 import dev.minios.ocremote.BuildConfig
@@ -7,6 +9,7 @@ import dev.minios.ocremote.domain.model.*
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.plugins.websocket.ClientWebSocketSession
+import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -89,6 +92,8 @@ class OpenCodeApi @Inject constructor(
     private val json: Json,
     private val settingsRepository: SettingsRepository,
     private val messageImageCache: MessageImageCache,
+    private val pairingClients: PairingClientFactory = PairingClientFactory(),
+    @dev.minios.ocremote.di.TransferHttpClient transferClient: HttpClient = httpClient,
 ) {
     companion object {
         private const val TAG = "OpenCodeApi"
@@ -96,6 +101,342 @@ class OpenCodeApi @Inject constructor(
     }
 
     private val v2 = OpenCodeV2Api(httpClient, json, messageImageCache)
+    internal val backgroundCommandsApi by lazy { BackgroundCommandsApi(httpClient, json) }
+    internal suspend fun listSubagentJobs(conn: ServerConnection, parentSessionId: String): List<SubagentJob>? {
+        if (ServerProtocolRegistry.knownProtocol(conn) != ServerProtocol.V2) return null
+        return listV2SubagentJobs(httpClient, json, conn, parentSessionId)
+    }
+    // A failed streaming full-replacement upload is uncertain; do not transparently reissue it.
+    private val transferV2 = OpenCodeV2Api(transferClient, json, messageImageCache)
+    private val integrationSources = IntegrationSourcesApi(v2)
+    // One-shot generation has its own bounded reader and never enters the chat adapters/reducer.
+    private val generation = GenerationApi(httpClient, json)
+    internal val guiPlugins: GuiPluginSource = GuiPluginApi(httpClient, json)
+    internal fun parseGenerationJson(text: String): JsonElement {
+        require(text.length <= GENERATION_TEXT_LIMIT)
+        return readV2Response(json, text.reader(), "/generation-input", V2ResponseLimits(
+            maxNodes = 16_384, maxRetainedChars = GENERATION_TEXT_LIMIT, maxLiteralChars = GENERATION_TEXT_LIMIT, maxDepth = 24))
+    }
+    internal suspend fun generateText(conn: ServerConnection, request: GenerateTextRequest, current: () -> Boolean = { true }) =
+        generation.text(conn, request, current)
+    internal suspend fun generateSessionText(conn: ServerConnection, sessionId: String, prompt: String, current: () -> Boolean = { true }) =
+        generation.sessionText(conn, sessionId, prompt, current)
+    internal suspend fun generateImage(conn: ServerConnection, request: GenerateImageRequest, current: () -> Boolean = { true }) =
+        generation.image(conn, request, current)
+    internal suspend fun generateDecisions(conn: ServerConnection, request: GenerateDecisionsRequest, current: () -> Boolean = { true }) =
+        generation.decisions(conn, request, current)
+    private data class FeatureContext(val conn: ServerConnection, val feature: dev.minios.ocremote.domain.model.ApiFeature, val directory: String?)
+    private val featureCache = java.util.concurrent.ConcurrentHashMap<FeatureContext, Pair<Long, dev.minios.ocremote.domain.model.FeatureAvailability>>()
+    private val featureGenerations = java.util.concurrent.ConcurrentHashMap<ServerConnection, Long>()
+    private val _catalogChanges = kotlinx.coroutines.flow.MutableSharedFlow<ServerConnection>(extraBufferCapacity = 64,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    val catalogChanges: kotlinx.coroutines.flow.SharedFlow<ServerConnection> = _catalogChanges
+    fun notifyServerCatalogChanged(conn: ServerConnection) {
+        featureGenerations.merge(conn, 1L, Long::plus)
+        featureCache.keys.removeIf { it.conn == conn }
+        _catalogChanges.tryEmit(conn)
+    }
+
+    suspend fun featureAvailability(conn: ServerConnection, feature: dev.minios.ocremote.domain.model.ApiFeature,
+        directory: String? = null, force: Boolean = false, current: (() -> Boolean)? = null,
+    ): dev.minios.ocremote.domain.model.FeatureAvailability {
+        if (!isV2(conn)) return dev.minios.ocremote.domain.model.FeatureAvailability.UNSUPPORTED
+        val key = FeatureContext(conn, feature, directory)
+        val generation = featureGenerations[conn] ?: 0L
+        if (!force) featureCache[key]?.takeIf { System.nanoTime() < it.first }?.let { return it.second }
+        return v2.featureAvailability(conn, feature, directory).also {
+            // Explicit UI probes can outlive a config/location ABA before its collector runs.
+            // Do not let a retired probe poison the shared TTL cache used by feature dialogs.
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (current != null && (!current() || (featureGenerations[conn] ?: 0L) != generation)) {
+                throw kotlinx.coroutines.CancellationException("Feature context changed")
+            }
+            if ((featureGenerations[conn] ?: 0L) == generation) featureCache[key] = (System.nanoTime() + 30_000_000_000L) to it
+        }
+    }
+    suspend fun requireFeature(conn: ServerConnection, feature: dev.minios.ocremote.domain.model.ApiFeature, directory: String? = null, force: Boolean = false) {
+        val availability = featureAvailability(conn, feature, directory, force)
+        if (!availability.allowsActions) throw FeatureUnavailableException(availability)
+    }
+    private val worktrees = WorktreeApi(httpClient, json)
+    private val legacyWorkspaces = LegacyWorkspacesApi(httpClient, json)
+
+    suspend fun watchFile(conn: ServerConnection, path: String, directory: String): Boolean =
+        if (isV2(conn)) v2.watchFile(conn, path, directory) else false
+
+    suspend fun downloadMedia(conn: ServerConnection, uri: String, output: java.io.OutputStream,
+        maxBytes: Long? = null, onProgress: (Long, Long?) -> Unit,
+    ) {
+        check(isV2(conn)) { "Media references require OpenCode V2" }
+        downloadV2Media(httpClient, conn, uri, output, maxBytes, onProgress)
+    }
+
+    suspend fun mediaImage(conn: ServerConnection, uri: String, allowNetwork: Boolean = true): String = messageImageCache.cacheMedia(uri) { output ->
+        check(allowNetwork) { "Server is disconnected" }
+        downloadMedia(conn, uri, output, maxBytes = 32L * 1024 * 1024, onProgress = { _, _ -> })
+    }
+
+    suspend fun supportsSessionMove(conn: ServerConnection): Boolean =
+        isV2(conn) || supportsV1SessionMove(getHealth(conn).version.orEmpty())
+    suspend fun serverProtocol(conn: ServerConnection, refresh: Boolean = false, current: () -> Boolean = { true }): ServerProtocol =
+        ServerProtocolRegistry.resolve(httpClient, json, conn, refresh, current)
+
+    suspend fun schedules(conn: ServerConnection, sessionId: String): List<dev.minios.ocremote.domain.model.ServerSchedule> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Schedules require V2")
+        return v2.schedules(conn, sessionId)
+    }
+    suspend fun createSchedule(conn: ServerConnection, sessionId: String, request: JsonObject): dev.minios.ocremote.domain.model.ServerSchedule {
+        check(isV2(conn)); return v2.createSchedule(conn, sessionId, request)
+    }
+    suspend fun updateSchedule(conn: ServerConnection, scheduleId: String, pause: Boolean): dev.minios.ocremote.domain.model.ServerSchedule {
+        check(isV2(conn)); return v2.updateSchedule(conn, scheduleId, pause)
+    }
+    suspend fun removeSchedule(conn: ServerConnection, scheduleId: String) {
+        check(isV2(conn)); v2.removeSchedule(conn, scheduleId)
+    }
+    suspend fun artifactProviders(conn: ServerConnection, directory: String): List<dev.minios.ocremote.domain.model.ServerArtifact.Provider> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Artifacts require V2")
+        return v2.artifactProviders(conn, directory)
+    }
+    suspend fun artifacts(conn: ServerConnection, directory: String, sessionId: String?): List<dev.minios.ocremote.domain.model.ServerArtifact> {
+        check(isV2(conn)); return v2.artifacts(conn, directory, sessionId)
+    }
+    suspend fun artifact(conn: ServerConnection, directory: String, artifactId: String): dev.minios.ocremote.domain.model.ServerArtifact.Content {
+        check(isV2(conn)); return v2.artifact(conn, directory, artifactId)
+    }
+    suspend fun saveArtifact(conn: ServerConnection, directory: String, artifactId: String?, sessionId: String, title: String,
+        entry: String, files: Map<String, String>, provider: String?): dev.minios.ocremote.domain.model.ServerArtifact {
+        check(isV2(conn)); return v2.saveArtifact(conn, directory, artifactId, sessionId, title, entry, files, provider)
+    }
+    suspend fun removeArtifact(conn: ServerConnection, directory: String, artifactId: String) {
+        check(isV2(conn)); v2.removeArtifact(conn, directory, artifactId)
+    }
+    suspend fun importSession(conn: ServerConnection, transfer: JsonObject, directory: String): Session {
+        if (!isV2(conn)) throw UnsupportedOperationException("Session import requires V2")
+        return v2.importSession(conn, transfer, directory)
+    }
+    suspend fun instructions(conn: ServerConnection, sessionId: String): List<dev.minios.ocremote.domain.model.SessionDetails.Instruction> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Instruction entries require V2")
+        return v2.instructions(conn, sessionId)
+    }
+    suspend fun putInstruction(conn: ServerConnection, sessionId: String, key: String, value: JsonElement) {
+        check(isV2(conn)); v2.putInstruction(conn, sessionId, key, value)
+    }
+    suspend fun removeInstruction(conn: ServerConnection, sessionId: String, key: String) {
+        check(isV2(conn)); v2.removeInstruction(conn, sessionId, key)
+    }
+    suspend fun references(conn: ServerConnection, directory: String): List<dev.minios.ocremote.domain.model.SessionDetails.Reference> {
+        check(isV2(conn)); return v2.references(conn, directory)
+    }
+    suspend fun sessionContext(conn: ServerConnection, sessionId: String): List<MessageWithParts> {
+        check(isV2(conn)); return v2.sessionContext(conn, sessionId)
+    }
+    suspend fun sessionGoal(conn: ServerConnection, sessionId: String, directory: String): dev.minios.ocremote.domain.model.SessionDetails.Goal? {
+        check(isV2(conn)); return v2.sessionGoal(conn, sessionId, directory)
+    }
+    suspend fun shellJobs(conn: ServerConnection, directory: String): List<dev.minios.ocremote.domain.model.ServerShellJob> {
+        check(isV2(conn)); return v2.shellJobs(conn, directory)
+    }
+    suspend fun shellJob(conn: ServerConnection, directory: String, jobId: String): dev.minios.ocremote.domain.model.ServerShellJob {
+        check(isV2(conn)); return v2.shellJob(conn, directory, jobId)
+    }
+    suspend fun createShellJob(conn: ServerConnection, directory: String, sessionId: String, command: String): dev.minios.ocremote.domain.model.ServerShellJob {
+        check(isV2(conn)); return v2.createShellJob(conn, directory, sessionId, command)
+    }
+    suspend fun shellOutput(conn: ServerConnection, directory: String, jobId: String, cursor: Long): dev.minios.ocremote.domain.model.ServerShellJob.Output {
+        check(isV2(conn)); return v2.shellOutput(conn, directory, jobId, cursor)
+    }
+    suspend fun removeShellJob(conn: ServerConnection, directory: String, jobId: String) {
+        check(isV2(conn)); v2.removeShellJob(conn, directory, jobId)
+    }
+    suspend fun sessionStatistics(conn: ServerConnection, from: Long?, to: Long?, projectId: String?, timezone: String): dev.minios.ocremote.domain.model.SessionStatistics {
+        check(isV2(conn)); return v2.sessionStatistics(conn, from, to, projectId, timezone)
+    }
+    suspend fun backgroundSession(conn: ServerConnection, sessionId: String, directory: String?): dev.minios.ocremote.domain.model.SessionBackgroundResult {
+        if (!isV2(conn)) return backgroundV1Session(httpClient, json, conn, sessionId, directory)
+        v2.request(conn, "/api/session/${sessionId.encodeURLPathPart()}/background", HttpMethod.Post)
+        return dev.minios.ocremote.domain.model.SessionBackgroundResult.REQUESTED
+    }
+    suspend fun providerIntegrationMethods(conn: ServerConnection, providerId: String, directory: String?) =
+        v2.providerIntegrationMethods(conn, providerId, directory)
+    suspend fun integrations(conn: ServerConnection, directory: String?): List<dev.minios.ocremote.domain.model.ServerIntegration> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Integration discovery requires V2")
+        return integrationSources.list(conn, directory)
+    }
+    suspend fun integrationMethods(conn: ServerConnection, integrationId: String, directory: String?): dev.minios.ocremote.domain.model.McpOAuthMethods {
+        if (!isV2(conn)) throw UnsupportedOperationException("Integration discovery requires V2")
+        return integrationSources.methods(conn, integrationId, directory)
+    }
+    suspend fun addIntegrationSource(conn: ServerConnection, url: String, directory: String?) {
+        if (!isV2(conn)) throw UnsupportedOperationException("Well-known sources require V2")
+        integrationSources.add(conn, url, directory)
+        invalidateProviderCatalog(conn, directory)
+    }
+    suspend fun connectIntegrationMethod(conn: ServerConnection, integrationId: String, method: dev.minios.ocremote.domain.model.McpOAuthMethod,
+        answer: JsonObject?, key: String?, directory: String?) = v2.connectIntegrationMethod(conn, integrationId, method, answer, key, directory)
+    suspend fun integrationCommandStatus(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) =
+        v2.integrationCommandStatus(conn, integrationId, attemptId, directory)
+    suspend fun cancelIntegrationCommand(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) =
+        v2.cancelIntegrationCommand(conn, integrationId, attemptId, directory)
+    suspend fun invalidateProviderCatalog(conn: ServerConnection, directory: String?) {
+        v2.invalidateProviderCatalog(conn, directory)
+        notifyServerCatalogChanged(conn)
+    }
+    suspend fun credentials(conn: ServerConnection): List<dev.minios.ocremote.domain.model.ServerCredential> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Credential management requires V2")
+        return v2.credentials(conn)
+    }
+    suspend fun renameCredential(conn: ServerConnection, id: String, label: String) {
+        check(isV2(conn)); v2.renameCredential(conn, id, label)
+        notifyServerCatalogChanged(conn)
+    }
+    suspend fun activateCredential(conn: ServerConnection, id: String) {
+        check(isV2(conn)); v2.activateCredential(conn, id)
+        notifyServerCatalogChanged(conn)
+    }
+    suspend fun removeCredential(conn: ServerConnection, id: String) {
+        check(isV2(conn)); v2.removeCredential(conn, id)
+        notifyServerCatalogChanged(conn)
+    }
+    suspend fun shellSettings(conn: ServerConnection): dev.minios.ocremote.domain.model.ServerShellSettings {
+        if (!isV2(conn)) throw UnsupportedOperationException("Shell selection API requires V2")
+        return v2.shellSettings(conn)
+    }
+
+    suspend fun setGlobalShell(conn: ServerConnection, shell: String?) {
+        if (!isV2(conn)) throw UnsupportedOperationException("Shell selection API requires V2")
+        v2.setGlobalShell(conn, shell)
+    }
+
+    suspend fun consoleOrganizations(conn: ServerConnection): List<dev.minios.ocremote.domain.model.ConsoleOrganization> {
+        if (isV2(conn)) throw UnsupportedOperationException("Console organization switching uses the V1 API")
+        return v1ConsoleOrganizations(httpClient, json, conn)
+    }
+
+    suspend fun switchConsoleOrganization(conn: ServerConnection, organization: dev.minios.ocremote.domain.model.ConsoleOrganization) {
+        if (isV2(conn)) throw UnsupportedOperationException("Console organization switching uses the V1 API")
+        switchV1ConsoleOrganization(httpClient, json, conn, organization)
+        notifyServerCatalogChanged(conn)
+    }
+    suspend fun clientMcpSocket(conn: ServerConnection, name: String, directory: String?): ClientMcpSocket {
+        if (!isV2(conn)) throw UnsupportedOperationException("Client MCP requires V2")
+        return v2.clientMcpSocket(conn, name, directory)
+    }
+
+    suspend fun supportsNativeSkillActivation(conn: ServerConnection): Boolean = isV2(conn)
+    internal suspend fun typedModels(
+        conn: ServerConnection,
+        types: Set<RequestedModelType>,
+        directory: String? = null,
+    ): List<TypedModel> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Typed generation catalogs require V2")
+        return TypedModelsApi(httpClient, json).list(conn, types, directory)
+    }
+    suspend fun skills(conn: ServerConnection, directory: String?, workspaceId: String? = null): List<dev.minios.ocremote.domain.model.ServerSkill> =
+        if (isV2(conn)) v2.skills(conn, directory) else readV1Skills(httpClient, json, conn, directory, workspaceId)
+    suspend fun activateSkill(conn: ServerConnection, sessionId: String, skillId: String) {
+        if (!isV2(conn)) throw UnsupportedOperationException("Native skill activation requires V2")
+        v2.activateSkill(conn, sessionId, skillId)
+    }
+    suspend fun plugins(conn: ServerConnection, directory: String?): List<dev.minios.ocremote.domain.model.ServerPlugin> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Plugin management requires V2")
+        return v2.plugins(conn, directory)
+    }
+    suspend fun checkPlugins(conn: ServerConnection, directory: String?): List<dev.minios.ocremote.domain.model.ServerPlugin> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Plugin management requires V2")
+        return v2.checkPlugins(conn, directory)
+    }
+    suspend fun updatePlugin(conn: ServerConnection, target: String, directory: String?) {
+        if (!isV2(conn)) throw UnsupportedOperationException("Plugin management requires V2")
+        v2.updatePlugin(conn, target, directory)
+    }
+
+    private suspend fun requirePersistentApi(conn: ServerConnection) {
+        if (!isV2(conn)) throw UnsupportedOperationException("Persistent terminals and logs require V2")
+    }
+    suspend fun persistentTerminals(conn: ServerConnection, sessionId: String): List<dev.minios.ocremote.domain.model.PersistentTerminal> {
+        requirePersistentApi(conn); return v2.persistentTerminals(conn, sessionId)
+    }
+    suspend fun persistentTerminalCapability(conn: ServerConnection): Boolean? =
+        if (isV2(conn)) v2.persistentTerminalCapability(conn) else false
+
+    suspend fun renamePersistentTerminal(conn: ServerConnection, ptyId: String, title: String?): dev.minios.ocremote.domain.model.PersistentTerminal {
+        requirePersistentApi(conn)
+        return v2.renamePersistentTerminal(conn, ptyId, title)
+    }
+    suspend fun createPersistentTerminal(conn: ServerConnection, sessionId: String, title: String, cwd: String): dev.minios.ocremote.domain.model.PersistentTerminal {
+        requirePersistentApi(conn); return v2.createPersistentTerminal(conn, sessionId, title, cwd)
+    }
+    suspend fun persistentSnapshot(conn: ServerConnection, ptyId: String): dev.minios.ocremote.domain.model.PersistentTerminal.Snapshot {
+        requirePersistentApi(conn); return v2.persistentSnapshot(conn, ptyId)
+    }
+    suspend fun persistentRead(conn: ServerConnection, sessionId: String): dev.minios.ocremote.domain.model.PersistentTerminal.ReadResult? {
+        requirePersistentApi(conn); return v2.persistentRead(conn, sessionId)
+    }
+    suspend fun removePersistentTerminal(conn: ServerConnection, ptyId: String) {
+        requirePersistentApi(conn); v2.removePersistentTerminal(conn, ptyId)
+    }
+    suspend fun persistentSocket(conn: ServerConnection, terminal: dev.minios.ocremote.domain.model.PersistentTerminal,
+        attachmentId: String, takeover: Boolean, control: Boolean = true): PersistentTerminalSocket {
+        requirePersistentApi(conn); return v2.persistentSocket(conn, terminal, attachmentId, takeover, control)
+    }
+    suspend fun resizePersistentTerminal(conn: ServerConnection, id: String, attachmentId: String, cols: Int, rows: Int) {
+        requirePersistentApi(conn); v2.resizePersistentTerminal(conn, id, attachmentId, cols, rows)
+    }
+    suspend fun sessionLog(conn: ServerConnection, sessionId: String, after: Long?): dev.minios.ocremote.domain.model.SessionLogPage {
+        requirePersistentApi(conn); return readV2SessionLog(httpClient, json, conn, sessionId, after)
+    }
+    suspend fun followSessionLog(conn: ServerConnection, sessionId: String, after: Long?, onUpdate: suspend (dev.minios.ocremote.domain.model.SessionLogPage.Update) -> Unit) {
+        requirePersistentApi(conn); followV2SessionLog(httpClient, json, conn, sessionId, after, onUpdate)
+    }
+
+    suspend fun savedPermissions(conn: ServerConnection, projectId: String? = null): List<dev.minios.ocremote.domain.model.SavedPermission> {
+        if (!isV2(conn)) throw UnsupportedOperationException("Saved permissions require V2")
+        return v2.savedPermissions(conn, projectId)
+    }
+
+    suspend fun updateSavedPermission(conn: ServerConnection, id: String, action: String, resource: String): dev.minios.ocremote.domain.model.SavedPermission {
+        check(isV2(conn)) { "Saved permissions require V2" }
+        return v2.updateSavedPermission(conn, id, action, resource)
+    }
+
+    suspend fun removeSavedPermission(conn: ServerConnection, id: String) {
+        check(isV2(conn)) { "Saved permissions require V2" }
+        v2.removeSavedPermission(conn, id)
+    }
+
+    suspend fun usageLimits(conn: ServerConnection, directory: String? = null): dev.minios.ocremote.domain.model.UsageLimits? {
+        if (!isV2(conn)) throw UnsupportedOperationException("Usage limits are unavailable in the V1 API")
+        return v2.usageLimits(conn, directory)
+    }
+
+    /** V2 has a server-wide session index; V1 needs each known checkout scope. */
+    suspend fun sessionListDirectories(conn: ServerConnection, projects: List<Project>): List<String?> =
+        sessionCheckoutScopes(isV2(conn), projects)
+
+    suspend fun listWorktrees(conn: ServerConnection, project: Project) = worktrees.list(conn, project, isV2(conn))
+
+    suspend fun createWorktree(conn: ServerConnection, project: Project, name: String,
+        branch: String? = null, from: String? = null, parent: String? = null) = worktrees.create(conn, project, isV2(conn), name, branch, from, parent)
+
+    suspend fun resetWorktree(conn: ServerConnection, project: Project, directory: String) {
+        if (isV2(conn)) throw UnsupportedOperationException("Worktree reset is not exposed by V2")
+        worktrees.reset(conn, project, directory)
+    }
+
+    suspend fun removeWorktree(conn: ServerConnection, project: Project, directory: String) =
+        worktrees.remove(conn, project, isV2(conn), directory)
+
+    suspend fun refreshWorktrees(conn: ServerConnection, project: Project) {
+        if (isV2(conn)) worktrees.refresh(conn, project)
+    }
+
+    suspend fun moveSession(conn: ServerConnection, sessionId: String, directory: String, moveChanges: Boolean = false) {
+        if (isV2(conn)) {
+            require(!moveChanges) { "Moving local changes is not exposed by the V2 session move API" }
+            v2.moveSession(conn, sessionId, directory)
+        } else moveV1Session(httpClient, conn, sessionId, directory, moveChanges)
+    }
 
     private suspend fun isV2(conn: ServerConnection): Boolean =
         ServerProtocolRegistry.resolve(httpClient, json, conn) == ServerProtocol.V2
@@ -115,20 +456,52 @@ class OpenCodeApi @Inject constructor(
      * Get server paths (home directory, worktree, etc.).
      * GET /path
      */
-    suspend fun getServerPaths(conn: ServerConnection): ServerPaths {
-        if (isV2(conn)) return v2.paths(conn)
+    suspend fun getServerPaths(conn: ServerConnection, directory: String? = null, workspaceId: String? = null): ServerPaths {
+        if (isV2(conn)) {
+            require(workspaceId == null) { "Legacy workspace IDs are not V2 locations" }
+            return v2.paths(conn, directory)
+        }
         return httpClient.get("${conn.baseUrl}/path") {
+            conn.authHeader?.let { header("Authorization", it) }
+            directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
+        }.body()
+    }
+
+    // ============ Read-only V1 diagnostics ============
+
+    suspend fun diagnosticToolIds(conn: ServerConnection, directory: String?, workspaceId: String?) =
+        LegacyDiagnosticsApi(httpClient, json).toolIds(conn, directory, workspaceId)
+
+    suspend fun diagnosticToolSchemas(conn: ServerConnection, directory: String?, workspaceId: String?,
+        provider: String, model: String,
+    ) = LegacyDiagnosticsApi(httpClient, json).toolSchemas(conn, directory, workspaceId, provider, model)
+
+    suspend fun diagnosticLsp(conn: ServerConnection, directory: String?, workspaceId: String?) =
+        LegacyDiagnosticsApi(httpClient, json).lsp(conn, directory, workspaceId)
+
+    suspend fun diagnosticFormatters(conn: ServerConnection, directory: String?, workspaceId: String?) =
+        LegacyDiagnosticsApi(httpClient, json).formatters(conn, directory, workspaceId)
+
+    // ============ Project ============
+
+    suspend fun listProjects(conn: ServerConnection, archived: Boolean = false): List<Project> {
+        if (isV2(conn)) return v2.projects(conn, archived)
+        return httpClient.get("${conn.baseUrl}/project") {
             conn.authHeader?.let { header("Authorization", it) }
         }.body()
     }
 
-    // ============ Project ============
+    suspend fun updateProjectMetadata(conn: ServerConnection, project: Project, patch: JsonObject): Project =
+        ProjectManagementApi(httpClient, json).update(conn, project, patch, isV2(conn))
 
-    suspend fun listProjects(conn: ServerConnection): List<Project> {
-        if (isV2(conn)) return v2.projects(conn)
-        return httpClient.get("${conn.baseUrl}/project") {
-            conn.authHeader?.let { header("Authorization", it) }
-        }.body()
+    suspend fun initializeProjectGit(conn: ServerConnection, directory: String, provider: String = "git") =
+        ProjectManagementApi(httpClient, json).initializeGit(conn, directory, isV2(conn), provider)
+
+    suspend fun redeemPairingLink(input: String, serverUrl: String): PairingCredentials {
+        val target = pairingTarget(input, serverUrl)
+        return pairingClients.create().use { client -> redeemPairing(client, json, target) }
     }
 
     suspend fun getProjectDirectories(
@@ -156,17 +529,41 @@ class OpenCodeApi @Inject constructor(
         workspaceId: String? = null,
     ): List<WorkspaceInfo> {
         if (isV2(conn)) return emptyList() // V2 identifies workspaces by location, not workspace IDs.
-        return httpClient.get("${conn.baseUrl}/experimental/workspace") {
-            conn.authHeader?.let { header("Authorization", it) }
-            parameter("directory", directory)
-            workspaceId?.let { parameter("workspace", it) }
-        }.body()
+        return legacyWorkspaces.list(conn, directory, workspaceId)
     }
 
-    suspend fun getCurrentProject(conn: ServerConnection): Project {
-        if (isV2(conn)) return v2.currentProject(conn)
+    private suspend fun requireLegacyWorkspaces(conn: ServerConnection) {
+        if (isV2(conn)) throw UnsupportedOperationException("Workspace adapters use the V1 API; V2 uses locations and worktrees")
+    }
+    suspend fun workspaceAdapters(conn: ServerConnection, directory: String, sourceWorkspace: String?): List<LegacyWorkspace.Adapter> {
+        requireLegacyWorkspaces(conn); return legacyWorkspaces.adapters(conn, directory, sourceWorkspace)
+    }
+    suspend fun workspaceStatuses(conn: ServerConnection, directory: String, sourceWorkspace: String?): List<LegacyWorkspace.Status> {
+        requireLegacyWorkspaces(conn); return legacyWorkspaces.statuses(conn, directory, sourceWorkspace)
+    }
+    suspend fun syncWorkspaceInventory(conn: ServerConnection, directory: String, sourceWorkspace: String?) {
+        requireLegacyWorkspaces(conn); legacyWorkspaces.sync(conn, directory, sourceWorkspace)
+    }
+    suspend fun createWorkspace(conn: ServerConnection, directory: String, sourceWorkspace: String?, id: String, type: String, branch: String?, extra: JsonElement?): WorkspaceInfo {
+        requireLegacyWorkspaces(conn); return legacyWorkspaces.create(conn, directory, sourceWorkspace, id, type, branch, extra)
+    }
+    suspend fun removeWorkspace(conn: ServerConnection, directory: String, sourceWorkspace: String?, workspaceId: String) {
+        requireLegacyWorkspaces(conn); legacyWorkspaces.remove(conn, directory, sourceWorkspace, workspaceId)
+    }
+    suspend fun warpSession(conn: ServerConnection, directory: String, sourceWorkspace: String?, sessionId: String, destination: String?, copyChanges: Boolean) {
+        requireLegacyWorkspaces(conn); legacyWorkspaces.warp(conn, directory, sourceWorkspace, sessionId, destination, copyChanges)
+    }
+
+    suspend fun getProjectIdForDirectory(conn: ServerConnection, directory: String): String {
+        require(directory.isNotBlank())
+        return if (isV2(conn)) v2.projectIdAt(conn, directory) else getCurrentProject(conn, directory).id
+    }
+
+    suspend fun getCurrentProject(conn: ServerConnection, directory: String? = null): Project {
+        if (isV2(conn)) return v2.currentProject(conn, directory)
         return httpClient.get("${conn.baseUrl}/project/current") {
             conn.authHeader?.let { header("Authorization", it) }
+            directory?.let { directoryHeader(it); parameter("directory", it) }
         }.body()
     }
 
@@ -177,15 +574,29 @@ class OpenCodeApi @Inject constructor(
      * GET /agent
      * Returns agents filtered to primary/visible ones for the mode selector.
      */
-    suspend fun listAgents(conn: ServerConnection, directory: String? = null): List<AgentInfo> {
+    suspend fun listAgents(conn: ServerConnection, directory: String? = null, workspaceId: String? = null): List<AgentInfo> {
         if (isV2(conn)) return v2.agents(conn, directory)
         return httpClient.get("${conn.baseUrl}/agent") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
     }
 
     // ============ Session ============
+
+    suspend fun supportsSessionRestore(conn: ServerConnection): Boolean = isV2(conn)
+
+    suspend fun listArchivedSessions(conn: ServerConnection): List<Session> =
+        if (isV2(conn)) v2.sessions(conn, archived = true).filter { it.isArchived }
+        else listV1ArchivedSessions(httpClient, json, conn)
+
+    suspend fun setSessionArchived(conn: ServerConnection, session: Session, archived: Boolean): Session {
+        if (isV2(conn)) return v2.setSessionArchived(conn, session.id, archived)
+        check(archived) { "Restoring archived sessions is not supported by the V1 HTTP API" }
+        return archiveV1Session(httpClient, json, conn, session.id, session.directory, System.currentTimeMillis())
+    }
 
     suspend fun listSessions(conn: ServerConnection, directory: String? = null): List<Session> {
         if (isV2(conn)) return v2.sessions(conn, directory)
@@ -199,11 +610,14 @@ class OpenCodeApi @Inject constructor(
     suspend fun listSessionStatuses(
         conn: ServerConnection,
         directory: String? = null,
+        workspaceId: String? = null,
     ): Map<String, SessionStatus> {
         if (isV2(conn)) return v2.statuses(conn)
         val payload: JsonObject = httpClient.get("${conn.baseUrl}/session/status") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
         return payload.mapValues { (_, value) ->
             val status = value.jsonObject
@@ -219,12 +633,9 @@ class OpenCodeApi @Inject constructor(
         }
     }
 
-    suspend fun getSession(conn: ServerConnection, sessionId: String, directory: String? = null): Session {
+    suspend fun getSession(conn: ServerConnection, sessionId: String, directory: String? = null, workspaceId: String? = null): Session {
         if (isV2(conn)) return v2.session(conn, sessionId)
-        return httpClient.get("${conn.baseUrl}/session/$sessionId") {
-            conn.authHeader?.let { header("Authorization", it) }
-            directoryHeader(directory)
-        }.body()
+        return getScopedV1Session(httpClient, conn, sessionId, directory, workspaceId)
     }
 
     suspend fun listSessionInbox(conn: ServerConnection, sessionId: String): List<V2InboxItem> {
@@ -246,12 +657,19 @@ class OpenCodeApi @Inject constructor(
         conn: ServerConnection,
         sessionId: String,
         directory: String? = null,
+        remainingBudget: Int? = null,
+        workspaceId: String? = null,
     ): List<Session> {
-        if (isV2(conn)) return v2.sessions(conn, directory, sessionId)
-        return httpClient.get("${conn.baseUrl}/session/$sessionId/children") {
+        require(remainingBudget == null || remainingBudget in 1..100)
+        if (isV2(conn)) return if (remainingBudget == null) v2.sessions(conn, directory, sessionId)
+            else v2.childSessions(conn, directory, sessionId, remainingBudget)
+        val children: List<Session> = httpClient.get("${conn.baseUrl}/session/$sessionId/children") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
+        return if (remainingBudget == null) children else children.take(remainingBudget)
     }
 
     /** Returns session info as raw JSON string (for export without re-serialization). */
@@ -262,8 +680,11 @@ class OpenCodeApi @Inject constructor(
         }.bodyAsText()
     }
 
-    suspend fun createSession(conn: ServerConnection, title: String? = null, parentId: String? = null, directory: String? = null): Session {
-        if (isV2(conn)) return v2.createSession(conn, title, parentId, directory)
+    suspend fun createSession(conn: ServerConnection, title: String? = null, parentId: String? = null, directory: String? = null, workspaceId: String? = null): Session {
+        if (isV2(conn)) {
+            require(workspaceId == null) { "Legacy workspace IDs are not V2 locations" }
+            return v2.createSession(conn, title, parentId, directory)
+        }
         val body = buildMap<String, String> {
             title?.let { put("title", it) }
             parentId?.let { put("parentID", it) }
@@ -271,6 +692,8 @@ class OpenCodeApi @Inject constructor(
         return httpClient.post("${conn.baseUrl}/session") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
             contentType(ContentType.Application.Json)
             setBody(body)
         }.body()
@@ -309,26 +732,26 @@ class OpenCodeApi @Inject constructor(
         }.body()
     }
 
-    /**
-     * Share a session, creating a shareable link.
-     * POST /session/{sessionId}/share
-     */
-    suspend fun shareSession(conn: ServerConnection, sessionId: String): Session {
-        if (isV2(conn)) error("Session sharing is unavailable in the OpenCode v2 API")
-        return httpClient.post("${conn.baseUrl}/session/$sessionId/share") {
-            conn.authHeader?.let { header("Authorization", it) }
-        }.body()
+    /** Retired public entry point. Never probe or mutate a server, even for a stale caller. */
+    suspend fun shareSession(
+        conn: ServerConnection,
+        sessionId: String,
+        directory: String? = null,
+        workspaceId: String? = null,
+        current: () -> Boolean = { true },
+    ): SessionShareResult.Published {
+        throw IllegalStateException("Session publication is disabled by app policy")
     }
 
-    /**
-     * Unshare a session, removing the shareable link.
-     * DELETE /session/{sessionId}/share
-     */
-    suspend fun unshareSession(conn: ServerConnection, sessionId: String): Session {
-        if (isV2(conn)) error("Session sharing is unavailable in the OpenCode v2 API")
-        return httpClient.delete("${conn.baseUrl}/session/$sessionId/share") {
-            conn.authHeader?.let { header("Authorization", it) }
-        }.body()
+    /** Retired public entry point. A legacy local-link cleanup is not public unpublication. */
+    suspend fun unshareSession(
+        conn: ServerConnection,
+        sessionId: String,
+        directory: String? = null,
+        workspaceId: String? = null,
+        current: () -> Boolean = { true },
+    ): SessionShareResult.Unpublished {
+        throw IllegalStateException("Session unpublication is disabled by app policy")
     }
 
     /**
@@ -378,16 +801,14 @@ class OpenCodeApi @Inject constructor(
      * Fork a session (create a new session from a message point).
      * POST /session/{sessionId}/fork
      */
-    suspend fun forkSession(conn: ServerConnection, sessionId: String, messageId: String? = null): Session {
-        if (isV2(conn)) return v2.fork(conn, sessionId, messageId)
-        val body = buildMap<String, String> {
-            messageId?.let { put("messageID", it) }
-        }
-        return httpClient.post("${conn.baseUrl}/session/$sessionId/fork") {
-            conn.authHeader?.let { header("Authorization", it) }
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }.body()
+    suspend fun forkSession(conn: ServerConnection, sessionId: String, messageId: String? = null,
+        directory: String? = null, workspaceId: String? = null,
+        current: () -> Boolean = { true },
+    ): Session {
+        val modern = isV2(conn)
+        if (!current()) throw kotlinx.coroutines.CancellationException("Fork context changed during protocol resolution")
+        if (modern) return v2.fork(conn, sessionId, messageId, current)
+        return forkSessionRequest(httpClient, json, conn, sessionId, messageId, false, directory, workspaceId, current)
     }
 
     /**
@@ -402,6 +823,7 @@ class OpenCodeApi @Inject constructor(
         arguments: String = "",
         directory: String? = null
     ): Boolean {
+        if (isObsoleteSessionSharingCommand(command)) return false
         if (isV2(conn)) return v2.action(conn, sessionId, "command", kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(command)); put("text", kotlinx.serialization.json.JsonPrimitive(arguments)) })
         val response = httpClient.post("${conn.baseUrl}/session/$sessionId/command") {
             conn.authHeader?.let { header("Authorization", it) }
@@ -444,17 +866,25 @@ class OpenCodeApi @Inject constructor(
         conn: ServerConnection,
         title: String? = null,
         cwd: String? = null,
-        directory: String? = null
+        directory: String? = null,
+        workspaceId: String? = null,
+        command: String? = null,
+        args: List<String>? = null,
     ): PtyInfo {
-        if (isV2(conn)) return v2.createPty(conn, title, cwd, directory)
+        if (isV2(conn)) {
+            require(workspaceId == null) { "Legacy workspace IDs are not V2 locations" }
+            return v2.createPty(conn, title, cwd, directory, command, args)
+        }
         if (BuildConfig.DEBUG) {
             Log.d("OpenCodeApi", "createPty: request")
         }
         val response = httpClient.post("${conn.baseUrl}/pty") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
             contentType(ContentType.Application.Json)
-            setBody(PtyCreateRequest(title = title, cwd = cwd))
+            setBody(PtyCreateRequest(title = title, cwd = cwd, command = command, args = args))
         }
         val body = response.bodyAsText()
         if (BuildConfig.DEBUG) {
@@ -523,10 +953,29 @@ class OpenCodeApi @Inject constructor(
         return null
     }
 
-    suspend fun removePty(conn: ServerConnection, ptyId: String): Boolean {
-        if (isV2(conn)) { v2.request(conn, "/api/pty/${ptyId.encodeURLPathPart()}", HttpMethod.Delete); return true }
-        val response = httpClient.delete("${conn.baseUrl}/pty/$ptyId") {
+    /** Legacy servers remove exited PTYs; V2 retains them until explicit removal. */
+    suspend fun getPty(conn: ServerConnection, ptyId: String, directory: String): PtyInfo? {
+        return try {
+            if (isV2(conn)) return v2.getPty(conn, ptyId, directory)
+            val response = httpClient.get("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
+                conn.authHeader?.let { header("Authorization", it) }
+                directoryHeader(directory)
+                parameter("directory", directory)
+            }
+            requireOpenCodeResponse(response, json)
+            json.decodeFromString<PtyInfo>(response.bodyAsText()).also { check(it.id == ptyId) }
+        } catch (error: OpenCodeHttpException) {
+            if (error.statusCode == 404) null else throw error
+        }
+    }
+
+    suspend fun removePty(conn: ServerConnection, ptyId: String, directory: String? = null, workspaceId: String? = null): Boolean {
+        if (isV2(conn)) { require(workspaceId == null); v2.request(conn, "/api/pty/${ptyId.encodeURLPathPart()}", HttpMethod.Delete, directory = directory); return true }
+        val response = httpClient.delete("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
             conn.authHeader?.let { header("Authorization", it) }
+            directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }
         return response.status.isSuccess()
     }
@@ -536,16 +985,19 @@ class OpenCodeApi @Inject constructor(
         ptyId: String,
         cols: Int,
         rows: Int,
-        directory: String? = null
+        directory: String? = null,
+        workspaceId: String? = null,
     ): Boolean {
-        if (isV2(conn)) return v2.resizePty(conn, ptyId, cols, rows, directory)
+        if (isV2(conn)) { require(workspaceId == null); return v2.resizePty(conn, ptyId, cols, rows, directory) }
         val body = PtyUpdateRequest(size = PtySize(rows = rows, cols = cols))
         if (BuildConfig.DEBUG) {
             Log.d("OpenCodeApi", "updatePtySize: ${cols}x$rows")
         }
-        val response = httpClient.put("${conn.baseUrl}/pty/$ptyId") {
+        val response = httpClient.put("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
             contentType(ContentType.Application.Json)
             setBody(body)
         }
@@ -559,19 +1011,30 @@ class OpenCodeApi @Inject constructor(
         conn: ServerConnection,
         ptyId: String,
         cursor: Int = -1,
-        directory: String? = null
+        directory: String? = null,
+        workspaceId: String? = null,
     ): PtySocket {
-        if (isV2(conn)) return v2.ptySocket(conn, ptyId, cursor, directory)
+        if (isV2(conn)) { require(workspaceId == null); return v2.ptySocket(conn, ptyId, cursor, directory) }
+        val ticket = legacyPtyTicket(httpClient, json, conn, ptyId, directory, workspaceId)
         val wsBase = when {
             conn.baseUrl.startsWith("https://") -> conn.baseUrl.replaceFirst("https://", "wss://")
             conn.baseUrl.startsWith("http://") -> conn.baseUrl.replaceFirst("http://", "ws://")
             else -> conn.baseUrl
         }
-        val session = httpClient.webSocketSession {
-            method = HttpMethod.Get
-            url("$wsBase/pty/$ptyId/connect?cursor=$cursor")
-            conn.authHeader?.let { header("Authorization", it) }
-            directoryHeader(directory)
+        val session = try {
+            httpClient.webSocketSession {
+                method = HttpMethod.Get
+                url("$wsBase/pty/${ptyId.encodeURLPathPart()}/connect")
+                parameter("cursor", cursor)
+                if (ticket != null) parameter("ticket", ticket) else conn.authHeader?.let { header("Authorization", it) }
+                directoryHeader(directory)
+                directory?.let { parameter("directory", it) }
+                workspaceId?.let { parameter("workspace", it) }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            verifyLegacyPtyExists(httpClient, conn, ptyId, directory, workspaceId)
+            throw java.io.IOException("PTY connection failed: ${e.javaClass.simpleName}")
         }
         return PtySocket(session)
     }
@@ -594,11 +1057,12 @@ class OpenCodeApi @Inject constructor(
         limit: Int? = null,
         before: String? = null,
         directory: String? = null,
+        workspaceId: String? = null,
     ): MessagePage {
         if (isV2(conn)) return v2.messagesPage(conn, sessionId, limit, before,
             settingsRepository.messageHistoryResponseLimitMb.first() * BYTES_PER_MEGABYTE)
         val maxResponseBytes = settingsRepository.messageHistoryResponseLimitMb.first() * BYTES_PER_MEGABYTE
-        return listMessagesPage(conn, sessionId, limit, before, directory, maxResponseBytes)
+        return listMessagesPage(conn, sessionId, limit, before, directory, maxResponseBytes, workspaceId)
     }
 
     @OptIn(ExperimentalSerializationApi::class)
@@ -609,19 +1073,21 @@ class OpenCodeApi @Inject constructor(
         before: String?,
         directory: String?,
         maxResponseBytes: Long,
+        workspaceId: String? = null,
     ): MessagePage {
         val response = httpClient.get("${conn.baseUrl}/session/$sessionId/message") {
             conn.authHeader?.let { header("Authorization", it) }
             limit?.let { parameter("limit", it) }
             before?.let { parameter("before", it) }
             directoryHeader(directory)
+            workspaceId?.let { parameter("workspace", it) }
         }
         val contentLength = response.contentLength()
         if (contentLength != null && contentLength > maxResponseBytes && limit != null && limit > 1) {
             response.bodyAsChannel().cancel(null)
             val reducedLimit = (limit / 2).coerceAtLeast(1)
             Log.w(TAG, "Reducing message page limit from $limit to $reducedLimit ($contentLength bytes) for session $sessionId")
-            return listMessagesPage(conn, sessionId, reducedLimit, before, directory, maxResponseBytes)
+            return listMessagesPage(conn, sessionId, reducedLimit, before, directory, maxResponseBytes, workspaceId)
         }
         val rawFile = withContext(Dispatchers.IO) { File.createTempFile("oc-messages-", ".json") }
         var decodeFile = rawFile
@@ -682,8 +1148,7 @@ class OpenCodeApi @Inject constructor(
     /**
      * Stream session export JSON directly to an OutputStream.
      * Writes: {"info":<session>,"messages":<messages>}
-     * Uses raw OkHttp for the messages request to enable true streaming
-     * (Ktor's ContentNegotiation plugin buffers the entire response).
+     * Uses Ktor's streaming execute scope so progress and cancellation follow network reads.
      * @param onProgress called with bytes written so far
      */
     suspend fun exportSessionToStream(
@@ -698,36 +1163,34 @@ class OpenCodeApi @Inject constructor(
         }
         var bytesWritten = 0L
         // Write session info (small, safe to hold in memory)
-        val sessionJson = httpClient.get("${conn.baseUrl}/session/$sessionId") {
+        val sessionResponse = httpClient.get("${conn.baseUrl}/session/$sessionId") {
             conn.authHeader?.let { header("Authorization", it) }
-        }.bodyAsText()
+        }
+        check(sessionResponse.status.isSuccess()) { "Session export failed: HTTP ${sessionResponse.status.value}" }
+        val sessionJson = sessionResponse.bodyAsText()
         val header = """{"info":$sessionJson,"messages":"""
         outputStream.write(header.toByteArray())
         bytesWritten += header.toByteArray().size
         outputStream.flush()
         onProgress(bytesWritten)
 
-        // Stream messages via raw OkHttp to get true byte-level streaming
-        val okClient = okhttp3.OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
-        val request = okhttp3.Request.Builder()
-            .url("${conn.baseUrl}/session/$sessionId/message")
-            .apply { conn.authHeader?.let { addHeader("Authorization", it) } }
-            .build()
-
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            okClient.newCall(request).execute().use { response ->
-                val body = response.body ?: throw java.io.IOException("Empty response body")
-                val source = body.source()
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val read = source.read(buffer)
-                    if (read == -1) break
-                    outputStream.write(buffer, 0, read)
-                    bytesWritten += read
-                    onProgress(bytesWritten)
+        httpClient.withOwnedStreamCall { owner ->
+            httpClient.prepareGet("${conn.baseUrl}/session/$sessionId/message") {
+                owner.tag(this)
+                conn.authHeader?.let { header("Authorization", it) }
+                timeout { requestTimeoutMillis = io.ktor.client.plugins.HttpTimeout.INFINITE_TIMEOUT_MS; socketTimeoutMillis = 120_000 }
+            }.execute { response ->
+                owner.consume(response) {
+                    check(response.status.isSuccess()) { "Session export failed: HTTP ${response.status.value}" }
+                    val source = response.bodyAsChannel()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val read = source.readAvailable(buffer)
+                        if (read == -1) break
+                        outputStream.write(buffer, 0, read)
+                        bytesWritten += read
+                        onProgress(bytesWritten)
+                    }
                 }
             }
         }
@@ -837,7 +1300,8 @@ class OpenCodeApi @Inject constructor(
         requestId: String,
         reply: String, // "once", "always", or "reject"
         message: String? = null,
-        directory: String? = null
+        directory: String? = null,
+        workspaceId: String? = null,
     ): Boolean {
         if (isV2(conn)) return v2.replyPermission(conn, requestId, reply, message, directory)
         val body = buildMap<String, String> {
@@ -847,6 +1311,8 @@ class OpenCodeApi @Inject constructor(
         val result = httpClient.post("${conn.baseUrl}/permission/$requestId/reply") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
             contentType(ContentType.Application.Json)
             setBody(body)
         }
@@ -857,52 +1323,91 @@ class OpenCodeApi @Inject constructor(
      * List pending permission requests.
      * GET /permission
      */
-    suspend fun listPendingPermissions(conn: ServerConnection, directory: String? = null): List<PermissionRequest> {
+    suspend fun listPendingPermissions(conn: ServerConnection, directory: String? = null, workspaceId: String? = null): List<PermissionRequest> {
         if (isV2(conn)) return v2.permissions(conn, directory)
         return httpClient.get("${conn.baseUrl}/permission") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
     }
 
     // ============ MCP ============
 
-    suspend fun getMcpStatus(conn: ServerConnection): Map<String, McpStatus> {
-        if (isV2(conn)) return v2.mcp(conn)
+    suspend fun getMcpStatus(conn: ServerConnection, directory: String? = null): Map<String, McpStatus> {
+        if (isV2(conn)) return v2.mcp(conn, directory)
         val response = httpClient.get("${conn.baseUrl}/mcp") {
             conn.authHeader?.let { header("Authorization", it) }
+            directoryHeader(directory)
         }
         if (!response.status.isSuccess()) throw RuntimeException("MCP status failed: ${response.status}")
         return response.body()
     }
 
-    suspend fun connectMcp(conn: ServerConnection, name: String): Boolean =
-        updateMcpConnection(conn, name, connect = true)
+    suspend fun connectMcp(conn: ServerConnection, name: String, directory: String? = null): Boolean =
+        updateMcpConnection(conn, name, connect = true, directory)
 
-    suspend fun disconnectMcp(conn: ServerConnection, name: String): Boolean =
-        updateMcpConnection(conn, name, connect = false)
+    suspend fun disconnectMcp(conn: ServerConnection, name: String, directory: String? = null): Boolean =
+        updateMcpConnection(conn, name, connect = false, directory)
 
     private suspend fun updateMcpConnection(
         conn: ServerConnection,
         name: String,
         connect: Boolean,
+        directory: String?,
     ): Boolean {
-        if (isV2(conn)) return v2.updateMcp(conn, name, connect)
+        if (isV2(conn)) return v2.updateMcp(conn, name, connect, directory)
         val action = if (connect) "connect" else "disconnect"
         val response = httpClient.post("${conn.baseUrl}/mcp/${name.encodeURLPathPart()}/$action") {
             conn.authHeader?.let { header("Authorization", it) }
+            directoryHeader(directory)
         }
         if (!response.status.isSuccess()) throw RuntimeException("MCP $action failed: ${response.status}")
         return response.body()
     }
 
-    suspend fun startMcpAuth(conn: ServerConnection, name: String): McpAuthStart {
+    suspend fun startMcpAuth(conn: ServerConnection, name: String, directory: String? = null): McpAuthStart {
         if (isV2(conn)) error("Connect this MCP integration using the OpenCode v2 web client")
         val response = httpClient.post("${conn.baseUrl}/mcp/${name.encodeURLPathPart()}/auth") {
             conn.authHeader?.let { header("Authorization", it) }
+            directoryHeader(directory)
         }
         if (!response.status.isSuccess()) throw RuntimeException("MCP authentication failed: ${response.status}")
         return response.body()
+    }
+
+    suspend fun addMcp(conn: ServerConnection, name: String, config: JsonObject, directory: String?) {
+        require(name.isNotBlank())
+        if (isV2(conn)) v2.addMcp(conn, name, config, directory) else addV1Mcp(httpClient, conn, name, config, directory)
+    }
+
+    suspend fun mcpOAuthMethods(conn: ServerConnection, name: String, directory: String?): dev.minios.ocremote.domain.model.McpOAuthMethods =
+        if (isV2(conn)) v2.mcpOAuthMethods(conn, name, directory)
+        else dev.minios.ocremote.domain.model.McpOAuthMethods(null, listOf(dev.minios.ocremote.domain.model.McpOAuthMethod("legacy", "OAuth")))
+    suspend fun beginMcpOAuth(conn: ServerConnection, name: String, integrationId: String?, methodId: String,
+        answer: JsonObject?, directory: String?): dev.minios.ocremote.domain.model.McpOAuthChallenge {
+        if (isV2(conn)) return v2.beginMcpOAuth(conn, requireNotNull(integrationId), methodId, answer, directory)
+        val legacy = startMcpAuth(conn, name, directory)
+        return dev.minios.ocremote.domain.model.McpOAuthChallenge(legacy.authorizationUrl, "legacy", state = legacy.oauthState)
+    }
+    suspend fun completeMcpOAuth(conn: ServerConnection, name: String, integrationId: String?, attemptId: String?, code: String?, directory: String?) {
+        if (isV2(conn)) v2.completeMcpOAuth(conn, requireNotNull(integrationId), requireNotNull(attemptId), code, directory)
+        else httpClient.preparePost("${conn.baseUrl}/mcp/${name.encodeURLPathPart()}/auth/callback") {
+            conn.authHeader?.let { header(HttpHeaders.Authorization, it) }; directoryHeader(directory)
+            contentType(ContentType.Application.Json); setBody(buildJsonObject { put("code", requireNotNull(code)) })
+        }.execute { check(it.status.isSuccess()) { "MCP OAuth completion failed: HTTP ${it.status.value}" } }
+    }
+    suspend fun mcpOAuthStatus(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) =
+        v2.mcpOAuthStatus(conn, integrationId, attemptId, directory)
+    suspend fun cancelMcpOAuth(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) =
+        v2.cancelMcpOAuth(conn, integrationId, attemptId, directory)
+    suspend fun removeMcp(conn: ServerConnection, name: String, directory: String?) {
+        if (!isV2(conn)) throw UnsupportedOperationException("Removing runtime MCP servers requires V2")
+        v2.removeMcp(conn, name, directory)
+    }
+    suspend fun mcpResources(conn: ServerConnection, directory: String?): dev.minios.ocremote.domain.model.McpResourceCatalog {
+        return if (isV2(conn)) v2.mcpResources(conn, directory) else readV1McpResources(httpClient, json, conn, directory)
     }
 
     // ============ Questions ============
@@ -916,7 +1421,8 @@ class OpenCodeApi @Inject constructor(
         conn: ServerConnection,
         requestId: String,
         answers: List<List<String>>,
-        directory: String? = null
+        directory: String? = null,
+        workspaceId: String? = null,
     ): Boolean {
         if (isV2(conn)) return v2.replyQuestion(conn, requestId, answers, directory)
         val url = "${conn.baseUrl}/question/$requestId/reply"
@@ -924,6 +1430,8 @@ class OpenCodeApi @Inject constructor(
         val result = httpClient.post(url) {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
             setBody(io.ktor.http.content.TextContent(bodyJson, ContentType.Application.Json))
         }
         Log.i(
@@ -940,13 +1448,16 @@ class OpenCodeApi @Inject constructor(
     suspend fun rejectQuestion(
         conn: ServerConnection,
         requestId: String,
-        directory: String? = null
+        directory: String? = null,
+        workspaceId: String? = null,
     ): Boolean {
         if (isV2(conn)) return v2.rejectQuestion(conn, requestId, directory)
         val url = "${conn.baseUrl}/question/$requestId/reject"
         val result = httpClient.post(url) {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }
         Log.i(TAG, "Question reject: request=$requestId status=${result.status.value}")
         return result.status.isSuccess()
@@ -956,11 +1467,13 @@ class OpenCodeApi @Inject constructor(
      * List pending question requests.
      * GET /question
      */
-    suspend fun listPendingQuestions(conn: ServerConnection, directory: String? = null): List<QuestionRequest> {
+    suspend fun listPendingQuestions(conn: ServerConnection, directory: String? = null, workspaceId: String? = null): List<QuestionRequest> {
         if (isV2(conn)) return v2.questions(conn, directory)
         val response = httpClient.get("${conn.baseUrl}/question") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }
         Log.i(TAG, "Pending questions request: status=${response.status.value}")
         return response.body()
@@ -969,25 +1482,27 @@ class OpenCodeApi @Inject constructor(
     // ============ Config / Providers ============
 
     /**
-     * Get available providers and models.
-     * GET /config/providers
+     * Get connected providers and models for the selected scope.
+     * V1's /config/providers may retain its pre-auth instance snapshot; /provider is also
+     * used by the web client and merges that snapshot with the current credential catalog.
      */
-    suspend fun getProviders(conn: ServerConnection, directory: String? = null): ProvidersResponse {
-        if (isV2(conn)) { val catalog = v2.providers(conn, directory); return ProvidersResponse(catalog.all.filter { it.id in catalog.connected }, catalog.default) }
-        return httpClient.get("${conn.baseUrl}/config/providers") {
-            conn.authHeader?.let { header("Authorization", it) }
-            directoryHeader(directory)
-        }.body()
+    suspend fun getProviders(conn: ServerConnection, directory: String? = null, workspaceId: String? = null): ProvidersResponse {
+        val catalog = listProviderCatalog(conn, directory, workspaceId)
+        val connected = catalog.connected.toSet()
+        return ProvidersResponse(catalog.all.filter { it.id in connected }, catalog.default.filterKeys { it in connected })
     }
 
     /**
      * Get provider catalog with connection status.
      * GET /provider
      */
-    suspend fun listProviderCatalog(conn: ServerConnection): ProviderCatalogResponse {
-        if (isV2(conn)) return v2.providers(conn)
+    suspend fun listProviderCatalog(conn: ServerConnection, directory: String? = null, workspaceId: String? = null): ProviderCatalogResponse {
+        if (isV2(conn)) return v2.providers(conn, directory)
         return httpClient.get("${conn.baseUrl}/provider") {
             conn.authHeader?.let { header("Authorization", it) }
+            directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
     }
 
@@ -1103,11 +1618,13 @@ class OpenCodeApi @Inject constructor(
      * Get current server config.
      * GET /config
      */
-    suspend fun getConfig(conn: ServerConnection, directory: String? = null): ServerConfigResponse {
+    suspend fun getConfig(conn: ServerConnection, directory: String? = null, workspaceId: String? = null): ServerConfigResponse {
         if (isV2(conn)) return v2.config(conn, directory)
         return httpClient.get("${conn.baseUrl}/config") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
     }
 
@@ -1166,54 +1683,68 @@ class OpenCodeApi @Inject constructor(
      * List available slash commands.
      * GET /command
      */
-    suspend fun listCommands(conn: ServerConnection): List<CommandInfo> {
-        if (isV2(conn)) return v2.commands(conn)
+    suspend fun listCommands(conn: ServerConnection, directory: String? = null, workspaceId: String? = null): List<CommandInfo> {
+        if (isV2(conn)) return v2.commands(conn, directory)
         return httpClient.get("${conn.baseUrl}/command") {
             conn.authHeader?.let { header("Authorization", it) }
+            directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
     }
 
     // ============ Files ============
 
-    suspend fun fileCapabilities(conn: ServerConnection): WorkspaceFileCapabilities =
-        workspaceFileCapabilities(ServerProtocolRegistry.resolve(httpClient, json, conn))
+    private suspend fun fileUsesV2(conn: ServerConnection, workspaceId: String?): Boolean {
+        val modern = isV2(conn)
+        if (modern && workspaceId != null) throw UnsupportedOperationException("Legacy workspace IDs are not V2 locations")
+        return modern
+    }
+    suspend fun fileCapabilities(conn: ServerConnection, workspaceId: String? = null): WorkspaceFileCapabilities =
+        workspaceFileCapabilities(if (fileUsesV2(conn, workspaceId)) ServerProtocol.V2 else ServerProtocol.V1)
 
     suspend fun downloadFile(conn: ServerConnection, path: String, directory: String?,
-        output: java.io.OutputStream, base64Encoded: Boolean = false, onProgress: (Long, Long?) -> Unit): String? {
-        if (isV2(conn)) return v2.downloadFile(conn, path, directory, output, onProgress)
+        output: java.io.OutputStream, base64Encoded: Boolean = false, workspaceId: String? = null, onProgress: (Long, Long?) -> Unit): String? {
+        if (fileUsesV2(conn, workspaceId)) return v2.downloadFile(conn, path, directory, output, onProgress)
         if (base64Encoded) {
-            val target = directory?.takeIf(String::isNotBlank)?.let { serverFileRequest(path, it) }
-            return httpClient.prepareGet("${conn.baseUrl}/file/content") {
-                conn.authHeader?.let { header("Authorization", it) }
-                (target?.directory ?: directory)?.let { parameter("directory", it) }
-                directoryHeader(target?.directory ?: directory)
-                parameter("path", target?.path ?: path)
-            }.execute { response ->
-                check(response.status.isSuccess()) { "File download failed (HTTP ${response.status.value})" }
-                withContext(Dispatchers.IO) {
-                    val context = kotlinx.coroutines.currentCoroutineContext()
-                    var written = 0L
-                    var reported = 0L
-                    val progress = object : java.io.OutputStream() {
-                        override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
-                        override fun write(bytes: ByteArray, offset: Int, length: Int) {
-                            context.ensureActive()
-                            output.write(bytes, offset, length)
-                            written += length
-                            if (written - reported >= 65_536) {
-                                onProgress(written, null)
-                                reported = written
+            val target = if (workspaceId == null) directory?.takeIf(String::isNotBlank)?.let { serverFileRequest(path, it) } else null
+            return httpClient.withOwnedStreamCall { owner ->
+                httpClient.prepareGet("${conn.baseUrl}/file/content") {
+                    owner.tag(this)
+                    conn.authHeader?.let { header("Authorization", it) }
+                    (target?.directory ?: directory)?.let { parameter("directory", it) }
+                    directoryHeader(target?.directory ?: directory)
+                    parameter("path", target?.path ?: path)
+                    workspaceId?.let { parameter("workspace", it) }
+                }.execute { response ->
+                    owner.consume(response) {
+                        requireOpenCodeResponse(response, json)
+                        withContext(Dispatchers.IO) {
+                            val context = kotlinx.coroutines.currentCoroutineContext()
+                            var written = 0L
+                            var reported = 0L
+                            val progress = object : java.io.OutputStream() {
+                                override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
+                                override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                                    context.ensureActive()
+                                    output.write(bytes, offset, length)
+                                    written += length
+                                    if (written - reported >= 65_536) {
+                                        onProgress(written, null)
+                                        reported = written
+                                    }
+                                }
                             }
+                            val mime = downloadV1Binary(response.bodyAsChannel().toInputStream(), progress)
+                            output.flush()
+                            onProgress(written, written)
+                            mime
                         }
                     }
-                    val mime = downloadV1Binary(response.bodyAsChannel().toInputStream(), progress)
-                    output.flush()
-                    onProgress(written, written)
-                    mime
                 }
             }
         }
-        val content = readFile(conn, path, directory)
+        val content = readFile(conn, path, directory, workspaceId = workspaceId)
         check(content.type != "binary" || content.content.isNotEmpty()) { "This V1 server does not expose the binary file contents" }
         val bytes = if (content.encoding == "base64") Base64.getMimeDecoder().decode(content.content)
             else content.content.toByteArray(Charsets.UTF_8)
@@ -1222,43 +1753,66 @@ class OpenCodeApi @Inject constructor(
         return content.mimeType
     }
 
-    suspend fun writeWorkspaceFile(conn: ServerConnection, path: String, directory: String, bytes: ByteArray) {
-        check(isV2(conn)) { "File writes are unavailable on the V1 API" }
+    suspend fun writeWorkspaceFile(conn: ServerConnection, path: String, directory: String, bytes: ByteArray, workspaceId: String? = null) {
+        check(fileUsesV2(conn, workspaceId)) { "File writes are unavailable on the V1 API" }
         v2.writeFile(conn, path, directory, bytes)
     }
 
     suspend fun uploadWorkspaceFile(conn: ServerConnection, path: String, directory: String,
-        input: java.io.InputStream, onProgress: (Long) -> Unit) {
-        check(isV2(conn)) { "File upload is unavailable on the V1 API" }
-        v2.uploadFile(conn, path, directory, input, onProgress)
+        input: java.io.InputStream, workspaceId: String? = null, beforeDispatch: () -> Unit = {}, onProgress: (Long) -> Unit) {
+        check(fileUsesV2(conn, workspaceId)) { "File upload is unavailable on the V1 API" }
+        beforeDispatch()
+        transferV2.uploadFile(conn, path, directory, input, onProgress)
     }
 
-    suspend fun fileStatuses(conn: ServerConnection, directory: String): List<WorkspaceGitStatus> {
-        check(!isV2(conn)) { "File status is unavailable on the V2 filesystem API" }
-        return httpClient.get("${conn.baseUrl}/file/status") { conn.authHeader?.let { header("Authorization", it) }; directoryHeader(directory) }.body()
+    suspend fun fileStatuses(conn: ServerConnection, directory: String, workspaceId: String? = null): List<WorkspaceGitStatus> {
+        check(!fileUsesV2(conn, workspaceId)) { "File status is unavailable on the V2 filesystem API" }
+        return httpClient.get("${conn.baseUrl}/file/status") {
+            conn.authHeader?.let { header("Authorization", it) }; directoryHeader(directory)
+            parameter("directory", directory); workspaceId?.let { parameter("workspace", it) }
+        }.body()
     }
 
-    suspend fun workspaceVcsStatus(conn: ServerConnection, directory: String): List<WorkspaceVcsChange> {
-        if (isV2(conn)) return v2.vcsStatus(conn, directory)
-        return readWorkspaceVcsV1(httpClient, json, conn, "/vcs/status", directory) ?: fileStatuses(conn, directory).map {
+    suspend fun workspaceRawPatch(conn: ServerConnection, directory: String, workspaceId: String? = null): String =
+        LegacyPatchApi(httpClient, json).raw(conn, directory, workspaceId)
+
+    suspend fun applyWorkspacePatch(conn: ServerConnection, directory: String, workspaceId: String? = null, patch: String): Boolean =
+        LegacyPatchApi(httpClient, json).apply(conn, directory, workspaceId, patch)
+
+    suspend fun workspaceVcsStatus(conn: ServerConnection, directory: String, workspaceId: String? = null): List<WorkspaceVcsChange> {
+        if (fileUsesV2(conn, workspaceId)) return v2.vcsStatus(conn, directory)
+        return readWorkspaceVcsV1(httpClient, json, conn, "/vcs/status", directory, workspaceId = workspaceId) ?: fileStatuses(conn, directory, workspaceId).map {
             WorkspaceVcsChange(it.path, it.additions, it.deletions, it.status)
         }
     }
 
-    suspend fun workspaceVcsDiff(conn: ServerConnection, directory: String, mode: WorkspaceDiffMode): List<WorkspaceVcsChange> {
-        val isV2 = isV2(conn)
+    suspend fun workspaceVcsReviewBase(conn: ServerConnection, directory: String): WorkspaceReviewBase? {
+        check(isV2(conn)) { "Review base discovery requires OpenCode V2" }
+        return v2.vcsReviewBase(conn, directory)
+    }
+
+    suspend fun workspaceVcsBranches(conn: ServerConnection, directory: String): List<String> {
+        check(isV2(conn)) { "Branch discovery requires OpenCode V2" }
+        return v2.vcsBranches(conn, directory)
+    }
+
+    suspend fun workspaceVcsDiff(conn: ServerConnection, directory: String, mode: WorkspaceDiffMode, workspaceId: String? = null, base: String? = null): List<WorkspaceVcsChange> {
+        val isV2 = fileUsesV2(conn, workspaceId)
+        require(isV2 || base == null) { "Explicit review base requires OpenCode V2" }
         val query = mapOf("mode" to workspaceDiffMode(mode, isV2), "context" to "3")
-        if (isV2) return v2.vcsDiff(conn, directory, mode)
-        return readWorkspaceVcsV1(httpClient, json, conn, "/vcs/diff", directory, query)
+        if (isV2) return v2.vcsDiff(conn, directory, mode, base)
+        return readWorkspaceVcsV1(httpClient, json, conn, "/vcs/diff", directory, query, workspaceId)
             ?: error("This server does not support the project diff API")
     }
 
-    suspend fun searchText(conn: ServerConnection, pattern: String, directory: String? = null): List<SearchMatch> {
-        if (isV2(conn)) error("Text search is unavailable in the OpenCode v2 API")
+    suspend fun searchText(conn: ServerConnection, pattern: String, directory: String? = null, workspaceId: String? = null): List<SearchMatch> {
+        if (fileUsesV2(conn, workspaceId)) error("Text search is unavailable in the OpenCode v2 API")
         val matches: JsonArray = httpClient.get("${conn.baseUrl}/find") {
             conn.authHeader?.let { header("Authorization", it) }
             parameter("pattern", pattern)
             directoryHeader(directory)
+            directory?.let { parameter("directory", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
         return matches.mapNotNull { element ->
             val match = element as? JsonObject ?: return@mapNotNull null
@@ -1273,8 +1827,8 @@ class OpenCodeApi @Inject constructor(
         }
     }
 
-    suspend fun findFiles(conn: ServerConnection, query: String, type: String? = null, directory: String? = null, limit: Int? = null, dirs: String? = null): List<String> {
-        if (isV2(conn)) return v2.findFiles(conn, query, type, directory, limit)
+    suspend fun findFiles(conn: ServerConnection, query: String, type: String? = null, directory: String? = null, limit: Int? = null, dirs: String? = null, workspaceId: String? = null): List<String> {
+        if (fileUsesV2(conn, workspaceId)) return v2.findFiles(conn, query, type, directory, limit)
         return httpClient.get("${conn.baseUrl}/find/file") {
             conn.authHeader?.let { header("Authorization", it) }
             directory?.let {
@@ -1285,13 +1839,14 @@ class OpenCodeApi @Inject constructor(
             type?.let { parameter("type", it) }
             limit?.let { parameter("limit", it) }
             dirs?.let { parameter("dirs", it) }
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
     }
 
     suspend fun readFile(conn: ServerConnection, path: String, directory: String? = null,
-        maxResponseBytes: Long = 32L * 1024 * 1024): FileContent {
-        if (isV2(conn)) return v2.readFile(conn, path, directory, minOf(maxResponseBytes, 8L * 1024 * 1024))
-        val target = directory?.takeIf(String::isNotBlank)?.let { serverFileRequest(path, it) }
+        maxResponseBytes: Long = 32L * 1024 * 1024, workspaceId: String? = null): FileContent {
+        if (fileUsesV2(conn, workspaceId)) return v2.readFile(conn, path, directory, minOf(maxResponseBytes, 8L * 1024 * 1024))
+        val target = if (workspaceId == null) directory?.takeIf(String::isNotBlank)?.let { serverFileRequest(path, it) } else null
         return httpClient.prepareGet("${conn.baseUrl}/file/content") {
             conn.authHeader?.let { header("Authorization", it) }
             (target?.directory ?: directory)?.let {
@@ -1299,8 +1854,9 @@ class OpenCodeApi @Inject constructor(
             }
             directoryHeader(target?.directory ?: directory)
             parameter("path", target?.path ?: path)
+            workspaceId?.let { parameter("workspace", it) }
         }.execute { response ->
-            check(response.status.isSuccess()) { "File read failed (HTTP ${response.status.value})" }
+            requireOpenCodeResponse(response, json)
             withContext(Dispatchers.IO) {
                 V2LimitedInputStream(response.bodyAsChannel().toInputStream(), maxResponseBytes)
                     .reader(Charsets.UTF_8).use { input ->
@@ -1311,20 +1867,89 @@ class OpenCodeApi @Inject constructor(
         }
     }
 
-    suspend fun listDirectory(conn: ServerConnection, path: String = "", directory: String? = null): List<FileNode> {
-        if (isV2(conn)) return v2.listDirectory(conn, path, directory)
-        val response = httpClient.get("${conn.baseUrl}/file") {
+    /** Create a folder without a chat session, agent, provider, or shell interpolation. */
+    suspend fun createDirectory(conn: ServerConnection, parentDirectory: String, folderName: String): String {
+        val windows = isWindowsServerPath(parentDirectory) || parentDirectory.startsWith("\\\\") ||
+            parentDirectory.startsWith("//")
+        require(parentDirectory.startsWith('/') || windows) { "An absolute parent directory is required" }
+        val parent = if (windows) parentDirectory.replace('\\', '/') else parentDirectory
+        val name = (if (windows) folderName.replace('\\', '/') else folderName).trim().trim('/')
+            .replace(Regex("/+"), "/")
+        val segments = name.split('/')
+        require(name.isNotBlank() && segments.none { it == "." || it == ".." } &&
+            name.none { it.isISOControl() } &&
+            (!windows || name.none { it in "<>:\"|?*" })) { "Invalid folder name" }
+        val target = "${parent.trimEnd('/')}/$name"
+        suspend fun exists(): Boolean {
+            var relativeParent = ""
+            for (segment in segments) {
+                // V1 may return HTTP500 for a missing directory: only list confirmed parents.
+                val entry = listDirectory(conn, path = relativeParent, directory = parent).firstOrNull {
+                    (if (windows) it.name.substringAfterLast('\\') else it.name).equals(segment, ignoreCase = windows)
+                } ?: return false
+                if (entry.type != "directory") throw java.nio.file.FileAlreadyExistsException(target)
+                relativeParent = if (relativeParent.isEmpty()) segment else "$relativeParent/$segment"
+            }
+            return true
+        }
+
+        if (exists()) return target
+        val command = if (windows) "powershell.exe" else "mkdir"
+        val args = if (windows) listOf(
+            "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "[System.IO.Directory]::CreateDirectory('${target.replace("'", "''")}') | Out-Null",
+        ) else listOf("-p", "--", name)
+        val pty = createPty(conn, title = "mkdir", cwd = parent, directory = parent, command = command, args = args)
+        try {
+            val created = kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                while (true) {
+                    if (exists()) return@withTimeoutOrNull true
+                    val process = getPty(conn, pty.id, parent)
+                    // Recheck after exit: mkdir can finish between the listing and the process query.
+                    if (process == null || process.status == "exited") return@withTimeoutOrNull exists()
+                    kotlinx.coroutines.delay(100)
+                }
+                @Suppress("UNREACHABLE_CODE") false
+            }
+            check(created == true) { "Directory was not created" }
+            return target
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                kotlinx.coroutines.withTimeoutOrNull(3_000) {
+                    try {
+                        removePty(conn, pty.id, directory = parent)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (error !is OpenCodeHttpException || error.statusCode != 404) {
+                            Log.e("OpenCodeApi", "Failed to remove folder creation PTY", error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun listDirectory(conn: ServerConnection, path: String = "", directory: String? = null, workspaceId: String? = null): List<FileNode> {
+        if (fileUsesV2(conn, workspaceId)) return v2.listDirectory(conn, path, directory)
+        return httpClient.prepareGet("${conn.baseUrl}/file") {
             conn.authHeader?.let { header("Authorization", it) }
             directory?.let {
                 parameter("directory", it)
             }
             directoryHeader(directory)
             parameter("path", path)
+            workspaceId?.let { parameter("workspace", it) }
+        }.execute { response ->
+            requireOpenCodeResponse(response, json)
+            withContext(Dispatchers.IO) {
+                V2LimitedInputStream(response.bodyAsChannel().toInputStream(), 8L * 1024 * 1024).reader(Charsets.UTF_8).use { input ->
+                    val payload = readV2Response(json, input, "/file")
+                    check(payload is JsonArray) { "Server did not return a directory listing" }
+                    json.decodeFromJsonElement<List<FileNode>>(payload)
+                }
+            }
         }
-        check(response.status.isSuccess()) { "Directory listing failed (HTTP ${response.status.value})" }
-        val payload = response.body<JsonElement>()
-        check(payload is JsonArray) { "Server did not return a directory listing" }
-        return json.decodeFromJsonElement(payload)
     }
 }
 
@@ -1332,15 +1957,19 @@ class PtySocket(
     private val session: ClientWebSocketSession
 ) {
     suspend fun send(input: String) {
-        session.send(input)
+        try { session.send(input) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { throw java.io.IOException("PTY input failed: ${e.javaClass.simpleName}") }
     }
 
     suspend fun close() {
-        session.close(CloseReason(CloseReason.Codes.NORMAL, "closed"))
+        try { session.close(CloseReason(CloseReason.Codes.NORMAL, "closed")) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { throw java.io.IOException("PTY disconnect failed: ${e.javaClass.simpleName}") }
     }
 
     suspend fun readLoop(onText: suspend (String) -> Unit) {
-        for (frame in session.incoming) {
+        try { for (frame in session.incoming) {
             when (frame) {
                 is Frame.Text -> onText(frame.readText())
                 is Frame.Binary -> {
@@ -1351,7 +1980,8 @@ class PtySocket(
                 }
                 else -> { /* ignore */ }
             }
-        }
+        } } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { throw java.io.IOException("PTY stream failed: ${e.javaClass.simpleName}") }
     }
 }
 
@@ -1379,11 +2009,11 @@ data class ProjectDirectory(
 data class WorkspaceInfo(
     val id: String,
     val type: String,
-    val branch: String,
+    val branch: String? = null,
     val name: String? = null,
-    val directory: String,
+    val directory: String? = null,
     @SerialName("projectID") val projectId: String,
-    val timeUsed: Long,
+    val timeUsed: Long = 0,
     val extra: JsonElement? = null,
 )
 
@@ -1410,6 +2040,7 @@ data class V2FileAttachment(
     val uri: String,
     val name: String? = null,
     val description: String? = null,
+    val source: JsonElement? = null,
 )
 
 @Serializable
@@ -1445,7 +2076,8 @@ data class PromptPart(
     val path: String? = null,
     val mime: String? = null,
     val url: String? = null,
-    val filename: String? = null
+    val filename: String? = null,
+    val source: JsonElement? = null,
 )
 
 @Serializable
@@ -1458,7 +2090,9 @@ data class ShellRequest(
 @Serializable
 data class PtyCreateRequest(
     val title: String? = null,
-    val cwd: String? = null
+    val cwd: String? = null,
+    val command: String? = null,
+    val args: List<String>? = null,
 )
 
 @Serializable
@@ -1560,11 +2194,14 @@ data class PermissionRequest(
 data class McpStatus(
     val status: String,
     val error: String? = null,
+    val title: String? = null,
+    @SerialName("integrationID") val integrationId: String? = null,
 )
 
 @Serializable
 data class McpAuthStart(
     val authorizationUrl: String,
+    val oauthState: String? = null,
 )
 
 @Serializable
@@ -1574,6 +2211,8 @@ data class QuestionRequest(
     val questions: List<QuestionInfo>,
     val tool: ToolRef? = null,
     val requiresWebUi: Boolean = false,
+    @kotlinx.serialization.Transient
+    val nativeForm: JsonObject? = null,
 )
 
 @Serializable
@@ -1697,7 +2336,8 @@ data class ProviderInfo(
     val env: List<String> = emptyList(),
     val key: String? = null,
     val options: Map<String, JsonElement> = emptyMap(),
-    val models: Map<String, ProviderModel> = emptyMap()
+    val models: Map<String, ProviderModel> = emptyMap(),
+    @SerialName("integrationID") val integrationId: String? = null,
 )
 
 @Serializable

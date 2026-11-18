@@ -73,6 +73,8 @@ fun DiagnosticsScreen(
     val entries by viewModel.entries.collectAsState()
     val logLevel by viewModel.logLevel.collectAsState()
     val exportEntryLimit by viewModel.exportEntryLimit.collectAsState()
+    val exportLimitSaving by viewModel.exportLimitSaving.collectAsState()
+    val exportLimitError by viewModel.exportLimitError.collectAsState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val isAmoled = isAmoledTheme()
@@ -358,18 +360,14 @@ fun DiagnosticsScreen(
     }
 
     if (showExportLimitDialog) {
-        SettingsPickerDialog(
-            title = stringResource(R.string.diagnostics_export_count),
-            options = DiagnosticLogRepository.EXPORT_ENTRY_LIMITS.map { limit ->
-                limit.toString() to stringResource(R.string.diagnostics_export_count_value, limit)
-            },
-            selectedKey = exportEntryLimit.toString(),
-            onSelect = { limit ->
-                viewModel.setExportEntryLimit(limit.toInt())
-                showExportLimitDialog = false
+        DiagnosticExportLimitDialog(
+            current = exportEntryLimit,
+            onSave = { limit ->
+                viewModel.setExportEntryLimit(limit) { showExportLimitDialog = false }
             },
             onDismiss = { showExportLimitDialog = false },
-            maxHeight = 460,
+            saving = exportLimitSaving,
+            failed = exportLimitError,
         )
     }
 }

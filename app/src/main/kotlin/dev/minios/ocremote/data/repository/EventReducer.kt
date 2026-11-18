@@ -51,20 +51,44 @@ data class V2InboxInfo(
 )
 data class WorkspaceScope(val serverId: String, val workspaceId: String)
 
+/** Reducer-local write token, independent of coarse server timestamps and StateFlow equality. */
+internal data class SessionShareRevision(val serverId: String, val sessionId: String, val revision: Long)
+
 /**
  * Event Reducer - processes SSE events and updates app state
  * 
  * This is the central state management for the app.
  * All SSE events flow through here and mutate the reactive state.
  * 
- * Supports multiple servers simultaneously. Session UUIDs are globally unique,
- * so all data maps are keyed by sessionId. A separate serverId→sessionIds map
- * tracks which sessions belong to which server for per-server cleanup.
+ * One instance is owned by ServerEventStore for each server. Remote IDs are unique
+ * only within that instance; cloned/imported server databases can share IDs.
  * 
  * Similar to the event-reducer.ts in the WebUI.
  */
-@Singleton
-class EventReducer @Inject constructor() {
+class EventReducer(private val collectScopedEvidence: Boolean = true) {
+    // Auxiliary history reducers disable this collector, preventing recursive store creation.
+    private val scopedSubagents = if (collectScopedEvidence) SubagentEvidenceStore() else null
+    internal val subagentEvidence = scopedSubagents?.state
+        ?: MutableStateFlow<Map<String, ScopedSubagentEvidence>>(emptyMap()).asStateFlow()
+    internal fun captureSubagentRevision(serverId: String) = scopedSubagents?.capture(serverId) ?: 0L
+    internal fun reconcileSubagentStatuses(serverId: String, expected: Long, values: Map<String, SessionStatus>,
+        unknown: Set<String> = emptySet()) = scopedSubagents?.statuses(serverId, expected, values, unknown) ?: false
+    internal fun reconcileSubagentPending(serverId: String, expected: Long, sessionIds: Set<String>,
+        values: List<PendingInteraction>) = scopedSubagents?.pending(serverId, expected, sessionIds, values) ?: false
+    private val _fileChanges = kotlinx.coroutines.flow.MutableSharedFlow<dev.minios.ocremote.domain.model.ServerFileChange>(
+        extraBufferCapacity = 64, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+    val fileChanges: kotlinx.coroutines.flow.SharedFlow<dev.minios.ocremote.domain.model.ServerFileChange> = _fileChanges
+    private val _terminalChanges = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, String>>(
+        extraBufferCapacity = 64, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+    val terminalChanges: kotlinx.coroutines.flow.SharedFlow<Pair<String, String>> = _terminalChanges
+    private val _artifactChanges = kotlinx.coroutines.flow.MutableSharedFlow<String?>(extraBufferCapacity = 64,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    val artifactChanges: kotlinx.coroutines.flow.SharedFlow<String?> = _artifactChanges
+    private val _sessionDetailsChanges = kotlinx.coroutines.flow.MutableSharedFlow<String?>(extraBufferCapacity = 64,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    val sessionDetailsChanges: kotlinx.coroutines.flow.SharedFlow<String?> = _sessionDetailsChanges
     private val pendingLock = Any()
     private var pendingRevision = 0L
     private val v2InboxLock = Any()
@@ -82,9 +106,58 @@ class EventReducer @Inject constructor() {
     
     private val _sessions = MutableStateFlow<List<Session>>(emptyList())
     val sessions: StateFlow<List<Session>> = _sessions.asStateFlow()
+    // Accessed only under pendingLock, like every session writer. Never reset the sequence on clear:
+    // deleting/reloading an identical session must not make a pending URL-only acknowledgement current.
+    private var nextSessionRevision = 0L
+    private val sessionRevisions = mutableMapOf<String, Long>()
+    private fun advanceSessionRevision(sessionId: String) {
+        sessionRevisions[sessionId] = ++nextSessionRevision
+    }
+
+    internal fun captureSessionShareRevision(serverId: String, sessionId: String): SessionShareRevision? = synchronized(pendingLock) {
+        if (sessionId !in _serverSessions.value[serverId].orEmpty() || _sessions.value.none { it.id == sessionId }) null
+        else sessionRevisions[sessionId]?.let { SessionShareRevision(serverId, sessionId, it) }
+    }
+
+    /** A URL has no snapshot timestamp. Change only share, iff no source-session write intervened. */
+    internal fun updateSessionShareIfUnchanged(expected: SessionShareRevision, share: Session.Share): Boolean = synchronized(pendingLock) {
+        if (expected.sessionId !in _serverSessions.value[expected.serverId].orEmpty() ||
+            sessionRevisions[expected.sessionId] != expected.revision) return@synchronized false
+        val sessions = _sessions.value
+        val index = sessions.indexOfFirst { it.id == expected.sessionId }
+        if (index < 0) return@synchronized false
+        val updated = sessions[index].copy(share = share)
+        advanceSessionRevision(expected.sessionId)
+        _sessions.value = sessions.toMutableList().also { it[index] = updated }
+        true
+    }
+    // Monotonic location epochs preserve A→B→A moves even when session StateFlow conflates them.
+    private val _sessionLocationRevisions = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val sessionLocationRevisions = _sessionLocationRevisions.asStateFlow()
+    private fun advanceSessionLocations(ids: Set<String>) {
+        _sessionLocationRevisions.update { revisions ->
+            revisions + ids.associateWith { (revisions[it] ?: 0L) + 1L }
+        }
+    }
     
     private val _sessionStatuses = MutableStateFlow<Map<String, SessionStatus>>(emptyMap())
     val sessionStatuses: StateFlow<Map<String, SessionStatus>> = _sessionStatuses.asStateFlow()
+    private val statusLock = Any()
+    private var statusRevision = 0L
+    private fun writeSessionStatuses(transform: (Map<String, SessionStatus>) -> Map<String, SessionStatus>) =
+        synchronized(statusLock) {
+            statusRevision++
+            _sessionStatuses.value = transform(_sessionStatuses.value)
+        }
+    internal fun captureSessionStatusRevision(): Long = synchronized(statusLock) { statusRevision }
+    /** Do not overwrite SSE (including Busy → Idle → Busy ABA) with an older REST snapshot. */
+    internal fun reconcileChildStatuses(expected: Long, statuses: Map<String, SessionStatus>): Boolean =
+        synchronized(statusLock) {
+            if (statusRevision != expected) false else {
+                writeSessionStatuses { it + statuses }
+                true
+            }
+        }
     
     private val _messages = MutableStateFlow<Map<String, List<Message>>>(emptyMap()) // sessionId -> messages
     val messages: StateFlow<Map<String, List<Message>>> = _messages.asStateFlow()
@@ -128,7 +201,12 @@ class EventReducer @Inject constructor() {
      * @param serverId The server this event came from (used for session tracking)
      */
     fun processEvent(event: SseEvent, serverId: String, directory: String? = null, workspaceId: String? = null) {
+        scopedSubagents?.event(serverId, event)
         when (event) {
+            is SseEvent.SessionDetailsChanged -> { _sessionDetailsChanges.tryEmit(event.sessionId) }
+            is SseEvent.ArtifactsChanged -> { _artifactChanges.tryEmit(event.directory) }
+            is SseEvent.ServerCatalogChanged -> Unit
+            is SseEvent.PersistentTerminalsChanged -> { _terminalChanges.tryEmit(serverId to event.sessionId) }
             is SseEvent.ServerConnected -> handleServerConnected()
             is SseEvent.ServerHeartbeat -> { /* No-op */ }
             is SseEvent.ServerInstanceDisposed -> handleServerInstanceDisposed(event, serverId)
@@ -145,7 +223,18 @@ class EventReducer @Inject constructor() {
             is SseEvent.WorktreeReady, is SseEvent.WorktreeFailed -> Unit
             
             is SseEvent.SessionCreated -> handleSessionCreated(event, serverId)
+            is SseEvent.SkillActivated -> {
+                trackSession(serverId, event.message.info.sessionId)
+                mergeMessages(event.message.info.sessionId, listOf(event.message))
+            }
+            is SseEvent.FileSystemChanged -> _fileChanges.tryEmit(
+                dev.minios.ocremote.domain.model.ServerFileChange(serverId, event.directory, event.file, event.event),
+            ).let { Unit }
             is SseEvent.SessionUpdated -> handleSessionUpdated(event, serverId)
+            is SseEvent.SessionArchiveChanged -> updateSessionSelection(serverId, event.sessionId, event.timestamp) {
+                if (event.timestamp < it.time.updated) it
+                else it.copy(time = it.time.copy(archived = if (event.archived) event.timestamp else null))
+            }
             is SseEvent.SessionAgentSelected -> updateSessionSelection(serverId, event.sessionId, event.timestamp) {
                 it.copy(agent = event.agent)
             }
@@ -167,17 +256,12 @@ class EventReducer @Inject constructor() {
                     handleMessageRemoved(SseEvent.MessageRemoved(event.sessionId, it.id))
                 }
             }
-            is SseEvent.SessionRenamed -> _sessions.update { sessions ->
-                sessions.map { if (it.id == event.sessionId) it.copy(title = event.title) else it }
+            is SseEvent.SessionRenamed -> updateSessionSelection(serverId, event.sessionId, event.timestamp) { it.copy(title = event.title) }
+            is SseEvent.SessionMetadataUpdated -> updateSessionSelection(serverId, event.sessionId, event.timestamp) {
+                it.copy(metadata = event.metadata)
             }
-            is SseEvent.SessionMoved -> _sessions.update { sessions ->
-                sessions.map {
-                    if (it.id == event.sessionId) it.copy(
-                        directory = event.directory,
-                        workspaceId = event.workspaceId,
-                        projectId = event.projectId.ifBlank { it.projectId },
-                    ) else it
-                }
+            is SseEvent.SessionMoved -> updateSessionSelection(serverId, event.sessionId, event.timestamp) {
+                it.copy(directory = event.directory, workspaceId = event.workspaceId, projectId = event.projectId.ifBlank { it.projectId })
             }
             is SseEvent.SessionDeleted -> handleSessionDeleted(event)
             is SseEvent.SessionStatus -> handleSessionStatus(event, serverId)
@@ -347,24 +431,28 @@ class EventReducer @Inject constructor() {
         sessionId: String,
         timestamp: Long,
         transform: (Session) -> Session,
-    ) {
+    ) = synchronized(pendingLock) {
+        scopedSubagents?.selection(serverId, sessionId, timestamp, transform)
         trackSession(serverId, sessionId)
+        val previous = _sessions.value.firstOrNull { it.id == sessionId }
+        if (previous != null && (timestamp <= 0 || timestamp >= previous.time.updated)) advanceSessionRevision(sessionId)
         _sessions.update { sessions ->
             sessions.map {
-                if (it.id != sessionId) it else transform(it).let { updated ->
+                if (it.id != sessionId || timestamp > 0 && timestamp < it.time.updated) it else transform(it).let { updated ->
                     updated.copy(time = updated.time.copy(updated = maxOf(updated.time.updated, timestamp)))
                 }
             }.sortedByDescending { it.time.updated }
         }
+        val current = _sessions.value.firstOrNull { it.id == sessionId }
+        if (previous != null && current != null && (previous.workspaceId != current.workspaceId || previous.directory != current.directory)) {
+            advanceSessionLocations(setOf(sessionId))
+            removePendingForSessions(setOf(sessionId))
+        }
     }
     
     private fun handleSessionCreated(event: SseEvent.SessionCreated, serverId: String) {
-        trackSession(serverId, event.info.id)
-        _sessions.update { current ->
-            (current.filterNot { it.id == event.info.id } + event.info)
-                .sortedByDescending { it.time.updated }
-        }
-        _sessionStatuses.update { current ->
+        upsertSession(serverId, event.info)
+        writeSessionStatuses { current ->
             if (event.info.id in current) current else current + (event.info.id to SessionStatus.Idle)
         }
     }
@@ -425,7 +513,7 @@ class EventReducer @Inject constructor() {
             variant = model["variant"]?.jsonPrimitive?.contentOrNull,
             agent = event.agent,
         )))
-        _sessionStatuses.update { it + (event.sessionId to SessionStatus.Busy) }
+        writeSessionStatuses { it + (event.sessionId to SessionStatus.Busy) }
     }
 
     private fun handleNextStepEnded(event: SseEvent.NextStepEnded) {
@@ -678,22 +766,37 @@ class EventReducer @Inject constructor() {
         upsertSession(serverId, event.info)
     }
 
-    fun upsertSession(serverId: String, session: Session) {
-        val compacted = compactSessionForCache(session)
-        trackSession(serverId, compacted.id)
-        _sessions.update { current ->
-            val existingIndex = current.indexOfFirst { it.id == compacted.id }
-            val updated = if (existingIndex >= 0) {
-                val existing = current[existingIndex]
-                if (existing.time.updated > compacted.time.updated) return@update current
-                current.toMutableList().apply { set(existingIndex, compacted) }
-            } else {
-                if (BuildConfig.DEBUG) Log.d(TAG, "Session ${compacted.id} not found, upserting (title=${compacted.title})")
-                current + compacted
-            }
-            updated.sortedByDescending { it.time.updated }
-        }
+    fun upsertSession(serverId: String, session: Session) = setSessions(serverId, listOf(session))
+    internal fun captureChildSessionRevision(serverId: String, sessionId: String): Long =
+        scopedSubagents?.captureChild(serverId, sessionId) ?: 0L
+
+    internal fun reconcileChildSession(serverId: String, session: Session, expected: Long): Boolean {
+        if (scopedSubagents?.reconcileChild(serverId, session, expected) != true) return false
+        // Keep general consumers populated, using the already merged scoped execution evidence.
+        subagentEvidence.value[serverId]?.sessions?.get(session.id)?.let { setSessions(serverId, listOf(it)) }
+        return true
     }
+
+    /** Durable V2 lifecycle events carry execution evidence, unlike generic V1 Idle. */
+    private fun recordSessionExecution(sessionId: String, timestamp: Long?, outcome: String?): Boolean =
+        synchronized(pendingLock) {
+            if (timestamp == null || timestamp <= 0) return@synchronized true
+            val index = _sessions.value.indexOfFirst { it.id == sessionId }
+            if (index < 0) return@synchronized true
+            val session = _sessions.value[index]
+            if (timestamp < maxOf(session.time.busy ?: 0, session.time.idle ?: 0)) return@synchronized false
+            val updated = session.copy(
+                outcome = outcome ?: session.outcome,
+                time = session.time.copy(
+                    updated = maxOf(session.time.updated, timestamp),
+                    busy = if (outcome == null) timestamp else session.time.busy,
+                    idle = if (outcome != null) timestamp else session.time.idle,
+                ),
+            )
+            advanceSessionRevision(sessionId)
+            _sessions.value = _sessions.value.toMutableList().also { it[index] = updated }.sortedByDescending { it.time.updated }
+            true
+        }
     
     /** Register a session as belonging to a server */
     private fun trackSession(serverId: String, sessionId: String) {
@@ -706,12 +809,16 @@ class EventReducer @Inject constructor() {
     private fun handleSessionDeleted(event: SseEvent.SessionDeleted) {
         val sessionId = event.info.id
         val messageIds = _messages.value[sessionId].orEmpty().map { it.id }.toSet()
-        _serverSessions.update { current ->
-            current.mapValues { (_, sessionIds) -> sessionIds - sessionId }
-                .filterValues { it.isNotEmpty() }
+        synchronized(pendingLock) {
+            advanceSessionLocations(setOf(sessionId))
+            _serverSessions.update { current ->
+                current.mapValues { (_, sessionIds) -> sessionIds - sessionId }
+                    .filterValues { it.isNotEmpty() }
+            }
+            sessionRevisions.remove(sessionId)
+            _sessions.update { it.filter { session -> session.id != sessionId } }
         }
-        _sessions.update { it.filter { session -> session.id != sessionId } }
-        _sessionStatuses.update { it - sessionId }
+        writeSessionStatuses { it - sessionId }
         _messages.update { it - sessionId }
         _parts.update { current ->
             current.filter { (messageId, parts) -> messageId !in messageIds && parts.none { it.sessionId == sessionId } }
@@ -735,7 +842,8 @@ class EventReducer @Inject constructor() {
     
     private fun handleSessionStatus(event: SseEvent.SessionStatus, serverId: String) {
         trackSession(serverId, event.sessionId)
-        _sessionStatuses.update { it + (event.sessionId to event.status) }
+        if (event.status is SessionStatus.Busy && !recordSessionExecution(event.sessionId, event.timestamp, null)) return
+        writeSessionStatuses { it + (event.sessionId to event.status) }
         if (event.status is SessionStatus.Busy) {
             _sessionErrors.update { it - event.sessionId }
         }
@@ -743,7 +851,8 @@ class EventReducer @Inject constructor() {
     
     private fun handleSessionIdle(event: SseEvent.SessionIdle, serverId: String) {
         trackSession(serverId, event.sessionId)
-        _sessionStatuses.update { it + (event.sessionId to SessionStatus.Idle) }
+        if (event.outcome != null && !recordSessionExecution(event.sessionId, event.timestamp, event.outcome)) return
+        writeSessionStatuses { it + (event.sessionId to SessionStatus.Idle) }
     }
     
     private fun handleSessionDiff(event: SseEvent.SessionDiff) {
@@ -753,8 +862,9 @@ class EventReducer @Inject constructor() {
     private fun handleSessionError(event: SseEvent.SessionError) {
         Log.e(TAG, "Session ${event.sessionId} error: ${event.error.message}")
         event.sessionId?.let { sessionId ->
+            if (!recordSessionExecution(sessionId, event.timestamp, "failed")) return@let
             _sessionErrors.update { it + (sessionId to event.error) }
-            _sessionStatuses.update { it + (sessionId to SessionStatus.Idle) }
+            writeSessionStatuses { it + (sessionId to SessionStatus.Idle) }
         }
     }
     
@@ -1041,7 +1151,7 @@ class EventReducer @Inject constructor() {
     ) {
         val scope = sessionIds + statuses.keys
         scope.forEach { trackSession(serverId, it) }
-        _sessionStatuses.update { current ->
+        writeSessionStatuses { current ->
             current + scope.associateWith { statuses[it] ?: SessionStatus.Idle }
         }
     }
@@ -1092,25 +1202,37 @@ class EventReducer @Inject constructor() {
      * Load initial session list for a server.
      * Registers all session IDs as belonging to the given serverId.
      */
-    fun setSessions(serverId: String, sessions: List<Session>) {
+    fun setSessions(serverId: String, sessions: List<Session>) = synchronized(pendingLock) {
+        scopedSubagents?.sessions(serverId, sessions)
         val compactedSessions = sessions.map(::compactSessionForCache)
+        val previous = _sessions.value.associateBy { it.id }
         val sessionIds = compactedSessions.map { it.id }.toSet()
         _serverSessions.update { current ->
             val existing = current[serverId] ?: emptySet()
             current + (serverId to (existing + sessionIds))
         }
-        _sessions.update { current ->
-            // Merge: replace existing sessions by ID, add new ones
-            val updated = current.toMutableList()
-            for (session in compactedSessions) {
-                val idx = updated.indexOfFirst { it.id == session.id }
-                if (idx >= 0) {
-                    if (updated[idx].time.updated <= session.time.updated) updated[idx] = session
-                } else {
-                    updated.add(session)
+        // Every session writer holds pendingLock, so revision changes and list publication are atomic.
+        val updated = _sessions.value.toMutableList()
+        for (session in compactedSessions) {
+            val idx = updated.indexOfFirst { it.id == session.id }
+            if (idx >= 0) {
+                if (updated[idx].time.updated <= session.time.updated) {
+                    advanceSessionRevision(session.id)
+                    updated[idx] = session
                 }
+            } else {
+                advanceSessionRevision(session.id)
+                updated.add(session)
             }
-            updated.sortedByDescending { it.time.updated }
+        }
+        _sessions.value = updated.sortedByDescending { it.time.updated }
+        val changedContexts = _sessions.value.filter { current ->
+            val old = previous[current.id]
+            old != null && (old.workspaceId != current.workspaceId || old.directory != current.directory)
+        }.mapTo(mutableSetOf()) { it.id }
+        if (changedContexts.isNotEmpty()) {
+            advanceSessionLocations(changedContexts)
+            removePendingForSessions(changedContexts)
         }
     }
 
@@ -1119,14 +1241,16 @@ class EventReducer @Inject constructor() {
      * Useful for optimistic updates (e.g. aborting a session).
      */
     fun updateSessionStatus(sessionId: String, status: SessionStatus) {
-        _sessionStatuses.update { it + (sessionId to status) }
+        writeSessionStatuses { it + (sessionId to status) }
         if (BuildConfig.DEBUG) Log.d(TAG, "Manually updated session $sessionId status to $status")
     }
     
     /**
      * Load messages for a session
      */
-    fun mergeMessages(sessionId: String, messages: List<MessageWithParts>) {
+    fun mergeMessages(sessionId: String, messages: List<MessageWithParts>, serverId: String? = null) {
+        // Only the actual request owner may attribute REST history; a bare session ID cannot.
+        if (serverId != null) scopedSubagents?.history(serverId, sessionId, messages)
         val visibleMessages = messages.filterNot { isMessageRemoved(it.info.id) }
         _messages.update { current ->
             val merged = (current[sessionId].orEmpty() + visibleMessages.map { it.info })
@@ -1147,7 +1271,8 @@ class EventReducer @Inject constructor() {
     }
 
     /** Remove only locally cached history so the session can be fetched again without affecting server state. */
-    fun clearSessionHistory(sessionId: String) {
+    fun clearSessionHistory(sessionId: String, serverId: String? = null) {
+        if (serverId != null) scopedSubagents?.clearHistory(serverId, sessionId)
         val messageIds = _messages.value[sessionId].orEmpty().mapTo(mutableSetOf()) { it.id }
         _messages.update { it - sessionId }
         if (messageIds.isNotEmpty()) {
@@ -1175,9 +1300,13 @@ class EventReducer @Inject constructor() {
      * Clear all state (used when ALL servers disconnect)
      */
     fun clearAll() {
-        _serverSessions.value = emptyMap()
-        _sessions.value = emptyList()
-        _sessionStatuses.value = emptyMap()
+        scopedSubagents?.clearAll()
+        synchronized(pendingLock) {
+            _serverSessions.value = emptyMap()
+            sessionRevisions.clear()
+            _sessions.value = emptyList()
+        }
+        writeSessionStatuses { emptyMap() }
         _messages.value = emptyMap()
         _parts.value = emptyMap()
         _sessionDiffs.value = emptyMap()
@@ -1204,14 +1333,15 @@ class EventReducer @Inject constructor() {
      * Removes sessions belonging to that server and all associated data.
      */
     fun clearForServer(serverId: String) {
-        val sessionIds = _serverSessions.value[serverId] ?: emptySet()
-        
-        // Remove the server's session tracking
-        _serverSessions.update { it - serverId }
-        
-        // Remove sessions
-        _sessions.update { it.filter { s -> s.id !in sessionIds } }
-        _sessionStatuses.update { it - sessionIds }
+        scopedSubagents?.clear(serverId, false)
+        val sessionIds = synchronized(pendingLock) {
+            val ids = _serverSessions.value[serverId].orEmpty()
+            _serverSessions.update { it - serverId }
+            ids.forEach(sessionRevisions::remove)
+            _sessions.update { it.filter { s -> s.id !in ids } }
+            ids
+        }
+        writeSessionStatuses { it - sessionIds }
         _sessionDiffs.update { it - sessionIds }
         _sessionErrors.update { it - sessionIds }
         removePendingForSessions(sessionIds)
@@ -1246,6 +1376,7 @@ class EventReducer @Inject constructor() {
 
     /** Clear connection-scoped state without erasing persisted session history. */
     fun clearTransientForServer(serverId: String) {
+        scopedSubagents?.clear(serverId, true)
         val sessionIds = _serverSessions.value[serverId].orEmpty()
         removePendingForSessions(sessionIds)
         synchronized(v2InboxLock) {
@@ -1254,7 +1385,7 @@ class EventReducer @Inject constructor() {
             v2InboxRevision++
         }
         synchronized(deltaLock) { pendingDeltas.keys.removeAll { it.sessionId in sessionIds } }
-        _sessionStatuses.update { statuses ->
+        writeSessionStatuses { statuses ->
             statuses.mapValues { (sessionId, status) ->
                 if (sessionId in sessionIds && status !is SessionStatus.Idle) SessionStatus.Idle else status
             }

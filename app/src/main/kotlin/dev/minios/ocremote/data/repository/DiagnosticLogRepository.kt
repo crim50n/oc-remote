@@ -45,7 +45,7 @@ class DiagnosticLogRepository @Inject constructor(
     val logLevel: Flow<String> = dataStore.data.map { it[logLevelKey] ?: "INFO" }
     val exportEntryLimit: Flow<Int> = dataStore.data.map { preferences ->
         preferences[exportEntryLimitKey]
-            ?.takeIf(EXPORT_ENTRY_LIMITS::contains)
+            ?.takeIf { it in 1..MAX_EXPORT_ENTRY_LIMIT }
             ?: DEFAULT_EXPORT_ENTRY_LIMIT
     }
 
@@ -101,7 +101,7 @@ class DiagnosticLogRepository @Inject constructor(
 
     suspend fun setExportEntryLimit(limit: Int) {
         dataStore.edit {
-            it[exportEntryLimitKey] = limit.takeIf(EXPORT_ENTRY_LIMITS::contains) ?: DEFAULT_EXPORT_ENTRY_LIMIT
+            it[exportEntryLimitKey] = limit.takeIf { value -> value in 1..MAX_EXPORT_ENTRY_LIMIT } ?: DEFAULT_EXPORT_ENTRY_LIMIT
         }
     }
 
@@ -117,6 +117,10 @@ class DiagnosticLogRepository @Inject constructor(
         val LOG_LEVELS = listOf("ERROR", "WARN", "INFO", "DEBUG")
         val EXPORT_ENTRY_LIMITS = listOf(100, 250, 500, 1000)
         const val DEFAULT_EXPORT_ENTRY_LIMIT = 1000
+        const val MAX_EXPORT_ENTRY_LIMIT = 1000
+
+        fun parseExportEntryLimit(value: String): Int? = value.trim().toIntOrNull()
+            ?.takeIf { it in 1..MAX_EXPORT_ENTRY_LIMIT }
 
         fun export(
             entries: List<DiagnosticLogEntry>,

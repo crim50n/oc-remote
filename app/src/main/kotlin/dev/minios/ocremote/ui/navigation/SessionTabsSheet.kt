@@ -43,6 +43,21 @@ import dev.minios.ocremote.ui.components.isAmoledTheme
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
+internal fun sessionTabCandidates(
+    servers: List<ServerConfig>,
+    sessions: List<Session>,
+    serverSessions: Map<String, Set<String>>,
+    query: String,
+): List<Pair<ServerConfig, Session>> = servers.flatMap { server ->
+    sessions.filter {
+        it.serverId == server.id && it.id in serverSessions[server.id].orEmpty() &&
+            !it.isArchived && !it.isVoiceReasoning
+    }.map { server to it }
+}.sortedByDescending { it.second.time.updated }.filter { (server, session) ->
+    listOf(server.displayName, session.title.orEmpty(), session.directory)
+        .any { it.contains(query, ignoreCase = true) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SessionTabsSheet(
@@ -116,16 +131,16 @@ internal fun SessionTabsSheet(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
             LazyColumn(state = listState, modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(shownTabs.filter { tab -> query.isBlank() || listOf(tab.title,
+                items(ordinaryWorkspaceTabs(shownTabs, sessions).filter { tab -> query.isBlank() || listOf(tab.title,
                     servers.firstOrNull { it.id == tab.serverId }?.displayName.orEmpty(),
-                    sessions.firstOrNull { it.id == tab.sessionId }?.directory.orEmpty())
+                    sessions.firstOrNull { it.id == tab.sessionId && it.serverId == tab.serverId }?.directory.orEmpty())
                     .any { it.contains(query, ignoreCase = true) } }, key = { it.key }) { tab ->
                     val server = servers.firstOrNull { it.id == tab.serverId }
-                    val session = sessions.firstOrNull { it.id == tab.sessionId }
+                    val session = sessions.firstOrNull { it.id == tab.sessionId && it.serverId == tab.serverId }
                     val status = when {
                         tab.serverId != null && tab.serverId !in connectedServerIds -> R.string.session_tabs_offline
-                        tab.sessionId in attentionSessionIds -> R.string.session_tabs_attention
-                        statuses[tab.sessionId] is SessionStatus.Busy || statuses[tab.sessionId] is SessionStatus.Retry -> R.string.session_tabs_working
+                        tab.key in attentionSessionIds -> R.string.session_tabs_attention
+                        statuses[tab.key] is SessionStatus.Busy || statuses[tab.key] is SessionStatus.Retry -> R.string.session_tabs_working
                         tab.hasDraft -> R.string.session_tabs_draft
                         tab.key != activeKey && (session?.time?.updated ?: 0) > tab.lastActive -> R.string.session_tabs_updated
                         else -> null
@@ -230,13 +245,7 @@ internal fun SessionTabsSheet(
         }
         if (adding) {
             var sessionQuery by remember { mutableStateOf("") }
-            val candidates = servers.flatMap { server ->
-                sessions.filter { it.id in serverSessions[server.id].orEmpty() && !it.isArchived }
-                    .map { server to it }
-            }.sortedByDescending { it.second.time.updated }.filter { (server, session) ->
-                listOf(server.displayName, session.title.orEmpty(), session.directory)
-                    .any { it.contains(sessionQuery, ignoreCase = true) }
-            }
+            val candidates = sessionTabCandidates(servers, sessions, serverSessions, sessionQuery)
             AppDialog(onDismissRequest = { adding = false; onPickerDismissed() },
                 modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
                     Surface(

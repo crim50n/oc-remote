@@ -11,6 +11,22 @@ import org.junit.Test
 
 class V2InboxReconciliationTest {
     @Test
+    fun `file source survives inbox restoration serialization and resubmission`() {
+        val item = inbox("""{"files":[{"uri":"media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"file.txt","source":{"type":"file","path":"/original/file.txt","text":{"start":2,"end":8,"value":"source"}}}]}""")
+        val record = requireNotNull(item.toPendingPromptRecord())
+        val json = Json { ignoreUnknownKeys = true }
+        val restored = json.decodeFromString<dev.minios.ocremote.data.repository.PendingPromptRecord>(
+            json.encodeToString(dev.minios.ocremote.data.repository.PendingPromptRecord.serializer(), record))
+        val body = dev.minios.ocremote.data.api.v2PromptBody("new-message", restored.parts)
+        assertEquals(record.parts.single().source, body["files"]!!.let { it as kotlinx.serialization.json.JsonArray }.single().jsonObject["source"])
+        val source = requireNotNull(record.parts.single().source)
+        val draft = dev.minios.ocremote.data.repository.Draft(imageUris = listOf(record.parts.single().url!!),
+            attachmentSources = mapOf(record.parts.single().url!! to source))
+        assertEquals(draft, json.decodeFromString<dev.minios.ocremote.data.repository.Draft>(
+            json.encodeToString(dev.minios.ocremote.data.repository.Draft.serializer(), draft)))
+    }
+
+    @Test
     fun `restored prompt preserves remote identity and creation time without item owned selection`() {
         val item = inbox("""{"text":"hello","agent":"build","model":{"providerID":"p","modelID":"m"}}""")
         val record = requireNotNull(item.toPendingPromptRecord())

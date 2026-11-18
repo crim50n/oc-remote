@@ -61,7 +61,7 @@ class SessionTabsSheetTest {
                 SessionTabsSheet(
                     tabs = emptyList(),
                     servers = listOf(ServerConfig(id = "server", url = "http://localhost", name = "Laptop")),
-                    sessions = listOf(Session(id = "existing", title = "Existing session", time = Session.Time(1, 1))),
+                    sessions = listOf(Session(id = "existing", title = "Existing session", time = Session.Time(1, 1), serverId = "server")),
                     statuses = emptyMap(), attentionSessionIds = emptySet(), connectedServerIds = setOf("server"),
                     activeKey = null, canUndo = false, onSelect = { selected = it }, onClose = {}, onUndo = {},
                     onMove = { _, _ -> }, onAdd = {}, onDismiss = {},

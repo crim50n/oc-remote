@@ -29,3 +29,6 @@
 -dontwarn org.slf4j.**
 -dontwarn java.lang.management.ManagementFactory
 -dontwarn java.lang.management.RuntimeMXBean
+
+# libwebrtc invokes Java callbacks by JNI name; its Maven AAR has no consumer rules.
+-keep class org.webrtc.** { *; }

@@ -75,6 +75,7 @@ internal fun mergeSyncServers(
     passwords: Map<String, String>,
     idGenerator: () -> String = { UUID.randomUUID().toString() },
 ): ServerMergeResult {
+    remote.forEach { dev.minios.ocremote.distribution.DistributionPolicy.requireTransport(it.url) }
     val mergedServers = current.toMutableList()
     val usedIds = current.mapTo(mutableSetOf()) { it.id }
     val idMapping = mutableMapOf<String, String>()
@@ -112,6 +113,7 @@ internal fun replaceSyncServers(
     passwordsAuthoritative: Boolean = false,
     idGenerator: () -> String = { UUID.randomUUID().toString() },
 ): ServerMergeResult {
+    remote.forEach { dev.minios.ocremote.distribution.DistributionPolicy.requireTransport(it.url) }
     val portableRemote = remote.filter { isPortableSyncServerUrl(it.url) }
     require(portableRemote.map(SyncServer::id).distinct().size == portableRemote.size) {
         "Sync data contains duplicate server IDs"
@@ -247,6 +249,7 @@ class ServerRepository @Inject constructor(
         name: String? = null,
         autoConnect: Boolean = false
     ): ServerConfig {
+        dev.minios.ocremote.distribution.DistributionPolicy.requireTransport(url)
         val server = ServerConfig(
             id = UUID.randomUUID().toString(),
             url = url.trimEnd('/'),
@@ -269,6 +272,7 @@ class ServerRepository @Inject constructor(
      * Update a server
      */
     suspend fun updateServer(server: ServerConfig) {
+        dev.minios.ocremote.distribution.DistributionPolicy.requireTransport(server.url)
         dataStore.edit { preferences ->
             preferences[serversKey] = json.encodeToString(readServers(preferences).map {
                 if (it.id == server.id) server else it
@@ -316,11 +320,7 @@ class ServerRepository @Inject constructor(
             val health = api.getHealth(conn)
             
             // Update server health status
-            val updatedServer = server.copy(
-                isHealthy = health.healthy,
-                lastConnected = System.currentTimeMillis()
-            )
-            updateServer(updatedServer)
+            updateHealthIfCurrent(server, health.healthy)
             
             Result.success(health)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -329,10 +329,20 @@ class ServerRepository @Inject constructor(
             Log.e(TAG, "Server health check failed", e)
             
             // Mark as unhealthy
-            val updatedServer = server.copy(isHealthy = false)
-            updateServer(updatedServer)
+            updateHealthIfCurrent(server, false)
             
             Result.failure(e)
+        }
+    }
+
+    private suspend fun updateHealthIfCurrent(checked: ServerConfig, healthy: Boolean) {
+        val connection = ServerConnection.from(checked.url, checked.username, checked.password)
+        dataStore.edit { preferences ->
+            preferences[serversKey] = json.encodeToString(readServers(preferences).map { current ->
+                if (current.id == checked.id && ServerConnection.from(current.url, current.username, current.password) == connection)
+                    current.copy(isHealthy = healthy, lastConnected = if (healthy) System.currentTimeMillis() else current.lastConnected)
+                else current
+            })
         }
     }
     
@@ -371,9 +381,18 @@ class ServerRepository @Inject constructor(
         username: String,
         password: String?,
         defaultName: String,
+        preserveExisting: Boolean = false,
     ): LocalServerUpsertResult {
         lateinit var result: LocalServerUpsertResult
         dataStore.edit { preferences ->
+            if (preserveExisting) {
+                readServers(preferences).firstOrNull {
+                    normalizeServerUrl(it.url) == normalizeServerUrl(url)
+                }?.let { existing ->
+                    result = LocalServerUpsertResult(existing, emptyList())
+                    return@edit
+                }
+            }
             val (servers, upsert) = upsertLocalServerConfig(
                 current = readServers(preferences),
                 localUrl = url,

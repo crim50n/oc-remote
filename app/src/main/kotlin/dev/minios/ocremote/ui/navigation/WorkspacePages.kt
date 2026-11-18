@@ -73,7 +73,8 @@ internal fun pageTabForEntry(entry: NavBackStackEntry?, servers: List<ServerConf
     val folderName = directory.replace('\\', '/').trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
     val title = if (page == WorkspacePage.FILES) fileName ?: folderName ?: context.getString(pageTitle(page))
         else context.getString(pageTitle(page))
-    return PageTab(page, title, serverId, directory, filePath)
+    val workspaceId = if (page == WorkspacePage.FILES) arguments?.getString("workspaceId")?.takeIf { it.isNotBlank() } else null
+    return PageTab(page, title, serverId, directory, filePath, workspaceId = workspaceId)
 }
 
 /** Resolve credentials at navigation time, never from persisted tab metadata. */
@@ -87,7 +88,7 @@ internal fun workspacePageRoute(tab: PageTab, servers: List<ServerConfig>): Stri
         WorkspacePage.PROVIDERS -> Screen.ServerProviders.createRoute(server.url, server.username, password, server.displayName, server.id)
         WorkspacePage.MODELS -> Screen.ServerModelFilter.createRoute(server.url, server.username, password, server.displayName, server.id)
         WorkspacePage.MCP -> Screen.ServerMcp.createRoute(server.url, server.username, password, server.displayName, server.id)
-        WorkspacePage.FILES -> Screen.WorkspaceFiles.createRoute(server.url, server.username, password, tab.directory, tab.filePath.orEmpty(), server.id)
+        WorkspacePage.FILES -> Screen.WorkspaceFiles.createRoute(server.url, server.username, password, tab.directory, tab.filePath.orEmpty(), server.id, tab.workspaceId)
         else -> null
     }
 }

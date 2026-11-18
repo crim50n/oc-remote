@@ -110,4 +110,22 @@ class UpdatePolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `asset-backed metadata still requires a manifest code and rejects a foreign package`() {
+        val assetBacked = AvailableUpdate(
+            "1.15.0", 32, "https://github.com/crim50n/oc-remote/releases/tag/v1.15.0",
+            apkUrl = "https://github.com/crim50n/oc-remote/releases/download/v1.15.0/oc-remote-1.15.0.apk",
+            sha256 = "a".repeat(64),
+        )
+        assertTrue(UpdatePolicy.isInstallable(assetBacked))
+        assertFalse(UpdatePolicy.isInstallable(assetBacked.copy(versionCode = null)))
+        assertFalse(UpdatePolicy.isInstallable(assetBacked.copy(versionCode = 0)))
+        assertFalse(UpdatePolicy.isInstallable(assetBacked.copy(packageName = "foreign.package")))
+        assertFalse(UpdatePolicy.isInstallableOrDiscoveryOnly(assetBacked.copy(versionCode = -1)))
+        assertNull(UpdatePolicy.manifestToRelease(UpdateManifestDto(
+            assetBacked.versionName, 32, assetBacked.releaseUrl,
+            apkUrl = assetBacked.apkUrl, sha256 = assetBacked.sha256,
+        )))
+    }
 }

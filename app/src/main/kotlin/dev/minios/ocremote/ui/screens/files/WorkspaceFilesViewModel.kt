@@ -1,4 +1,5 @@
 package dev.minios.ocremote.ui.screens.files
+import kotlinx.coroutines.ensureActive
 
 import android.content.Context
 import android.net.Uri
@@ -19,9 +20,10 @@ import dev.minios.ocremote.data.api.WorkspaceVcsChange
 import dev.minios.ocremote.data.api.WorkspaceDiffMode
 import dev.minios.ocremote.data.api.SearchMatch
 import dev.minios.ocremote.data.repository.SettingsRepository
+import dev.minios.ocremote.data.repository.additionalApiFeatureGate
+import dev.minios.ocremote.data.repository.AdditionalApiFeature
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerRepository
-import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,6 +49,8 @@ data class WorkspaceFilePreview(
     val line: Int? = null,
     val endLine: Int? = null,
     val requiresDownload: Boolean = false,
+    val editContext: WorkspaceFileEditContext? = null,
+    val navigationVersion: Int = 0,
 )
 
 data class WorkspaceFilesUiState(
@@ -56,19 +60,25 @@ data class WorkspaceFilesUiState(
     val preview: WorkspaceFilePreview? = null,
     val isLoading: Boolean = true,
     val error: String? = null,
+    val availability: dev.minios.ocremote.domain.model.FeatureAvailability? = null,
     val searchQuery: String = "",
     val capabilities: WorkspaceFileCapabilities = WorkspaceFileCapabilities(),
     val transfer: WorkspaceTransfer? = null,
     val downloaded: DownloadedWorkspaceFile? = null,
+    val transferOutcome: dev.minios.ocremote.domain.model.FileTransfer? = null,
     val searchContents: Boolean = false,
     val matches: List<SearchMatch> = emptyList(),
     val gitStatuses: List<WorkspaceVcsChange>? = null,
     val gitMode: WorkspaceDiffMode = WorkspaceDiffMode.WORKING,
+    val gitBase: String? = null,
+    val gitInferredBase: String? = null,
+    val gitBranches: List<String> = emptyList(),
+    val gitBaseError: String? = null,
     val gitDiffPath: String? = null,
     val gitDiff: WorkspaceVcsChange? = null,
     val gitDiffLoading: Boolean = false,
     val gitDiffError: String? = null,
-    val isSaving: Boolean = false,
+    val fileChanged: Boolean = false,
 )
 
 internal enum class WorkspaceFileKind {
@@ -191,22 +201,39 @@ class WorkspaceFilesViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val connectionStateRepository: ServerConnectionStateRepository,
     private val serverRepository: ServerRepository,
+    private val eventReducer: dev.minios.ocremote.data.repository.ServerEventStore,
     @ApplicationContext private val context: Context,
+    private val globalTransfers: dev.minios.ocremote.data.repository.GlobalFileTransferManager,
 ) : ViewModel() {
     private val connection = ServerConnection.from(
         url = savedStateHandle.get<String>("serverUrl").orEmpty(),
         username = savedStateHandle.get<String>("username").orEmpty().ifBlank { "opencode" },
         password = savedStateHandle.get<String>("password").orEmpty().ifEmpty { null },
     )
+    // This ViewModel's connection is immutable. Repository snapshot matching proves that an
+    // ABA has returned to it; an opaque lifetime-local binding lets drafts recover without secrets.
+    private val editEndpointIdentity = java.util.UUID.randomUUID().toString()
     private val directory = savedStateHandle.get<String>("directory").orEmpty()
+    private val workspaceId = savedStateHandle.get<String>("workspaceId")?.takeIf { it.isNotBlank() }
+    val patchDirectory: String get() = directory
+    val patchWorkspace: String? get() = workspaceId
     val openedFromChatLink = !savedStateHandle.get<String>("filePath").isNullOrBlank()
     private var initialLink = savedStateHandle.get<String>("filePath").orEmpty().takeIf { it.isNotBlank() }
     private var requestedFile: FileNode? = null
+    private var requestedLink: String? = null
+    private var requestedLinkBase: String? = null
+    private var browseBoundary = directory
+    private val linkResolver = WorkspaceLinkResolver(api, connection, directory, workspaceId)
     private var requestedLine: Int? = null
     private var requestedEndLine: Int? = null
-    private val fileBackStack = ArrayDeque<Triple<FileNode, Int?, Int?>>()
+    private data class PreviewNavigation(
+        val node: FileNode,
+        val line: Int?,
+        val endLine: Int?,
+        val boundary: String,
+    )
+    private val fileBackStack = ArrayDeque<PreviewNavigation>()
     private val routeServerId = savedStateHandle.get<String>("serverId").orEmpty()
-    private val serverUrl = savedStateHandle.get<String>("serverUrl").orEmpty()
     @Volatile private var effectiveServerId = routeServerId
     private val _uiState = MutableStateFlow(WorkspaceFilesUiState(directory = directory))
     val uiState = _uiState.asStateFlow()
@@ -218,8 +245,202 @@ class WorkspaceFilesViewModel @Inject constructor(
         initialValue = false,
     )
     private var loadJob: Job? = null
-    private var transferJob: Job? = null
+    val transferOwnerId: String = savedStateHandle.get<String>("transferOwnerId")
+        ?: java.util.UUID.randomUUID().toString().also { savedStateHandle["transferOwnerId"] = it }
+    private var latestTransferId: String? = null
+    private var pendingRetryId: String? = null
+    private data class TransferPublication(
+        val path: String,
+        val directoryPath: String,
+        val navigation: Int,
+        val fileRevision: Long,
+        val editContext: WorkspaceFileEditContext?,
+        val share: Boolean?,
+        val remote: Boolean,
+    )
+    private val transferPublications = mutableMapOf<String, TransferPublication>()
+    private val publishedTransferAttempts = mutableMapOf<String, Int>()
     private var pendingDownload: WorkspaceFilePreview? = null
+    private var watchJob: Job? = null
+    private var fileChangeRevision = 0L
+    private var visible = false
+    private var directoryRefreshJob: Job? = null
+    private var navigationVersion = 0
+    private var directoryRefreshVersion = 0
+
+    private val fileEditor = WorkspaceFileEditorController(
+        scope = viewModelScope,
+        currentContext = ::currentEditContext,
+        currentPreview = ::currentEditPreview,
+        writable = { _uiState.value.capabilities.write },
+        write = { target, text ->
+            val remote = globalTransfers.captureScope(target.location.serverId, connection, target.location.directory,
+                target.location.workspaceId) ?: error("Original server is unavailable")
+            globalTransfers.writeText(remote, target.path, text)
+        },
+        publishSavedPreview = { submission ->
+            // The controller checked both navigation generation and configuration/connection epochs.
+            // Update the current preview, never republish a captured preview from another navigation.
+            _uiState.update { state ->
+                val preview = state.preview ?: return@update state
+                state.copy(preview = preview.copy(content = preview.content.copy(
+                    content = submission.text, encoding = null,
+                )), downloaded = null)
+            }
+        },
+        logFailure = { Log.e(TAG, "Failed to write server file", it) },
+    )
+    val editorState = fileEditor.state
+
+    private fun currentEditContext(): WorkspaceFileEditContext? {
+        val serverId = effectiveServerId
+        val snapshot = connectionStateRepository.connectionSnapshot(serverId, connection)
+        if (!snapshot.connected || !snapshot.matchesConfiguration) return null
+        return WorkspaceFileEditContext(
+            WorkspaceFileEditLocation(serverId, snapshot.configurationRevision, directory, workspaceId, editEndpointIdentity),
+            snapshot.connectionRevision,
+        )
+    }
+
+    private fun currentEditPreview(): WorkspaceFileEditPreview? {
+        val state = _uiState.value
+        val preview = state.preview ?: return null
+        val capturedContext = preview.editContext ?: return null
+        if (state.isLoading || state.error != null || preview.content.type != "text" ||
+            preview.navigationVersion != navigationVersion || capturedContext != currentEditContext()) return null
+        val text = workspaceFileBytes(preview.content)?.toString(Charsets.UTF_8) ?: return null
+        if (text.length > 1_000_000 || workspaceFileMimeType(preview.node, preview.content).startsWith("image/")) return null
+        return WorkspaceFileEditPreview(
+            WorkspaceFileEditTarget(capturedContext.location, resolveServerPath(preview.node.path, directory)),
+            preview.navigationVersion, preview.node.name, text,
+        )
+    }
+
+    private fun canPublishFileRead(version: Int, capturedContext: WorkspaceFileEditContext?): Boolean {
+        if (version != navigationVersion) return false
+        if (capturedContext != null && capturedContext == currentEditContext()) return true
+        // A conflated configuration ABA need not trigger the existing connectivity collector.
+        // End this obsolete read explicitly so the user can retry instead of leaving a spinner.
+        _uiState.update { it.copy(isLoading = false,
+            error = context.getString(dev.minios.ocremote.R.string.workspace_load_failed), availability = null) }
+        return false
+    }
+
+    fun openEditor() = fileEditor.open()
+    fun closeEditor() = fileEditor.close()
+    fun recoverEditorDraft(sourceId: Long, editorId: Long) = fileEditor.recoverDraft(sourceId, editorId)
+    fun editText(draftId: Long, text: String) = fileEditor.edit(draftId, text)
+    fun closeSavedEditor() = fileEditor.closeSavedEditor()
+    fun saveText() = fileEditor.save()
+
+    val patchController = WorkspacePatchController(
+        scope = viewModelScope,
+        connected = { effectiveServerId in connectionStateRepository.connectedServerIdsFor(connection).value },
+        configurationRevision = { connectionStateRepository.configurationRevision(effectiveServerId) },
+        load = { api.workspaceRawPatch(connection, directory, workspaceId) },
+        apply = { api.applyWorkspacePatch(connection, directory, workspaceId, it) },
+        refresh = ::refreshAfterPatch,
+        canOpen = settingsRepository.additionalApiFeatureGate(viewModelScope, connection, AdditionalApiFeature.RAW_PATCH),
+    )
+
+    fun importPatch(ticket: Long, uri: Uri) = patchController.importPatch(ticket) {
+        context.contentResolver.openInputStream(uri) ?: error("Unable to open patch source")
+    }
+
+    fun exportPatch(ticket: Long, uri: Uri) = patchController.exportPatch(ticket) {
+        context.contentResolver.openOutputStream(uri, "wt") ?: error("Unable to open patch destination")
+    }
+
+    private fun refreshAfterPatch() {
+        fileEditor.close()
+        navigationVersion++
+        directoryRefreshVersion++
+        loadJob?.cancel()
+        watchJob?.cancel()
+        fileChangeRevision++
+        requestedFile = null
+        fileBackStack.clear()
+        thumbnails.evictAll()
+        requestedLink = null
+        gitDiffCache = null
+        val snapshot = _uiState.value
+        val version = navigationVersion
+        val revision = connectionStateRepository.configurationRevision(effectiveServerId)
+        _uiState.update { it.copy(preview = null, downloaded = null, transferOutcome = null,
+            gitDiff = null, gitDiffPath = null, gitDiffError = null, gitDiffLoading = false, isLoading = true,
+            searchQuery = "", matches = emptyList(), fileChanged = false) }
+        loadJob = viewModelScope.launch {
+            try {
+                val entries = linkResolver.list(snapshot.currentPath)
+                val statuses = api.workspaceVcsStatus(connection, directory, workspaceId)
+                ensureActive()
+                if (version == navigationVersion && revision == connectionStateRepository.configurationRevision(effectiveServerId) &&
+                    effectiveServerId in connectionStateRepository.connectedServerIdsFor(connection).value) {
+                    _uiState.update { it.copy(entries = entries, gitStatuses = statuses.takeIf { snapshot.gitStatuses != null },
+                        gitMode = WorkspaceDiffMode.WORKING, isLoading = false, error = null, availability = null) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Log.e(TAG, "Failed to refresh files after patch application", IllegalStateException(e.javaClass.simpleName))
+                if (version == navigationVersion) _uiState.update { it.copy(isLoading = false,
+                    error = context.getString(dev.minios.ocremote.R.string.workspace_patch_refresh_failed),
+                    availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)) }
+            } finally {
+                if (version == navigationVersion) _uiState.update { it.copy(isLoading = false) }
+            }
+        }
+    }
+
+    fun setVisible(value: Boolean) {
+        if (visible == value) return
+        visible = value
+        if (!value) {
+            patchController.cancel()
+        }
+        directoryRefreshJob?.cancel()
+        if (value) requestedFile?.let(::watchFile)
+        if (value) directoryRefreshJob = viewModelScope.launch {
+            while (visible) {
+                refreshDirectorySilently()
+                kotlinx.coroutines.delay(5000)
+            }
+        }
+    }
+
+    private suspend fun refreshDirectorySilently() {
+        val state = _uiState.value
+        if (!visible || state.isLoading || requestedFile != null || state.preview != null || state.gitStatuses != null ||
+            state.searchQuery.isNotBlank() || state.transfer != null || effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        val version = navigationVersion
+        val refreshVersion = ++directoryRefreshVersion
+        try {
+            val capturedContext = currentEditContext()
+            val entries = linkResolver.list(state.currentPath)
+            if (visible && version == navigationVersion && refreshVersion == directoryRefreshVersion && requestedFile == null &&
+                capturedContext != null && capturedContext == currentEditContext()) {
+                _uiState.update { it.copy(entries = entries) }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Log.e(TAG, "Unable to refresh visible directory", e) }
+    }
+
+    private fun watchFile(node: FileNode) {
+        watchJob?.cancel()
+        watchJob = viewModelScope.launch { ensureWatch(node) }
+    }
+
+    private suspend fun ensureWatch(node: FileNode) {
+        // Watches are shared at the server location, not owned by this screen. Renew its 24h
+        // lease when opened/reconnected; do not unwatch on close and disrupt another client.
+        if (!visible || !_uiState.value.capabilities.rawDownload || effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        try {
+            if (kotlinx.coroutines.withTimeoutOrNull(5_000) { api.watchFile(connection, node.path, directory) } == null) {
+                Log.w(TAG, "File watch registration timed out")
+            }
+        }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Log.e(TAG, "Unable to register file watch", e) }
+    }
     val gridView = settingsRepository.workspaceGrid.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     fun setGridView(enabled: Boolean) { viewModelScope.launch { settingsRepository.setWorkspaceGrid(enabled) } }
     private val thumbnailSlots = kotlinx.coroutines.sync.Semaphore(2)
@@ -231,12 +452,12 @@ class WorkspaceFilesViewModel @Inject constructor(
         if (workspaceFileKind(node) != WorkspaceFileKind.Image || node.size?.let { it > 1_048_576L } == true) return null
         val key = "${node.path}:${node.modified}"
         thumbnails.get(key)?.let { return it }
-        if (effectiveServerId !in connectionStateRepository.connectedServerIds.value) return null
+        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return null
         thumbnailSlots.acquire()
         try {
             thumbnails.get(key)?.let { return it }
             return withContext(Dispatchers.IO) {
-                val content = api.readFile(connection, node.path, directory, maxResponseBytes = 1_048_576)
+                val content = api.readFile(connection, node.path, directory, maxResponseBytes = 1_048_576, workspaceId = workspaceId)
                 val bytes = workspaceFileBytes(content) ?: return@withContext null
                 val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -253,22 +474,87 @@ class WorkspaceFilesViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            combine(serverRepository.servers, connectionStateRepository.connectedServerIds) { servers, connectedIds ->
-                effectiveServerId = servers.firstOrNull {
-                    it.id == routeServerId || normalizeServerUrl(it.url) == normalizeServerUrl(serverUrl)
-                }?.id ?: routeServerId
+            globalTransfers.transfers.collect { items ->
+                val retainedIds = items.filter { it.ownerId == transferOwnerId }.mapTo(mutableSetOf()) { it.id }
+                transferPublications.keys.retainAll(retainedIds)
+                publishedTransferAttempts.keys.retainAll(retainedIds)
+                val item = items.lastOrNull { it.ownerId == transferOwnerId }
+                latestTransferId = item?.id
+                val file = item?.file
+                _uiState.update { state -> state.copy(
+                    transfer = item?.takeIf { it.active }?.file?.let {
+                        WorkspaceTransfer(it.name, it.bytes, it.total,
+                            uploading = it.kind == dev.minios.ocremote.domain.model.TransferKind.UPLOAD)
+                    },
+                    transferOutcome = item?.takeIf { it.status == dev.minios.ocremote.domain.model.GlobalTransferStatus.COMPLETED ||
+                        it.status == dev.minios.ocremote.domain.model.GlobalTransferStatus.FAILED }?.file,
+                ) }
+                if (item?.status == dev.minios.ocremote.domain.model.GlobalTransferStatus.COMPLETED &&
+                    publishedTransferAttempts[item.id] != item.attempt) {
+                    publishedTransferAttempts[item.id] = item.attempt
+                    val publication = transferPublications[item.id] ?: return@collect
+                    if (publication.remote && (publication.editContext == null || publication.editContext != currentEditContext())) return@collect
+                    if (file?.kind == dev.minios.ocremote.domain.model.TransferKind.UPLOAD) {
+                        if (publication.navigation == navigationVersion && publication.directoryPath == _uiState.value.currentPath) {
+                            loadDirectory(publication.directoryPath)
+                        }
+                    } else if (file?.uri != null) {
+                        val downloaded = DownloadedWorkspaceFile(file.uri, file.mime ?: "application/octet-stream", file.name, publication.path)
+                        if (publication.fileRevision == fileChangeRevision && _uiState.value.preview?.node?.path == publication.path) {
+                            _uiState.update { it.copy(downloaded = downloaded) }
+                        }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            eventReducer.fileChanges.collect { change ->
+                val node = requestedFile
+                if (node == null) {
+                    val state = _uiState.value
+                    if (change.serverId == effectiveServerId && change.file.isNotBlank() && change.directory.isNotBlank()) {
+                        val parent = runCatching { serverFileRequest(change.file, change.directory).directory }.getOrNull()
+                        if (parent != null && dev.minios.ocremote.domain.model.sameWorktreeDirectory(parent,
+                                resolveServerPath(state.currentPath.ifEmpty { "." }, directory))) {
+                            thumbnails.evictAll()
+                            refreshDirectorySilently()
+                        }
+                    }
+                    return@collect
+                }
+                if (change.serverId == effectiveServerId && dev.minios.ocremote.data.api.sameServerFile(
+                        node.path, directory, change.file, change.directory)) {
+                    fileChangeRevision++
+                    thumbnails.evictAll()
+                    _uiState.update { it.copy(fileChanged = true, downloaded = null, transferOutcome = null) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(serverRepository.servers, connectionStateRepository.connectedServerIdsFor(connection)) { servers, connectedIds ->
+                effectiveServerId = routeServerId.takeIf { it.isNotBlank() }
+                    ?: workspaceFileServerBinding(servers, routeServerId, connection).server?.id.orEmpty()
                 effectiveServerId in connectedIds
             }
                 .distinctUntilChanged()
                 .collect { connected ->
+                    patchController.connectionChanged()
                     if (connected) {
                         try {
-                            val capabilities = api.fileCapabilities(connection)
+                            val capabilities = api.fileCapabilities(connection, workspaceId)
                             _uiState.update { it.copy(capabilities = capabilities) }
                         } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { Log.e(TAG, "Failed to load filesystem capabilities", e) }
+                        catch (e: Exception) {
+                            Log.e(TAG, "Failed to load filesystem capabilities", e)
+                            val availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)
+                            if (availability?.allowsActions == false) {
+                                _uiState.update { it.copy(isLoading = false, error = e.message, availability = availability) }
+                                return@collect
+                            }
+                        }
                         val link = initialLink
                         if (link != null) { initialLink = null; openLink(link) }
+                        else if (requestedLink != null) openLink(requestedLink!!, requestedLinkBase)
                         else if (requestedFile != null) open(requestedFile!!, requestedLine, requestedEndLine)
                         else loadDirectory(_uiState.value.currentPath)
                     } else {
@@ -279,49 +565,69 @@ class WorkspaceFilesViewModel @Inject constructor(
         }
     }
 
-    fun loadDirectory(path: String) {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIds.value) return
-        val relative = workspaceRelativeDirectory(path, directory) ?: return
+    fun loadDirectory(path: String) { navigateDirectory(path) }
+
+    private fun navigateDirectory(path: String): Boolean {
+        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return false
+        val absolute = resolveServerPath(path.ifEmpty { "." }, directory)
+        if (workspaceRelativeDirectory(absolute, browseBoundary) == null) return false
+        val relative = workspaceRelativeDirectory(absolute, directory) ?: absolute
+        fileEditor.close()
+        navigationVersion++
+        val version = navigationVersion
+        val editContext = currentEditContext()
         loadJob?.cancel()
         requestedFile = null
+        requestedLink = null
         fileBackStack.clear()
         loadJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(currentPath = relative, preview = null, isLoading = true, error = null, searchQuery = "", matches = emptyList(), gitStatuses = null)
+                it.copy(currentPath = relative, preview = null, isLoading = true, error = null, availability = null, searchQuery = "", matches = emptyList(), gitStatuses = null)
             }
             try {
-                val entries = api.listDirectory(connection, path = relative, directory = directory)
+                val entries = linkResolver.list(relative)
+                ensureActive()
+                if (!canPublishFileRead(version, editContext)) return@launch
                 _uiState.update { it.copy(entries = entries, isLoading = false) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                if (!canPublishFileRead(version, editContext)) return@launch
                 Log.e(TAG, "Failed to list workspace directory", e)
-                _uiState.update { it.copy(isLoading = false, error = e.message) }
+                _uiState.update { it.copy(isLoading = false, error = e.message, availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)) }
             }
         }
+        return true
     }
 
     fun searchFiles(query: String) {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIds.value) return
+        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
         if (query.isBlank()) { loadDirectory(_uiState.value.currentPath); return }
+        fileEditor.close()
+        navigationVersion++
         loadJob?.cancel()
         requestedFile = null
-        _uiState.update { it.copy(searchQuery = query, preview = null, isLoading = true, error = null, gitStatuses = null) }
+        // Search is project-scoped even when started from an explicitly opened external folder.
+        browseBoundary = directory
+        fileBackStack.clear()
+        _uiState.update { it.copy(currentPath = workspaceRelativeDirectory(it.currentPath, directory) ?: "",
+            searchQuery = query, preview = null, isLoading = true, error = null, availability = null, gitStatuses = null) }
+        requestedLink = null
         loadJob = viewModelScope.launch {
             try {
                 kotlinx.coroutines.delay(250)
                 if (_uiState.value.searchContents && _uiState.value.capabilities.textSearch) {
-                    val matches = api.searchText(connection, query, directory)
+                    val matches = api.searchText(connection, query, directory, workspaceId)
                     _uiState.update { it.copy(matches = matches, entries = emptyList(), isLoading = false) }
                     return@launch
                 }
-                val paths = api.findFiles(connection, query, type = "file", directory = directory, limit = 100)
+                val paths = api.findFiles(connection, query, type = "file", directory = directory, limit = 100, workspaceId = workspaceId)
                 _uiState.update { it.copy(entries = paths.distinct().map { path ->
                     FileNode(path.replace('\\', '/').substringAfterLast('/'), path, "file")
                 }, isLoading = false) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 Log.e(TAG, "Failed to search workspace files", e)
-                _uiState.update { it.copy(isLoading = false, error = e.message) }
+                _uiState.update { it.copy(isLoading = false, error = e.message, availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)) }
             }
         }
     }
@@ -331,7 +637,7 @@ class WorkspaceFilesViewModel @Inject constructor(
         if (file != null) {
             val parent = serverFileRequest(file.path, directory).directory
             fileBackStack.clear()
-            loadDirectory(workspaceRelativeDirectory(parent, directory) ?: "")
+            loadDirectory(parent)
             return
         }
         val current = _uiState.value.currentPath
@@ -339,49 +645,108 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun open(node: FileNode, line: Int? = null, endLine: Int? = null) {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIds.value) return
+        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
         if (node.type == "directory") {
             loadDirectory(node.path)
             return
         }
+        val parent = serverFileRequest(node.path, directory).directory
+        val boundary = when {
+            workspaceRelativeDirectory(parent, directory) != null -> directory
+            workspaceRelativeDirectory(parent, browseBoundary) != null -> browseBoundary
+            else -> parent
+        }
+        openPreview(node, line, endLine, boundary)
+    }
+
+    private fun openPreview(node: FileNode, line: Int?, endLine: Int?, boundary: String): Boolean {
+        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return false
+        browseBoundary = boundary
+        fileEditor.close()
+        navigationVersion++
+        val version = navigationVersion
+        val editContext = currentEditContext()
         loadJob?.cancel()
         requestedFile = node
+        requestedLink = null
         requestedLine = line
         requestedEndLine = endLine
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = true, error = null, availability = null) }
+            val revision = fileChangeRevision
             try {
+                ensureWatch(node)
                 val content = if (node.name.endsWith(".apk", ignoreCase = true)) {
                     FileContent("binary", "", mimeType = workspaceMime(node.name))
-                } else api.readFile(connection, node.path, directory)
+                } else api.readFile(connection, node.path, directory, workspaceId = workspaceId)
+                ensureActive()
+                if (!canPublishFileRead(version, editContext)) return@launch
                 _uiState.update {
                     it.copy(preview = WorkspaceFilePreview(node, content, line, endLine,
-                        requiresDownload = node.name.endsWith(".apk", ignoreCase = true)), isLoading = false)
+                        requiresDownload = node.name.endsWith(".apk", ignoreCase = true),
+                        editContext = editContext, navigationVersion = version), isLoading = false,
+                        fileChanged = fileChangeRevision != revision)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                if (!canPublishFileRead(version, editContext)) return@launch
                 if (e is dev.minios.ocremote.data.api.V2ResponseLimitException) {
                     _uiState.update { it.copy(preview = WorkspaceFilePreview(node, FileContent("binary", ""), line, endLine,
-                        requiresDownload = true), isLoading = false) }
+                        requiresDownload = true), isLoading = false, fileChanged = fileChangeRevision != revision) }
                     return@launch
                 }
                 Log.e(TAG, "Failed to read workspace file", e)
-                _uiState.update { it.copy(isLoading = false, error = e.message) }
+                _uiState.update { it.copy(isLoading = false, error = e.message, availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)) }
             }
         }
+        return true
     }
 
-    fun openLink(href: String) {
+    fun openLink(href: String) = openLink(href, null)
+
+    private fun openLink(href: String, retryBase: String?) {
         val link = parseServerFileLink(href) ?: return
+        if (currentEditContext() == null) return
         val preview = _uiState.value.preview
-        val base = preview?.node?.path?.let { serverFileRequest(it, directory).directory } ?: directory
-        val path = resolveServerPath(link.path, base)
-        if (preview != null) {
-            fileBackStack.addLast(Triple(preview.node, preview.line, preview.endLine))
-            if (fileBackStack.size > 20) fileBackStack.removeFirst()
+        val previousBoundary = browseBoundary
+        val base = retryBase ?: preview?.node?.path?.let { serverFileRequest(it, directory).directory }
+            ?: resolveServerPath(_uiState.value.currentPath.ifEmpty { "." }, directory)
+        fileEditor.close()
+        navigationVersion++
+        val version = navigationVersion
+        val editContext = currentEditContext()
+        loadJob?.cancel()
+        watchJob?.cancel()
+        requestedFile = null
+        requestedLink = href
+        requestedLinkBase = base
+        _uiState.update { it.copy(preview = null, isLoading = true, error = null, availability = null) }
+        loadJob = viewModelScope.launch {
+            try {
+                val node = linkResolver.resolve(link, base, browseBoundary)
+                ensureActive()
+                if (!canPublishFileRead(version, editContext)) return@launch
+                if (node.type == "directory") {
+                    val absolute = resolveServerPath(node.path, directory)
+                    browseBoundary = if (workspaceRelativeDirectory(absolute, directory) != null) directory else absolute
+                    loadDirectory(node.path)
+                } else {
+                    val parent = serverFileRequest(node.path, directory).directory
+                    browseBoundary = if (workspaceRelativeDirectory(parent, directory) != null) directory else parent
+                    if (preview != null) {
+                        fileBackStack.addLast(PreviewNavigation(preview.node, preview.line, preview.endLine, previousBoundary))
+                        if (fileBackStack.size > 20) fileBackStack.removeFirst()
+                    }
+                    openPreview(node, link.line, link.endLine, browseBoundary)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (!canPublishFileRead(version, editContext)) return@launch
+                Log.e(TAG, "Failed to resolve workspace link", e)
+                _uiState.update { it.copy(isLoading = false, error = e.message,
+                    availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)) }
+            }
         }
-        val filename = path.substringAfterLast('/')
-        open(FileNode(filename, path, "file"), link.line, link.endLine)
     }
 
     fun navigateUp(): Boolean {
@@ -390,8 +755,8 @@ class WorkspaceFilesViewModel @Inject constructor(
             loadJob?.cancel()
             if (state.gitDiffPath != null) {
                 _uiState.update { it.copy(gitDiffPath = null, gitDiff = null, gitDiffError = null, gitDiffLoading = false) }
-            } else if (effectiveServerId in connectionStateRepository.connectedServerIds.value) {
-                loadDirectory(state.currentPath)
+            } else if (effectiveServerId in connectionStateRepository.connectedServerIdsFor(connection).value) {
+                return navigateDirectory(state.currentPath)
             } else {
                 _uiState.update { it.copy(gitStatuses = null, error = null, isLoading = false) }
             }
@@ -399,26 +764,44 @@ class WorkspaceFilesViewModel @Inject constructor(
         }
         if (state.preview != null) {
             if (fileBackStack.isNotEmpty()) {
-                val previous = fileBackStack.removeLast()
-                open(previous.first, previous.second, previous.third)
+                val previous = fileBackStack.last()
+                if (!openPreview(previous.node, previous.line, previous.endLine, previous.boundary)) return false
+                fileBackStack.removeLast()
                 return true
             }
             val parent = requestedFile?.path?.let { serverFileRequest(it, directory).directory }
-            if (parent != null) { loadDirectory(workspaceRelativeDirectory(parent, directory) ?: ""); return true }
+            if (parent != null) return navigateDirectory(parent)
             _uiState.update { it.copy(preview = null, error = null) }
+            fileEditor.close()
+            navigationVersion++
             return true
         }
         if (state.currentPath.isNotEmpty()) {
             val parent = workspaceParentPath(state.currentPath)
-            if (parent == state.currentPath) return false
-            loadDirectory(parent)
-            return true
+            if (parent == state.currentPath || workspaceRelativeDirectory(parent, browseBoundary) == null) return false
+            return navigateDirectory(parent)
         }
         return false
     }
 
     fun retry() {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIds.value) return
+        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        viewModelScope.launch {
+            try {
+                val capabilities = api.fileCapabilities(connection, workspaceId)
+                _uiState.update { it.copy(capabilities = capabilities, availability = null, error = null) }
+                val link = initialLink
+                if (link != null) { initialLink = null; openLink(link) } else retryCurrentContent()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Log.e(TAG, "Unable to refresh filesystem capabilities", e)
+                _uiState.update { it.copy(isLoading = false, error = e.message, availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)) }
+            }
+        }
+    }
+
+    private fun retryCurrentContent() {
+        requestedLink?.let { openLink(it, requestedLinkBase); return }
         val file = requestedFile
         if (file != null) open(file, requestedLine, requestedEndLine)
         else if (_uiState.value.gitStatuses != null) {
@@ -435,6 +818,9 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun savePreview(uri: Uri) {
+        val retryId = pendingRetryId
+        pendingRetryId = null
+        if (retryId != null) { pendingDownload = null; globalTransfers.retry(retryId, uri); return }
         val preview = pendingDownload ?: _uiState.value.preview ?: return
         pendingDownload = null
         transfer(preview, uri, null)
@@ -442,12 +828,32 @@ class WorkspaceFilesViewModel @Inject constructor(
 
     fun prepareDownload(): WorkspaceDownloadDestination? {
         val preview = _uiState.value.preview ?: return null
-        if (_uiState.value.transfer != null) return null
+        if (ownTransferActive()) return null
+        pendingRetryId = null
         pendingDownload = preview
         return WorkspaceDownloadDestination(preview.node.name, workspaceFileMimeType(preview.node, preview.content))
     }
 
-    fun cancelTransfer() { transferJob?.cancel() }
+    fun dismissTransferOutcome() {
+        latestTransferId?.let(globalTransfers::dismiss)
+        _uiState.update { it.copy(transferOutcome = null) }
+    }
+
+    fun retryFileTransfer(): WorkspaceDownloadDestination? {
+        if (latestTransferId?.let(transferPublications::get)?.remote != false &&
+            effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return null
+        val item = globalTransfers.transfers.value.lastOrNull { it.ownerId == transferOwnerId } ?: return null
+        if (!item.canRetry) return null
+        if (item.requiresDestination) {
+            pendingRetryId = item.id
+            pendingDownload = _uiState.value.preview
+            return WorkspaceDownloadDestination(item.file.name, item.file.mime ?: "application/octet-stream")
+        }
+        globalTransfers.retry(item.id)
+        return null
+    }
+
+    fun cancelTransfer() { latestTransferId?.let(globalTransfers::cancel) }
 
     fun prepareUpload(uri: Uri) {
         if (!_uiState.value.capabilities.write) return
@@ -466,80 +872,64 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun upload(source: Uri, path: String) {
-        if (!_uiState.value.capabilities.write || transferJob?.isActive == true || path.isBlank()) return
-        _uiState.update { it.copy(transfer = WorkspaceTransfer(path.substringAfterLast('/'))) }
-        transferJob = viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(source)?.use { input ->
-                        api.uploadWorkspaceFile(connection, path, directory, input) { bytes ->
-                            _uiState.update { it.copy(transfer = WorkspaceTransfer(path.substringAfterLast('/'), bytes)) }
-                        }
-                    } ?: error("Unable to read selected file")
-                }
-                _saveResults.emit(WorkspaceFileEvent.Uploaded)
-                loadDirectory(_uiState.value.currentPath)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Log.e(TAG, "File upload failed", e); _saveResults.emit(WorkspaceFileEvent.Error(e.message)) }
-            finally { _uiState.update { it.copy(transfer = null) } }
+        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        if (!_uiState.value.capabilities.write || ownTransferActive() || path.isBlank()) return
+        val remote = globalTransfers.captureScope(effectiveServerId, connection, directory, workspaceId) ?: return
+        val id = globalTransfers.upload(transferOwnerId, remote, source, path) ?: run {
+            _uiState.update { it.copy(error = context.getString(dev.minios.ocremote.R.string.global_transfers_not_started)) }
+            return
         }
+        latestTransferId = id
+        transferPublications[id] = publication(path, null)
     }
 
     fun openExternally(share: Boolean = false) {
         val preview = _uiState.value.preview ?: return
         val downloaded = _uiState.value.downloaded?.takeIf { it.path == preview.node.path }
-        if (downloaded != null) { viewModelScope.launch { _saveResults.emit(WorkspaceFileEvent.Open(downloaded, share)) }; return }
+        if (downloaded != null) {
+            viewModelScope.launch {
+                if (globalTransfers.retainForSharing(Uri.parse(downloaded.uri))) {
+                    globalTransfers.requestOpenUri(downloaded.uri, if (share)
+                        dev.minios.ocremote.data.repository.FileOpenAction.SHARE else dev.minios.ocremote.data.repository.FileOpenAction.OPEN)
+                } else {
+                    _uiState.update { it.copy(downloaded = null) }
+                    transfer(preview, null, share)
+                }
+            }
+            return
+        }
         transfer(preview, null, share)
     }
 
-    private fun transfer(preview: WorkspaceFilePreview, destination: Uri?, share: Boolean?) {
-        if (transferJob?.isActive == true) return
-        _uiState.update { it.copy(transfer = WorkspaceTransfer(preview.node.name)) }
-        transferJob = viewModelScope.launch {
-            var cache: java.io.File? = null
-            var completed = false
-            try {
-                val file = withContext(Dispatchers.IO) {
-                    val uri = destination ?: run {
-                        val root = java.io.File(context.cacheDir, "workspace").apply { mkdirs() }
-                        root.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }?.forEach { it.deleteRecursively() }
-                        val folder = java.io.File(root, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
-                        cache = java.io.File(folder, preview.node.name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(120).ifBlank { "download" })
-                        androidx.core.content.FileProvider.getUriForFile(context, "${dev.minios.ocremote.BuildConfig.APPLICATION_ID}.fileprovider", cache!!)
-                    }
-                    var mime: String? = preview.content.mimeType
-                    context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
-                        if (_uiState.value.capabilities.rawDownload || preview.requiresDownload) {
-                            mime = api.downloadFile(connection, preview.node.path, directory, output,
-                                base64Encoded = preview.content.type == "binary" || preview.content.encoding == "base64") { bytes, total ->
-                                _uiState.update { it.copy(transfer = WorkspaceTransfer(preview.node.name, bytes, total)) }
-                            }
-                        } else {
-                            val bytes = workspaceFileBytes(preview.content) ?: error("This server does not provide binary file contents")
-                            output.write(bytes)
-                        }
-                    } ?: error("Unable to open destination")
-                    DownloadedWorkspaceFile(uri.toString(), workspaceMime(preview.node.name, mime, preview.content.type == "text"), preview.node.name, preview.node.path)
-                }
-                _uiState.update { it.copy(downloaded = file) }
-                completed = true
-                _saveResults.emit(if (share == null) WorkspaceFileEvent.Saved(file) else WorkspaceFileEvent.Open(file, share))
-            } catch (e: CancellationException) {
-                cache?.delete()
-                throw e
-            } catch (e: Exception) {
-                cache?.delete()
-                Log.e(TAG, "File transfer failed", e)
-                _saveResults.emit(WorkspaceFileEvent.Error(e.message))
-            } finally {
-                if (!completed && destination != null) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                    try { android.provider.DocumentsContract.deleteDocument(context.contentResolver, destination) }
-                    catch (e: Exception) { Log.e(TAG, "Could not remove incomplete download", e) }
-                }
-                _uiState.update { it.copy(transfer = null) }
-            }
-        }
+    fun editExternally() {
+        if (!_uiState.value.capabilities.write) return
+        val preview = _uiState.value.preview ?: return
+        transfer(preview, null, null, edit = true)
     }
+
+    private fun transfer(preview: WorkspaceFilePreview, destination: Uri?, share: Boolean?, edit: Boolean = false) {
+        if (ownTransferActive()) return
+        val raw = _uiState.value.capabilities.rawDownload || preview.requiresDownload
+        val remote = globalTransfers.captureScope(effectiveServerId, connection, directory, workspaceId)
+        if ((raw || edit) && remote == null) return
+        val id = globalTransfers.download(transferOwnerId, remote, preview.node.name, preview.node.path, preview.content,
+            raw, destination, when {
+                edit -> dev.minios.ocremote.data.repository.FileOpenAction.EDIT
+                share == true -> dev.minios.ocremote.data.repository.FileOpenAction.SHARE
+                share == false -> dev.minios.ocremote.data.repository.FileOpenAction.OPEN
+                else -> null
+            }, allowEdit = _uiState.value.capabilities.write) ?: run {
+            _uiState.update { it.copy(error = context.getString(dev.minios.ocremote.R.string.global_transfers_not_started)) }
+            return
+        }
+        latestTransferId = id
+        transferPublications[id] = publication(preview.node.path, share, raw)
+    }
+
+    private fun ownTransferActive() = globalTransfers.transfers.value.any { it.ownerId == transferOwnerId && it.active }
+
+    private fun publication(path: String, share: Boolean?, remote: Boolean = true) = TransferPublication(path, _uiState.value.currentPath,
+        navigationVersion, fileChangeRevision, currentEditContext(), share, remote)
 
     fun setContentSearch(enabled: Boolean) {
         _uiState.update { it.copy(searchContents = enabled, matches = emptyList()) }
@@ -548,52 +938,63 @@ class WorkspaceFilesViewModel @Inject constructor(
 
     private var gitDiffCache: List<WorkspaceVcsChange>? = null
 
+    fun setGitBase(base: String?) {
+        if (!_uiState.value.capabilities.committedDiff) return
+        _uiState.update { it.copy(gitBase = base?.trim()?.takeIf(String::isNotEmpty)) }
+        loadGitStatus(_uiState.value.gitMode)
+    }
+
     fun loadGitStatus(mode: WorkspaceDiffMode = WorkspaceDiffMode.WORKING) {
-        if (!_uiState.value.capabilities.gitStatus || effectiveServerId !in connectionStateRepository.connectedServerIds.value) return
+        if (!_uiState.value.capabilities.gitStatus || effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        fileEditor.close()
+        navigationVersion++
         loadJob?.cancel()
         gitDiffCache = null
         requestedFile = null
+        requestedLink = null
         fileBackStack.clear()
+        val base = _uiState.value.gitBase
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, preview = null, error = null, searchQuery = "", matches = emptyList(),
+            _uiState.update { it.copy(isLoading = true, preview = null, error = null, availability = null, searchQuery = "", matches = emptyList(),
                 gitStatuses = emptyList(), gitMode = mode, gitDiffPath = null, gitDiff = null, gitDiffError = null, gitDiffLoading = false) }
             try {
-                val statuses = if (mode == WorkspaceDiffMode.WORKING) api.workspaceVcsStatus(connection, directory)
-                    else api.workspaceVcsDiff(connection, directory, mode).also { gitDiffCache = it }
+                val statuses = if (mode == WorkspaceDiffMode.WORKING) api.workspaceVcsStatus(connection, directory, workspaceId)
+                    else api.workspaceVcsDiff(connection, directory, mode, workspaceId, base).also { gitDiffCache = it }
                 _uiState.update { it.copy(gitStatuses = statuses, isLoading = false) }
+                if (_uiState.value.capabilities.committedDiff) {
+                    try {
+                        val inferred = api.workspaceVcsReviewBase(connection, directory)
+                        val branches = api.workspaceVcsBranches(connection, directory)
+                        _uiState.update { it.copy(gitInferredBase = inferred?.let { "${it.name} (${it.ref})" }, gitBranches = branches, gitBaseError = null) }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        Log.e(TAG, "Failed to discover review bases", e)
+                        _uiState.update { it.copy(gitBaseError = e.message, gitInferredBase = null, gitBranches = emptyList()) }
+                    }
+                }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Log.e(TAG, "Failed to load file status", e); _uiState.update { it.copy(error = e.message, isLoading = false) } }
+            catch (e: Exception) {
+                Log.e(TAG, "Failed to load file status", e)
+                _uiState.update { it.copy(gitDiffError = e.message ?: e.javaClass.simpleName, isLoading = false) }
+            }
         }
     }
 
     fun openGitDiff(path: String) {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIds.value) return
+        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
         loadJob?.cancel()
         val mode = _uiState.value.gitMode
+        val base = _uiState.value.gitBase
         _uiState.update { it.copy(gitDiffPath = path, gitDiff = null, gitDiffLoading = true, gitDiffError = null) }
         loadJob = viewModelScope.launch {
             try {
-                val changes = gitDiffCache ?: api.workspaceVcsDiff(connection, directory, mode).also { gitDiffCache = it }
+                val changes = gitDiffCache ?: api.workspaceVcsDiff(connection, directory, mode, workspaceId, base).also { gitDiffCache = it }
                 _uiState.update { it.copy(gitDiff = changes.firstOrNull { change -> change.path == path }, gitDiffLoading = false) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 Log.e(TAG, "Failed to load project diff", e)
                 _uiState.update { it.copy(gitDiffError = e.message, gitDiffLoading = false) }
             }
-        }
-    }
-
-    fun saveText(text: String) {
-        val preview = _uiState.value.preview ?: return
-        if (!_uiState.value.capabilities.write || _uiState.value.isSaving) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true) }
-            try {
-                api.writeWorkspaceFile(connection, preview.node.path, directory, text.toByteArray(Charsets.UTF_8))
-                _uiState.update { it.copy(preview = preview.copy(content = preview.content.copy(content = text, encoding = null)), downloaded = null) }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Log.e(TAG, "Failed to write server file", e); _saveResults.emit(WorkspaceFileEvent.Error(e.message)) }
-            finally { _uiState.update { it.copy(isSaving = false) } }
         }
     }
 

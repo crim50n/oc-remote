@@ -8,6 +8,7 @@ import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -64,10 +65,7 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         }
     }
 
-    private fun verifyResponse(response: HttpResponse) {
-        if (response.status.value in listOf(401, 403)) throw ServerAuthenticationException(response.status.value)
-        if (!response.status.isSuccess()) throw OpenCodeHttpException(response.status.value)
-    }
+    private suspend fun verifyResponse(response: HttpResponse) = requireOpenCodeResponse(response, json)
 
     private suspend fun copyResponse(response: HttpResponse, output: java.io.OutputStream,
         maxBytes: Long? = null, onProgress: (Long) -> Unit = {},
@@ -89,24 +87,29 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     }
 
     suspend fun exportToStream(conn: ServerConnection, sessionId: String, output: java.io.OutputStream, onProgress: (Long) -> Unit) {
-        client.prepareGet("${conn.baseUrl}/api/experimental/session/${id(sessionId)}/export") {
-            conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
-        }.execute { response ->
-            verifyResponse(response)
-            withContext(Dispatchers.IO) {
-                var written = 0L
-                val progressOutput = object : java.io.FilterOutputStream(output) {
-                    override fun write(value: Int) {
-                        out.write(value); written++; onProgress(written)
+        client.withOwnedStreamCall { owner ->
+            client.prepareGet("${conn.baseUrl}/api/experimental/session/${id(sessionId)}/export") {
+                owner.tag(this)
+                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
+            }.execute { response ->
+                owner.consume(response) {
+                    verifyResponse(response)
+                    withContext(Dispatchers.IO) {
+                        var written = 0L
+                        val progressOutput = object : java.io.FilterOutputStream(output) {
+                            override fun write(value: Int) {
+                                out.write(value); written++; onProgress(written)
+                            }
+                            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                                out.write(bytes, offset, length); written += length; onProgress(written)
+                            }
+                        }
+                        InputStreamReader(response.bodyAsChannel().toInputStream(), Charsets.UTF_8).use { input ->
+                            val writer = OutputStreamWriter(progressOutput, Charsets.UTF_8)
+                            unwrapV2DataJson(input, writer)
+                            writer.flush()
+                        }
                     }
-                    override fun write(bytes: ByteArray, offset: Int, length: Int) {
-                        out.write(bytes, offset, length); written += length; onProgress(written)
-                    }
-                }
-                InputStreamReader(response.bodyAsChannel().toInputStream(), Charsets.UTF_8).use { input ->
-                    val writer = OutputStreamWriter(progressOutput, Charsets.UTF_8)
-                    unwrapV2DataJson(input, writer)
-                    writer.flush()
                 }
             }
         }
@@ -145,32 +148,167 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         return ServerHealth(healthy = true, version = info.str("version"))
     }
 
-    suspend fun paths(conn: ServerConnection): ServerPaths {
-        val location = payload(conn, "/api/location").jsonObject
+    suspend fun persistentTerminalCapability(conn: ServerConnection): Boolean? =
+        payload(conn, "/api/info").jsonObject.persistentPtyCapability().also { ServerProtocolRegistry.observePersistentPty(conn, it) }
+
+    suspend fun featureAvailability(conn: ServerConnection, feature: dev.minios.ocremote.domain.model.ApiFeature, directory: String?): dev.minios.ocremote.domain.model.FeatureAvailability {
+        val info = payload(conn, "/api/info").jsonObject
+        if (feature == dev.minios.ocremote.domain.model.ApiFeature.PERSISTENT_TERMINAL) {
+            val available = info.persistentPtyCapability()
+            ServerProtocolRegistry.observePersistentPty(conn, available)
+            return when (available) {
+                true -> dev.minios.ocremote.domain.model.FeatureAvailability.AVAILABLE
+                false -> dev.minios.ocremote.domain.model.FeatureAvailability.UNSUPPORTED
+                null -> dev.minios.ocremote.domain.model.FeatureAvailability.UNKNOWN
+            }
+        }
+        val key = if (feature == dev.minios.ocremote.domain.model.ApiFeature.SCHEDULES) "schedules" else "artifacts"
+        val documents = payload(conn, "/api/config", directory = directory).jsonArray
+        val enabled = documents.mapNotNull { document ->
+            (((document.jsonObject["info"] as? JsonObject)?.get("experimental") as? JsonObject)?.get(key) as? JsonPrimitive)?.booleanOrNull
+        }.lastOrNull()
+        if (enabled != null) return if (enabled) dev.minios.ocremote.domain.model.FeatureAvailability.AVAILABLE else dev.minios.ocremote.domain.model.FeatureAvailability.DISABLED
+        val version = info.str("version").removePrefix("v").split('.').map { it.toIntOrNull() }
+        val currentDefaults = version.size == 3 && version.all { it != null } && version[0] == 2 &&
+            (version[1]!! > 2 || version[1] == 2 && version[2]!! >= 4)
+        return if (currentDefaults) dev.minios.ocremote.domain.model.FeatureAvailability.DISABLED else dev.minios.ocremote.domain.model.FeatureAvailability.UNKNOWN
+    }
+
+    suspend fun schedules(conn: ServerConnection, sessionId: String): List<dev.minios.ocremote.domain.model.ServerSchedule> =
+        json.decodeFromJsonElement(payload(conn, "/api/experimental/schedule", query = mapOf("sessionID" to sessionId)).data())
+
+    suspend fun createSchedule(conn: ServerConnection, sessionId: String, request: JsonObject): dev.minios.ocremote.domain.model.ServerSchedule {
+        require(request.keys.all { it in setOf("name", "when", "if", "until", "ends", "prompt") })
+        return json.decodeFromJsonElement(payload(conn, "/api/experimental/schedule", HttpMethod.Post,
+            JsonObject(request + ("sessionID" to JsonPrimitive(sessionId)))).data())
+    }
+
+    suspend fun updateSchedule(conn: ServerConnection, scheduleId: String, pause: Boolean): dev.minios.ocremote.domain.model.ServerSchedule =
+        json.decodeFromJsonElement(payload(conn, "/api/experimental/schedule/${id(scheduleId)}/${if (pause) "pause" else "resume"}", HttpMethod.Post).data())
+
+    suspend fun removeSchedule(conn: ServerConnection, scheduleId: String) = request(conn, "/api/experimental/schedule/${id(scheduleId)}", HttpMethod.Delete)
+
+    suspend fun artifactProviders(conn: ServerConnection, directory: String): List<dev.minios.ocremote.domain.model.ServerArtifact.Provider> =
+        json.decodeFromJsonElement(payload(conn, "/api/experimental/artifacts/providers", directory = directory).data())
+    suspend fun artifacts(conn: ServerConnection, directory: String, sessionId: String?): List<dev.minios.ocremote.domain.model.ServerArtifact> =
+        json.decodeFromJsonElement(payload(conn, "/api/experimental/artifacts", directory = directory, query = mapOf("sessionID" to sessionId)).data())
+    suspend fun artifact(conn: ServerConnection, directory: String, artifactId: String): dev.minios.ocremote.domain.model.ServerArtifact.Content =
+        json.decodeFromJsonElement(payload(conn, "/api/experimental/artifacts/${id(artifactId)}", directory = directory).data())
+    suspend fun saveArtifact(conn: ServerConnection, directory: String, artifactId: String?, sessionId: String, title: String,
+        entry: String, files: Map<String, String>, provider: String?): dev.minios.ocremote.domain.model.ServerArtifact {
+        require(files.isNotEmpty() && entry in files)
+        require(files.entries.sumOf { it.key.length.toLong() + it.value.length } <= 2L * 1024 * 1024)
+        val body = buildJsonObject {
+            put("title", title); put("entry", entry); put("sessionID", sessionId)
+            put("files", JsonObject(files.mapValues { JsonPrimitive(it.value) }))
+            if (artifactId == null) provider?.let { put("provider", it) }
+        }
+        return json.decodeFromJsonElement(payload(conn, "/api/experimental/artifacts" + artifactId?.let { "/${id(it)}" }.orEmpty(),
+            if (artifactId == null) HttpMethod.Post else HttpMethod.Patch, body, directory).data())
+    }
+    suspend fun removeArtifact(conn: ServerConnection, directory: String, artifactId: String) =
+        request(conn, "/api/experimental/artifacts/${id(artifactId)}", HttpMethod.Delete, directory = directory)
+
+    suspend fun importSession(conn: ServerConnection, transfer: JsonObject, directory: String): Session {
+        require(directory.isNotBlank() && transfer["info"] is JsonObject && transfer["messages"] is JsonArray)
+        val body = buildJsonObject {
+            put("info", transfer.getValue("info")); put("messages", transfer.getValue("messages"))
+            putJsonObject("location") { put("directory", directory) }
+        }
+        return V2Protocol.session(json, payload(conn, "/api/experimental/session/import", HttpMethod.Post, body).data().jsonObject)
+    }
+
+    suspend fun instructions(conn: ServerConnection, sessionId: String): List<dev.minios.ocremote.domain.model.SessionDetails.Instruction> =
+        json.decodeFromJsonElement(payload(conn, "/api/experimental/session/${id(sessionId)}/instructions/entries").data())
+    suspend fun putInstruction(conn: ServerConnection, sessionId: String, key: String, value: JsonElement) {
+        require(key.matches(Regex("^[a-z0-9][a-z0-9._-]*$")))
+        require(value.toString().toByteArray(Charsets.UTF_8).size <= 256 * 1024)
+        request(conn, "/api/experimental/session/${id(sessionId)}/instructions/entries/${id(key)}", HttpMethod.Put, buildJsonObject { put("value", value) })
+    }
+    suspend fun removeInstruction(conn: ServerConnection, sessionId: String, key: String) =
+        request(conn, "/api/experimental/session/${id(sessionId)}/instructions/entries/${id(key)}", HttpMethod.Delete)
+    suspend fun references(conn: ServerConnection, directory: String): List<dev.minios.ocremote.domain.model.SessionDetails.Reference> =
+        json.decodeFromJsonElement(payload(conn, "/api/reference", directory = directory).data())
+    suspend fun sessionContext(conn: ServerConnection, sessionId: String): List<MessageWithParts> =
+        payload(conn, "/api/session/${id(sessionId)}/context").data().jsonArray.mapNotNull { V2Protocol.message(json, it.jsonObject, sessionId) }
+    suspend fun sessionGoal(conn: ServerConnection, sessionId: String, directory: String): dev.minios.ocremote.domain.model.SessionDetails.Goal? {
+        val response = try {
+            payload(conn, "/api/rpc/opencode.goal/get", HttpMethod.Post,
+                buildJsonObject { putJsonObject("input") { put("sessionID", sessionId) } }, directory).jsonObject["output"]
+        } catch (e: OpenCodeHttpException) {
+            if (e.kind in setOf("rpc.unavailable", "rpc.method_not_found")) return null
+            throw e
+        }
+        return if (response == null || response == JsonNull) null else json.decodeFromJsonElement(response)
+    }
+
+    suspend fun shellJobs(conn: ServerConnection, directory: String): List<dev.minios.ocremote.domain.model.ServerShellJob> =
+        json.decodeFromJsonElement(payload(conn, "/api/shell", directory = directory).data())
+    suspend fun shellJob(conn: ServerConnection, directory: String, jobId: String): dev.minios.ocremote.domain.model.ServerShellJob =
+        json.decodeFromJsonElement<dev.minios.ocremote.domain.model.ServerShellJob>(payload(conn, "/api/shell/${id(jobId)}", directory = directory).data()).also { check(it.id == jobId) }
+    suspend fun createShellJob(conn: ServerConnection, directory: String, sessionId: String, command: String): dev.minios.ocremote.domain.model.ServerShellJob =
+        json.decodeFromJsonElement(payload(conn, "/api/shell", HttpMethod.Post, buildJsonObject {
+            put("command", command); put("cwd", directory); putJsonObject("metadata") { put("sessionID", sessionId) }
+        }, directory).data())
+    suspend fun shellOutput(conn: ServerConnection, directory: String, jobId: String, cursor: Long): dev.minios.ocremote.domain.model.ServerShellJob.Output {
+        require(cursor >= 0)
+        return json.decodeFromJsonElement<dev.minios.ocremote.domain.model.ServerShellJob.Output>(payload(conn, "/api/shell/${id(jobId)}/output", directory = directory,
+            query = mapOf("cursor" to cursor.toString(), "limit" to "65536")).data()).also {
+            check(it.cursor >= cursor && it.cursor <= it.size) { "Invalid shell output cursor" }
+        }
+    }
+    suspend fun removeShellJob(conn: ServerConnection, directory: String, jobId: String) = request(conn, "/api/shell/${id(jobId)}", HttpMethod.Delete, directory = directory)
+    suspend fun sessionStatistics(conn: ServerConnection, from: Long?, to: Long?, projectId: String?, timezone: String): dev.minios.ocremote.domain.model.SessionStatistics {
+        require(from == null || to == null || from < to)
+        return json.decodeFromJsonElement(payload(conn, "/api/experimental/session/stats", query = mapOf(
+            "from" to from?.toString(), "to" to to?.toString(), "project" to projectId?.takeIf { it.isNotBlank() }, "timezone" to timezone, "tools" to "detail")).data())
+    }
+
+    suspend fun shellSettings(conn: ServerConnection): dev.minios.ocremote.domain.model.ServerShellSettings {
+        val options = json.decodeFromJsonElement<List<dev.minios.ocremote.domain.model.ServerShellOption>>(payload(conn, "/api/config/shell"))
+        val entries = payload(conn, "/api/config").jsonArray
+        val shell = entries.mapNotNull { (it.jsonObject["info"] as? JsonObject)?.get("shell")?.jsonPrimitive?.contentOrNull }.lastOrNull()
+        return dev.minios.ocremote.domain.model.ServerShellSettings(options, shell)
+    }
+
+    suspend fun setGlobalShell(conn: ServerConnection, shell: String?) {
+        request(conn, "/api/experimental/config", HttpMethod.Patch,
+            buildJsonObject { put("shell", shell?.let(::JsonPrimitive) ?: JsonNull) })
+    }
+
+    suspend fun paths(conn: ServerConnection, directory: String? = null): ServerPaths {
+        val location = payload(conn, "/api/location", directory = directory).jsonObject
         val directory = location.str("directory")
         return ServerPaths(home = location.str("home").ifBlank { directory },
             worktree = location["project"]?.jsonObject?.str("canonical").orEmpty(), directory = directory)
     }
 
-    suspend fun projects(conn: ServerConnection): List<Project> =
-        payload(conn, "/api/project").jsonArray.map { V2Protocol.project(json, it.jsonObject) }
+    suspend fun projects(conn: ServerConnection, archived: Boolean = false): List<Project> =
+        payload(conn, "/api/project", query = mapOf("archived" to "true".takeIf { archived }))
+            .jsonArray.map { V2Protocol.project(json, it.jsonObject) }
 
-    suspend fun currentProject(conn: ServerConnection): Project {
-        val location = payload(conn, "/api/location").jsonObject
-        val projectId = location["project"]!!.jsonObject.str("id")
-        return projects(conn).firstOrNull { it.id == projectId } ?: error("Current OpenCode project is unavailable")
+    suspend fun projectIdAt(conn: ServerConnection, directory: String? = null): String {
+        val location = payload(conn, "/api/location", directory = directory).jsonObject
+        return location["project"]!!.jsonObject.str("id").also { check(it.isNotBlank()) }
+    }
+
+    suspend fun currentProject(conn: ServerConnection, directory: String? = null): Project {
+        val projectId = projectIdAt(conn, directory)
+        return projects(conn, archived = directory != null).firstOrNull { it.id == projectId }
+            ?: error("Current OpenCode project is unavailable")
     }
 
     suspend fun agents(conn: ServerConnection, directory: String? = null): List<AgentInfo> =
         payload(conn, "/api/agent", directory = directory).data().jsonArray.map { V2Protocol.agent(json, it.jsonObject) }
 
-    suspend fun sessions(conn: ServerConnection, directory: String? = null, parentId: String? = "null"): List<Session> {
+    suspend fun sessions(conn: ServerConnection, directory: String? = null, parentId: String? = "null", archived: Boolean? = null): List<Session> {
         val result = mutableListOf<Session>()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
         do {
             val query = if (cursor == null) mapOf(
                 "directory" to directory, "parentID" to parentId, "limit" to "100", "order" to "desc",
+                "archived" to archived?.toString(),
             ) else mapOf("limit" to "100", "cursor" to cursor)
             val page = payload(conn, "/api/session", query = query).jsonObject
             result += page.data().jsonArray.map { V2Protocol.session(json, it.jsonObject) }
@@ -180,8 +318,41 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         return result.distinctBy { it.id }
     }
 
+    /** Child-family recovery has a caller budget; do not fetch the unbounded all-session pager first. */
+    internal suspend fun childSessions(conn: ServerConnection, directory: String?, parentId: String, budget: Int): List<Session> {
+        require(budget in 1..100)
+        val result = mutableListOf<Session>()
+        val cursors = mutableSetOf<String>()
+        var cursor: String? = null
+        var remaining = budget
+        do {
+            val query = if (cursor == null) mapOf("directory" to directory, "parentID" to parentId,
+                "limit" to remaining.toString(), "order" to "desc")
+            else mapOf("limit" to remaining.toString(), "cursor" to cursor)
+            val page = payload(conn, "/api/session", query = query).jsonObject
+            val rows = page.data().jsonArray
+            result += rows.take(remaining).map { V2Protocol.session(json, it.jsonObject) }
+            // Count rows, not unique IDs: duplicate pages cannot create an unbounded request loop.
+            remaining -= minOf(remaining, rows.size)
+            if (remaining == 0 || rows.isEmpty()) break
+            cursor = page["cursor"]?.jsonObject?.get("next")?.jsonPrimitive?.contentOrNull
+            check(cursor == null || cursors.add(cursor)) { "Repeated OpenCode child pagination cursor" }
+        } while (cursor != null)
+        return result.distinctBy { it.id }
+    }
+
     suspend fun statuses(conn: ServerConnection): Map<String, SessionStatus> =
         payload(conn, "/api/session/active").data().jsonObject.mapValues { V2Protocol.sessionStatus(it.value.jsonObject) }
+
+    suspend fun usageLimits(conn: ServerConnection, directory: String?): dev.minios.ocremote.domain.model.UsageLimits? {
+        val data = try {
+            payload(conn, "/api/experimental/usage/limits", directory = directory).data()
+        } catch (e: OpenCodeHttpException) {
+            if (e.statusCode == 404 || e.statusCode == 405) throw UnsupportedOperationException("Usage limits endpoint unavailable", e)
+            throw e
+        }
+        return if (data == JsonNull) null else json.decodeFromJsonElement(data)
+    }
 
     suspend fun session(conn: ServerConnection, sessionId: String): Session =
         V2Protocol.session(json, payload(conn, "/api/session/${id(sessionId)}").data().jsonObject)
@@ -197,6 +368,19 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     suspend fun updateSession(conn: ServerConnection, sessionId: String, title: String): Session {
         request(conn, "/api/session/${id(sessionId)}", HttpMethod.Patch, buildJsonObject { put("title", title) })
         return session(conn, sessionId)
+    }
+
+    suspend fun setSessionArchived(conn: ServerConnection, sessionId: String, archived: Boolean): Session {
+        request(conn, "/api/session/${id(sessionId)}", HttpMethod.Patch, buildJsonObject { put("archived", archived) })
+        return session(conn, sessionId).also {
+            check(it.isArchived == archived) { "Server did not apply the session archive change" }
+        }
+    }
+
+    suspend fun moveSession(conn: ServerConnection, sessionId: String, directory: String) {
+        require(directory.isNotBlank())
+        request(conn, "/api/session/${id(sessionId)}/move", HttpMethod.Post,
+            buildJsonObject { put("directory", directory); put("delivery", "queue") })
     }
 
     suspend fun action(conn: ServerConnection, sessionId: String, action: String, body: JsonObject = JsonObject(emptyMap())): Boolean {
@@ -217,15 +401,15 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         return session(conn, sessionId)
     }
 
-    suspend fun fork(conn: ServerConnection, sessionId: String, messageId: String?): Session =
-        V2Protocol.session(json, payload(conn, "/api/session/${id(sessionId)}/fork", HttpMethod.Post,
-            buildJsonObject { messageId?.let { put("before", it) } }).data().jsonObject)
+    suspend fun fork(conn: ServerConnection, sessionId: String, messageId: String?, current: () -> Boolean = { true }): Session =
+        forkSessionRequest(client, json, conn, sessionId, messageId, true, current = current)
 
     private suspend fun messagePagePayload(conn: ServerConnection, sessionId: String, limit: Int, before: String?,
         maxResponseBytes: Long,
     ): JsonObject = client.prepareGet("${conn.baseUrl}/api/session/${id(sessionId)}/message") {
         conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
         parameter("limit", limit)
+        header(CAPABILITIES_HEADER, MEDIA_URI_CAPABILITY)
         if (before == null) parameter("order", "desc") else parameter("cursor", before)
     }.execute { response ->
         verifyResponse(response)
@@ -279,11 +463,12 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     }
 
     suspend fun message(conn: ServerConnection, sessionId: String, messageId: String): MessageWithParts =
-        V2Protocol.message(json, payload(conn, "/api/session/${id(sessionId)}/message/${id(messageId)}").data().jsonObject, sessionId)
+        V2Protocol.message(json, payload(conn, "/api/session/${id(sessionId)}/message/${id(messageId)}",
+            headers = mapOf(CAPABILITIES_HEADER to MEDIA_URI_CAPABILITY)).data().jsonObject, sessionId)
             ?: error("This OpenCode message has no chat content")
 
     suspend fun inbox(conn: ServerConnection, sessionID: String): JsonArray =
-        payload(conn, "/api/session/${id(sessionID)}/inbox").data().jsonArray
+        payload(conn, "/api/session/${id(sessionID)}/inbox", headers = mapOf(CAPABILITIES_HEADER to MEDIA_URI_CAPABILITY)).data().jsonArray
 
     suspend fun cancelInbox(conn: ServerConnection, sessionId: String, inboxId: String) {
         request(conn, "/api/session/${id(sessionId)}/inbox/${id(inboxId)}", HttpMethod.Delete)
@@ -315,6 +500,23 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     suspend fun permissions(conn: ServerConnection, directory: String?): List<PermissionRequest> =
         payload(conn, "/api/permission/request", directory = directory).data().jsonArray.map { V2Protocol.permission(json, it.jsonObject) }
 
+    suspend fun savedPermissions(conn: ServerConnection, projectId: String?): List<dev.minios.ocremote.domain.model.SavedPermission> {
+        val value = try { payload(conn, "/api/permission/saved", query = mapOf("projectID" to projectId)).data() }
+        catch (e: OpenCodeHttpException) {
+            if (e.statusCode in listOf(404, 405)) throw UnsupportedOperationException("Saved permissions unavailable", e)
+            throw e
+        }
+        return json.decodeFromJsonElement(value)
+    }
+
+    suspend fun updateSavedPermission(conn: ServerConnection, permissionId: String, action: String, resource: String): dev.minios.ocremote.domain.model.SavedPermission =
+        json.decodeFromJsonElement(payload(conn, "/api/permission/saved/${id(permissionId)}", HttpMethod.Patch,
+            buildJsonObject { put("action", action); put("resource", resource) }).data())
+
+    suspend fun removeSavedPermission(conn: ServerConnection, permissionId: String) {
+        request(conn, "/api/permission/saved/${id(permissionId)}", HttpMethod.Delete)
+    }
+
     suspend fun replyPermission(conn: ServerConnection, requestId: String, reply: String, message: String?, directory: String?): Boolean {
         val pending = permissions(conn, directory).firstOrNull { it.id == requestId } ?: error("Permission request is no longer pending")
         action(conn, pending.sessionId, "permission/${id(requestId)}/reply", buildJsonObject {
@@ -339,7 +541,7 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
 
     suspend fun replyQuestion(conn: ServerConnection, requestId: String, answers: List<List<String>>, directory: String?): Boolean {
         val form = pendingForm(conn, requestId, directory)
-        val answer = v2FormAnswer(form, answers)
+        val answer = v2FormAnswer(form, answers, canonical = true)
         action(conn, form.str("sessionID"), "form/${id(requestId)}/reply", buildJsonObject { put("answer", answer) })
         forms.remove(conn to requestId)
         return true
@@ -355,11 +557,16 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     suspend fun providers(conn: ServerConnection, directory: String? = null): ProviderCatalogResponse {
         val context = CatalogContext(conn, directory)
         return catalogLocks.getOrPut(context) { Mutex() }.withLock {
-            val generation = catalogGenerations[conn] ?: 0L
+            var generation = catalogGenerations[conn] ?: 0L
             catalogCache[context]?.takeIf {
                 it.expiresAt > System.currentTimeMillis() && it.generation == generation
             }?.let { return@withLock it.value }
-            val catalog = loadProviders(conn, directory)
+            var catalog = loadProviders(conn, directory)
+            while (generation != (catalogGenerations[conn] ?: 0L)) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                generation = catalogGenerations[conn] ?: 0L
+                catalog = loadProviders(conn, directory)
+            }
             // Share model instances between the chat and settings consumers of the same catalog.
             catalogCache.entries.removeIf { it.value.expiresAt <= System.currentTimeMillis() }
             catalogCache[context] = CatalogEntry(catalog, System.currentTimeMillis() + 30_000L, generation)
@@ -388,21 +595,148 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         }
     }
 
-    suspend fun mcp(conn: ServerConnection): Map<String, McpStatus> =
-        payload(conn, "/api/mcp").data().jsonArray.associate {
+    suspend fun mcp(conn: ServerConnection, directory: String? = null): Map<String, McpStatus> =
+        payload(conn, "/api/mcp", directory = directory).data().jsonArray.associate {
             val server = it.jsonObject
-            server.str("name") to json.decodeFromJsonElement<McpStatus>(server["status"]!!)
+            server.str("name") to json.decodeFromJsonElement<McpStatus>(server["status"]!!).copy(
+                title = server.str("title").ifBlank { null }, integrationId = server.str("integrationID").ifBlank { null })
         }
 
-    suspend fun updateMcp(conn: ServerConnection, name: String, connect: Boolean): Boolean {
-        request(conn, "/api/experimental/mcp/${id(name)}/${if (connect) "connect" else "disconnect"}", HttpMethod.Post)
+    suspend fun updateMcp(conn: ServerConnection, name: String, connect: Boolean, directory: String? = null): Boolean {
+        request(conn, "/api/experimental/mcp/${id(name)}/${if (connect) "connect" else "disconnect"}", HttpMethod.Post, directory = directory)
         return true
+    }
+
+    suspend fun addMcp(conn: ServerConnection, name: String, config: JsonObject, directory: String?) {
+        request(conn, "/api/experimental/mcp/${id(name)}", HttpMethod.Put,
+            buildJsonObject { put("config", config) }, directory = directory)
+    }
+    suspend fun clientMcpSocket(conn: ServerConnection, name: String, directory: String?): ClientMcpSocket {
+        require(Regex("^[a-zA-Z0-9_-]+$").matches(name))
+        val ticket = payload(conn, "/api/experimental/client-mcp/token", HttpMethod.Post, directory = directory,
+            query = mapOf("name" to name), headers = mapOf("x-opencode-ticket" to "1")).data().jsonObject.str("ticket")
+        require(ticket.isNotBlank())
+        val base = conn.baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        val socket = try {
+            client.webSocketSession {
+                url("$base/api/experimental/client-mcp")
+                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }; directoryHeader(directory)
+                parameter("name", name); parameter("ticket", ticket)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { throw java.io.IOException("Client MCP connection failed: ${e.javaClass.simpleName}") }
+        return ClientMcpSocket(socket, json)
+    }
+
+    suspend fun mcpOAuthMethods(conn: ServerConnection, name: String, directory: String?): dev.minios.ocremote.domain.model.McpOAuthMethods {
+        val integrationId = mcp(conn, directory)[name]?.integrationId ?: error("MCP integration ID unavailable")
+        val info = payload(conn, "/api/integration/${id(integrationId)}", directory = directory).data().jsonObject
+        check(info.str("id") == integrationId)
+        val methods = info["methods"]!!.jsonArray.filter { it.jsonObject.str("type") == "oauth" }
+            .map { json.decodeFromJsonElement<dev.minios.ocremote.domain.model.McpOAuthMethod>(it) }
+        return dev.minios.ocremote.domain.model.McpOAuthMethods(integrationId, methods)
+    }
+
+    suspend fun beginMcpOAuth(conn: ServerConnection, integrationId: String, methodId: String, answer: JsonObject?, directory: String?): dev.minios.ocremote.domain.model.McpOAuthChallenge {
+        val result = payload(conn, "/api/integration/${id(integrationId)}/connect/oauth", HttpMethod.Post,
+            buildJsonObject { put("methodID", methodId); answer?.let { put("answer", it) } }, directory).data().jsonObject
+        return dev.minios.ocremote.domain.model.McpOAuthChallenge(result.str("url"), result.str("mode"), result.str("instructions"), result.str("attemptID"))
+    }
+    suspend fun mcpOAuthStatus(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?): dev.minios.ocremote.domain.model.McpOAuthStatus =
+        json.decodeFromJsonElement(payload(conn, "/api/integration/${id(integrationId)}/connect/oauth/${id(attemptId)}", directory = directory).data())
+    suspend fun completeMcpOAuth(conn: ServerConnection, integrationId: String, attemptId: String, code: String?, directory: String?) {
+        request(conn, "/api/integration/${id(integrationId)}/connect/oauth/${id(attemptId)}/complete", HttpMethod.Post,
+            buildJsonObject { code?.let { put("code", it) } }, directory)
+    }
+    suspend fun cancelMcpOAuth(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) {
+        request(conn, "/api/integration/${id(integrationId)}/connect/oauth/${id(attemptId)}", HttpMethod.Delete, directory = directory)
+    }
+    suspend fun removeMcp(conn: ServerConnection, name: String, directory: String?) {
+        request(conn, "/api/experimental/mcp/${id(name)}", HttpMethod.Delete, directory = directory)
+    }
+    suspend fun mcpResources(conn: ServerConnection, directory: String?): dev.minios.ocremote.domain.model.McpResourceCatalog =
+        json.decodeFromJsonElement(extensionPayload(conn, "/api/mcp/resource", directory).data())
+
+    private suspend fun extensionPayload(conn: ServerConnection, path: String, directory: String?,
+        method: HttpMethod = HttpMethod.Get, body: JsonObject? = null,
+    ): JsonElement = try { payload(conn, path, method, body, directory) }
+    catch (e: OpenCodeHttpException) {
+        if (e.statusCode in listOf(404, 405)) throw UnsupportedOperationException("Extension API unavailable", e)
+        throw e
+    }
+
+    suspend fun skills(conn: ServerConnection, directory: String?): List<dev.minios.ocremote.domain.model.ServerSkill> =
+        json.decodeFromJsonElement(extensionPayload(conn, "/api/skill", directory).data())
+    suspend fun activateSkill(conn: ServerConnection, sessionId: String, skillId: String) {
+        request(conn, "/api/experimental/session/${id(sessionId)}/skill", HttpMethod.Post,
+            buildJsonObject { put("id", skillId); put("resume", true) })
+    }
+    suspend fun plugins(conn: ServerConnection, directory: String?): List<dev.minios.ocremote.domain.model.ServerPlugin> =
+        json.decodeFromJsonElement(extensionPayload(conn, "/api/plugin", directory).data())
+    suspend fun checkPlugins(conn: ServerConnection, directory: String?): List<dev.minios.ocremote.domain.model.ServerPlugin> =
+        json.decodeFromJsonElement(extensionPayload(conn, "/api/plugin/check", directory, HttpMethod.Post, JsonObject(emptyMap())).data())
+    suspend fun updatePlugin(conn: ServerConnection, target: String, directory: String?) {
+        require(target.isNotBlank())
+        request(conn, "/api/plugin/update", HttpMethod.Post,
+            buildJsonObject { put("targets", JsonArray(listOf(JsonPrimitive(target)))) }, directory = directory)
     }
 
     private suspend fun integration(conn: ServerConnection, providerId: String, directory: String?): JsonObject {
         val provider = payload(conn, "/api/provider/${id(providerId)}", directory = directory).data().jsonObject
         val integrationId = provider.str("integrationID").ifBlank { providerId }
         return payload(conn, "/api/integration/${id(integrationId)}", directory = directory).data().jsonObject
+    }
+
+    suspend fun providerIntegrationMethods(conn: ServerConnection, providerId: String, directory: String?): dev.minios.ocremote.domain.model.McpOAuthMethods {
+        val info = integration(conn, providerId, directory)
+        return dev.minios.ocremote.domain.model.McpOAuthMethods(info.str("id"), info["methods"]!!.jsonArray.mapNotNull {
+            val method = it.jsonObject
+            val type = method.str("type")
+            if (type !in setOf("key", "oauth", "external", "command")) null
+            else dev.minios.ocremote.domain.model.McpOAuthMethod(method.str("id"), method.str("label").ifBlank { type }, method["form"] as? JsonArray, type)
+        })
+    }
+
+    suspend fun connectIntegrationMethod(conn: ServerConnection, integrationId: String, method: dev.minios.ocremote.domain.model.McpOAuthMethod,
+        answer: JsonObject?, key: String?, directory: String?): dev.minios.ocremote.domain.model.McpOAuthChallenge {
+        require(method.type in setOf("key", "external", "command", "oauth"))
+        if (method.type == "oauth") return beginMcpOAuth(conn, integrationId, method.id, answer, directory)
+        val path = "/api/integration/${id(integrationId)}/connect/${method.type}"
+        val body = buildJsonObject {
+            if (method.type == "key") put("key", requireNotNull(key).also { require(it.isNotBlank()) })
+            else put("methodID", method.id)
+            if (method.type != "command") answer?.let { put("answer", it) }
+        }
+        if (method.type == "command") {
+            val attempt = payload(conn, path, HttpMethod.Post, body, directory).data().jsonObject
+            return dev.minios.ocremote.domain.model.McpOAuthChallenge("", "command", attemptId = attempt.str("attemptID"))
+        }
+        catalogMutation(conn, directory) { request(conn, path, HttpMethod.Post, body, directory) }
+        return dev.minios.ocremote.domain.model.McpOAuthChallenge("", "complete")
+    }
+
+    suspend fun integrationCommandStatus(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?): dev.minios.ocremote.domain.model.McpOAuthStatus =
+        json.decodeFromJsonElement(payload(conn, "/api/integration/${id(integrationId)}/connect/command/${id(attemptId)}", directory = directory).data())
+
+    suspend fun cancelIntegrationCommand(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) {
+        request(conn, "/api/integration/${id(integrationId)}/connect/command/${id(attemptId)}", HttpMethod.Delete, directory = directory)
+    }
+
+    suspend fun invalidateProviderCatalog(conn: ServerConnection, directory: String?) = catalogMutation(conn, directory) { Unit }
+
+    suspend fun credentials(conn: ServerConnection): List<dev.minios.ocremote.domain.model.ServerCredential> =
+        json.decodeFromJsonElement(payload(conn, "/api/credential").data())
+
+    suspend fun renameCredential(conn: ServerConnection, credentialId: String, label: String) = catalogMutation(conn, null) {
+        request(conn, "/api/credential/${id(credentialId)}", HttpMethod.Patch, buildJsonObject { put("label", label) })
+    }
+
+    suspend fun activateCredential(conn: ServerConnection, credentialId: String) = catalogMutation(conn, null) {
+        request(conn, "/api/credential/${id(credentialId)}/activate", HttpMethod.Post)
+    }
+
+    suspend fun removeCredential(conn: ServerConnection, credentialId: String) = catalogMutation(conn, null) {
+        request(conn, "/api/credential/${id(credentialId)}", HttpMethod.Delete)
     }
 
     suspend fun authMethods(conn: ServerConnection, directory: String? = null): Map<String, List<ProviderAuthMethod>> {
@@ -486,15 +820,32 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
             defaultAgent = config.str("default_agent").ifBlank { null }, readOnly = true)
     }
 
-    suspend fun commands(conn: ServerConnection): List<CommandInfo> =
-        json.decodeFromJsonElement(payload(conn, "/api/command").data())
+    suspend fun commands(conn: ServerConnection, directory: String? = null): List<CommandInfo> =
+        json.decodeFromJsonElement(payload(conn, "/api/command", directory = directory).data())
 
     suspend fun vcsStatus(conn: ServerConnection, directory: String): List<WorkspaceVcsChange> =
         json.decodeFromJsonElement(payload(conn, "/api/vcs/status", directory = directory).data())
 
-    suspend fun vcsDiff(conn: ServerConnection, directory: String, mode: WorkspaceDiffMode): List<WorkspaceVcsChange> =
+    suspend fun watchFile(conn: ServerConnection, path: String, directory: String): Boolean {
+        val target = serverFileRequest(path, directory)
+        return try {
+            request(conn, "/api/experimental/fs/watch", HttpMethod.Post,
+                buildJsonObject { put("path", target.path) }, directory = target.directory)
+            true
+        } catch (e: OpenCodeHttpException) {
+            if (e.statusCode == 404 || e.statusCode == 405) false else throw e
+        }
+    }
+
+    suspend fun vcsReviewBase(conn: ServerConnection, directory: String): WorkspaceReviewBase? =
+        json.decodeFromJsonElement(payload(conn, "/api/vcs/base", directory = directory).data())
+
+    suspend fun vcsBranches(conn: ServerConnection, directory: String): List<String> =
+        json.decodeFromJsonElement(payload(conn, "/api/vcs/branch", directory = directory, query = mapOf("limit" to "50")).data())
+
+    suspend fun vcsDiff(conn: ServerConnection, directory: String, mode: WorkspaceDiffMode, base: String? = null): List<WorkspaceVcsChange> =
         json.decodeFromJsonElement(payload(conn, "/api/vcs/diff", directory = directory,
-            query = mapOf("mode" to workspaceDiffMode(mode, true), "context" to "3")).data())
+            query = mapOf("mode" to workspaceDiffMode(mode, true), "context" to "3", "base" to base)).data())
 
     suspend fun findFiles(conn: ServerConnection, query: String, type: String?, directory: String?, limit: Int?): List<String> =
         payload(conn, "/api/fs/find", directory = directory,
@@ -506,27 +857,32 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         val target = directory?.takeIf { it.isNotBlank() }?.let { serverFileRequest(path, it) }
             ?: if (path.startsWith('/') || isWindowsServerPath(path)) serverFileRequest(path, "") else null
         val encoded = (target?.path ?: path).split('/').joinToString("/") { id(it) }
-        return client.prepareGet("${conn.baseUrl}/api/fs/read/$encoded") {
-            conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
-            directoryHeader(target?.directory ?: directory)
-        }.execute { response ->
-            verifyResponse(response)
-            val mime = response.contentType()?.withoutParameters()?.toString() ?: "application/octet-stream"
-            if ((response.contentLength() ?: 0) > maxBytes) throw V2ResponseLimitException()
-            val bytes = withContext(Dispatchers.IO) {
-                V2LimitedInputStream(response.bodyAsChannel().toInputStream(), maxBytes).use { input ->
-                    val output = java.io.ByteArrayOutputStream()
-                    input.copyTo(output)
-                    output.toByteArray()
+        return client.withOwnedStreamCall { owner ->
+            client.prepareGet("${conn.baseUrl}/api/fs/read/$encoded") {
+                owner.tag(this)
+                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
+                directoryHeader(target?.directory ?: directory)
+            }.execute { response ->
+                owner.consume(response) {
+                    verifyResponse(response)
+                    val mime = response.contentType()?.withoutParameters()?.toString() ?: "application/octet-stream"
+                    if ((response.contentLength() ?: 0) > maxBytes) throw V2ResponseLimitException()
+                    val bytes = withContext(Dispatchers.IO) {
+                        V2LimitedInputStream(response.bodyAsChannel().toInputStream(), maxBytes).use { input ->
+                            val output = java.io.ByteArrayOutputStream()
+                            input.copyTo(output)
+                            output.toByteArray()
+                        }
+                    }
+                    val text = mime.startsWith("text/") || mime in listOf("application/json", "application/xml", "application/javascript") ||
+                        (mime == "application/octet-stream" && bytes.none { it == 0.toByte() } && runCatching {
+                            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes))
+                        }.isSuccess)
+                    val specificMime = mime.takeUnless { it == "application/octet-stream" }
+                    if (text) FileContent("text", bytes.toString(Charsets.UTF_8), mimeType = specificMime)
+                        else FileContent("binary", Base64.getEncoder().encodeToString(bytes), encoding = "base64", mimeType = specificMime)
                 }
             }
-            val text = mime.startsWith("text/") || mime in listOf("application/json", "application/xml", "application/javascript") ||
-                (mime == "application/octet-stream" && bytes.none { it == 0.toByte() } && runCatching {
-                    Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes))
-                }.isSuccess)
-            val specificMime = mime.takeUnless { it == "application/octet-stream" }
-            if (text) FileContent("text", bytes.toString(Charsets.UTF_8), mimeType = specificMime)
-                else FileContent("binary", Base64.getEncoder().encodeToString(bytes), encoding = "base64", mimeType = specificMime)
         }
     }
 
@@ -544,20 +900,25 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         val target = directory?.takeIf(String::isNotBlank)?.let { serverFileRequest(path, it) }
             ?: if (path.startsWith('/') || isWindowsServerPath(path)) serverFileRequest(path, "") else null
         val encoded = (target?.path ?: path).split('/').joinToString("/") { id(it) }
-        return client.prepareGet("${conn.baseUrl}/api/fs/read/$encoded") {
-            conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
-            directoryHeader(target?.directory ?: directory)
-            header(HttpHeaders.AcceptEncoding, "identity")
-        }.execute { response ->
-            verifyResponse(response)
-            val total = response.contentLength()?.takeIf { it >= 0 }
-            var count = 0L
-            onProgress(count, total)
-            withContext(Dispatchers.IO) {
-                copyResponse(response, output) { bytes -> count = bytes; onProgress(bytes, total) }
+        return client.withOwnedStreamCall { owner ->
+            client.prepareGet("${conn.baseUrl}/api/fs/read/$encoded") {
+                owner.tag(this)
+                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
+                directoryHeader(target?.directory ?: directory)
+                header(HttpHeaders.AcceptEncoding, "identity")
+            }.execute { response ->
+                owner.consume(response) {
+                    verifyResponse(response)
+                    val total = response.contentLength()?.takeIf { it >= 0 }
+                    var count = 0L
+                    onProgress(count, total)
+                    withContext(Dispatchers.IO) {
+                        copyResponse(response, output) { bytes -> count = bytes; onProgress(bytes, total) }
+                    }
+                    check(total == null || count == total) { "Incomplete file download" }
+                    response.contentType()?.withoutParameters()?.toString()
+                }
             }
-            check(total == null || count == total) { "Incomplete file download" }
-            response.contentType()?.withoutParameters()?.toString()
         }
     }
 
@@ -597,10 +958,91 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         }.execute { verifyResponse(it) }
     }
 
-    suspend fun createPty(conn: ServerConnection, title: String?, cwd: String?, directory: String?): PtyInfo =
+    suspend fun createPty(conn: ServerConnection, title: String?, cwd: String?, directory: String?,
+        command: String? = null, args: List<String>? = null,
+    ): PtyInfo =
         json.decodeFromJsonElement(payload(conn, "/api/pty", HttpMethod.Post, buildJsonObject {
             title?.let { put("title", it) }; cwd?.let { put("cwd", it) }
+            command?.let { put("command", it) }
+            args?.let { put("args", JsonArray(it.map(::JsonPrimitive))) }
         }, directory).data())
+
+    suspend fun getPty(conn: ServerConnection, ptyId: String, directory: String): PtyInfo =
+        json.decodeFromJsonElement<PtyInfo>(payload(conn, "/api/pty/${id(ptyId)}", directory = directory).data())
+            .also { check(it.id == ptyId) }
+
+    suspend fun persistentTerminals(conn: ServerConnection, sessionId: String): List<dev.minios.ocremote.domain.model.PersistentTerminal> {
+        val result = try { payload(conn, "/api/experimental/session/${id(sessionId)}/terminal").data() }
+        catch (e: OpenCodeHttpException) {
+            if (e.statusCode in listOf(404, 405)) throw UnsupportedOperationException("Persistent terminals unavailable", e)
+            throw e
+        }
+        return json.decodeFromJsonElement<List<dev.minios.ocremote.domain.model.PersistentTerminal>>(result).also { terminals ->
+            check(terminals.all { it.sessionId == sessionId }) { "Persistent terminal session mismatch" }
+        }
+    }
+
+    suspend fun createPersistentTerminal(conn: ServerConnection, sessionId: String, title: String, cwd: String): dev.minios.ocremote.domain.model.PersistentTerminal =
+        json.decodeFromJsonElement(payload(conn, "/api/experimental/session/${id(sessionId)}/terminal", HttpMethod.Post,
+            buildJsonObject {
+                put("title", title); put("cwd", cwd); put("args", JsonArray(emptyList())); put("env", JsonObject(emptyMap()))
+                putJsonObject("size") { put("cols", 80); put("rows", 24) }
+            }).data())
+
+    suspend fun persistentSnapshot(conn: ServerConnection, ptyId: String): dev.minios.ocremote.domain.model.PersistentTerminal.Snapshot =
+        json.decodeFromJsonElement<dev.minios.ocremote.domain.model.PersistentTerminal.Snapshot>(
+            payload(conn, "/api/experimental/persistent-pty/${id(ptyId)}/snapshot").data()).also {
+            check(it.info.id == ptyId) { "Persistent terminal snapshot mismatch" }
+        }
+
+    suspend fun persistentRead(conn: ServerConnection, sessionId: String, lines: Int = 500): dev.minios.ocremote.domain.model.PersistentTerminal.ReadResult? {
+        require(lines in 1..65535)
+        val data = payload(conn, "/api/experimental/session/${id(sessionId)}/terminal/read", query = mapOf("lines" to lines.toString())).data()
+        return if (data == JsonNull) null else json.decodeFromJsonElement(data)
+    }
+
+    suspend fun removePersistentTerminal(conn: ServerConnection, ptyId: String) {
+        request(conn, "/api/experimental/persistent-pty/${id(ptyId)}", HttpMethod.Delete)
+    }
+
+    suspend fun persistentSocket(conn: ServerConnection, terminal: dev.minios.ocremote.domain.model.PersistentTerminal, attachmentId: String,
+        takeover: Boolean, control: Boolean = true,
+    ): PersistentTerminalSocket {
+        require(terminal.output.tail >= 0) { "Invalid terminal output cursor" }
+        val ticket = payload(conn, "/api/experimental/persistent-pty/${id(terminal.id)}/connect-token", HttpMethod.Post,
+            headers = mapOf("x-opencode-ticket" to "1")).data().jsonObject.str("ticket")
+        require(ticket.isNotBlank()) { "Missing terminal ticket" }
+        val wsBase = conn.baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        val socket = try {
+            client.webSocketSession {
+                url("$wsBase/api/experimental/persistent-pty/${id(terminal.id)}/connect")
+                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
+                parameter("ticket", ticket); parameter("role", if (control) "controller" else "observer"); parameter("takeover", takeover && control)
+                parameter("attachment_id", attachmentId); parameter("input_protocol", "1")
+                parameter("cursor", terminal.output.tail)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            // Never expose the one-use ticket URL through exceptions or diagnostics.
+            throw java.io.IOException("Persistent terminal connection failed: ${e.javaClass.simpleName}")
+        }
+        return PersistentTerminalSocket(socket, json, attachmentId)
+    }
+
+    suspend fun resizePersistentTerminal(conn: ServerConnection, ptyId: String, attachmentId: String, cols: Int, rows: Int) {
+        require(cols in 1..1000 && rows in 1..1000 && cols.toLong() * rows <= 100_000)
+        request(conn, "/api/experimental/persistent-pty/${id(ptyId)}", HttpMethod.Put, buildJsonObject {
+            put("attachmentID", attachmentId)
+            putJsonObject("size") { put("cols", cols); put("rows", rows) }
+        })
+    }
+
+    suspend fun renamePersistentTerminal(conn: ServerConnection, ptyId: String, title: String?): dev.minios.ocremote.domain.model.PersistentTerminal =
+        json.decodeFromJsonElement<dev.minios.ocremote.domain.model.PersistentTerminal>(
+            payload(conn, "/api/experimental/persistent-pty/${id(ptyId)}", HttpMethod.Put,
+                buildJsonObject { put("title", title?.let(::JsonPrimitive) ?: JsonNull) }).data()).also {
+            check(it.id == ptyId) { "Persistent terminal rename mismatch" }
+        }
 
     suspend fun resizePty(conn: ServerConnection, ptyId: String, cols: Int, rows: Int, directory: String?): Boolean {
         request(conn, "/api/pty/${id(ptyId)}", HttpMethod.Put,
@@ -613,17 +1055,21 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
             directory = directory, headers = mapOf("x-opencode-ticket" to "1")).data().jsonObject.str("ticket")
         require(token.isNotBlank()) { "OpenCode did not issue a PTY connection ticket" }
         val wsBase = conn.baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
-        val socket = client.webSocketSession {
-            url("$wsBase/api/pty/${id(ptyId)}/connect")
-            conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
-            parameter("cursor", cursor); parameter("ticket", token)
-            directoryHeader(directory)
+        val socket = try {
+            client.webSocketSession {
+                url("$wsBase/api/pty/${id(ptyId)}/connect")
+                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
+                parameter("cursor", cursor); parameter("ticket", token)
+                directoryHeader(directory)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            request(conn, "/api/pty/${id(ptyId)}", directory = directory)
+            throw java.io.IOException("PTY connection failed: ${e.javaClass.simpleName}")
         }
         return PtySocket(socket)
     }
 }
-
-class OpenCodeHttpException(val statusCode: Int) : RuntimeException("OpenCode v2 request failed (HTTP $statusCode)")
 
 /** Bound sanitizer allocations too: its nextString() runs before the retained-tree reader. */
 private class V2HistoryGuardReader(private val input: Reader, private val limits: V2ResponseLimits) : Reader() {
@@ -687,6 +1133,7 @@ internal fun v2PromptBody(messageId: String, parts: List<PromptPart>): JsonObjec
         parts.filter { it.type == "file" }.forEach { part -> add(buildJsonObject {
             put("uri", part.url ?: part.path?.let { "file://$it" } ?: error("Attachment URI is missing"))
             part.filename?.let { put("name", it) }
+            part.source?.let { put("source", it) }
         }) }
     }
     putJsonArray("agents") {
@@ -697,29 +1144,17 @@ internal fun v2PromptBody(messageId: String, parts: List<PromptPart>): JsonObjec
     require(parts.all { it.type in listOf("text", "file", "agent") }) { "Unsupported OpenCode v2 prompt attachment" }
 }
 
-internal fun v2FormAnswer(form: JsonObject, answers: List<List<String>>): JsonObject = buildJsonObject {
-    val fields = form["fields"]!!.jsonArray
+internal fun v2FormAnswer(form: JsonObject, answers: List<List<String>>, canonical: Boolean = false): JsonObject {
+    require(supportsNativeForm(form)) { "This OpenCode form requires the web client" }
+    val fields = nativeFormFields(form)
     require(fields.size == answers.size) { "Form answer count does not match its fields" }
-    fields.forEachIndexed { index, element ->
-        val field = element.jsonObject
-        require(field["type"]?.jsonPrimitive?.content in listOf("string", "boolean", "integer", "number", "multiselect")) {
-            "This OpenCode form requires the web client"
-        }
-        if (field["required"]?.jsonPrimitive?.booleanOrNull != true &&
-            answers[index].all { it.isEmpty() }) return@forEachIndexed
-        val selected = answers[index].map { answer ->
-            (field["options"] as? JsonArray)?.firstOrNull { it.jsonObject["label"]?.jsonPrimitive?.content == answer }
-                ?.jsonObject?.get("value")?.jsonPrimitive?.content ?: answer
-        }
-        val key = field["key"]!!.jsonPrimitive.content
-        val value: JsonElement = when (field["type"]!!.jsonPrimitive.content) {
-            "multiselect" -> JsonArray(selected.map(::JsonPrimitive))
-            "boolean" -> JsonPrimitive(selected.single().toBooleanStrict())
-            "integer" -> JsonPrimitive(selected.single().toLong())
-            "number" -> JsonPrimitive(selected.single().toDouble().also { require(it.isFinite()) })
-            "string" -> JsonPrimitive(selected.singleOrNull().orEmpty())
-            else -> error("This OpenCode form requires the web client")
-        }
-        put(key, value)
+    val values = if (canonical) answers else answers.mapIndexed { index, selected ->
+        if (selected.all { it.isEmpty() } && !fields[index].formBool("required")) return@mapIndexed emptyList()
+        selected.map { value -> (fields[index]["options"] as? JsonArray)?.firstOrNull {
+            it.jsonObject.formText("label") == value
+        }?.jsonObject?.formText("value") ?: value }
     }
+    val evaluated = evaluateNativeForm(form, values)
+    require(evaluated.invalid.isEmpty()) { "Form answers are invalid" }
+    return evaluated.answer
 }

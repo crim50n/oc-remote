@@ -91,7 +91,7 @@ class V2ResponseReaderTest {
             V2Protocol.session(json, projected["data"]!!.jsonArray.single().jsonObject))
         assertEquals(original["cursor"], projected["cursor"])
         assertEquals(original["location"], projected["location"])
-        assertFalse(projected["data"]!!.jsonArray.single().jsonObject.containsKey("metadata"))
+        assertEquals(emptySet<String>(), projected["data"]!!.jsonArray.single().jsonObject["metadata"]!!.jsonObject.keys)
         val session = projected["data"]!!.jsonArray.single().jsonObject
         assertEquals(setOf("id", "providerID", "variant"), session["model"]!!.jsonObject.keys)
         assertEquals(setOf("file", "status", "additions", "deletions", "patch"),

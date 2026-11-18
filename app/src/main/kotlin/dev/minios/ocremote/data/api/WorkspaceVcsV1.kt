@@ -16,14 +16,16 @@ import kotlinx.serialization.json.decodeFromJsonElement
 internal suspend fun readWorkspaceVcsV1(
     client: HttpClient, json: Json, conn: ServerConnection, path: String, directory: String,
     query: Map<String, String> = emptyMap(),
+    workspaceId: String? = null,
 ): List<WorkspaceVcsChange>? = client.prepareGet("${conn.baseUrl}$path") {
     conn.authHeader?.let { header("Authorization", it) }
     directoryHeader(directory)
     parameter("directory", directory)
+    workspaceId?.let { parameter("workspace", it) }
     query.forEach { (key, value) -> parameter(key, value) }
 }.execute { response ->
     if (response.status.value in listOf(404, 405)) return@execute null
-    check(response.status.isSuccess()) { "VCS request failed (HTTP ${response.status.value})" }
+    requireOpenCodeResponse(response, json)
     withContext(Dispatchers.IO) {
         V2LimitedInputStream(response.bodyAsChannel().toInputStream(), 8L * 1024 * 1024)
             .reader(Charsets.UTF_8).use { input ->

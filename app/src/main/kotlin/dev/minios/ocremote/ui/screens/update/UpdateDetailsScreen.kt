@@ -51,28 +51,22 @@ fun UpdateDetailsScreen(onNavigateBack: () -> Unit, showTopBar: Boolean = true, 
             )
         },
         bottomBar = {
-            if (release != null) Surface(color = MaterialTheme.colorScheme.surface) {
+            if (downloading != null || ready != null || (update as? UpdateState.Error)?.release != null) dev.minios.ocremote.ui.components.UpdateTransferBar(update,
+                onCancel = viewModel::cancelUpdateDownload, onDismiss = viewModel::dismissUpdateError,
+                onRetry = { release?.let(viewModel::prepareInstall) },
+                onInstall = { ready?.let { launchInstaller(it.apkPath) } })
+            else if (release != null) Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.readableContentWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     HorizontalDivider()
-                    if (downloading != null) {
-                        val progress = downloading.progressPercent
-                        if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-                        Text(if (progress == null) stringResource(R.string.update_downloading)
-                            else stringResource(R.string.update_downloading_percent, progress))
-                    }
                     if (update is UpdateState.Error) Text(stringResource(R.string.update_prepare_error), color = MaterialTheme.colorScheme.error)
                     AppPrimaryButton(
-                        modifier = Modifier.fillMaxWidth(), enabled = downloading == null,
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = {
-                            if (ready != null) launchInstaller(ready.apkPath)
-                            else if (UpdatePolicy.isInstallable(release)) viewModel.prepareInstall(release)
+                            if (UpdatePolicy.isInstallable(release)) viewModel.prepareInstall(release)
                             else uriHandler.openUri(release.releaseUrl)
                         },
                     ) {
                         Text(stringResource(when {
-                            downloading != null -> R.string.update_downloading
-                            ready != null -> R.string.update_opening_installer
                             !UpdatePolicy.isInstallable(release) -> R.string.update_open_release
                             update is UpdateState.Error -> R.string.update_retry
                             else -> R.string.update_download_and_install
@@ -94,7 +88,7 @@ fun UpdateDetailsScreen(onNavigateBack: () -> Unit, showTopBar: Boolean = true, 
                 if (date != null) Text(date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             when {
-                notes.loading -> CircularProgressIndicator()
+                notes.loading -> dev.minios.ocremote.ui.components.LoadingIndicator()
                 notes.failed -> {
                     Text(stringResource(R.string.update_notes_error))
                     TextButton(onClick = viewModel::loadNotes) { Text(stringResource(R.string.retry)) }

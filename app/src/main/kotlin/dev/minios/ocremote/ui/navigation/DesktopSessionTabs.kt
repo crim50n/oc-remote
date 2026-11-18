@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
@@ -50,8 +52,10 @@ internal fun DesktopSessionTabs(
     sessions: List<Session> = emptyList(),
     tabsEnabled: Boolean = true, sessionActive: Boolean = true, onSettings: () -> Unit = {},
     onAbout: () -> Unit = {}, onServers: () -> Unit = {}, onAddServer: () -> Unit = {},
+    homeActive: Boolean = false,
 ) {
     var globalMenu by remember { mutableStateOf(false) }
+    val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
     val stripFocus = remember { FocusRequester() }
     LaunchedEffect(sessionActive) { globalMenu = false }
     val state = rememberLazyListState()
@@ -72,6 +76,15 @@ internal fun DesktopSessionTabs(
     Surface(modifier = Modifier.focusRequester(stripFocus).focusable(), color = MaterialTheme.colorScheme.surface) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    state = rememberTooltipState(),
+                    tooltip = { PlainTooltip { Text(stringResource(R.string.menu_servers_sessions)) } }) {
+                    IconButton(onClick = { stripFocus.requestFocus(); onServers() },
+                        modifier = Modifier.semantics { selected = homeActive }) {
+                        Icon(Lucide.Server, stringResource(R.string.menu_servers_sessions),
+                            tint = if (homeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 if (tabsEnabled) DesktopTabSearch(tabs, servers, sessions, activeKey, canRestore, onSelect, onClose, onHistory)
                 BoxWithConstraints(Modifier.weight(1f)) {
                 val pinnedCount = tabs.count { it.pinned }
@@ -86,7 +99,7 @@ internal fun DesktopSessionTabs(
                         val server = servers.firstOrNull { it.id == tab.serverId }
                         val active = tab.key == activeKey
                         val compactPinned = tab.pinned && widths.pinned < 80f
-                        val working = statuses[tab.sessionId] is SessionStatus.Busy || statuses[tab.sessionId] is SessionStatus.Retry
+                        val working = statuses[tab.key] is SessionStatus.Busy || statuses[tab.key] is SessionStatus.Retry
                         ReorderableItem(reorder, key = tab.key) { dragging ->
                             var menu by remember { mutableStateOf(false) }
                             Box {
@@ -96,7 +109,7 @@ internal fun DesktopSessionTabs(
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(tab.title.ifBlank { tab.key }, style = MaterialTheme.typography.titleSmall)
                                             if (server != null) Text(server.displayName)
-                                            sessions.firstOrNull { it.id == tab.sessionId }?.directory?.let { Text(it) }
+                                            sessions.firstOrNull { it.id == tab.sessionId && it.serverId == tab.serverId }?.directory?.let { Text(it) }
                                             if (tab is PageTab && tab.directory.isNotBlank()) Text(tab.directory)
                                             if (working) Text(stringResource(R.string.session_tabs_working))
                                             else if (tab.serverId != null && tab.serverId !in connected) Text(stringResource(R.string.session_tabs_offline))
@@ -119,9 +132,9 @@ internal fun DesktopSessionTabs(
                                         .padding(start = if (compactPinned) 0.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = if (compactPinned) Arrangement.Center else Arrangement.spacedBy(6.dp)) {
-                                        if (working) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                                        if (working) dev.minios.ocremote.ui.components.ActivityIndicator(Modifier.size(18.dp), width = 18.dp, height = 12.dp)
                                         else if (tab.serverId != null && tab.serverId !in connected) Icon(Lucide.WifiOff, stringResource(R.string.session_tabs_offline), Modifier.size(14.dp))
-                                        else if (tab.sessionId in attention) Icon(Lucide.CircleAlert, stringResource(R.string.session_tabs_attention), Modifier.size(14.dp))
+                                        else if (tab.key in attention) Icon(Lucide.CircleAlert, stringResource(R.string.session_tabs_attention), Modifier.size(14.dp))
                                         else if (tab.pinned) Icon(Lucide.Pin, stringResource(R.string.tabs_pin), Modifier.size(14.dp))
                                         else if (tab is PageTab) Icon(workspacePageIcon(tab.page), null, Modifier.size(16.dp))
                                         if (!compactPinned) Column(Modifier.weight(1f)) {
@@ -149,6 +162,8 @@ internal fun DesktopSessionTabs(
                         Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options))
                     }
                     AppDropdownMenu(globalMenu, { globalMenu = false }) {
+                        AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
+                            leadingIcon = { Icon(Lucide.Download, null) }, onClick = { globalMenu = false; openDownloads() })
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.menu_servers_sessions)) },
                             leadingIcon = { Icon(Lucide.Server, null) }, onClick = { globalMenu = false; onServers() })
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.home_add_server)) },

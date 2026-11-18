@@ -5,6 +5,15 @@ import java.net.URLDecoder
 data class ServerFileLink(val path: String, val line: Int? = null, val endLine: Int? = null)
 internal data class ServerFileRequest(val directory: String, val path: String)
 
+internal fun sameServerFile(firstPath: String, firstDirectory: String, secondPath: String, secondDirectory: String): Boolean {
+    if (firstPath.isBlank() || secondPath.isBlank() || firstDirectory.isBlank() || secondDirectory.isBlank()) return false
+    return runCatching {
+        val first = resolveServerPath(firstPath, firstDirectory)
+        val second = resolveServerPath(secondPath, secondDirectory)
+        first.equals(second, ignoreCase = isWindowsServerPath(first) && isWindowsServerPath(second))
+    }.getOrDefault(false)
+}
+
 /** File links refer to the connected server, never Android's local filesystem. */
 fun parseServerFileLink(href: String): ServerFileLink? {
     var value = href.trim().removeSurrounding("<", ">")

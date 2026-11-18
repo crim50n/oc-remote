@@ -62,7 +62,7 @@ internal fun WorkspacePdfPreview(bytes: ByteArray, modifier: Modifier = Modifier
             val image = bitmap
             when {
                 failed -> Text(stringResource(R.string.workspace_preview_unsupported), Modifier.padding(24.dp))
-                image == null -> CircularProgressIndicator()
+                image == null -> dev.minios.ocremote.ui.components.LoadingIndicator()
                 else -> Image(image.asImageBitmap(), stringResource(R.string.workspace_pdf_page, page + 1, pageCount),
                     Modifier.fillMaxSize().padding(12.dp))
             }

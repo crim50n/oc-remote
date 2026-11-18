@@ -100,42 +100,8 @@ private fun PulsingDotsIndicator(
     dotSpacing: androidx.compose.ui.unit.Dp = 8.dp,
     color: Color = MaterialTheme.colorScheme.primary
 ) {
-    val transition = rememberInfiniteTransition(label = "pulsing_dots")
-    val scales2 = (0..2).map { index ->
-        transition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 0.4f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 1200
-                    val offset = index * 150
-                    0.4f at 0 + offset
-                    1.0f at 300 + offset
-                    0.4f at 600 + offset
-                    0.4f at 1200
-                },
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "dot_scale_$index"
-        )
-    }
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(dotSpacing),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        scales2.forEach { scale ->
-            Box(
-                modifier = Modifier
-                    .size(dotSize)
-                    .graphicsLayer {
-                        scaleX = scale.value
-                        scaleY = scale.value
-                        alpha = 0.3f + 0.7f * ((scale.value - 0.4f) / 0.6f)
-                    }
-                    .background(color, CircleShape)
-            )
-        }
+    Box(modifier.size(dotSize * 3 + dotSpacing * 2, dotSize * 2), contentAlignment = Alignment.Center) {
+        dev.minios.ocremote.ui.components.LoadingIndicator(Modifier.size(dotSize * 2), color = color)
     }
 }
 
@@ -162,13 +128,17 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val serverForm by viewModel.serverFormState.collectAsState()
     val sessionFeatures = dev.minios.ocremote.ui.components.LocalSessionFeatures.current
     val context = LocalContext.current
+    val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
     val clipboardManager = LocalClipboardManager.current
     val launchInstaller = rememberUpdateInstallLauncher(viewModel::installerLaunched)
     val localServerUrl = remember { normalizeServerUrl(LocalServerManager.LOCAL_SERVER_URL) }
     val localServer = uiState.servers.firstOrNull { normalizeServerUrl(it.url) == localServerUrl }
-    val remoteServers = uiState.servers.filterNot { normalizeServerUrl(it.url) == localServerUrl }
+    val remoteServers = uiState.servers.filterNot {
+        dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && normalizeServerUrl(it.url) == localServerUrl
+    }
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     var draggedServers by remember { mutableStateOf<List<ServerConfig>?>(null) }
@@ -213,6 +183,26 @@ fun HomeScreen(
     var pendingConnectServerId by remember { mutableStateOf<String?>(null) }
     var pendingLocalStart by remember { mutableStateOf(false) }
     var showLocalLaunchOptionsDialog by remember { mutableStateOf(false) }
+    var showLocalRuntimeDialog by remember { mutableStateOf(false) }
+    var showLocalErrorDialog by remember { mutableStateOf(false) }
+    var localRuntimeAction by remember { mutableStateOf<dev.minios.ocremote.domain.model.LocalRuntimeMaintenance?>(null) }
+    var pendingLocalControl by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val localSnackbar = remember { SnackbarHostState() }
+    var observedLocalOutcome by remember { mutableStateOf(uiState.localControlOutcomeMessage) }
+    val localActionFailed = stringResource(R.string.local_runtime_error_title)
+    val localErrorDetails = stringResource(R.string.local_runtime_error_details)
+    LaunchedEffect(uiState.localControlOutcomeMessage) {
+        val outcome = uiState.localControlOutcomeMessage
+        if (outcome == observedLocalOutcome) return@LaunchedEffect
+        observedLocalOutcome = outcome
+        if (uiState.localControlOutcomeIsError && !showLocalRuntimeDialog) {
+            val result = localSnackbar.showSnackbar(localActionFailed, localErrorDetails,
+                withDismissAction = true, duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) {
+                showLocalErrorDialog = true
+            }
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -222,16 +212,19 @@ fun HomeScreen(
         pendingConnectServerId = null
     }
 
-    val runCommandPermissionLauncher = rememberLauncherForActivityResult(
+    val runCommandPermissionLauncher = if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted && pendingLocalStart) {
             viewModel.startLocalServer(context)
+        } else if (granted) {
+            pendingLocalControl?.invoke()
         } else if (!granted) {
             Toast.makeText(context, R.string.home_local_permission_required, Toast.LENGTH_LONG).show()
         }
         pendingLocalStart = false
-    }
+        pendingLocalControl = null
+    } else null
 
     fun requestNotificationPermissionAndConnect(serverId: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -243,6 +236,7 @@ fun HomeScreen(
     }
 
     fun requestRunCommandPermissionAndStartLocal() {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
         val permissionState = ContextCompat.checkSelfPermission(
             context,
             "com.termux.permission.RUN_COMMAND",
@@ -253,15 +247,33 @@ fun HomeScreen(
         }
 
         pendingLocalStart = true
-        runCommandPermissionLauncher.launch("com.termux.permission.RUN_COMMAND")
+        runCommandPermissionLauncher?.launch("com.termux.permission.RUN_COMMAND")
+    }
+
+    fun requestLocalControl(action: () -> Unit) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        if (ContextCompat.checkSelfPermission(context, "com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED) {
+            action()
+        } else {
+            pendingLocalControl = action
+            runCommandPermissionLauncher?.launch("com.termux.permission.RUN_COMMAND")
+        }
     }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { dev.minios.ocremote.ui.components.AppSnackbarHost(localSnackbar) },
+        bottomBar = { dev.minios.ocremote.ui.components.UpdateTransferBar(uiState.updateState,
+            onCancel = viewModel::cancelUpdateDownload, onDismiss = viewModel::dismissUpdateError,
+            onRetry = { (uiState.updateState as? UpdateState.Error)?.release?.let(viewModel::prepareInstall) },
+            onInstall = { (uiState.updateState as? UpdateState.ReadyToInstall)?.let { launchInstaller(it.apkPath) } }) },
         topBar = {
             if (!desktopMode) TopAppBar(
                 title = { Text(stringResource(R.string.home_title)) },
                 actions = {
+                    IconButton(onClick = openDownloads) {
+                        Icon(Lucide.Download, contentDescription = stringResource(R.string.downloads_title))
+                    }
                     if (!desktopMode) dev.minios.ocremote.ui.components.SessionTabsButton(openTabCount, onOpenTabs)
                     IconButton(onClick = { viewModel.showAddServerDialog() }) {
                         Icon(Lucide.Plus, contentDescription = stringResource(R.string.home_add_server))
@@ -301,11 +313,13 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         // Battery optimization warning banner
-                        if (isBatteryOptimized) {
+                        if (uiState.backgroundWakeLockEnabled && isBatteryOptimized) {
                             item(key = "__battery_banner") {
                                 BatteryOptimizationBanner(
                                     onDisable = {
-                                        val intent = Intent(
+                                        val intent = if (dev.minios.ocremote.BuildConfig.IS_PLAY) {
+                                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        } else Intent(
                                             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                                             Uri.parse("package:${context.packageName}")
                                         )
@@ -315,7 +329,9 @@ fun HomeScreen(
                             }
                         }
 
-                        if (uiState.updateState is UpdateState.Available || uiState.updateState is UpdateState.Error) {
+                        if ((uiState.updateState is UpdateState.Available &&
+                                uiState.updateState !is UpdateState.Downloading && uiState.updateState !is UpdateState.ReadyToInstall) ||
+                            ((uiState.updateState as? UpdateState.Error)?.let { it.release == null } == true)) {
                             item(key = "__app_update") {
                                 UpdateAvailableCard(
                                     onWhatsNew = onOpenUpdateDetails,
@@ -338,38 +354,27 @@ fun HomeScreen(
                             }
                         }
 
-                        if (uiState.showLocalRuntime) {
+                        if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && uiState.showLocalRuntime) {
                             item(key = "__local_runtime") {
                                 LocalRuntimeCard(
+                                    control = uiState.localControl,
+                                    onRuntime = { localRuntimeAction = null; showLocalRuntimeDialog = true },
+                                    onLaunchOptions = { showLocalLaunchOptionsDialog = true },
+                                    onMaintenance = { localRuntimeAction = it; showLocalRuntimeDialog = true },
+                                    hasIssue = uiState.localControlOutcomeIsError || uiState.localProbeFailure != null ||
+                                        (uiState.localControlOutcomeMessage == null && uiState.localControlMessage != null) ||
+                                        uiState.localRuntimeStatus == LocalRuntimeStatus.Error,
+                                    onCheck = { requestLocalControl(viewModel::checkLocalInstallation) },
+                                    checkRequested = uiState.localCheckRequested,
                                     termuxInstalled = uiState.termuxInstalled,
                                     runtimeStatus = uiState.localRuntimeStatus,
-                                    statusMessage = uiState.localRuntimeMessage,
-                                    fixCommand = uiState.localRuntimeFixCommand,
-                                    needsOverlaySettings = uiState.localRuntimeNeedsOverlaySettings,
                                     localServerConnected = localServer?.id in uiState.connectedServerIds,
                                     localServerConnecting = localServer?.id in uiState.connectingServerIds,
-                                    localServerConnectionError = localServer?.id?.let { uiState.connectionErrors[it] },
                                     showLocalServerSettings = localServer?.id in uiState.serverSettingsReadyIds,
                                     onStart = { requestRunCommandPermissionAndStartLocal() },
-                                    onStop = { viewModel.stopLocalServer(context) },
-                                    onSetup = {
-                                        val setupCommand = uiState.setupCommand ?: viewModel.getLocalSetupCommand()
-                                        clipboardManager.setText(AnnotatedString(setupCommand))
-                                        Toast.makeText(context, R.string.home_local_setup_copied, Toast.LENGTH_SHORT).show()
-                                        viewModel.setupLocalServer(context)
-                                    },
-                                    onCopyFixCommand = { command ->
-                                        clipboardManager.setText(AnnotatedString(command))
-                                        Toast.makeText(context, R.string.home_local_fix_command_copied, Toast.LENGTH_SHORT).show()
-                                    },
-                                    onOpenTermuxOverlaySettings = {
-                                        val intent = Intent(
-                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                            Uri.parse("package:com.termux"),
-                                        )
-                                        context.startActivity(intent)
-                                    },
+                                    onStop = { requestLocalControl { viewModel.stopLocalServer(context) } },
                                     onOpenLocalSessions = {
+                                        if (localServer == null) Toast.makeText(context, R.string.local_runtime_start_first, Toast.LENGTH_LONG).show()
                                         localServer?.let { server ->
                                             onNavigateToSessions(
                                                 server.url,
@@ -381,6 +386,7 @@ fun HomeScreen(
                                         }
                                     },
                                     onOpenLocalServerSettings = {
+                                        if (localServer == null) Toast.makeText(context, R.string.local_runtime_start_first, Toast.LENGTH_LONG).show()
                                         localServer?.let { server ->
                                             onNavigateToServerSettings(
                                                 server.url,
@@ -390,9 +396,6 @@ fun HomeScreen(
                                                 server.id,
                                             )
                                         }
-                                    },
-                                    onOpenLocalLaunchOptions = {
-                                        showLocalLaunchOptionsDialog = true
                                     },
                                     onInstallTermux = {
                                         val intent = Intent(
@@ -486,22 +489,27 @@ fun HomeScreen(
         }
 
         // Add/Edit Server Dialog
-        if (uiState.showAddServerDialog) {
+        if (serverForm.visible) key(serverForm.generation) {
+            val formGeneration = serverForm.generation
             ServerDialog(
-                server = uiState.editingServer,
-                onDismiss = { viewModel.hideServerDialog() },
+                server = serverForm.editingServer,
+                saving = serverForm.isSaving,
+                saveFailed = serverForm.saveStatus == ServerFormSaveStatus.ERROR,
+                onDismiss = { viewModel.hideServerDialog(formGeneration) },
+                onPair = viewModel::redeemPairing,
                 onSave = { name, url, username, password, autoConnect ->
-                    viewModel.saveServer(name, url, username, password, autoConnect)
+                    viewModel.saveServer(name, url, username, password, autoConnect, formGeneration)
                 }
             )
         }
 
-        if (showLocalLaunchOptionsDialog) {
+        if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && showLocalLaunchOptionsDialog) {
             LocalServerLaunchOptionsDialog(
                 enabled = uiState.localProxyEnabled,
                 proxyUrl = uiState.localProxyUrl,
                 noProxyList = uiState.localProxyNoProxy,
                 allowLanAccess = uiState.localServerAllowLan,
+                v2 = uiState.localControl.installed.channel == dev.minios.ocremote.domain.model.LocalServerChannel.V2,
                 serverUsername = uiState.localServerUsername,
                 serverPassword = uiState.localServerPassword,
                 runInBackground = uiState.localServerRunInBackground,
@@ -509,17 +517,45 @@ fun HomeScreen(
                 startupTimeoutSec = uiState.localServerStartupTimeoutSec,
                 onDismiss = { showLocalLaunchOptionsDialog = false },
                 onSave = { proxyEnabled, savedProxyUrl, savedNoProxyList, savedAllowLan, username, password, background, savedAutoStart, timeout ->
-                    viewModel.setLocalProxyEnabled(proxyEnabled)
-                    viewModel.setLocalProxyUrl(savedProxyUrl)
-                    viewModel.setLocalProxyNoProxy(savedNoProxyList)
-                    viewModel.setLocalServerAllowLan(savedAllowLan)
-                    viewModel.setLocalServerUsername(username)
-                    viewModel.setLocalServerPassword(password)
-                    viewModel.setLocalServerRunInBackground(background)
-                    viewModel.setLocalServerAutoStart(savedAutoStart && background)
-                    viewModel.setLocalServerStartupTimeoutSec(timeout)
+                    viewModel.saveLocalLaunchOptions(proxyEnabled, savedProxyUrl, savedNoProxyList, savedAllowLan,
+                        username, password, background, savedAutoStart, timeout)
                     showLocalLaunchOptionsDialog = false
                 },
+            )
+        }
+
+        if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && showLocalErrorDialog) {
+            LocalRuntimeErrorDialog(uiState.localControlIssue, uiState.localControlOutcomeMessage,
+                onCheck = { showLocalErrorDialog = false; requestLocalControl(viewModel::checkLocalInstallation) },
+                onOpenTermux = { viewModel.setupLocalServer(context) },
+                onDismiss = { showLocalErrorDialog = false })
+        }
+        if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && showLocalRuntimeDialog) {
+            val lifecycleBusy = uiState.localRuntimeStatus == LocalRuntimeStatus.Starting ||
+                uiState.localRuntimeStatus == LocalRuntimeStatus.Stopping
+            LocalRuntimeDialog(
+                state = uiState.localControl.copy(busy = uiState.localControl.busy || lifecycleBusy),
+                message = uiState.localControlMessage ?: uiState.localRuntimeMessage,
+                probeFailure = uiState.localProbeFailure,
+                checkedAtMillis = uiState.localCheckedAtMillis,
+                availableBytes = uiState.localAvailableBytes,
+                residentBytes = uiState.localResidentBytes,
+                onInformation = { viewModel.refreshLocalRuntimeState(includeMemory = true) },
+                messageIsError = uiState.localControlOutcomeIsError ||
+                    (uiState.localControlOutcomeMessage == null && (uiState.localControlMessage != null || uiState.localRuntimeMessage != null)),
+                canCancelWait = !lifecycleBusy,
+                onSelect = viewModel::selectLocalChannel,
+                onCheck = { requestLocalControl(viewModel::checkLocalInstallation) },
+                onRun = { action, snapshot, target -> requestLocalControl { viewModel.maintainLocalRuntime(action, snapshot, target) } },
+                onCopy = {
+                    clipboardManager.setText(AnnotatedString(it))
+                    Toast.makeText(context, R.string.home_local_fix_command_copied, Toast.LENGTH_SHORT).show()
+                },
+                onOpenTermux = { viewModel.setupLocalServer(context) },
+                onExternalMaintenance = viewModel::expectExternalLocalMaintenance,
+                action = localRuntimeAction,
+                onCancelWait = viewModel::cancelLocalControlWait,
+                onDismiss = { showLocalRuntimeDialog = false },
             )
         }
 
@@ -564,6 +600,7 @@ private fun FavoritesCard(onClick: () -> Unit) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun UpdateAvailableCard(
     onWhatsNew: () -> Unit,
     updateState: UpdateState,
@@ -586,8 +623,9 @@ private fun UpdateAvailableCard(
         ),
         border = appAmoledBorder(),
     ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -615,6 +653,15 @@ private fun UpdateAvailableCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (release != null) TextButton(onClick = onWhatsNew) {
+                Text(stringResource(R.string.update_whats_new))
+            }
             when (updateState) {
                 is UpdateState.Downloading -> TextButton(
                     onClick = {},
@@ -625,7 +672,7 @@ private fun UpdateAvailableCard(
                     onClick = { onOpenInstaller(updateState.apkPath) },
                 ) { Text(stringResource(R.string.update_opening_installer)) }
 
-                is UpdateState.Available -> TextButton(
+                is UpdateState.Available -> AppPrimaryButton(
                     onClick = {
                         val availableRelease = requireNotNull(release)
                         if (UpdatePolicy.isInstallable(availableRelease)) onPrepareInstall(availableRelease)
@@ -635,7 +682,7 @@ private fun UpdateAvailableCard(
                     Text(
                         stringResource(
                             if (UpdatePolicy.isInstallable(requireNotNull(release))) {
-                                R.string.update_download_and_install
+                                R.string.update_install_short
                             } else {
                                 R.string.update_open_release
                             },
@@ -643,7 +690,7 @@ private fun UpdateAvailableCard(
                     )
                 }
 
-                is UpdateState.Error -> TextButton(
+                is UpdateState.Error -> AppPrimaryButton(
                     onClick = {
                         if (release == null) onCheckUpdates()
                         else if (UpdatePolicy.isInstallable(release)) onPrepareInstall(release)
@@ -664,293 +711,148 @@ private fun UpdateAvailableCard(
                 else -> Unit
             }
         }
-        if (release != null) TextButton(onClick = onWhatsNew, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)) {
-            Text(stringResource(R.string.update_whats_new))
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LocalRuntimeCard(
+internal fun LocalRuntimeCard(
+    control: dev.minios.ocremote.domain.model.LocalRuntimeControlState,
+    onRuntime: () -> Unit,
     termuxInstalled: Boolean,
     runtimeStatus: LocalRuntimeStatus,
-    statusMessage: String?,
-    fixCommand: String?,
-    needsOverlaySettings: Boolean,
     localServerConnected: Boolean,
     localServerConnecting: Boolean,
-    localServerConnectionError: String?,
     showLocalServerSettings: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
-    onSetup: () -> Unit,
-    onCopyFixCommand: (String) -> Unit,
-    onOpenTermuxOverlaySettings: () -> Unit,
     onOpenLocalSessions: () -> Unit,
     onOpenLocalServerSettings: () -> Unit,
-    onOpenLocalLaunchOptions: () -> Unit,
     onInstallTermux: () -> Unit,
+    onLaunchOptions: () -> Unit = onRuntime,
+    onMaintenance: (dev.minios.ocremote.domain.model.LocalRuntimeMaintenance) -> Unit = {},
+    hasIssue: Boolean = false,
+    onCheck: () -> Unit = onRuntime,
+    checkRequested: Boolean = false,
 ) {
+    val changing = runtimeStatus == LocalRuntimeStatus.Starting || runtimeStatus == LocalRuntimeStatus.Stopping
+    val running = runtimeStatus == LocalRuntimeStatus.Running || control.ownedRunning || control.legacyRunning ||
+        control.runningVersion != null || control.processState in listOf("owned", "running") || localServerConnected
     val isAmoled = isAmoledTheme()
-    val cardContainerColor = if (isAmoled) {
-        Color.Black
-    } else {
-        MaterialTheme.colorScheme.surfaceContainer
+    val contentColor = if (isAmoled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    val version = control.runningVersion ?: control.installed.version
+    val branch = dev.minios.ocremote.domain.model.LocalServerChannel.fromVersion(version)
+    val summary = when {
+        version != null && branch != null -> stringResource(R.string.local_runtime_version_summary, version, branch.name)
+        control.checking -> stringResource(R.string.local_runtime_checking_short)
+        runtimeStatus == LocalRuntimeStatus.Error -> stringResource(R.string.local_runtime_check_failed_short)
+        control.installed.presence == dev.minios.ocremote.domain.model.LocalRuntimePresence.MISSING ->
+            stringResource(R.string.home_local_status_needs_setup)
+        else -> null
     }
-    val cardContentColor = if (isAmoled) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
+    var menuOpen by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = AppCardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = cardContainerColor,
-        ),
-        border = if (isAmoled) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-        } else {
-            null
-        },
+        colors = CardDefaults.cardColors(containerColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainer),
+        border = appAmoledBorder(alpha = 0.65f),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val compactActive = runtimeStatus == LocalRuntimeStatus.Running &&
-                localServerConnected &&
-                localServerConnectionError.isNullOrBlank()
-
-            // Header row with title and status chip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.home_local_server_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = cardContentColor,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onOpenLocalLaunchOptions) {
-                        Icon(
-                            Lucide.SlidersHorizontal,
-                            contentDescription = stringResource(R.string.home_local_launch_options),
-                            tint = cardContentColor,
-                        )
-                    }
-                    if (showLocalServerSettings) {
-                        IconButton(onClick = onOpenLocalServerSettings) {
-                            Icon(
-                                Lucide.Settings,
-                                contentDescription = stringResource(R.string.settings_title),
-                                tint = cardContentColor,
-                            )
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.home_local_server_title),
+                        style = MaterialTheme.typography.titleMedium, color = contentColor)
+                    if (summary != null) Text(summary, style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.7f))
+                }
+                IconButton(onClick = onLaunchOptions) {
+                    Icon(Lucide.SlidersHorizontal, stringResource(R.string.home_local_launch_options), tint = contentColor)
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        BadgedBox(badge = { if (hasIssue) Badge(containerColor = MaterialTheme.colorScheme.error) }) {
+                            Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options), tint = contentColor)
                         }
                     }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
+                        modifier = Modifier.appPopupBorder(), containerColor = appPopupContainerColor()) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.server_settings_title)) },
+                            leadingIcon = { Icon(Lucide.Settings, null) },
+                            onClick = { menuOpen = false; onOpenLocalServerSettings() })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.local_runtime_update_opencode)) },
+                            leadingIcon = { Icon(Lucide.Download, null) },
+                            onClick = { menuOpen = false; onMaintenance(dev.minios.ocremote.domain.model.LocalRuntimeMaintenance.UPDATE) })
+                        if (control.installed.channel != dev.minios.ocremote.domain.model.LocalServerChannel.V2) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.local_runtime_switch)) },
+                                leadingIcon = { Icon(Lucide.ArrowUp, null) },
+                                onClick = { menuOpen = false; onMaintenance(dev.minios.ocremote.domain.model.LocalRuntimeMaintenance.UPGRADE_V2) })
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text(stringResource(R.string.local_runtime_check)) },
+                            leadingIcon = { Icon(Lucide.RefreshCw, null) },
+                            enabled = !control.checking && !control.busy,
+                            onClick = { menuOpen = false; onCheck() })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.local_runtime_more_actions)) },
+                            leadingIcon = {
+                                Icon(if (hasIssue) Lucide.CircleAlert else Lucide.Wrench, null,
+                                    tint = if (hasIssue) MaterialTheme.colorScheme.error else LocalContentColor.current)
+                            }, onClick = { menuOpen = false; onRuntime() })
+                    }
                 }
             }
-
-            // Description (hide when fully active to keep card compact)
-            if (!compactActive) {
-                Text(
-                    text = stringResource(R.string.home_local_server_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cardContentColor.copy(alpha = 0.85f),
-                )
-            }
-
-            // Status / error message
-            if (!statusMessage.isNullOrBlank()) {
-                Text(
-                    text = statusMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (runtimeStatus == LocalRuntimeStatus.Error) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        cardContentColor
-                    },
-                )
-            }
-
-            // Fix command copy button (for errors with a known fix)
-            if (runtimeStatus == LocalRuntimeStatus.Error && !fixCommand.isNullOrBlank()) {
-                AppSecondaryButton(
-                    onClick = { onCopyFixCommand(fixCommand) },
-                    modifier = Modifier.fillMaxWidth(),
-                    outlined = true,
-                ) {
-                    Icon(Lucide.Copy, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.home_local_copy_fix_command))
-                }
-            }
-
-            if (runtimeStatus == LocalRuntimeStatus.Error && needsOverlaySettings) {
-                AppSecondaryButton(
-                    onClick = onOpenTermuxOverlaySettings,
-                    modifier = Modifier.fillMaxWidth(),
-                    outlined = true,
-                ) {
-                    Icon(Lucide.ExternalLink, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.home_local_open_termux_overlay_settings))
-                }
-            }
-
-            // --- Action area based on status ---
-            when {
-                // Termux not installed — show install button
-                !termuxInstalled -> {
-                    AppSecondaryButton(
-                        onClick = onInstallTermux,
-                        modifier = Modifier.fillMaxWidth(),
-                        outlined = true,
-                    ) {
-                        Icon(Lucide.Download, contentDescription = null)
+            if (control.busy || (checkRequested && control.checking)) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    !termuxInstalled -> AppSecondaryButton(onClick = onInstallTermux,
+                        modifier = Modifier.fillMaxWidth(), outlined = true) {
+                        Icon(Lucide.Download, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.home_local_install_termux))
                     }
-                }
-
-                // Needs setup — show setup command and Setup button
-                runtimeStatus == LocalRuntimeStatus.NeedsSetup -> {
-                    Text(
-                        text = stringResource(R.string.home_local_setup_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cardContentColor.copy(alpha = 0.85f),
-                    )
-                    AppPrimaryButton(
-                        onClick = onSetup,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Lucide.Wrench, contentDescription = null, modifier = Modifier.size(18.dp))
+                    changing -> AppSecondaryButton(onClick = {}, enabled = false,
+                        modifier = Modifier.fillMaxWidth(), destructive = runtimeStatus == LocalRuntimeStatus.Stopping, outlined = true) {
+                        dev.minios.ocremote.ui.components.LoadingIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.home_local_setup))
+                        Text(stringResource(if (runtimeStatus == LocalRuntimeStatus.Starting)
+                            R.string.home_local_status_starting else R.string.home_local_status_stopping))
                     }
-
-                    AppSecondaryButton(
-                        onClick = onStart,
-                        modifier = Modifier.fillMaxWidth(),
-                        outlined = true,
-                    ) {
-                        Icon(Lucide.Play, contentDescription = null, modifier = Modifier.size(18.dp))
+                    running -> {
+                        AppPrimaryButton(onClick = onOpenLocalSessions, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Lucide.MessageCircle, null, Modifier.size(18.dp).mirrorForRtl())
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.home_local_open_sessions))
+                        }
+                        AppSecondaryButton(onClick = onStop, enabled = !control.busy,
+                            modifier = Modifier.fillMaxWidth(), destructive = true, outlined = true) {
+                            Text(stringResource(R.string.home_local_stop))
+                        }
+                    }
+                    control.installed.version != null -> AppPrimaryButton(onClick = onStart, enabled = !control.busy,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Icon(Lucide.Play, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.home_local_start))
                     }
-                }
-
-                // Running or Starting or Stopping — show stop button
-                runtimeStatus == LocalRuntimeStatus.Running ||
-                    runtimeStatus == LocalRuntimeStatus.Starting ||
-                    runtimeStatus == LocalRuntimeStatus.Stopping -> {
-                    val actionLabel = when (runtimeStatus) {
-                        LocalRuntimeStatus.Starting -> stringResource(R.string.home_local_status_starting)
-                        LocalRuntimeStatus.Stopping -> stringResource(R.string.home_local_status_stopping)
-                        else -> stringResource(R.string.home_local_stop)
-                    }
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (localServerConnected) {
-                            AppPrimaryButton(
-                                onClick = onOpenLocalSessions,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(
-                                    Lucide.MessageCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.mirrorForRtl(),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.home_local_open_sessions))
-                            }
-                        }
-
-                        AppSecondaryButton(
-                            onClick = onStop,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = runtimeStatus == LocalRuntimeStatus.Running,
-                            destructive = true,
-                            outlined = true,
-                        ) {
-                            if (runtimeStatus == LocalRuntimeStatus.Starting || runtimeStatus == LocalRuntimeStatus.Stopping) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text(actionLabel)
-                        }
-                    }
-                }
-
-                // Stopped or Error — show start button
-                else -> {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        AppPrimaryButton(
-                            onClick = onStart,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Lucide.Play, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.home_local_start))
-                        }
-
-                        AppSecondaryButton(
-                            onClick = onSetup,
-                            modifier = Modifier.fillMaxWidth(),
-                            outlined = true,
-                        ) {
-                            Icon(Lucide.Wrench, contentDescription = null, modifier = Modifier.size(18.dp))
+                    control.installed.presence == dev.minios.ocremote.domain.model.LocalRuntimePresence.MISSING ->
+                        AppPrimaryButton(onClick = { onMaintenance(dev.minios.ocremote.domain.model.LocalRuntimeMaintenance.INSTALL) },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Icon(Lucide.Wrench, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.home_local_setup))
                         }
+                    control.checking -> dev.minios.ocremote.ui.components.ConnectionIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    else -> AppSecondaryButton(onClick = onCheck, modifier = Modifier.fillMaxWidth(), outlined = true) {
+                        Icon(Lucide.RefreshCw, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.local_runtime_check))
                     }
                 }
-            }
-
-            if (
-                runtimeStatus != LocalRuntimeStatus.Running &&
-                runtimeStatus != LocalRuntimeStatus.Starting &&
-                runtimeStatus != LocalRuntimeStatus.Stopping &&
-                localServerConnected
-            ) {
-                if (!compactActive) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                }
-
-                if (!localServerConnectionError.isNullOrBlank()) {
-                    Text(
-                        text = localServerConnectionError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-
-                AppSecondaryButton(
-                    onClick = onOpenLocalSessions,
-                    modifier = Modifier.fillMaxWidth(),
-                    outlined = true,
-                ) {
-                    Icon(
-                        Lucide.MessageCircle,
-                        contentDescription = null,
-                        modifier = Modifier.mirrorForRtl(),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.home_local_open_sessions))
+                if (!running && runtimeStatus == LocalRuntimeStatus.Error && control.canStop) {
+                    AppSecondaryButton(onClick = onStop, enabled = !control.busy,
+                        modifier = Modifier.fillMaxWidth(), destructive = true, outlined = true) {
+                        Text(stringResource(R.string.home_local_stop))
+                    }
                 }
             }
         }
@@ -1148,7 +1050,7 @@ internal fun ServerCard(
                     enabled = !isConnecting,
                 ) {
                     if (isConnecting) {
-                        CircularProgressIndicator(
+                        dev.minios.ocremote.ui.components.ConnectionIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = if (isAmoled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,

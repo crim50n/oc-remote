@@ -1,0 +1,7 @@
+<!-- Inert API34 emulator fixture for LocalRuntimeHomeNavigationTest. Never install on a real Termux device. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.termux" android:versionCode="1" android:versionName="fixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+    <permission android:name="com.termux.permission.RUN_COMMAND" android:protectionLevel="normal" />
+    <application android:label="Termux discovery fixture" android:hasCode="false" />
+</manifest>

@@ -1,0 +1,294 @@
+package dev.minios.ocremote.chat
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertTrue
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.EOFException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URI
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+/** Strict, device-local V2 peer. REST and SSE use separate actual OkHttp sockets. */
+internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
+    data class Request(val method: String, val uri: URI, val headers: Map<String, String>, val body: String)
+
+    private class Stream(val socket: Socket) {
+        val released = CountDownLatch(1)
+    }
+
+    private val listener = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+    val url = "http://127.0.0.1:${listener.localPort}"
+    val port: Int get() = listener.localPort
+    val requests = CopyOnWriteArrayList<Request>()
+    val historyResponses = CopyOnWriteArrayList<String>()
+    val streamOpens = AtomicInteger()
+    val streamDrops = AtomicInteger()
+    private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val failure = AtomicReference<Throwable?>()
+    private val workers = Executors.newCachedThreadPool { task ->
+        Thread(task, "native-chat-loopback").apply { isDaemon = true }
+    }
+    private val monitor = Any()
+    private var stream: Stream? = null
+    private var prompt: JsonObject? = null
+    private var delivered = false
+    private var interrupted = false
+    private var recovered = false
+    private var sequence = 0
+    @Volatile private var closed = false
+
+    init {
+        workers.execute {
+            try {
+                while (!closed) {
+                    val socket = listener.accept()
+                    sockets.add(socket)
+                    workers.execute {
+                        try {
+                            socket.use { serve(it) }
+                        } catch (error: Throwable) {
+                            if (!closed) failure.compareAndSet(null, error)
+                        } finally {
+                            sockets.remove(socket)
+                        }
+                    }
+                }
+            } catch (error: Throwable) {
+                if (!closed) failure.compareAndSet(null, error)
+            }
+        }
+    }
+
+    private fun serve(socket: Socket) {
+        socket.soTimeout = 10_000
+        val input = BufferedInputStream(socket.getInputStream())
+        val start = line(input).split(' ')
+        check(start.size == 3 && start[2] == "HTTP/1.1")
+        val headers = buildMap {
+            var count = 0
+            while (true) {
+                val value = line(input)
+                if (value.isEmpty()) break
+                check(++count <= 64)
+                val separator = value.indexOf(':')
+                check(separator > 0)
+                put(value.substring(0, separator).lowercase(Locale.US), value.substring(separator + 1).trim())
+            }
+        }
+        if (headers["expect"].equals("100-continue", true)) {
+            socket.getOutputStream().apply {
+                write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                flush()
+            }
+        }
+        val body = if (headers["transfer-encoding"].equals("chunked", true)) {
+            ByteArrayOutputStream().use { output ->
+                while (true) {
+                    val count = line(input).substringBefore(';').toInt(16)
+                    check(count >= 0 && output.size() + count <= MAX_BODY)
+                    if (count == 0) {
+                        while (line(input).isNotEmpty()) { /* Trailers. */ }
+                        break
+                    }
+                    output.write(exactly(input, count))
+                    check(line(input).isEmpty())
+                }
+                output.toByteArray()
+            }
+        } else exactly(input, headers["content-length"]?.toInt() ?: 0)
+        val request = Request(start[0], URI(start[1]), headers, body.toString(Charsets.UTF_8))
+        requests += request
+
+        if (request.method == "GET" && request.uri.path == "/api/event") {
+            val opened = Stream(socket)
+            synchronized(monitor) {
+                check(stream == null) { "Only one SSE subscriber is expected" }
+                socket.getOutputStream().apply {
+                    write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
+                        "Connection: close\r\n\r\n: ready\n\n").toByteArray(Charsets.US_ASCII))
+                    flush()
+                }
+                stream = opened
+                streamOpens.incrementAndGet()
+            }
+            // Explicitly released by dropSse()/close(); no sleeps, heartbeat timer or retry loop.
+            check(opened.released.await(60, TimeUnit.SECONDS)) { "SSE fixture was not released" }
+            return
+        }
+
+        val response = synchronized(monitor) { route(request) }
+        val bytes = response.toByteArray(Charsets.UTF_8)
+        socket.getOutputStream().apply {
+            write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+                "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+            write(bytes)
+            flush()
+        }
+    }
+
+    private fun route(request: Request): String = when (request.method to request.uri.path) {
+        "GET" to "/api/info" -> """{"version":"2.2.5","capabilities":{"persistentPty":false}}"""
+        "GET" to SESSION_PATH -> """{"data":$SESSION_JSON}"""
+        "GET" to "/api/session" -> {
+            check(request.uri.rawQuery.orEmpty().contains("parentID=$SESSION_ID")) { "Expected child-session read" }
+            """{"data":[]}"""
+        }
+        "GET" to "$SESSION_PATH/message" -> history().also { historyResponses += it }
+        "GET" to "$SESSION_PATH/inbox" -> {
+            val item = prompt?.takeUnless { delivered }?.let {
+                """{"id":${it["id"]},"sessionID":"$SESSION_ID","type":"user","delivery":"steer","payload":{"text":${it["text"]}},"time":{"created":2000}}"""
+            }
+            """{"data":[${item.orEmpty()}]}"""
+        }
+        "GET" to "/api/session/active" -> if (prompt != null && !interrupted)
+            """{"data":{"$SESSION_ID":{"type":"running"}}}""" else """{"data":{}}"""
+        "GET" to "/api/provider" -> """{"data":[{"id":"fixture","name":"Loopback only","activation":"enabled"}]}"""
+        "GET" to "/api/model" -> """{"data":[{"id":"controlled","providerID":"fixture","name":"Controlled fixture","enabled":true,"type":"chat","limit":{"context":8192,"output":1024}}]}"""
+        "GET" to "/api/model/default" -> """{"data":{"providerID":"fixture","id":"controlled"}}"""
+        "GET" to "/api/config" -> "[]"
+        "GET" to "/api/agent" -> """{"data":[{"id":"build","mode":"primary"}]}"""
+        "GET" to "/api/command", "GET" to "/api/permission/request", "GET" to "/api/form" -> """{"data":[]}"""
+        "POST" to "$SESSION_PATH/prompt" -> {
+            check(prompt == null) { "Unexpected duplicate/resend" }
+            prompt = json.parseToJsonElement(request.body).jsonObject.also {
+                check(it.getValue("id").jsonPrimitive.content.isNotBlank())
+            }
+            emit("session.inbox.enqueued", """{"sessionID":"$SESSION_ID","inboxID":${prompt!!["id"]},"item":{"type":"user","delivery":"steer","payload":{"text":${prompt!!["text"]}}}}""")
+            "{}"
+        }
+        "POST" to "$SESSION_PATH/interrupt" -> {
+            check(delivered && !interrupted) { "Interrupt must follow the streamed answer" }
+            interrupted = true
+            emit("session.text.ended", """$TEXT_DATA,"text":"$STREAMED_TEXT"}""")
+            emit("session.step.ended", """{"sessionID":"$SESSION_ID","assistantMessageID":"$ANSWER_ID","finish":"stop","cost":0,"tokens":{}}""")
+            emit("session.execution.interrupted", """{"sessionID":"$SESSION_ID"}""")
+            "{}"
+        }
+        else -> error("Unexpected native chat request: ${request.method} ${request.uri}")
+    }
+
+    /** Until interrupt, no REST response contains the answer: displaying it proves SSE delivery. */
+    private fun history(): String {
+        val messages = mutableListOf(CACHED_MESSAGE)
+        if (delivered) messages += """{"id":${prompt!!["id"]},"type":"user","agent":"build","text":${prompt!!["text"]},"time":{"created":2000}}"""
+        if (interrupted) messages += """{"id":"$ANSWER_ID","type":"assistant","agent":"build","model":{"providerID":"fixture","id":"controlled"},"time":{"created":3000,"completed":4000},"finish":"stop","content":[{"type":"text","text":"$STREAMED_TEXT"}]}"""
+        if (recovered) messages += """{"id":"msg_recovered","type":"user","text":"$RECOVERED_TEXT","time":{"created":5000}}"""
+        return """{"data":[${messages.joinToString(",")}]}"""
+    }
+
+    fun startAnswer() = synchronized(monitor) {
+        check(prompt != null && !delivered)
+        delivered = true
+        emit("session.inbox.delivered", """{"sessionID":"$SESSION_ID","inboxID":${prompt!!["id"]}}""")
+        emit("session.execution.started", """{"sessionID":"$SESSION_ID"}""")
+        emit("session.step.started", """{"sessionID":"$SESSION_ID","assistantMessageID":"$ANSWER_ID","agent":"build","model":{"providerID":"fixture","id":"controlled"}}""")
+        emit("session.text.started", "$TEXT_DATA}")
+        emit("session.text.delta", """$TEXT_DATA,"delta":"$STREAMED_TEXT"}""")
+    }
+
+    private fun emit(type: String, data: String) {
+        val envelope = buildJsonObject {
+            put("id", "evt_native_${++sequence}")
+            put("type", type)
+            put("created", 3000L + sequence)
+            put("location", json.parseToJsonElement("""{"directory":"$DIRECTORY"}"""))
+            put("data", json.parseToJsonElement(data))
+        }
+        checkNotNull(stream).socket.getOutputStream().apply {
+            write("data: $envelope\n\n".toByteArray(Charsets.UTF_8))
+            flush()
+        }
+    }
+
+    /** Actual TCP close of the established SSE; REST listener deliberately stays reachable. */
+    fun dropSse() = synchronized(monitor) {
+        val old = checkNotNull(stream)
+        stream = null
+        streamDrops.incrementAndGet()
+        old.socket.close()
+        old.released.countDown()
+    }
+
+    fun addHistoryWhileDisconnected() = synchronized(monitor) {
+        check(stream == null && interrupted)
+        recovered = true
+    }
+
+    fun renameOverReconnectedSse() = synchronized(monitor) {
+        check(streamOpens.get() == 2 && recovered)
+        emit("session.renamed", """{"sessionID":"$SESSION_ID","title":"$RECONNECTED_TITLE"}""")
+    }
+
+    fun assertHealthy() {
+        failure.get()?.let { throw AssertionError("Native chat loopback failed", it) }
+    }
+
+    override fun close() {
+        closed = true
+        listener.close()
+        synchronized(monitor) { stream?.let { it.socket.close(); it.released.countDown() }; stream = null }
+        sockets.forEach { it.close() }
+        workers.shutdownNow()
+        assertTrue("Native chat HTTP workers must terminate", workers.awaitTermination(5, TimeUnit.SECONDS))
+        assertHealthy()
+    }
+
+    private fun exactly(input: BufferedInputStream, count: Int): ByteArray {
+        check(count in 0..MAX_BODY)
+        val bytes = ByteArray(count)
+        var offset = 0
+        while (offset < count) {
+            val read = input.read(bytes, offset, count - offset)
+            if (read < 0) throw EOFException("Incomplete native chat request body")
+            offset += read
+        }
+        return bytes
+    }
+
+    private fun line(input: BufferedInputStream): String {
+        val bytes = ByteArrayOutputStream()
+        while (bytes.size() < 8192) {
+            val value = input.read()
+            if (value < 0) throw EOFException("Incomplete native chat HTTP line")
+            if (value == '\n'.code) {
+                val data = bytes.toByteArray()
+                check(data.lastOrNull() == '\r'.code.toByte())
+                return String(data, 0, data.size - 1, Charsets.US_ASCII)
+            }
+            bytes.write(value)
+        }
+        error("Oversized native chat HTTP line")
+    }
+
+    companion object {
+        const val SESSION_ID = "ses_native_fixture"
+        const val SESSION_PATH = "/api/session/$SESSION_ID"
+        const val DIRECTORY = "/native-chat-fixture"
+        const val TITLE = "Native cached session"
+        const val CACHED_TEXT = "Cached native history"
+        const val STREAMED_TEXT = "Answer delivered exclusively over SSE"
+        const val RECOVERED_TEXT = "History refreshed after reconnect"
+        const val RECONNECTED_TITLE = "Native stream reconnected"
+        const val ANSWER_ID = "msg_native_answer"
+        const val SESSION_JSON = """{"id":"$SESSION_ID","title":"$TITLE","location":{"directory":"$DIRECTORY"},"agent":"build","model":{"providerID":"fixture","id":"controlled"},"time":{"created":1000,"updated":1000}}"""
+        const val CACHED_MESSAGE = """{"id":"msg_cached","type":"user","text":"$CACHED_TEXT","time":{"created":1000}}"""
+        private const val TEXT_DATA = """{"sessionID":"$SESSION_ID","assistantMessageID":"$ANSWER_ID","ordinal":0"""
+        private const val MAX_BODY = 64 * 1024
+    }
+}

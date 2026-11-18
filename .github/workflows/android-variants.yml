@@ -1,0 +1,69 @@
+name: Android Variant Smoke
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_BUILD_TOOLS: '36.0.0'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
+
+      - name: Read shared version
+        id: version
+        run: python3 scripts/ci_release.py metadata
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@0ab4596768b603586c0de567f2430c30f5b0d2b0 # v3.13.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install explicit Android SDK tools and verified bundletool
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;$ANDROID_BUILD_TOOLS"
+          echo "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          python3 scripts/ci_verify_android.py bundletool "$RUNNER_TEMP/bundletool.jar"
+
+      - name: Verify CI helpers offline
+        run: python3 scripts/ci_android_selftest.py
+
+      - name: Build and check both debug variants without release secrets
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleFullDebug :app:assemblePlayDebug :app:bundlePlayDebug \
+            :app:testFullDebugUnitTest :app:testPlayDebugUnitTest :app:lintFullDebug :app:lintPlayDebug
+
+      - name: Check debug packages and native packaging
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_verify_android.py verify app/build/outputs/apk/full/debug/app-full-debug.apk \
+            --flavor full --debug --version "$VERSION" --version-code "$VERSION_CODE"
+          python3 scripts/ci_verify_android.py verify app/build/outputs/apk/play/debug/app-play-debug.apk \
+            --flavor play --debug --version "$VERSION" --version-code "$VERSION_CODE"
+          python3 scripts/ci_verify_android.py verify app/build/outputs/bundle/playDebug/app-play-debug.aab \
+            --flavor play --debug --version "$VERSION" --version-code "$VERSION_CODE" --bundletool "$RUNNER_TEMP/bundletool.jar"
+
+      - name: Retain debug-only test artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oc-remote-debug-smoke-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/full/debug/app-full-debug.apk
+            app/build/outputs/apk/play/debug/app-play-debug.apk
+            app/build/outputs/bundle/playDebug/app-play-debug.aab
+          if-no-files-found: error
+          retention-days: 7

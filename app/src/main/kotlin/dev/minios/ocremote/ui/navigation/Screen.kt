@@ -13,6 +13,20 @@ sealed class Screen(val route: String) {
     data object Home : Screen("home")
     data object UpdateDetails : Screen("update_details")
     data object CrossServerSessions : Screen("cross_server_sessions")
+    data object Voice : Screen("voice") {
+        const val routePattern = "voice?serverId={serverId}&sessionId={sessionId}&directory={directory}&workspaceId={workspaceId}&configurationRevision={configurationRevision}&locationRevision={locationRevision}&launchProcess={launchProcess}&sessionCreatedAt={sessionCreatedAt}&sessionProjectId={sessionProjectId}"
+        /** No connection credentials or display labels enter this route. Settings has no call target. */
+        fun createRoute() = "voice"
+        fun createRoute(target: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch): String =
+            "voice?serverId=${encodeNavigationArgument(target.serverId)}" +
+                "&sessionId=${encodeNavigationArgument(target.sessionId)}" +
+                "&directory=${encodeNavigationArgument(target.directory)}" +
+                "&workspaceId=${encodeNavigationArgument(target.workspaceId.orEmpty())}" +
+                "&configurationRevision=${target.configurationRevision}&locationRevision=${target.locationRevision}" +
+                "&launchProcess=${encodeNavigationArgument(target.processIdentity)}" +
+                "&sessionCreatedAt=${target.sessionCreatedAt ?: -1L}" +
+                "&sessionProjectId=${encodeNavigationArgument(target.sessionProjectId.orEmpty())}"
+    }
     
     data object WebView : Screen("webview") {
         fun createRoute(
@@ -49,6 +63,7 @@ sealed class Screen(val route: String) {
     }
     
     data object Chat : Screen("chat") {
+        const val routePattern = "chat?serverUrl={serverUrl}&username={username}&password={password}&serverName={serverName}&serverId={serverId}&sessionId={sessionId}&openTerminal={openTerminal}&ownerTabKey={ownerTabKey}"
         fun createRoute(
             serverUrl: String,
             username: String,
@@ -57,6 +72,7 @@ sealed class Screen(val route: String) {
             serverId: String,
             sessionId: String,
             openTerminal: Boolean = false,
+            ownerTabKey: String? = null,
         ): String {
             val encodedUrl = encodeNavigationArgument(serverUrl)
             val encodedUsername = encodeNavigationArgument(username)
@@ -64,11 +80,13 @@ sealed class Screen(val route: String) {
             val encodedName = encodeNavigationArgument(serverName)
             val encodedServerId = encodeNavigationArgument(serverId)
             val encodedSessionId = encodeNavigationArgument(sessionId)
-            return "chat?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&serverId=$encodedServerId&sessionId=$encodedSessionId&openTerminal=$openTerminal"
+            return "chat?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&serverId=$encodedServerId&sessionId=$encodedSessionId&openTerminal=$openTerminal" +
+                ownerTabKey?.takeIf { it.isNotBlank() }?.let { "&ownerTabKey=${encodeNavigationArgument(it)}" }.orEmpty()
         }
     }
 
     data object WorkspaceFiles : Screen("workspace_files") {
+        const val routePattern = "workspace_files?serverUrl={serverUrl}&username={username}&password={password}&directory={directory}&filePath={filePath}&serverId={serverId}&workspaceId={workspaceId}"
         fun createRoute(
             serverUrl: String,
             username: String,
@@ -76,12 +94,14 @@ sealed class Screen(val route: String) {
             directory: String,
             filePath: String = "",
             serverId: String = "",
+            workspaceId: String? = null,
         ): String {
             return "workspace_files?serverUrl=${encodeNavigationArgument(serverUrl)}" +
                 "&username=${encodeNavigationArgument(username)}" +
                 "&password=${encodeNavigationArgument(password)}" +
                 "&directory=${encodeNavigationArgument(directory)}" +
-                "&filePath=${encodeNavigationArgument(filePath)}&serverId=${encodeNavigationArgument(serverId)}"
+                "&filePath=${encodeNavigationArgument(filePath)}&serverId=${encodeNavigationArgument(serverId)}" +
+                workspaceId?.takeIf { it.isNotBlank() }?.let { "&workspaceId=${encodeNavigationArgument(it)}" }.orEmpty()
         }
     }
 

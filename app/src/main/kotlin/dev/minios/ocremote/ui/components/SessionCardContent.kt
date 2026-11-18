@@ -8,7 +8,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,22 +58,9 @@ fun SessionCardContent(
     trailingContent: @Composable () -> Unit,
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
-    val isBusy = status == SessionStatus.Busy
-    val pulse = if (isBusy) {
-        val transition = rememberInfiniteTransition(label = "session_accent_pulse")
-        val value by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_100, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "session_accent_alpha",
-        )
-        value
-    } else {
-        1f
-    }
+    val isBusy = status == SessionStatus.Busy && !isOffline
+    val activityPhase = rememberActivityPhase(isBusy, 2400)
+    val pulse = if (isBusy) (1f - kotlin.math.cos(activityPhase.value)) / 2f else 1f
     val accent = category?.let { sessionCategoryColor(it.color) }
         ?: MaterialTheme.colorScheme.primary
     Column(
@@ -280,41 +266,5 @@ fun SessionCardContent(
 
 @Composable
 private fun SessionWorkingDots(color: Color) {
-    val transition = rememberInfiniteTransition(label = "session_working_dots")
-    val scales = (0..2).map { index ->
-        transition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 0.4f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 1_200
-                    val offset = index * 150
-                    0.4f at offset
-                    1f at 300 + offset
-                    0.4f at 600 + offset
-                    0.4f at 1_200
-                },
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "session_working_dot_$index",
-        )
-    }
-    Row(
-        modifier = Modifier.padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        scales.forEach { scale ->
-            Box(
-                modifier = Modifier
-                    .size(4.dp)
-                    .graphicsLayer {
-                        scaleX = scale.value
-                        scaleY = scale.value
-                        alpha = 0.35f + 0.65f * ((scale.value - 0.4f) / 0.6f)
-                    }
-                    .background(color, RoundedCornerShape(4.dp)),
-            )
-        }
-    }
+    ActivityIndicator(Modifier.padding(horizontal = 4.dp), width = 22.dp, height = 14.dp, color = color)
 }

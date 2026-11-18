@@ -1,0 +1,104 @@
+package dev.minios.ocremote.data.voice
+
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Immutable, call-owned assistant route; credentials never cross the voice/text boundary. */
+internal class VoiceReasoningLease private constructor(
+    val agent: VoiceReasoningAgent,
+    private val release: suspend () -> Unit,
+) {
+    private val closed = AtomicBoolean()
+    suspend fun close() {
+        if (closed.compareAndSet(false, true)) release()
+    }
+
+    companion object {
+        suspend fun open(
+            selection: VoiceReasoningSelection,
+            target: VoiceCodingTarget?,
+            repository: V2VoiceDelegationRepository,
+            phone: OpenAiPhoneReasoningApi,
+            json: Json,
+            acquireKey: suspend () -> PhoneVoiceKey,
+            current: () -> Boolean,
+            subscription: PhoneSubscriptionRepository? = null,
+            subscriptionApi: PhoneSubscriptionReasoningApi? = null,
+            resolveTarget: (suspend () -> VoiceCodingTarget)? = null,
+            codingCurrent: () -> Boolean = current,
+        ): VoiceReasoningLease {
+            if (!current()) throw CancellationException("Reasoning configuration changed")
+            var key: PhoneVoiceKey? = null
+            var server: VoiceServerAssistant? = null
+            val backend: VoiceAssistantBackend = when (selection.source) {
+                VoiceReasoningSource.PHONE_SUBSCRIPTION -> {
+                    val accounts = requireNotNull(subscription)
+                    val api = requireNotNull(subscriptionApi)
+                    require(selection.subscriptionAccount.isNotBlank() && selection.subscriptionModel.isNotBlank())
+                    VoiceResponsesAssistant(json, { history ->
+                        accounts.withAccess(selection.subscriptionAccount) { access ->
+                            api.assistantResponse(access, selection.subscriptionModel, history, current)
+                        }
+                    }, namespace = "voice")
+                }
+                VoiceReasoningSource.PHONE_RESPONSES -> {
+                    require(selection.phoneModel.isNotBlank())
+                    val ownedKey = acquireKey()
+                    key = ownedKey
+                    when (selection.phoneProtocol) {
+                        VoiceTextProtocol.RESPONSES -> VoiceResponsesAssistant(json, { history ->
+                            phone.assistantResponse(ownedKey, selection.phoneModel, history, current, selection.phoneEndpoint)
+                        })
+                        VoiceTextProtocol.CHAT_COMPLETIONS -> VoiceChatAssistant(json) { messages ->
+                            phone.assistantChatResponse(ownedKey, selection.phoneModel, selection.phoneEndpoint, messages, current)
+                        }
+                    }
+                }
+                VoiceReasoningSource.SESSION_MODEL, VoiceReasoningSource.SERVER_MODEL -> {
+                    val explicit = if (selection.source == VoiceReasoningSource.SERVER_MODEL) buildJsonObject {
+                        require(selection.serverModel.isNotBlank() && selection.serverProvider.isNotBlank())
+                        put("id", selection.serverModel); put("providerID", selection.serverProvider)
+                    } else null
+                    VoiceServerAssistant(repository, requireNotNull(target), explicit, json, current).also { server = it }
+                }
+            }
+            VoiceRouteTrace.record(VoiceRouteStage.BACKEND_CONNECTED, VoiceRouteOutcome.ACCEPTED,
+                server = target?.serverId, session = target?.sessionId,
+                model = when (selection.source) {
+                    VoiceReasoningSource.PHONE_SUBSCRIPTION -> selection.subscriptionModel
+                    VoiceReasoningSource.PHONE_RESPONSES -> selection.phoneModel
+                    else -> selection.serverModel
+                }.takeIf { it.isNotBlank() }, source = selection.source)
+            dev.minios.ocremote.logging.AppLogger.i("VoiceCascade", "assistant_source=${selection.source.name}")
+            val worker = VoiceAssistantWorker(backend, read = { name, args ->
+                if (!codingCurrent()) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
+                val original = target ?: resolveTarget?.invoke()
+                    ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
+                val request = currentCoroutineContext()[VoiceRouteContext]?.request
+                VoiceRouteTrace.record(VoiceRouteStage.CODING_TARGET, VoiceRouteOutcome.STARTED,
+                    request = request, server = original.serverId, session = original.sessionId, tool = name)
+                dev.minios.ocremote.logging.AppLogger.i("VoiceCascade", "session_read_started tool=$name")
+                val result = try { repository.assistantRead(original, name, args) }
+                catch (e: VoiceDelegationFailure) {
+                    VoiceRouteTrace.record(VoiceRouteStage.CODING_TARGET, VoiceRouteOutcome.FAILED,
+                        request = request, server = original.serverId, session = original.sessionId,
+                        tool = name, reason = e.reason)
+                    dev.minios.ocremote.logging.AppLogger.w("VoiceCascade", "session_read_failed reason=${e.reason.name}")
+                    throw e
+                }
+                if (!codingCurrent() || !repository.isCurrent(original))
+                    throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
+                VoiceRouteTrace.record(VoiceRouteStage.CODING_TARGET, VoiceRouteOutcome.COMPLETED,
+                    request = request, server = original.serverId, session = original.sessionId, tool = name)
+                dev.minios.ocremote.logging.AppLogger.i("VoiceCascade", "session_read_completed tool=$name chars=${result.length}")
+                result
+            }, current = current)
+            return VoiceReasoningLease(worker.agent) {
+                worker.close()
+                server?.close()
+                key?.close()
+            }
+        }
+    }
+}

@@ -17,3 +17,18 @@ internal fun composerAction(
     if (hasDraft && (!isShellMode || !isBusy)) return ComposerAction.SEND
     return ComposerAction.DISABLED
 }
+
+/** Mic replaces only the empty idle Send slot. Any admitted capture owns it through finalization. */
+internal fun composerUsesDictationAction(
+    action: ComposerAction,
+    text: String,
+    hasAttachments: Boolean,
+    isSending: Boolean,
+    isShellMode: Boolean,
+    dictationPhase: DictationPhase,
+    holdActive: Boolean,
+): Boolean {
+    if (isShellMode) return false
+    if (holdActive || dictationPhase != DictationPhase.IDLE) return true
+    return action == ComposerAction.DISABLED && text.isEmpty() && !hasAttachments && !isSending
+}

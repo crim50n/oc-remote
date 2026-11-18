@@ -29,7 +29,7 @@ import androidx.lifecycle.lifecycleScope
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerRepository
-import dev.minios.ocremote.data.repository.EventReducer
+import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.ui.navigation.NavGraph
@@ -64,8 +64,8 @@ data class SessionDeepLink(
     val username: String,
     val password: String,
     val serverName: String,
-    val sessionPath: String,  // e.g. /L2hvbWUv.../session/abc123
-    val sessionId: String = "" // raw session ID (fallback when sessionPath is empty)
+    val sessionPath: String,  // compatibility with notifications posted by older app versions
+    val sessionId: String = "" // authoritative raw ID, including child sessions
 )
 
 /**
@@ -91,13 +91,17 @@ class MainActivity : ComponentActivity() {
     lateinit var sessionWorkspace: dev.minios.ocremote.data.repository.SessionWorkspaceRepository
 
     @Inject
-    lateinit var eventReducer: EventReducer
+    lateinit var eventReducer: ServerEventStore
 
     @Inject
     lateinit var serverConnectionStateRepository: ServerConnectionStateRepository
 
     @Inject
     lateinit var updateRepository: dev.minios.ocremote.data.update.UpdateRepository
+    @Inject lateinit var clientMcp: dev.minios.ocremote.data.repository.ClientMcpRepository
+    @Inject lateinit var fileTransfers: dev.minios.ocremote.data.repository.GlobalFileTransferManager
+    private val showFileTransfers = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private val clientMcpOwner = java.util.UUID.randomUUID().toString()
 
     private var updateCheckJob: kotlinx.coroutines.Job? = null
     
@@ -108,6 +112,9 @@ class MainActivity : ComponentActivity() {
      */
     private val _deepLinkFlow = MutableSharedFlow<SessionDeepLink>(replay = 1)
     private val _syncSettingsFlow = MutableSharedFlow<Unit>(replay = 1)
+    private val _voiceCallFlow = MutableSharedFlow<String>(replay = 1)
+    @Inject lateinit var voiceCalls: dev.minios.ocremote.data.voice.VoiceCallRuntime
+    @Inject lateinit var voiceOwners: dev.minios.ocremote.ui.screens.server.VoiceSessionOwners
 
     /**
      * Shared flow for attachments received via ACTION_SEND / ACTION_SEND_MULTIPLE.
@@ -176,9 +183,17 @@ class MainActivity : ComponentActivity() {
         
         // Handle notification tap that launched the activity
         handleSessionIntent(intent)
+        handleVoiceCallIntent(intent)
         handleSyncSettingsIntent(intent)
         // Handle attachments shared into the activity
         handleShareIntent(intent)
+        if (intent?.action == dev.minios.ocremote.service.FileTransferService.ACTION_SHOW_FILE_TRANSFERS) {
+            showFileTransfers.value = true
+            intent.getStringExtra(dev.minios.ocremote.service.FileTransferService.EXTRA_TRANSFER_ID)?.let {
+                fileTransfers.requestOpen(it, transferOpenAction(intent))
+                intent.removeExtra(dev.minios.ocremote.service.FileTransferService.EXTRA_TRANSFER_ID)
+            }
+        }
         
         setContent {
             // Collect theme preference
@@ -221,6 +236,12 @@ class MainActivity : ComponentActivity() {
                     if (sessionFeatures != null) androidx.compose.runtime.CompositionLocalProvider(
                         dev.minios.ocremote.ui.components.LocalSessionFeatures provides requireNotNull(sessionFeatures),
                     ) {
+                        val transfersRequested by showFileTransfers.collectAsState()
+                        dev.minios.ocremote.ui.components.GlobalFileTransfers(
+                            manager = fileTransfers,
+                            openRequested = transfersRequested,
+                            onOpenConsumed = { showFileTransfers.value = false },
+                        ) {
                         NavGraph(
                             deepLinkFlow = _deepLinkFlow,
                             syncSettingsFlow = _syncSettingsFlow,
@@ -231,7 +252,12 @@ class MainActivity : ComponentActivity() {
                             eventReducer = eventReducer,
                             connectedServerIds = connectedServerIds,
                             connectingServerIds = connectingServerIds,
+                            voiceCallFlow = _voiceCallFlow,
+                            resolveVoiceCall = voiceCalls::launch,
+                            voiceCallRuntime = voiceCalls,
+                            voiceOwners = voiceOwners,
                         )
+                        }
                     }
                 }
             }
@@ -240,6 +266,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        fileTransfers.setAppForeground(true)
+        clientMcp.setForeground(clientMcpOwner, true)
         if (updateCheckJob?.isActive != true) {
             updateCheckJob = lifecycleScope.launch {
                 updateRepository.restore()
@@ -249,19 +277,45 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        clientMcp.setForeground(clientMcpOwner, false)
         unregisterReceiver(appExitReceiver)
         super.onDestroy()
+    }
+
+    override fun onStop() {
+        fileTransfers.setAppForeground(false)
+        clientMcp.setForeground(clientMcpOwner, false)
+        super.onStop()
     }
     
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == dev.minios.ocremote.service.FileTransferService.ACTION_SHOW_FILE_TRANSFERS) {
+            showFileTransfers.value = true
+            intent.getStringExtra(dev.minios.ocremote.service.FileTransferService.EXTRA_TRANSFER_ID)?.let {
+                fileTransfers.requestOpen(it, transferOpenAction(intent))
+                intent.removeExtra(dev.minios.ocremote.service.FileTransferService.EXTRA_TRANSFER_ID)
+            }
+        }
         // Handle notification tap when activity is already running
         handleSessionIntent(intent)
+        handleVoiceCallIntent(intent)
         handleSyncSettingsIntent(intent)
         // Handle attachments shared while the activity is already running
         handleShareIntent(intent)
     }
+
+    private fun transferOpenAction(intent: Intent): dev.minios.ocremote.data.repository.FileOpenAction =
+        intent.getStringExtra("file_open_action")?.let { value ->
+            dev.minios.ocremote.data.repository.FileOpenAction.entries.firstOrNull { it.name == value }
+        } ?: dev.minios.ocremote.data.repository.FileOpenAction.OPEN
     
+    private fun handleVoiceCallIntent(intent: Intent?) {
+        if (intent?.action != dev.minios.ocremote.service.VoiceCallNotifications.ACTION_OPEN) return
+        val id = intent.getStringExtra(dev.minios.ocremote.service.VoiceCallNotifications.EXTRA_CALL_ID) ?: return
+        if (voiceCalls.launch(id) != null) _voiceCallFlow.tryEmit(id)
+    }
+
     private fun handleSessionIntent(intent: Intent?) {
         if (intent?.action != OpenCodeConnectionService.ACTION_OPEN_SESSION) return
 
@@ -290,10 +344,10 @@ class MainActivity : ComponentActivity() {
                     startService(serviceIntent)
                 }
             } else {
-                Log.w(TAG, "Deep-link server is not configured: $serverUrl")
+                Log.w(TAG, "Deep-link server is not configured")
             }
 
-            Log.i(TAG, "Session deep-link: $serverUrl$sessionPath (serverId=$resolvedServerId, sessionId=$sessionId)")
+            Log.i(TAG, "Session deep-link received (serverId=$resolvedServerId)")
             _deepLinkFlow.emit(
                 SessionDeepLink(
                     serverId = resolvedServerId,

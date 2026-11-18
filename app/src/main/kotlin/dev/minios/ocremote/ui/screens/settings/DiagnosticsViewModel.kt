@@ -9,6 +9,10 @@ import dev.minios.ocremote.logging.AppLogger
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -32,16 +36,19 @@ class DiagnosticsViewModel @Inject constructor(
         SharingStarted.WhileSubscribed(5000),
         "INFO",
     )
-    val exportEntryLimit: StateFlow<Int> = repository.exportEntryLimit.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        DiagnosticLogRepository.DEFAULT_EXPORT_ENTRY_LIMIT,
-    )
+    private val _exportEntryLimit = MutableStateFlow(DiagnosticLogRepository.DEFAULT_EXPORT_ENTRY_LIMIT)
+    val exportEntryLimit = _exportEntryLimit.asStateFlow()
+    private val _exportLimitSaving = MutableStateFlow(false)
+    val exportLimitSaving = _exportLimitSaving.asStateFlow()
+    private val _exportLimitError = MutableStateFlow(false)
+    val exportLimitError = _exportLimitError.asStateFlow()
+
+    init { viewModelScope.launch { repository.exportEntryLimit.collect { _exportEntryLimit.value = it } } }
 
     suspend fun export(limit: Int): DiagnosticsExport {
         AppLogger.flush()
         val allEntries = entries.value
-        val exportedEntries = allEntries.takeLast(limit)
+        val exportedEntries = allEntries.takeLast(limit.coerceIn(1, DiagnosticLogRepository.MAX_EXPORT_ENTRY_LIMIT))
         return DiagnosticsExport(
             entries = exportedEntries,
             totalEntryCount = allEntries.size,
@@ -59,7 +66,20 @@ class DiagnosticsViewModel @Inject constructor(
         viewModelScope.launch { repository.setLogLevel(level) }
     }
 
-    fun setExportEntryLimit(limit: Int) {
-        viewModelScope.launch { repository.setExportEntryLimit(limit) }
+    fun setExportEntryLimit(limit: Int, onSaved: () -> Unit = {}) {
+        if (_exportLimitSaving.value || limit !in 1..DiagnosticLogRepository.MAX_EXPORT_ENTRY_LIMIT) return
+        _exportLimitSaving.value = true
+        _exportLimitError.value = false
+        viewModelScope.launch {
+            try {
+                repository.setExportEntryLimit(limit)
+                _exportEntryLimit.value = limit
+                onSaved()
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                _exportLimitError.value = true
+                android.util.Log.e("DiagnosticsViewModel", "Could not save diagnostic export count", error)
+            } finally { _exportLimitSaving.value = false }
+        }
     }
 }

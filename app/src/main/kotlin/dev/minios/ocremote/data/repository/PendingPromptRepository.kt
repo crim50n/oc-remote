@@ -25,6 +25,8 @@ data class PendingPromptRecord(
     val variant: String? = null,
     val directory: String? = null,
     val createdAt: Long,
+    val serverId: String = "",
+    val uncertain: Boolean = false,
 )
 
 @Singleton
@@ -34,20 +36,27 @@ class PendingPromptRepository @Inject constructor(
 ) {
     private val file: File get() = File(context.filesDir, PENDING_PROMPTS_FILE)
     private var records: MutableMap<String, PendingPromptRecord>? = null
+    private var loadFailure: Exception? = null
 
     @Synchronized
-    fun getForSession(sessionId: String): List<PendingPromptRecord> =
-        ensureLoaded().values.filter { it.sessionId == sessionId }.sortedBy { it.createdAt }
+    fun getForSession(serverId: String, sessionId: String): List<PendingPromptRecord> =
+        ensureLoaded().values.filter { it.serverId == serverId && it.sessionId == sessionId }.sortedBy { it.createdAt }
 
     @Synchronized
     fun save(record: PendingPromptRecord) {
-        ensureLoaded()[record.messageId] = record
-        persist()
+        require(record.serverId.isNotBlank()) { "Pending prompt server is required" }
+        persist(ensureLoaded() + ("${record.serverId}:${record.messageId}" to record))
     }
 
     @Synchronized
-    fun remove(messageId: String) {
-        if (ensureLoaded().remove(messageId) != null) persist()
+    fun remove(serverId: String, messageId: String): Boolean {
+        return try {
+            if ("$serverId:$messageId" in ensureLoaded()) persist(ensureLoaded() - "$serverId:$messageId")
+            true
+        } catch (e: Exception) {
+            Log.e(PENDING_PROMPTS_TAG, "Failed to remove pending prompt", e)
+            false
+        }
     }
 
     private fun ensureLoaded(): MutableMap<String, PendingPromptRecord> {
@@ -58,16 +67,28 @@ class PendingPromptRepository @Inject constructor(
                 ?: mutableMapOf()
         } catch (e: Exception) {
             Log.e(PENDING_PROMPTS_TAG, "Failed to load pending prompts", e)
+            loadFailure = e
             mutableMapOf()
         }
         return records!!
     }
 
-    private fun persist() {
+    private fun persist(updated: Map<String, PendingPromptRecord>) {
+        loadFailure?.let { throw java.io.IOException("Pending prompt storage could not be read", it) }
+        val temporary = File(file.parentFile, "${file.name}.tmp")
         try {
-            file.writeText(json.encodeToString(ensureLoaded()))
+            java.io.FileOutputStream(temporary).use { output ->
+                output.write(json.encodeToString(updated).toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            java.nio.file.Files.move(temporary.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            records = updated.toMutableMap()
         } catch (e: Exception) {
             Log.e(PENDING_PROMPTS_TAG, "Failed to persist pending prompts", e)
+            throw java.io.IOException("Unable to save pending prompt", e)
+        } finally {
+            temporary.delete()
         }
     }
 }

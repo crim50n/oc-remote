@@ -42,7 +42,7 @@ fun rememberVisibleWindowSize(): DpSize {
 }
 
 fun Modifier.readableContentWidth(maxWidth: Dp = 840.dp): Modifier =
-    fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = maxWidth)
+    fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = maxWidth).fillMaxWidth()
 
 internal fun composerExtraHeight(visibleHeight: Dp): Dp =
     (visibleHeight * 0.22f).coerceIn(48.dp, 160.dp)

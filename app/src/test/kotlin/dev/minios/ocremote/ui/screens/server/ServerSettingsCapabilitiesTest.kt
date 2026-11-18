@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import dev.minios.ocremote.data.api.FixtureEngine
 import dev.minios.ocremote.data.api.FixtureResponse
 import dev.minios.ocremote.data.api.MessageImageCache
@@ -19,10 +20,11 @@ import dev.minios.ocremote.data.repository.SettingsRepository
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.setMain
@@ -63,7 +65,8 @@ class ServerSettingsCapabilitiesTest {
     }
 
     private suspend fun checkConfigMutations(readOnly: Boolean) {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        Dispatchers.setMain(main)
         ServerProtocolRegistry.clear()
         val json = Json { ignoreUnknownKeys = true }
         val patches = MutableStateFlow(0)
@@ -74,7 +77,7 @@ class ServerSettingsCapabilitiesTest {
                 "/global/health" -> FixtureResponse("""{"healthy":true}""")
                 "/global/config" -> FixtureResponse("""{"readOnly":$readOnly,"model":"p/m"}""")
                 "/config/providers" -> FixtureResponse("""{"providers":[{"id":"p","name":"Provider","models":{"m":{"id":"m","name":"Model"}}}]}""")
-                "/provider" -> FixtureResponse("""{"all":[{"id":"p","name":"Provider"}],"connected":["p"]}""")
+                "/provider" -> FixtureResponse("""{"all":[{"id":"p","name":"Provider","models":{"m":{"id":"m","name":"Model"}}}],"connected":["p"]}""")
                 "/agent" -> FixtureResponse("[]")
                 "/provider/auth" -> FixtureResponse("{}")
                 else -> error("Unexpected request: ${request.url}")
@@ -82,6 +85,7 @@ class ServerSettingsCapabilitiesTest {
         }
         val client = fixtureClient(engine, json)
         val store = ViewModelStore()
+        var viewModelJob: Job? = null
         try {
             val dataStore = memoryDataStore()
             val settings = SettingsRepository(dataStore, json, context)
@@ -92,6 +96,7 @@ class ServerSettingsCapabilitiesTest {
                 settings, DiagnosticLogRepository(dataStore, json, context), connection,
             )
             store.put("settings", viewModel)
+            viewModelJob = viewModel.viewModelScope.coroutineContext[Job]
 
             assertTrue(viewModel.uiState.value.readOnly)
             connection.updateConnectedServerIds(setOf("server"))
@@ -120,10 +125,15 @@ class ServerSettingsCapabilitiesTest {
             viewModel.setModelVisible("p", "m", true)
             withTimeout(5_000) { settings.hiddenModels("server").first { "p:m" !in it } }
         } finally {
-            store.clear()
-            client.close()
-            ServerProtocolRegistry.clear()
-            Dispatchers.resetMain()
+            try {
+                store.clear()
+                withTimeout(5_000) { viewModelJob?.join() }
+            } finally {
+                client.close()
+                ServerProtocolRegistry.clear()
+                Dispatchers.resetMain()
+                main.close()
+            }
         }
     }
 
@@ -137,7 +147,8 @@ class ServerSettingsCapabilitiesTest {
 
     @Test
     fun `v2 MCP auth is disabled without blocking connection controls`() = runBlocking {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        Dispatchers.setMain(main)
         ServerProtocolRegistry.clear()
         val json = Json { ignoreUnknownKeys = true }
         val engine = FixtureEngine { request ->
@@ -150,14 +161,22 @@ class ServerSettingsCapabilitiesTest {
         }
         val client = fixtureClient(engine, json)
         val store = ViewModelStore()
+        var viewModelJob: Job? = null
         try {
             val settings = SettingsRepository(memoryDataStore(), json, context)
             val connection = ServerConnectionStateRepository()
             val viewModel = ServerMcpViewModel(
                 SavedStateHandle(mapOf("serverId" to "server", "serverUrl" to "https://mcp.example")),
-                OpenCodeApi(client, json, settings, MessageImageCache(context)), connection,
+                OpenCodeApi(client, json, settings, MessageImageCache(context)), connection, json,
+                object : dev.minios.ocremote.data.repository.ClientMcpBridge {
+                    override val state = kotlinx.coroutines.flow.MutableStateFlow<Map<String, dev.minios.ocremote.data.repository.ClientMcpState>>(emptyMap())
+                    override fun enable(serverId: String, directory: String?) = Unit
+                    override fun disable(serverId: String) = Unit
+                },
+                settings,
             )
             store.put("mcp", viewModel)
+            viewModelJob = viewModel.viewModelScope.coroutineContext[Job]
             connection.updateConnectedServerIds(setOf("server"))
             withTimeout(5_000) { viewModel.uiState.first { it.servers.isNotEmpty() && !it.isLoading } }
             assertFalse(viewModel.uiState.value.canAuthenticate)
@@ -174,10 +193,15 @@ class ServerSettingsCapabilitiesTest {
             withTimeout(5_000) { viewModel.uiState.first { it.loadingName == null } }
             assertTrue(engine.requests.any { it.url.encodedPath.endsWith("/tool/disconnect") })
         } finally {
-            store.clear()
-            client.close()
-            ServerProtocolRegistry.clear()
-            Dispatchers.resetMain()
+            try {
+                store.clear()
+                withTimeout(5_000) { viewModelJob?.join() }
+            } finally {
+                client.close()
+                ServerProtocolRegistry.clear()
+                Dispatchers.resetMain()
+                main.close()
+            }
         }
     }
 }

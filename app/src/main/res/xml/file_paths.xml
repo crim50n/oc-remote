@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="workspace" path="workspace/" />
+    <files-path name="workspace_edits" path="workspace-edits/" />
+    <files-path name="workspace_local" path="workspace-local/" />
     <cache-path
         name="diagnostics"
         path="diagnostics/" />

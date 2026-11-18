@@ -290,15 +290,10 @@ class V2ProtocolTest {
     @Test
     fun unsupportedFormsRemainVisibleWithoutOfferingPartialOrInvalidReplies() {
         val unsupported = listOf(
-            """{"key":"login","type":"external","url":"https://example.test"}""",
+            """{"key":"login","type":"external","url":"file:///secret"}""",
             """{"key":"choice","type":"string","when":[{"key":"other","op":"eq","value":"yes"}]}""",
-            """{"key":"secret","type":"string","hidden":true}""",
-            """{"key":"count","type":"number"}""",
-            """{"key":"count","type":"integer","minimum":0,"maximum":10}""",
-            """{"key":"text","type":"string","minLength":1}""",
-            """{"key":"text","type":"string","maxLength":10}""",
-            """{"key":"text","type":"string","pattern":"[a-z]+"}""",
-            """{"key":"text","type":"string","format":"email"}""",
+            """{"key":"secret","type":"string","hidden":true,"required":true}""",
+            """{"key":"text","type":"string","format":"future-format"}""",
             """{"key":"choices","type":"multiselect","options":[],"minItems":1}""",
             """{"key":"choices","type":"multiselect","options":[],"maxItems":2}""",
             """{"key":"text","type":"string","options":[],"custom":false}""",
@@ -337,6 +332,18 @@ class V2ProtocolTest {
         assertTrue(question.questions[0].custom)
         assertTrue(question.questions[1].custom)
         assertFalse(question.questions[2].custom)
+    }
+
+    @Test fun constrainedAndExternalFormsRetainTheirNativeSchema() {
+        val source = obj("""{"id":"native","sessionID":"ses","fields":[
+          {"key":"enabled","type":"boolean","default":true},
+          {"key":"count","type":"integer","minimum":0,"maximum":10,"when":[{"key":"enabled","op":"eq","value":true}]},
+          {"key":"secret","type":"string","hidden":true,"default":"preset"},
+          {"key":"auth","type":"external","url":"https://example.test/auth"}
+        ]}""")
+        val question = V2Protocol.question(json, source)
+        assertFalse(question.requiresWebUi)
+        assertEquals(source, question.nativeForm)
     }
 
     @Test

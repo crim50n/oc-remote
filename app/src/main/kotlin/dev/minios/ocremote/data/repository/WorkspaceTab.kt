@@ -29,15 +29,17 @@ data class PageTab(
     val filePath: String? = null,
     override val pinned: Boolean = false,
     override val lastActive: Long = 0,
+    val workspaceId: String? = null,
 ) : WorkspaceTab {
     init {
         require(if (page.serverScoped) !serverId.isNullOrBlank() else serverId == null)
         require(page == WorkspacePage.FILES || (directory.isEmpty() && filePath.isNullOrBlank()))
+        require(workspaceId == null || page == WorkspacePage.FILES && workspaceId.isNotBlank())
     }
     override val sessionId: String? get() = null
     override val hasDraft: Boolean get() = false
     override val key: String get() = "page|" + listOf(page.name, serverId.orEmpty(), directory, filePath.orEmpty())
-        .joinToString("|") { "${it.length}:$it" }
+        .joinToString("|") { "${it.length}:$it" } + workspaceId?.let { "|workspace:${it.length}:$it" }.orEmpty()
 }
 
 internal fun WorkspaceTab.copyMetadata(

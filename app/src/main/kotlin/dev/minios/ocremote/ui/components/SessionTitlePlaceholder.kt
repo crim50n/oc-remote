@@ -3,7 +3,6 @@ package dev.minios.ocremote.ui.components
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -24,16 +23,8 @@ import dev.minios.ocremote.R
 
 @Composable
 fun SessionTitlePlaceholder(loading: Boolean) {
-    val opacity = if (loading) {
-        val transition = rememberInfiniteTransition(label = "session title loading")
-        val alpha by transition.animateFloat(
-            initialValue = 0.10f,
-            targetValue = 0.22f,
-            animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
-            label = "placeholder opacity",
-        )
-        alpha
-    } else 0.10f
+    val phase = rememberActivityPhase(loading, 2400)
+    val opacity = if (loading) 0.10f + 0.12f * (1f - kotlin.math.cos(phase.value)) / 2f else 0.10f
     val description = stringResource(if (loading) R.string.loading else R.string.session_tabs_offline)
     Box(
         Modifier.widthIn(max = 180.dp).fillMaxWidth(0.7f).height(18.dp)

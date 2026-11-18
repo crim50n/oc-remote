@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dev.minios.ocremote.data.sync.SyncSettings
 import dev.minios.ocremote.domain.model.FavoriteSessionSnapshot
 import dev.minios.ocremote.domain.model.SessionCategory
+import dev.minios.ocremote.domain.model.WebOpeningPreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -39,6 +40,11 @@ class SettingsRepository @Inject constructor(
 ) {
     companion object {
         const val DEFAULT_DYNAMIC_COLOR = false
+        internal val ADDITIONAL_API_FEATURES_KEY = booleanPreferencesKey("additional_api_features")
+        internal val WEB_OPENING_PREFERENCE_KEY = stringPreferencesKey("web_opening_preference")
+
+        internal fun additionalApiFeaturesEnabled(preferences: Preferences): Boolean =
+            preferences[ADDITIONAL_API_FEATURES_KEY] ?: false
 
         private val LANGUAGE_KEY = stringPreferencesKey("app_language")
         private val THEME_KEY = stringPreferencesKey("app_theme")
@@ -51,6 +57,7 @@ class SettingsRepository @Inject constructor(
         private val RECENT_DIRECTORY_COUNT_KEY = intPreferencesKey("recent_directory_count")
         private val CODE_WORD_WRAP_KEY = booleanPreferencesKey("code_word_wrap")
         private val CONFIRM_BEFORE_SEND_KEY = booleanPreferencesKey("confirm_before_send")
+        private val DICTATION_TOGGLE_MODE_KEY = booleanPreferencesKey("dictation_toggle_mode")
         private val AMOLED_DARK_KEY = booleanPreferencesKey("amoled_dark")
         private val COMPACT_MESSAGES_KEY = booleanPreferencesKey("compact_messages")
         private val COLLAPSE_TOOLS_KEY = booleanPreferencesKey("collapse_tools")
@@ -80,6 +87,7 @@ class SettingsRepository @Inject constructor(
         private val TERMINAL_FONT_SIZE_KEY = floatPreferencesKey("terminal_font_size")
         private val SHOW_TERMINAL_PANEL_HINT_KEY = booleanPreferencesKey("show_terminal_panel_hint")
         private val LOCAL_SETUP_COMPLETED_KEY = booleanPreferencesKey("local_setup_completed")
+        internal val LOCAL_SERVER_CHANNEL_KEY = stringPreferencesKey("local_server_channel")
         private val LOCAL_PROXY_ENABLED_KEY = booleanPreferencesKey("local_proxy_enabled")
         private val LOCAL_PROXY_URL_KEY = stringPreferencesKey("local_proxy_url")
         private val LOCAL_PROXY_NO_PROXY_KEY = stringPreferencesKey("local_proxy_no_proxy")
@@ -292,9 +300,15 @@ class SettingsRepository @Inject constructor(
         }
     }
 
-    /**
-     * Selected language code (e.g. "en", "ru", "de") or empty string for system default.
-     */
+    // Missing key deliberately stays false on both fresh and existing installations. Local to this
+    // installation: importing older sync settings must not opt a user into additional workflows.
+    val additionalApiFeatures: Flow<Boolean> = dataStore.data.map(::additionalApiFeaturesEnabled)
+
+    suspend fun setAdditionalApiFeatures(enabled: Boolean) {
+        dataStore.edit { it[ADDITIONAL_API_FEATURES_KEY] = enabled }
+    }
+
+    /** Selected language code (e.g. "en", "ru", "de") or empty string for system default. */
     val appLanguage: Flow<String> = dataStore.data.map { preferences ->
         preferences[LANGUAGE_KEY] ?: ""
     }
@@ -304,6 +318,15 @@ class SettingsRepository @Inject constructor(
      */
     val appTheme: Flow<String> = dataStore.data.map { preferences ->
         preferences[THEME_KEY] ?: "system"
+    }
+
+    /** Local, app-global choice; old installs do not inherit a browser default. */
+    val webOpeningPreference: Flow<WebOpeningPreference> = dataStore.data.map { preferences ->
+        WebOpeningPreference.fromStoredValue(preferences[WEB_OPENING_PREFERENCE_KEY])
+    }
+
+    suspend fun setWebOpeningPreference(preference: WebOpeningPreference) {
+        dataStore.edit { it[WEB_OPENING_PREFERENCE_KEY] = preference.name }
     }
 
     /**
@@ -427,6 +450,15 @@ class SettingsRepository @Inject constructor(
         dataStore.edit { preferences ->
             preferences[CONFIRM_BEFORE_SEND_KEY] = enabled
         }
+    }
+
+    /** Local input preference. Missing keys preserve hold-to-dictate on existing installations. */
+    val dictationToggleMode: Flow<Boolean> = dataStore.data.map { preferences ->
+        preferences[DICTATION_TOGGLE_MODE_KEY] ?: false
+    }
+
+    suspend fun setDictationToggleMode(enabled: Boolean) {
+        dataStore.edit { it[DICTATION_TOGGLE_MODE_KEY] = enabled }
     }
 
     /**
@@ -664,10 +696,11 @@ class SettingsRepository @Inject constructor(
      * Whether to show local runtime controls on Home screen. Default: true.
      */
     val showLocalRuntime: Flow<Boolean> = dataStore.data.map { preferences ->
-        preferences[SHOW_LOCAL_RUNTIME_KEY] ?: true
+        dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && (preferences[SHOW_LOCAL_RUNTIME_KEY] ?: true)
     }
 
     suspend fun setShowLocalRuntime(enabled: Boolean) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
         dataStore.edit { preferences ->
             preferences[SHOW_LOCAL_RUNTIME_KEY] = enabled
         }
@@ -699,6 +732,46 @@ class SettingsRepository @Inject constructor(
     /**
      * Whether the local Termux setup has been completed at least once.
      */
+    val localServerChannel: Flow<dev.minios.ocremote.domain.model.LocalServerChannel> = dataStore.data.map {
+        dev.minios.ocremote.domain.model.LocalServerChannel.fromPreference(it[LOCAL_SERVER_CHANNEL_KEY])
+    }
+
+    // One atomic preference emission avoids probing intermediate/default launch configurations.
+    internal val localRuntimeLaunchConfiguration: Flow<LocalRuntimeLaunchConfiguration> = dataStore.data.map {
+        LocalRuntimeLaunchConfiguration(
+            channel = dev.minios.ocremote.domain.model.LocalServerChannel.fromPreference(it[LOCAL_SERVER_CHANNEL_KEY]),
+            proxyEnabled = it[LOCAL_PROXY_ENABLED_KEY] ?: false,
+            proxyUrl = it[LOCAL_PROXY_URL_KEY] ?: "",
+            noProxy = it[LOCAL_PROXY_NO_PROXY_KEY] ?: LocalServerManager.DEFAULT_NO_PROXY_LIST,
+            allowLan = it[LOCAL_SERVER_ALLOW_LAN_KEY] ?: false,
+            username = it[LOCAL_SERVER_USERNAME_KEY] ?: "",
+            password = it[LOCAL_SERVER_PASSWORD_KEY] ?: "",
+            background = it[LOCAL_SERVER_RUN_IN_BACKGROUND_KEY] ?: true,
+            timeoutSec = (it[LOCAL_SERVER_STARTUP_TIMEOUT_SEC_KEY] ?: 30).coerceIn(10, 120),
+        )
+    }
+
+    suspend fun setLocalServerChannel(channel: dev.minios.ocremote.domain.model.LocalServerChannel) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        dataStore.edit { it[LOCAL_SERVER_CHANNEL_KEY] = channel.argument }
+    }
+
+    internal suspend fun setLocalLaunchOptions(config: LocalRuntimeLaunchConfiguration, autoStart: Boolean) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
+        dataStore.edit {
+            it[LOCAL_PROXY_ENABLED_KEY] = config.proxyEnabled
+            it[LOCAL_PROXY_URL_KEY] = config.proxyUrl.trim()
+            it[LOCAL_PROXY_NO_PROXY_KEY] = config.noProxy.split(',').map(String::trim).filter(String::isNotBlank)
+                .joinToString(",").ifBlank { LocalServerManager.DEFAULT_NO_PROXY_LIST }
+            it[LOCAL_SERVER_ALLOW_LAN_KEY] = config.allowLan
+            it[LOCAL_SERVER_USERNAME_KEY] = config.username.trim()
+            it[LOCAL_SERVER_PASSWORD_KEY] = config.password.trim()
+            it[LOCAL_SERVER_RUN_IN_BACKGROUND_KEY] = config.background
+            it[LOCAL_SERVER_AUTO_START_KEY] = autoStart && config.background
+            it[LOCAL_SERVER_STARTUP_TIMEOUT_SEC_KEY] = config.timeoutSec.coerceIn(10, 120)
+        }
+    }
+
     val localSetupCompleted: Flow<Boolean> = dataStore.data.map { preferences ->
         preferences[LOCAL_SETUP_COMPLETED_KEY] ?: false
     }
@@ -799,6 +872,17 @@ class SettingsRepository @Inject constructor(
         }
     }
 
+    /** V2 always requires authentication. Allocate once, only on an explicit launch. */
+    internal suspend fun ensureLocalV2Password(): String {
+        dev.minios.ocremote.distribution.DistributionPolicy.requireLocalRuntime()
+        var password = ""
+        dataStore.edit { preferences ->
+            password = preferences[LOCAL_SERVER_PASSWORD_KEY]?.takeIf { it.isNotBlank() }
+                ?: java.util.UUID.randomUUID().toString().also { preferences[LOCAL_SERVER_PASSWORD_KEY] = it }
+        }
+        return password
+    }
+
     /**
      * Whether local runtime start command should run in background via Termux RunCommandService.
      */
@@ -816,10 +900,11 @@ class SettingsRepository @Inject constructor(
      * Whether to auto-start local runtime on app launch when it is installed but not running.
      */
     val localServerAutoStart: Flow<Boolean> = dataStore.data.map { preferences ->
-        preferences[LOCAL_SERVER_AUTO_START_KEY] ?: false
+        dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && (preferences[LOCAL_SERVER_AUTO_START_KEY] ?: false)
     }
 
     suspend fun setLocalServerAutoStart(enabled: Boolean) {
+        if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
         dataStore.edit { preferences ->
             preferences[LOCAL_SERVER_AUTO_START_KEY] = enabled
         }
@@ -900,7 +985,7 @@ class SettingsRepository @Inject constructor(
             hapticDurationMillis = hapticDuration,
             hapticAmplitude = hapticAmplitude,
             reconnectMode = preferences[RECONNECT_MODE_KEY] ?: "normal",
-            backgroundWakeLock = preferences[BACKGROUND_WAKE_LOCK_KEY] ?: true,
+            backgroundWakeLock = preferences[BACKGROUND_WAKE_LOCK_KEY] ?: false,
             keepScreenOn = preferences[KEEP_SCREEN_ON_KEY] ?: false,
             silentNotifications = preferences[SILENT_NOTIFICATIONS_KEY] ?: false,
             compressImageAttachments = preferences[COMPRESS_IMAGE_ATTACHMENTS_KEY] ?: true,

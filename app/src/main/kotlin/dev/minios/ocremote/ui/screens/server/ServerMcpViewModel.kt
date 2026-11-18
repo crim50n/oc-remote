@@ -10,20 +10,24 @@ import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.ServerProtocol
 import dev.minios.ocremote.data.api.ServerProtocolRegistry
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
+import dev.minios.ocremote.data.repository.observeAdditionalApiFeatures
+import dev.minios.ocremote.data.repository.additionalApiFeatureAllowed
+import dev.minios.ocremote.data.repository.AdditionalApiFeature
 import dev.minios.ocremote.logging.AppLogger as Log
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
+import kotlinx.serialization.json.Json
+import dev.minios.ocremote.data.api.runtimeMcpConfig
+import dev.minios.ocremote.domain.model.McpResourceCatalog
 
 private const val TAG = "ServerMcpViewModel"
 
@@ -31,6 +35,8 @@ data class McpServerItem(
     val name: String,
     val status: String,
     val error: String? = null,
+    val title: String? = null,
+    val integrationId: String? = null,
 )
 
 internal fun supportsMcpAuthentication(protocol: ServerProtocol?): Boolean = protocol == ServerProtocol.V1
@@ -41,10 +47,18 @@ data class ServerMcpUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
     val canAuthenticate: Boolean = false,
+    val v2: Boolean = false,
+    val directory: String = "",
+    val runtimeVisible: Boolean = false,
+    val runtimeInvalid: Boolean = false,
+    val resourcesVisible: Boolean = false,
+    val resourcesLoading: Boolean = false,
+    val resourcesError: Boolean = false,
+    val resources: McpResourceCatalog? = null,
 )
 
 internal fun mcpItems(statuses: Map<String, McpStatus>): List<McpServerItem> = statuses
-    .map { (name, status) -> McpServerItem(name, status.status, status.error) }
+    .map { (name, status) -> McpServerItem(name, status.status, status.error, status.title, status.integrationId) }
     .sortedBy { it.name.lowercase() }
 
 @HiltViewModel
@@ -52,6 +66,9 @@ class ServerMcpViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val api: OpenCodeApi,
     private val connectionStateRepository: ServerConnectionStateRepository,
+    private val json: Json,
+    private val clientMcp: dev.minios.ocremote.data.repository.ClientMcpBridge,
+    settingsRepository: dev.minios.ocremote.data.repository.SettingsRepository,
 ) : ViewModel() {
     private val serverId = savedStateHandle.get<String>("serverId").orEmpty()
     private val conn = ServerConnection.from(
@@ -62,45 +79,76 @@ class ServerMcpViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ServerMcpUiState())
     val uiState: StateFlow<ServerMcpUiState> = _uiState.asStateFlow()
+    val additionalApiFeatures = settingsRepository.observeAdditionalApiFeatures(viewModelScope)
+    private fun allows(feature: AdditionalApiFeature) = additionalApiFeatureAllowed(
+        additionalApiFeatures.value, ServerProtocolRegistry.knownProtocol(conn), feature)
+    val canOpenRuntime: Boolean get() = allows(AdditionalApiFeature.MCP_RUNTIME)
+    private var removalName: String? = null
+    val clientBridge = clientMcp.state.map { it[serverId] ?: dev.minios.ocremote.data.repository.ClientMcpState() }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), dev.minios.ocremote.data.repository.ClientMcpState())
+    fun enableClientBridge() {
+        if (_uiState.value.v2 && (allows(AdditionalApiFeature.CLIENT_MCP) || clientMcp.state.value[serverId]?.enabled == true))
+            clientMcp.enable(serverId, directory())
+    }
+    fun disableClientBridge() {
+        val name = clientBridge.value.name
+        clientMcp.disable(serverId)
+        _uiState.update { it.copy(servers = it.servers.filterNot { server -> server.name == name }) }
+    }
 
-    private val _authorizationUrls = MutableSharedFlow<String>()
-    val authorizationUrls: SharedFlow<String> = _authorizationUrls.asSharedFlow()
     private var refreshJob: Job? = null
+    private var resourcesJob: Job? = null
+    private var operationJob: Job? = null
+    private var refreshGeneration = 0
+    private var resourcesGeneration = 0
+    private var operationGeneration = 0
+    private fun directory() = _uiState.value.directory.trim().ifEmpty { null }
+    val oauth = McpOAuthController(viewModelScope, api, conn, ::isServerConnected, ::refresh)
 
     init {
         viewModelScope.launch {
-            connectionStateRepository.connectedServerIds
+            api.catalogChanges.collect { changed -> if (changed == conn && isServerConnected()) refresh() }
+        }
+        viewModelScope.launch {
+            connectionStateRepository.connectedServerIdsFor(conn)
                 .map { serverId in it }
                 .distinctUntilChanged()
                 .collect { connected ->
                     if (connected) refresh()
                     else {
+                        refreshGeneration++; resourcesGeneration++; operationGeneration++
                         refreshJob?.cancel()
-                        _uiState.update { it.copy(isLoading = false, loadingName = null, error = null) }
+                        resourcesJob?.cancel(); operationJob?.cancel()
+                        _uiState.update { it.copy(isLoading = false, loadingName = null, error = null, resourcesLoading = false) }
                     }
                 }
         }
     }
 
-    private fun isServerConnected(): Boolean = serverId in connectionStateRepository.connectedServerIds.value
+    private fun isServerConnected(): Boolean = serverId in connectionStateRepository.connectedServerIdsFor(conn).value
 
     fun refresh() {
-        if (!isServerConnected()) return
+        if (!isServerConnected() || _uiState.value.loadingName != null) return
         refreshJob?.cancel()
+        val generation = ++refreshGeneration
+        val directory = directory()
+        _uiState.update { it.copy(isLoading = true, error = null) }
         refreshJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
             try {
+                val servers = mcpItems(api.getMcpStatus(conn, directory))
+                if (generation != refreshGeneration) return@launch
                 _uiState.update {
                     it.copy(
-                        servers = mcpItems(api.getMcpStatus(conn)),
+                        servers = servers,
                         canAuthenticate = supportsMcpAuthentication(ServerProtocolRegistry.knownProtocol(conn)),
+                        v2 = ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2,
                         isLoading = false,
                     )
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e(TAG, "Failed to load MCP status", e)
-                _uiState.update { it.copy(isLoading = false, error = e.message ?: "Failed to load MCP status") }
+                if (generation == refreshGeneration) _uiState.update { it.copy(isLoading = false, error = e.message ?: "Failed to load MCP status") }
             }
         }
     }
@@ -110,36 +158,99 @@ class ServerMcpViewModel @Inject constructor(
     fun disconnect(name: String) = updateConnection(name, connect = false)
 
     private fun updateConnection(name: String, connect: Boolean) {
-        if (!isServerConnected()) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(loadingName = name, error = null) }
-            try {
-                if (connect) api.connectMcp(conn, name) else api.disconnectMcp(conn, name)
-                _uiState.update {
-                    it.copy(
-                        servers = mcpItems(api.getMcpStatus(conn)),
-                        loadingName = null,
-                    )
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to ${if (connect) "connect" else "disconnect"} MCP $name", e)
-                _uiState.update { it.copy(loadingName = null, error = e.message ?: "MCP action failed") }
-            }
+        if (clientBridge.value.enabled && name == clientBridge.value.name) {
+            if (connect) enableClientBridge() else disableClientBridge()
+            return
+        }
+        mutate(name) { directory ->
+            if (connect) api.connectMcp(conn, name, directory) else api.disconnectMcp(conn, name, directory)
         }
     }
 
     fun authenticate(name: String) {
-        if (!isServerConnected() || !supportsMcpAuthentication(ServerProtocolRegistry.knownProtocol(conn))) return
-        viewModelScope.launch {
-            if (!isServerConnected() || !supportsMcpAuthentication(ServerProtocolRegistry.knownProtocol(conn))) return@launch
-            _uiState.update { it.copy(loadingName = name, error = null) }
+        if (!isServerConnected()) return
+        if (_uiState.value.v2 && _uiState.value.servers.firstOrNull { it.name == name }?.integrationId == null) return
+        oauth.open(name, directory())
+    }
+
+    fun setDirectory(value: String) {
+        if (_uiState.value.loadingName != null) return
+        refreshGeneration++; resourcesGeneration++
+        refreshJob?.cancel(); resourcesJob?.cancel()
+        _uiState.update { it.copy(directory = value, servers = emptyList(), resources = null, isLoading = false, resourcesLoading = false, error = null) }
+    }
+
+    fun showRuntimeEditor(show: Boolean) {
+        if (show && !_uiState.value.runtimeVisible && !canOpenRuntime) return
+        _uiState.update { it.copy(runtimeVisible = show, runtimeInvalid = false, error = null) }
+    }
+
+    fun applyRuntime(name: String, remote: Boolean, target: String, extras: String) {
+        if (!_uiState.value.runtimeVisible) return
+        val config = try {
+            require(name.isNotBlank())
+            runtimeMcpConfig(json, remote, target, extras)
+        } catch (_: IllegalArgumentException) {
+            _uiState.update { it.copy(runtimeInvalid = true) }; return
+        }
+        mutate(name) { directory ->
+            api.addMcp(conn, name, config, directory)
+            _uiState.update { it.copy(runtimeVisible = false, runtimeInvalid = false) }
+        }
+    }
+
+    fun removeRuntime(name: String) {
+        if (removalName != name && !allows(AdditionalApiFeature.MCP_RUNTIME)) return
+        removalName = null
+        if (_uiState.value.v2) mutate(name) { directory -> api.removeMcp(conn, name, directory) }
+    }
+
+    fun prepareRuntimeRemoval(name: String): Boolean {
+        if (!allows(AdditionalApiFeature.MCP_RUNTIME)) return false
+        removalName = name
+        return true
+    }
+    fun cancelRuntimeRemoval() { removalName = null }
+
+    fun closeResources() { resourcesGeneration++; resourcesJob?.cancel(); _uiState.update { it.copy(resourcesVisible = false, resourcesLoading = false) } }
+
+    fun loadResources() {
+        if (!_uiState.value.resourcesVisible && !allows(AdditionalApiFeature.MCP_RESOURCES)) return
+        if (!isServerConnected()) return
+        resourcesJob?.cancel()
+        val generation = ++resourcesGeneration
+        val directory = directory()
+        _uiState.update { it.copy(resourcesVisible = true, resourcesLoading = true, resourcesError = false) }
+        resourcesJob = viewModelScope.launch {
             try {
-                _authorizationUrls.emit(api.startMcpAuth(conn, name).authorizationUrl)
-                _uiState.update { it.copy(loadingName = null) }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to authenticate MCP $name", e)
-                _uiState.update { it.copy(loadingName = null, error = e.message ?: "MCP authentication failed") }
-            }
+                val resources = api.mcpResources(conn, directory)
+                if (generation == resourcesGeneration) _uiState.update { it.copy(resources = resources) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Log.e(TAG, "Failed to load MCP resources", e)
+                if (generation == resourcesGeneration) _uiState.update { it.copy(resourcesError = true) }
+            } finally { if (generation == resourcesGeneration) _uiState.update { it.copy(resourcesLoading = false) } }
+        }
+    }
+
+    private fun mutate(name: String, block: suspend (String?) -> Unit) {
+        if (!isServerConnected() || _uiState.value.loadingName != null) return
+        refreshGeneration++; refreshJob?.cancel()
+        val generation = ++operationGeneration
+        val directory = directory()
+        _uiState.update { it.copy(loadingName = name, isLoading = false, error = null, runtimeInvalid = false) }
+        operationJob = viewModelScope.launch {
+            try {
+                block(directory)
+                val servers = mcpItems(api.getMcpStatus(conn, directory))
+                if (generation == operationGeneration) _uiState.update { it.copy(servers = servers,
+                    v2 = ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2,
+                    canAuthenticate = supportsMcpAuthentication(ServerProtocolRegistry.knownProtocol(conn))) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Log.e(TAG, "MCP operation failed", e)
+                if (generation == operationGeneration) _uiState.update { it.copy(error = e.message ?: "MCP action failed") }
+            } finally { if (generation == operationGeneration) _uiState.update { it.copy(loadingName = null) } }
         }
     }
 }

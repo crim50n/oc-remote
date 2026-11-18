@@ -1,5 +1,9 @@
 package dev.minios.ocremote.ui.screens.chat
+
+import dev.minios.ocremote.ui.components.AppDropdownMenu
+import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.readableContentWidth
+import dev.minios.ocremote.ui.components.chatPanelBackground
 import dev.minios.ocremote.ui.components.AppDropdownMenu as DropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem as DropdownMenuItem
 
@@ -18,7 +22,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +30,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -212,6 +216,7 @@ import kotlinx.coroutines.flow.collectLatest
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import dev.minios.ocremote.BuildConfig
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.ProviderIcon
@@ -261,6 +266,9 @@ val LocalHapticFeedbackEnabled = compositionLocalOf { AppHapticConfig() }
 
 /** Image save request callback available to image preview composables. */
 val LocalImageSaveRequest = compositionLocalOf<(ByteArray, String, String?) -> Unit> { { _, _, _ -> } }
+private val LocalMediaImageLoader = compositionLocalOf<suspend (String) -> String?> { { null } }
+private val LocalMediaSaveRequest = compositionLocalOf<(Part.File) -> Unit> { { } }
+private val LocalMediaConnected = compositionLocalOf { false }
 
 @Composable
 private fun toolOutputContainerColor(isAmoled: Boolean): Color {
@@ -332,10 +340,11 @@ private fun Modifier.codeHorizontalScroll(): Modifier {
  * @param description Human-readable description
  * @param type "server" commands are sent via API, "client" commands trigger local actions
  */
-private data class SlashCommand(
+internal data class SlashCommand(
     val name: String,
     val description: String?,
-    val type: String // "server" or "client"
+    val type: String, // "server" or "client"
+    val arguments: Boolean = false,
 )
 
 private enum class ChatInputMode {
@@ -345,21 +354,19 @@ private enum class ChatInputMode {
 
 /** Client-side slash commands that mirror the original opencode TUI. */
 @Composable
-private fun clientCommands(): List<SlashCommand> {
+private fun clientCommands(sideQuestions: Boolean): List<SlashCommand> {
     return listOf(
         SlashCommand("new", stringResource(R.string.cmd_new), "client"),
         SlashCommand("compact", stringResource(R.string.cmd_compact), "client"),
         SlashCommand("fork", stringResource(R.string.cmd_fork), "client"),
-        SlashCommand("share", stringResource(R.string.cmd_share), "client"),
-        SlashCommand("unshare", stringResource(R.string.cmd_unshare), "client"),
         SlashCommand("undo", stringResource(R.string.cmd_undo), "client"),
         SlashCommand("redo", stringResource(R.string.cmd_redo), "client"),
         SlashCommand("rename", stringResource(R.string.cmd_rename), "client"),
         SlashCommand("shell", stringResource(R.string.cmd_shell_mode), "client"),
-    )
+    ) + if (sideQuestions) listOf(SlashCommand("btw", stringResource(R.string.side_question_command), "client", arguments = true)) else emptyList()
 }
 
-/** Pulsing dots loading indicator — 3 dots that scale up/down in sequence. */
+/** Shared indeterminate light crest used across the application. */
 @Composable
 private fun PulsingDotsIndicator(
     modifier: Modifier = Modifier,
@@ -367,62 +374,8 @@ private fun PulsingDotsIndicator(
     dotSpacing: Dp = 8.dp,
     color: Color = MaterialTheme.colorScheme.primary
 ) {
-    val transition = rememberInfiniteTransition(label = "pulsing_dots")
-    val scales = (0..2).map { index ->
-        transition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 0.4f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 1200
-                    0.4f at 0
-                    1.0f at 300
-                    0.4f at 600
-                    0.4f at 1200
-                },
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "dot_$index"
-        )
-    }
-    // Stagger: shift each dot's time by reading at offset phase
-    val phaseShift = 150 // ms between dots
-    val scales2 = (0..2).map { index ->
-        transition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 0.4f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 1200
-                    val offset = index * phaseShift
-                    0.4f at 0 + offset
-                    1.0f at 300 + offset
-                    0.4f at 600 + offset
-                    0.4f at 1200
-                },
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "dot_scale_$index"
-        )
-    }
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(dotSpacing),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        scales2.forEach { scale ->
-            Box(
-                modifier = Modifier
-                    .size(dotSize)
-                    .graphicsLayer {
-                        scaleX = scale.value
-                        scaleY = scale.value
-                        alpha = 0.3f + 0.7f * ((scale.value - 0.4f) / 0.6f)
-                    }
-                    .background(color, CircleShape)
-            )
-        }
-    }
+    dev.minios.ocremote.ui.components.ActivityIndicator(modifier,
+        width = dotSize * 3 + dotSpacing * 2, height = dotSize * 1.6f, color = color)
 }
 
 /** Breathing circle loading indicator — single circle that pulses smoothly. */
@@ -432,41 +385,7 @@ private fun BreathingCircleIndicator(
     size: Dp = 20.dp,
     color: Color = MaterialTheme.colorScheme.primary
 ) {
-    val transition = rememberInfiniteTransition(label = "breathing_circle")
-    val scale by transition.animateFloat(
-        initialValue = 0.7f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "circle_scale"
-    )
-    val alpha by transition.animateFloat(
-        initialValue = 0.5f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "circle_alpha"
-    )
-    
-    Box(
-        modifier = modifier.size(size),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    this.alpha = alpha
-                }
-                .background(color, CircleShape)
-        )
-    }
+    dev.minios.ocremote.ui.components.ActivityIndicator(modifier, width = size, height = size, color = color)
 }
 
 /** Format a token count to a human-readable string (e.g., 1.2k, 45.3k, 1.2M). */
@@ -836,6 +755,7 @@ private fun decodePartFileBytes(file: Part.File, appCacheDirectory: java.io.File
 
 private fun partFileImageModel(file: Part.File, appCacheDirectory: java.io.File): Any? {
     val url = file.url ?: return null
+    if (url.startsWith("media:")) return null
     if (url.startsWith("file:", ignoreCase = true)) {
         return resolveCachedMessageImage(url, appCacheDirectory)
     }
@@ -861,6 +781,7 @@ private suspend fun downloadMarkdownImage(url: String): DownloadedMarkdownImage?
     }
 
     val connection = try {
+        dev.minios.ocremote.distribution.DistributionPolicy.requireTransport(url)
         (java.net.URL(url).openConnection() as? java.net.HttpURLConnection)?.apply {
             connectTimeout = 15_000
             readTimeout = 30_000
@@ -1068,11 +989,13 @@ fun ChatScreen(
     onOpenTabs: () -> Unit = {},
     onNavigateBack: () -> Unit,
     onNavigateToSession: (sessionId: String) -> Unit = {},
+    onOpenFork: (sessionId: String) -> Boolean = { false },
     onNavigateToChildSession: (sessionId: String) -> Unit = {},
-    onOpenInWebView: () -> Unit = {},
-    onOpenWorkspace: (directory: String) -> Unit = {},
-    onOpenServerFile: (directory: String, href: String) -> Unit = { _, _ -> },
+    onOpenInWebView: (baseUrl: String, path: String) -> Unit = { _, _ -> },
+    onOpenWorkspace: (directory: String, workspaceId: String?) -> Unit = { _, _ -> },
+    onOpenServerFile: (directory: String, href: String, workspaceId: String?) -> Unit = { _, _, _ -> },
     onManageModels: () -> Unit = {},
+    onVoiceControl: (dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch) -> Unit = {},
     initialSharedAttachments: List<Uri> = emptyList(),
     onSharedAttachmentsConsumed: () -> Unit = {},
     startInTerminalMode: Boolean = false,
@@ -1082,6 +1005,9 @@ fun ChatScreen(
     viewModel: ChatViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val backgroundCommands by viewModel.backgroundCommands.state.collectAsState()
+    val menuCapabilities by viewModel.sessionMenu.state.collectAsState()
+    val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
     val historyLoaded by viewModel.historyLoaded.collectAsState()
     val draftText by viewModel.draftText.collectAsState()
     val draftAttachmentUris by viewModel.draftAttachmentUris.collectAsState()
@@ -1103,9 +1029,12 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     var showModelPicker by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showGuiPrototype by remember(viewModel.workspaceKey) { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showSessionCapabilities by remember(viewModel.workspaceKey) { mutableStateOf(false) }
     var showAttachmentOptions by remember { mutableStateOf(false) }
     var showSubagentContextDetails by remember { mutableStateOf(false) }
+    var showBackgroundAgents by remember(viewModel.serverId, viewModel.sessionId) { mutableStateOf(false) }
     var isTerminalMode by rememberSaveable { mutableStateOf(startInTerminalMode || viewModel.restoredView?.terminal == true) }
     var terminalDocked by rememberSaveable { mutableStateOf(viewModel.restoredView?.terminalDocked ?: false) }
     var terminalPaneFraction by rememberSaveable { mutableFloatStateOf((viewModel.restoredView?.terminalPaneFraction ?: 0.45f).coerceIn(0.25f, 0.65f)) }
@@ -1141,13 +1070,71 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val backgroundCommandStrings = BackgroundCommandsStrings(
+        title = stringResource(R.string.background_commands_title),
+        runningCount = { count -> context.getString(R.string.chat_background_commands_compact, count) },
+        running = stringResource(R.string.jobs_ux_running),
+        completed = stringResource(R.string.background_commands_completed),
+        succeeded = stringResource(R.string.background_commands_succeeded),
+        failed = stringResource(R.string.background_commands_failed),
+        cancelled = stringResource(R.string.background_commands_cancelled),
+        unknown = stringResource(R.string.background_commands_unknown),
+        unavailable = stringResource(R.string.background_commands_unavailable),
+        refreshFailed = stringResource(R.string.background_commands_refresh_failed),
+        outputUnavailable = stringResource(R.string.background_commands_output_unavailable),
+        outputPosition = { cursor, size ->
+            context.getString(R.string.background_commands_output_position, cursor, size)
+        },
+        empty = stringResource(R.string.background_commands_empty),
+        refresh = stringResource(R.string.background_commands_refresh),
+        back = stringResource(R.string.back),
+        close = stringResource(R.string.close),
+        previous = stringResource(R.string.workspace_previous_page),
+        next = stringResource(R.string.workspace_next_page),
+        scopeDescription = stringResource(R.string.background_commands_scope),
+    )
+    BackgroundCommandsDialog(backgroundCommands, backgroundCommandStrings, viewModel.backgroundCommands)
+    if (showBackgroundAgents) BackgroundAgentsDialog(
+        jobs = uiState.activeBackgroundSubagents,
+        onDismiss = { showBackgroundAgents = false },
+        onOpenSession = { childId ->
+            // A click queued before a status/scope refresh cannot open a retired row.
+            if (uiState.activeBackgroundSubagents.any { it.childSessionId == childId }) {
+                showBackgroundAgents = false
+                onNavigateToChildSession(childId)
+            }
+        },
+    )
+    val currentOpenInWebView by rememberUpdatedState(onOpenInWebView)
+    val webOpening = remember(viewModel, coroutineScope, context) {
+        dev.minios.ocremote.ui.navigation.SessionWebOpeningController(
+            scope = coroutineScope,
+            currentTarget = viewModel::currentSessionWebOpeningTarget,
+            readPreference = viewModel::readWebOpeningPreference,
+            savePreference = viewModel::saveWebOpeningPreference,
+            openInApp = { currentOpenInWebView(it.baseUrl, it.path) },
+            openExternal = { context.startActivity(dev.minios.ocremote.ui.navigation.sessionWebBrowserIntent(it)) },
+            onFailure = { coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.web_opening_failed)) } },
+        )
+    }
+    val webOpeningState by webOpening.state.collectAsState()
+    if (webOpeningState.choosing) dev.minios.ocremote.ui.components.WebOpeningChoiceDialog(
+        onChoose = webOpening::choose,
+        onDismiss = webOpening::dismiss,
+        busy = webOpeningState.busy,
+        failed = webOpeningState.failed,
+    )
     val externalUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val currentOpenServerFile by rememberUpdatedState(onOpenServerFile)
     val serverFileUriHandler = remember(externalUriHandler, viewModel) {
         object : androidx.compose.ui.platform.UriHandler {
             override fun openUri(uri: String) {
                 if (dev.minios.ocremote.data.api.parseServerFileLink(uri) != null) {
-                    currentOpenServerFile(viewModel.getSessionDirectory().orEmpty(), uri)
+                    coroutineScope.launch {
+                        val location = viewModel.resolvedSessionContext()
+                        if (location != null) currentOpenServerFile(location.first, uri, location.second)
+                        else snackbarHostState.showSnackbar(context.getString(R.string.workspace_context_unavailable))
+                    }
                 } else if (!uri.startsWith("file:", ignoreCase = true)) {
                     externalUriHandler.openUri(uri)
                 }
@@ -1157,7 +1144,7 @@ fun ChatScreen(
     val isAmoled = isAmoledTheme()
     val keyboardController = LocalSoftwareKeyboardController.current
     val chatHaze = remember { HazeState() }
-    val acrylicModifier = chatAcrylicModifier(chatHaze)
+    val acrylicModifier = chatPanelBackground(chatHaze)
     ChatAcrylicSystemBars(enabled = (!isTerminalMode || desktopTabsVisible) && !tabsOverlayVisible, background = MaterialTheme.colorScheme.surface)
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
     val view = LocalView.current
@@ -1180,8 +1167,8 @@ fun ChatScreen(
             }
         }
     }
-    val readingBlocked = tabsOverlayVisible || imeVisible || touchExploration || isTerminalMode || showModelPicker || showMenu || showRenameDialog ||
-        showAttachmentOptions || uiState.pendingInteractions.isNotEmpty() || !isServerConnected || !uiState.sessionLoaded
+    val readingBlocked = tabsOverlayVisible || imeVisible || touchExploration || isTerminalMode || showModelPicker || showMenu || showSessionCapabilities || showRenameDialog ||
+        showAttachmentOptions || showGuiPrototype || uiState.pendingInteractions.isNotEmpty() || !isServerConnected || !uiState.sessionLoaded
     val panelCollapse = if (readingBlocked) 0f else readingProgress
     val topPanelCollapse by androidx.compose.animation.core.animateFloatAsState(
         targetValue = panelCollapse,
@@ -1248,6 +1235,7 @@ fun ChatScreen(
     val chatFontSize by viewModel.chatFontSize.collectAsState()
     val codeWordWrap by viewModel.codeWordWrap.collectAsState()
     val confirmBeforeSend by viewModel.confirmBeforeSend.collectAsState()
+    val dictationToggleMode by viewModel.dictationToggleMode.collectAsState()
     val compactMessages by viewModel.compactMessages.collectAsState()
     val collapseTools by viewModel.collapseTools.collectAsState()
     val hideToolDetails by viewModel.hideToolDetails.collectAsState()
@@ -1271,11 +1259,58 @@ fun ChatScreen(
     val activeTerminalTabId by viewModel.activeTerminalTabId.collectAsState()
     val activeTerminalTab = terminalTabs.firstOrNull { it.id == activeTerminalTabId }
     val terminalFontSizeSp by viewModel.terminalFontSizeSp.collectAsState()
+    val terminalIsPersistent by viewModel.terminal.isPersistent.collectAsState()
+    val persistentState by viewModel.persistentTerminals.state.collectAsState()
+    val terminalBusy by viewModel.terminal.busy.collectAsState()
+    val terminalError by viewModel.terminal.error.collectAsState()
+    val terminalContextRevision by viewModel.terminal.contextRevision.collectAsState()
+    val terminalReady by viewModel.terminalReady.collectAsState()
+    val terminalStatus = when {
+        terminalBusy -> stringResource(R.string.terminal_checking_support)
+        terminalError -> stringResource(R.string.terminal_support_unknown)
+        terminalIsPersistent -> terminalViewerStatus(persistentState)
+        activeTerminalTab?.showConnectionStatus == true -> stringResource(terminalTabStateLabel(activeTerminalTab.state))
+        else -> null
+    }
+    var terminalRemoval by remember { mutableStateOf<Pair<TerminalTabUi, () -> Unit>?>(null) }
+    val terminalDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    var terminalRename by remember { mutableStateOf<TerminalRenameRequest?>(null) }
+    var showNewTerminal by remember(viewModel.workspaceKey) { mutableStateOf(false) }
+    LaunchedEffect(terminalContextRevision) { terminalRemoval = null; terminalRename = null; showNewTerminal = false }
+    fun createTerminal(kind: TerminalKind? = null) {
+        viewModel.createTerminalTab(kind) { ok ->
+            if (!ok) coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed)) }
+        }
+    }
+    fun requestNewTerminal() {
+        if (!isServerConnected || terminalBusy || persistentState.working) return
+        if (viewModel.supportsV2Features) showNewTerminal = true else createTerminal()
+    }
+    if (showNewTerminal) NewTerminalDialog(
+        sessionAvailable = viewModel.supportsPersistentTerminals,
+        onChoose = { kind ->
+            showNewTerminal = false
+            if (isServerConnected) {
+                createTerminal(kind)
+                coroutineScope.launch { terminalDrawerState.close() }
+            }
+        },
+        onDismiss = { showNewTerminal = false },
+    )
+    fun requestTerminalRemoval(id: String) {
+        terminalTabs.firstOrNull { it.id == id }?.let { tab ->
+            terminalRemoval = tab to viewModel.terminal.removalAction(id)
+        }
+    }
+    terminalRemoval?.let { (tab, remove) ->
+        TerminalRemovalDialog(tab, onDismiss = { terminalRemoval = null },
+            onConfirm = { terminalRemoval = null; remove() })
+    }
+    terminalRename?.let { TerminalRenameDialog(it, persistentState, isServerConnected) { terminalRename = null } }
     LaunchedEffect(terminalTabs.map { it.id }) {
         val retained = terminalTabs.mapTo(mutableSetOf()) { it.id }
         terminalViewports.keys.retainAll(retained)
     }
-    val terminalDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -1307,8 +1342,9 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(isTerminalMode, showDockedTerminal, isServerConnected) {
+    LaunchedEffect(isTerminalMode, showDockedTerminal, isServerConnected, terminalContextRevision, terminalReady) {
         if ((isTerminalMode || showDockedTerminal) && isServerConnected) {
+            if (!terminalReady) return@LaunchedEffect
             if (!desktopTerminalControls && viewModel.shouldShowTerminalPanelHint() && TerminalPanelHintCoordinator.tryShow()) {
                 showTerminalPanelHintOverlay = true
                 launch {
@@ -1321,11 +1357,10 @@ fun ChatScreen(
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed))
                     }
-                    isTerminalMode = false
-                    terminalDocked = false
                 }
             }
         } else {
+            viewModel.closeTerminalSession()
             showTerminalPanelHintOverlay = false
             terminalCtrlLatched = false
             terminalAltLatched = false
@@ -1333,6 +1368,16 @@ fun ChatScreen(
             terminalVirtualFnDown = false
         }
     }
+
+    DisposableEffect(lifecycleOwner, isTerminalMode, showDockedTerminal, isServerConnected) {
+        fun update() = viewModel.terminal.setForeground((isTerminalMode || showDockedTerminal) && isServerConnected &&
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        val observer = LifecycleEventObserver { _, _ -> update() }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        update()
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); viewModel.terminal.setForeground(false) }
+    }
+    DisposableEffect(viewModel) { onDispose { viewModel.closeTerminalSession() } }
 
     DisposableEffect(lifecycleOwner, viewModel.serverId, viewModel.sessionId) {
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
@@ -1394,22 +1439,26 @@ fun ChatScreen(
         }
     }
 
-    // Force status bar black while terminal is visible.
-    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    DisposableEffect(isTerminalMode, tabsOverlayVisible, desktopTabsVisible, isDarkTheme) {
+    // Keep the phone terminal's status bar black after theme SideEffects/recomposition too.
+    DisposableEffect(view, isTerminalMode, tabsOverlayVisible, desktopTabsVisible) {
         val activity = context as? android.app.Activity
-        if (isTerminalMode && !tabsOverlayVisible && !desktopTabsVisible && activity != null) {
-            activity.window.statusBarColor = android.graphics.Color.BLACK
-            androidx.core.view.WindowCompat.getInsetsController(
-                activity.window, activity.window.decorView
-            ).isAppearanceLightStatusBars = false
+        if (!isTerminalMode || tabsOverlayVisible || desktopTabsVisible || activity == null) {
+            return@DisposableEffect onDispose { }
         }
+        val window = activity.window
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        val previousColor = window.statusBarColor
+        val previousLight = controller.isAppearanceLightStatusBars
+        val listener = android.view.ViewTreeObserver.OnPreDrawListener {
+            if (window.statusBarColor != android.graphics.Color.BLACK) window.statusBarColor = android.graphics.Color.BLACK
+            if (controller.isAppearanceLightStatusBars) controller.isAppearanceLightStatusBars = false
+            true
+        }
+        view.viewTreeObserver.addOnPreDrawListener(listener)
         onDispose {
-            val act = context as? android.app.Activity ?: return@onDispose
-            act.window.statusBarColor = android.graphics.Color.TRANSPARENT
-            androidx.core.view.WindowCompat.getInsetsController(
-                act.window, act.window.decorView
-            ).isAppearanceLightStatusBars = !isDarkTheme
+            if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnPreDrawListener(listener)
+            window.statusBarColor = previousColor
+            controller.isAppearanceLightStatusBars = previousLight
         }
     }
 
@@ -1511,6 +1560,13 @@ fun ChatScreen(
             }
             try {
                 val uri = android.net.Uri.parse(uriStr)
+                if (dev.minios.ocremote.data.api.mediaReferenceHash(uriStr) != null) {
+                    val original = uiState.messages.asSequence().flatMap { it.parts.asSequence() }
+                        .filterIsInstance<Part.File>().firstOrNull { it.url == uriStr }
+                    restored.add(ImageAttachment(uri = uri, mime = original?.mime ?: "image/*",
+                        filename = original?.filename ?: "image", dataUrl = uriStr))
+                    continue
+                }
                 if (uriStr.startsWith("data:image/", ignoreCase = true)) {
                     val mime = uriStr.substringAfter("data:").substringBefore(';').ifBlank { "image/png" }
                     val syntheticName = "image.${mime.substringAfter('/', "png")}".lowercase()
@@ -1629,24 +1685,33 @@ fun ChatScreen(
     }
 
     // Session export via SAF (Storage Access Framework)
+    val fileTransfer by viewModel.fileTransfers.state.collectAsState()
     // Flow: menu click → SAF file picker → stream API responses directly to file
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.exportSession(context, uri) { success ->
-                coroutineScope.launch {
-                    if (success) {
-                        snackbarHostState.showSnackbar(context.getString(R.string.chat_session_exported))
-                    } else {
-                        snackbarHostState.showSnackbar(context.getString(R.string.chat_session_export_failed))
-                    }
-                }
-            }
+            viewModel.exportSession(context.applicationContext, uri)
         }
     }
 
     var pendingImageSave by remember { mutableStateOf<ImageSaveRequest?>(null) }
+    var pendingMediaSave by remember { mutableStateOf<Part.File?>(null) }
+    val mediaSaveLauncher = rememberLauncherForActivityResult(
+        dev.minios.ocremote.ui.screens.files.WorkspaceDownloadContract(),
+    ) { uri ->
+        val file = pendingMediaSave
+        pendingMediaSave = null
+        if (uri != null && file != null) viewModel.saveMediaFile(uri, file)
+    }
+    val requestMediaSave: (Part.File) -> Unit = { file ->
+        if (fileTransfer?.active != true && isServerConnected) {
+            pendingMediaSave = file
+            mediaSaveLauncher.launch(dev.minios.ocremote.ui.screens.files.WorkspaceDownloadDestination(
+                file.filename ?: "attachment", file.mime))
+        }
+    }
+    val mediaImageLoader = remember(viewModel) { viewModel::loadMediaImage }
     val saveImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("image/*")
     ) { uri: Uri? ->
@@ -1654,16 +1719,7 @@ fun ChatScreen(
         pendingImageSave = null
         if (uri == null || request == null) return@rememberLauncherForActivityResult
 
-        coroutineScope.launch {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(request.bytes) }
-                    ?: error("Unable to open output stream")
-            }.onSuccess {
-                snackbarHostState.showSnackbar(context.getString(R.string.chat_image_saved))
-            }.onFailure {
-                snackbarHostState.showSnackbar(context.getString(R.string.chat_image_save_failed))
-            }
-        }
+        viewModel.saveImage(uri, request.bytes, request.filename, request.mime)
     }
 
     val requestSaveImage: (ByteArray, String, String?) -> Unit = { bytes, mime, filenameHint ->
@@ -1857,28 +1913,64 @@ fun ChatScreen(
     fun sessionResult(ok: Boolean, success: Int, failure: Int) = sessionNotice(context.getString(if (ok) success else failure))
     fun performSessionAction(action: SessionMenuAction) {
         showMenu = false
+        if (!sessionMenuActionEnabled(action, isServerConnected)) return
+        if (action.isAdditionalApiAction() && (!additionalApiFeatures || !viewModel.hasKnownProtocol)) return
+        val feature = when (action) {
+            SessionMenuAction.SCHEDULES -> dev.minios.ocremote.domain.model.ApiFeature.SCHEDULES
+            SessionMenuAction.ARTIFACTS -> dev.minios.ocremote.domain.model.ApiFeature.ARTIFACTS
+            else -> null
+        }
+        if (feature != null && !viewModel.sessionMenu.canOpen(feature)) return
+        showSessionCapabilities = action == SessionMenuAction.CAPABILITIES
+        if (!showSessionCapabilities) viewModel.sessionMenu.cancelRefresh()
         when (action) {
+            SessionMenuAction.COPY_ID -> {
+                val result = copySessionValue(action, viewModel.currentSessionCopyState()) {
+                    clipboardManager.setText(AnnotatedString(it))
+                }
+                sessionNotice(context.getString(when (result) {
+                    SessionCopyResult.COPIED -> R.string.chat_copied_clipboard
+                    SessionCopyResult.FAILED, SessionCopyResult.UNAVAILABLE -> R.string.session_copy_failed
+                }))
+            }
+            SessionMenuAction.CAPABILITIES -> viewModel.sessionMenu.contextChanged()
+            SessionMenuAction.VOICE_CONTROL -> {
+                viewModel.sessionMenu.contextChanged()
+                val target = viewModel.sessionMenu.state.value.target
+                target.voiceSessionLaunch(viewModel.serverId, viewModel.sessionId)?.let(onVoiceControl)
+            }
+            SessionMenuAction.SCHEDULES -> viewModel.openSchedules()
+            SessionMenuAction.ARTIFACTS -> viewModel.openArtifacts()
+            SessionMenuAction.SESSION_DETAILS -> viewModel.openSessionDetails()
+            SessionMenuAction.SHELL_JOBS -> viewModel.openSessionJobs()
+            SessionMenuAction.GENERATE_CONTEXT -> viewModel.openContextGeneration()
+            SessionMenuAction.BACKGROUND -> viewModel.backgroundSession { result -> sessionNotice(context.getString(when (result) {
+                dev.minios.ocremote.domain.model.SessionBackgroundResult.REQUESTED -> R.string.session_background_requested
+                dev.minios.ocremote.domain.model.SessionBackgroundResult.NO_ACTIVE_TASK -> R.string.session_background_none
+                dev.minios.ocremote.domain.model.SessionBackgroundResult.UNSUPPORTED -> R.string.session_background_unsupported
+                null -> R.string.session_background_failed
+            })) }
+            SessionMenuAction.EXTENSIONS -> viewModel.openExtensions()
+            SessionMenuAction.GUI_PROTOTYPE -> showGuiPrototype = true
             SessionMenuAction.ATTACH -> { inputMode = ChatInputMode.NORMAL.name; showAttachmentOptions = true }
             SessionMenuAction.COMPRESS_IMAGES -> viewModel.setCompressImageAttachments(!compressImageAttachments)
             SessionMenuAction.TERMINAL -> if (desktopTabsVisible) { terminalDocked = true; isTerminalMode = false } else { isTerminalMode = true }
-            SessionMenuAction.FILES -> onOpenWorkspace(viewModel.getSessionDirectory().orEmpty())
-            SessionMenuAction.WEB -> onOpenInWebView()
+            SessionMenuAction.FILES -> coroutineScope.launch {
+                val location = viewModel.resolvedSessionContext()
+                if (location != null) onOpenWorkspace(location.first, location.second)
+                else sessionNotice(context.getString(R.string.workspace_context_unavailable))
+            }.let { Unit }
+            SessionMenuAction.WEB -> if (viewModel.currentSessionWebOpeningTarget() != null) webOpening.request()
+                else sessionNotice(context.getString(R.string.session_link_unavailable))
             SessionMenuAction.RELOAD -> viewModel.reloadSession()
             SessionMenuAction.RENAME -> showRenameDialog = true
             SessionMenuAction.NEW -> viewModel.createNewSession { session ->
                 if (session != null) onNavigateToSession(session.id) else sessionNotice(context.getString(R.string.chat_session_create_failed))
             }
-            SessionMenuAction.FORK -> viewModel.forkSession { session ->
-                if (session != null) onNavigateToSession(session.id) else sessionNotice(context.getString(R.string.chat_fork_failed))
-            }
+            SessionMenuAction.FORK -> viewModel.openForkPicker()
             SessionMenuAction.COMPACT -> viewModel.compactSession { sessionResult(it, R.string.chat_session_compacted, R.string.chat_session_compact_failed) }
             SessionMenuAction.REVIEW -> viewModel.executeCommand("review") {
                 sessionNotice(context.getString(if (it) R.string.chat_command_executed else R.string.chat_command_failed, "review"))
-            }
-            SessionMenuAction.UNSHARE -> viewModel.unshareSession { sessionResult(it, R.string.chat_session_unshared, R.string.chat_session_unshare_failed) }
-            SessionMenuAction.SHARE -> viewModel.shareSession { url ->
-                if (url != null) clipboardManager.setText(AnnotatedString(url))
-                sessionNotice(context.getString(if (url != null) R.string.chat_share_url_copied else R.string.chat_share_failed))
             }
             SessionMenuAction.EXPORT -> {
                 val slug = uiState.sessionTitle.take(30).replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "session" }
@@ -1893,12 +1985,52 @@ fun ChatScreen(
     }
     @Composable
     fun SessionMenu() {
+        val copyState by viewModel.sessionCopy.collectAsState()
         ChatSessionMenu(showMenu, { showMenu = false }, ::performSessionAction,
             sessionActions = uiState.sessionLoaded && uiState.parentSessionId == null,
-            connected = isServerConnected, supportsSharing = uiState.serverSupportsSharing,
-            shared = uiState.shareUrl != null, compressImages = compressImageAttachments,
-            desktop = desktopTabsVisible, fullWidth = desktopFullWidthChat)
+            connected = isServerConnected,
+            desktop = desktopTabsVisible, fullWidth = desktopFullWidthChat,
+            v2Supported = viewModel.supportsV2Features,
+            compressImages = compressImageAttachments,
+            capabilities = menuCapabilities, copyState = copyState,
+            additionalFeatures = additionalApiFeatures && viewModel.hasKnownProtocol)
     }
+    if (showSessionCapabilities) SessionCapabilitiesDialog(
+        state = menuCapabilities,
+        sessionTitle = uiState.sessionTitle,
+        connected = isServerConnected,
+        onRefresh = viewModel.sessionMenu::refresh,
+        onDismiss = { showSessionCapabilities = false; viewModel.sessionMenu.cancelRefresh() },
+    )
+    val scheduleState by viewModel.schedules.state.collectAsState()
+    val artifactState by viewModel.artifacts.state.collectAsState()
+    val sessionDetailsState by viewModel.sessionDetails.state.collectAsState()
+    val sideQuestionState by viewModel.sideQuestions.state.collectAsState()
+    val sideQuestionTarget by viewModel.sideQuestions.target.collectAsState()
+    val forkState by viewModel.forks.state.collectAsState()
+    LaunchedEffect(forkState.autoOpenPending) {
+        if (forkState.autoOpenPending) viewModel.forks.openCreated(onOpenFork)
+    }
+    if (forkState.visible) ForkDialog(forkState, viewModel.forks, isServerConnected,
+        onOpenSaved = { viewModel.forks.openSaved(it, onOpenFork) },
+        onOpen = { viewModel.forks.openCreated(onOpenFork) })
+    if (showGuiPrototype) dev.minios.ocremote.ui.screens.guiplugin.GuiPluginPrototypeDialog(
+        sessionId = viewModel.sessionId,
+        state = uiState,
+        connected = isServerConnected,
+        controller = viewModel.guiPlugins,
+        onClose = { showGuiPrototype = false },
+    )
+    if (sideQuestionState.visible) SideQuestionDialog(
+        sideQuestionState, sideQuestionTarget, viewModel.sideQuestions, isServerConnected)
+    if (sessionDetailsState.visible) dev.minios.ocremote.ui.screens.sessions.SessionDetailsDialog(sessionDetailsState, isServerConnected, viewModel.sessionDetails)
+    if (artifactState.visible) dev.minios.ocremote.ui.screens.sessions.ArtifactDialog(artifactState, isServerConnected, viewModel.artifacts)
+    if (scheduleState.visible) dev.minios.ocremote.ui.screens.sessions.ScheduleDialog(scheduleState, isServerConnected, viewModel.schedules)
+    val extensionsState by viewModel.extensions.state.collectAsState()
+    if (extensionsState.visible) dev.minios.ocremote.ui.screens.server.ServerExtensionsDialog(
+        extensionsState, viewModel.extensions, isServerConnected)
+    if (persistentState.visible && persistentState.mode != dev.minios.ocremote.ui.screens.terminal.PersistentPanel.TERMINALS)
+        dev.minios.ocremote.ui.screens.terminal.TerminalDiagnosticsDialog(persistentState, viewModel.persistentTerminals, isServerConnected)
     LaunchedEffect(requestedTabAction, uiState.sessionLoaded, isServerConnected) {
         val action = requestedTabAction ?: return@LaunchedEffect
         if (action != dev.minios.ocremote.ui.navigation.SessionTabAction.OPEN_MENU && (!uiState.sessionLoaded || !isServerConnected)) return@LaunchedEffect
@@ -1916,7 +2048,7 @@ fun ChatScreen(
         val renderedTerminalId = activeTerminalTabId
         Column(modifier.background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))) {
             DesktopTerminalToolbar(
-                tabs = terminalTabs, activeId = activeTerminalTabId, connected = isServerConnected,
+                tabs = terminalTabs, activeId = activeTerminalTabId, connected = isServerConnected && !terminalBusy && !persistentState.working,
                 canDock = desktopTabsVisible, docked = showDockedTerminal,
                 amoled = isAmoled,
                 pickerOpen = desktopTerminalPicker, onPicker = { desktopTerminalPicker = it },
@@ -1926,15 +2058,22 @@ fun ChatScreen(
                     terminalFocusRequester.requestFocus()
                 },
                 onSelect = { id -> viewModel.switchTerminalTab(id); if (id == renderedTerminalId) terminalFocusRequester.requestFocus() },
-                onNew = { viewModel.createTerminalTab { if (!it) sessionNotice(context.getString(R.string.chat_terminal_connect_failed)) } },
+                onNew = ::requestNewTerminal,
                 onRecover = { id -> viewModel.recoverTerminalTab(id) { if (!it) sessionNotice(context.getString(R.string.chat_terminal_connect_failed)) } },
-                onClose = viewModel::closeTerminalTab,
+                onClose = ::requestTerminalRemoval,
+                inputEnabled = terminalConnected,
+                status = terminalStatus,
+                extraActions = { dismiss -> if (terminalIsPersistent) UnifiedTerminalMenuItems(
+                    persistentState, isServerConnected, additionalApiFeatures, viewModel.terminal, dismiss,
+                    onRename = { terminalRename = viewModel.terminal.renameRequest() }) },
                 onDock = { if (showDockedTerminal) isTerminalMode = true else { terminalDocked = true; isTerminalMode = false } },
                 onHide = { terminalDocked = false; isTerminalMode = false; terminalInputFocused = false },
                 onPaste = { pasteClipboardToTerminal(); terminalFocusRequester.requestFocus() },
                 onKeyboard = { terminalFocusRequester.requestFocus(); keyboardController?.show() },
                 onResetFont = { viewModel.setTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE_SP); terminalFocusRequester.requestFocus() },
             )
+            TerminalConnectionStatus(terminalStatus, activeTerminalTab, isServerConnected,
+                onRecover = { id -> viewModel.recoverTerminalTab(id) { if (!it) sessionNotice(context.getString(R.string.chat_terminal_connect_failed)) } })
             key(activeTerminalTabId) {
                 SessionTerminalInline(
                     emulator = viewModel.terminalEmulator, terminalVersion = terminalVersion, connected = terminalConnected,
@@ -1942,7 +2081,10 @@ fun ChatScreen(
                     onSendInput = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) sendTerminalChunk(it) },
                     onSendRawInput = { text -> renderedTerminalId?.let { viewModel.sendTerminalTabInput(it, text) } },
                     onPaste = ::pasteClipboardToTerminal,
-                    onResize = viewModel::resizeTerminal, fontSizeSp = terminalFontSizeSp, onFontSizeChange = viewModel::setTerminalFontSize,
+                    onResize = { cols, rows -> renderedTerminalId?.let { viewModel.terminal.resizeTo(it, cols, rows) } },
+                    fontSizeSp = terminalFontSizeSp, onFontSizeChange = { size ->
+                        if (viewModel.activeTerminalTabId.value == renderedTerminalId) viewModel.setTerminalFontSize(size)
+                    },
                     desktopInput = true, onInputFocusChange = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) terminalInputFocused = it },
                     viewport = terminalViewports.getOrPut(activeTerminalTabId ?: "pending") { TerminalViewportState() },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1965,6 +2107,7 @@ fun ChatScreen(
         LocalCompactMessages provides compactMessages,
         LocalCollapseTools provides collapseTools,
         LocalHideToolDetails provides hideToolDetails,
+        LocalSubagentActivities provides uiState.subagentActivities,
         LocalExpandReasoning provides expandReasoning,
         LocalShowTurnDividers provides showTurnDividers,
         LocalHapticFeedbackEnabled provides AppHapticConfig(
@@ -1973,6 +2116,9 @@ fun ChatScreen(
             amplitude = hapticAmplitude,
         ),
         LocalImageSaveRequest provides requestSaveImage,
+        LocalMediaImageLoader provides mediaImageLoader,
+        LocalMediaSaveRequest provides requestMediaSave,
+        LocalMediaConnected provides isServerConnected,
         androidx.compose.ui.platform.LocalUriHandler provides serverFileUriHandler,
     ) {
     Scaffold(
@@ -1984,7 +2130,8 @@ fun ChatScreen(
                     Box(Modifier.fillMaxWidth()) { Box(Modifier.align(Alignment.TopEnd)) { SessionMenu() } }
                     if (!isServerConnected) ServerConnectionBanner(connecting = isServerConnecting, onConnect = onConnectServer)
                 }
-            } else CollapsingChatPanel(topPanelCollapse, top = true, backgroundModifier = if (!isTerminalMode) acrylicModifier else Modifier) {
+            } else Box {
+            CollapsingChatPanel(topPanelCollapse, top = true, backgroundModifier = if (!isTerminalMode) acrylicModifier else Modifier) {
             if (!isTerminalMode || !isServerConnected) {
             Column(modifier = if (isTerminalMode) Modifier.statusBarsPadding() else Modifier) {
             if (!isTerminalMode) {
@@ -1996,12 +2143,15 @@ fun ChatScreen(
                             dev.minios.ocremote.ui.components.SessionTitlePlaceholder(
                                 loading = isServerConnecting || (isServerConnected && uiState.error == null),
                             )
-                        } else Text(
-                            text = uiState.sessionTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        } else Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = uiState.sessionTitle,
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(viewModel.serverName, style = MaterialTheme.typography.labelSmall,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2067,7 +2217,7 @@ fun ChatScreen(
                     }
                     Box {
                         val isAmoled = isAmoledTheme()
-                        IconButton(onClick = { showMenu = true }, enabled = uiState.sessionLoaded && uiState.parentSessionId == null) {
+                        IconButton(onClick = { showMenu = true }, enabled = viewModel.sessionId.isNotBlank()) {
                             Icon(Lucide.EllipsisVertical, contentDescription = stringResource(R.string.more_options))
                         }
                         if (inputText.text.isNotEmpty()) {
@@ -2112,8 +2262,10 @@ fun ChatScreen(
             }
             }
             }
+            }
         },
         bottomBar = {
+            Column {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
             val inputWidth = if (showDockedTerminal) (maxWidth - TerminalDividerWidth).coerceAtLeast(0.dp) * (1f - terminalPaneFraction) else maxWidth
             Box(Modifier.width(inputWidth)) {
@@ -2121,20 +2273,39 @@ fun ChatScreen(
                 val runningTool = uiState.messages.any { message ->
                     message.parts.any { it is Part.Tool && it.state is ToolState.Running }
                 }
-                if (!isTerminalMode && uiState.sessionLoaded && (isBusy || runningTool)) {
+                val foregroundActivity = isBusy || runningTool
+                val activity = composerActivity(uiState.sessionLoaded, isTerminalMode, foregroundActivity,
+                    uiState.activeBackgroundSubagentCount)
+                val showCommandActivity = showBackgroundCommandActivity(
+                    uiState.sessionLoaded, isTerminalMode, foregroundActivity, backgroundCommands,
+                )
+                if (activity != ComposerActivity.HIDDEN || showCommandActivity) {
                     val density = LocalDensity.current
                     val bottomInset = WindowInsets.navigationBars.getBottom(density)
                     Column(Modifier.then(acrylicModifier).then(chatWidthModifier).padding(
                         bottom = with(density) { (bottomInset * panelCollapse).toDp() },
                     )) {
-                        if (uiState.sessionStatus is SessionStatus.Retry) {
-                            RetryStatusBanner(uiState.sessionStatus as SessionStatus.Retry)
-                        } else {
-                            SessionActivityRow(uiState.messages)
+                        if (activity == ComposerActivity.FOREGROUND) {
+                            if (uiState.sessionStatus is SessionStatus.Retry) {
+                                RetryStatusBanner(uiState.sessionStatus as SessionStatus.Retry)
+                            } else {
+                                SessionActivityRow(uiState.messages)
+                            }
+                        }
+                        if (activity == ComposerActivity.BACKGROUND || showCommandActivity) {
+                            BackgroundWorkActivityRow(
+                                if (activity == ComposerActivity.BACKGROUND) uiState.activeBackgroundSubagentCount else 0,
+                                backgroundCommands, backgroundCommandStrings, showCommandActivity, viewModel.backgroundCommands::open,
+                                onOpenAgents = { showBackgroundAgents = true },
+                            )
                         }
                     }
                 }
-            CollapsingChatPanel(panelCollapse, top = false, backgroundModifier = if (!isTerminalMode) acrylicModifier else Modifier) {
+            ChatBottomPanel(
+                collapse = panelCollapse,
+                elevated = !isTerminalMode && uiState.sessionLoaded && uiState.parentSessionId == null,
+                backgroundModifier = if (!isTerminalMode) acrylicModifier else Modifier,
+            ) {
             val modelLabel = if (uiState.selectedModelId != null && uiState.providers.isNotEmpty()) {
                 val provider = uiState.providers.find { it.id == uiState.selectedProviderId }
                 val model = provider?.models?.get(uiState.selectedModelId)
@@ -2146,6 +2317,8 @@ fun ChatScreen(
 
             if (!isTerminalMode && uiState.sessionLoaded && uiState.parentSessionId == null) {
             Column(chatWidthModifier) {
+            val uncertainPrompts by viewModel.uncertainPrompts.collectAsState()
+            UncertainPromptBar(uncertainPrompts, viewModel::copyPendingToDraft, viewModel::dismissPendingCopy)
             InboxQueueBar(queuedInbox, inboxActions, isServerConnected) { id, delivery ->
                 viewModel.updateInboxItem(id, delivery) { success ->
                     if (!success) coroutineScope.launch {
@@ -2190,6 +2363,26 @@ fun ChatScreen(
                     }
                 },
                 onSend = {
+                    // Resolve local intent before structured @file parts, attachments or confirmation staging.
+                    val sideQuestion = if (!isShellMode) sideQuestionCommand(inputText.text) else null
+                    if (sideQuestion != null) {
+                        val issue = when {
+                            !viewModel.supportsV2Features -> R.string.side_question_unavailable
+                            attachments.isNotEmpty() || confirmedFilePaths.isNotEmpty() -> R.string.side_question_attachments
+                            else -> null
+                        }
+                        if (issue != null) {
+                            coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(issue)) }
+                        } else if (viewModel.sideQuestions.open(sideQuestion.takeIf { it.isNotEmpty() })) {
+                            // Text only: this flow never consumes or stages attachment drafts.
+                            inputText = TextFieldValue("")
+                            viewModel.updateDraftText("")
+                            viewModel.clearFileSearch()
+                        } else {
+                            coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.side_question_draft_kept)) }
+                        }
+                        return@ChatInputBar
+                    }
                     val doSend = doSend@{
                         AppHaptics.perform(
                             view,
@@ -2287,6 +2480,7 @@ fun ChatScreen(
                 selectedVariant = uiState.selectedVariant,
                 onVariantSelect = { viewModel.selectVariant(it) },
                 commands = uiState.commands,
+                supportsSideQuestions = viewModel.supportsV2Features,
                 fileSearchResults = fileSearchResults,
                 confirmedFilePaths = confirmedFilePaths,
                 onFileSelected = { path ->
@@ -2308,8 +2502,10 @@ fun ChatScreen(
                     viewModel.confirmFilePath(path)
                     viewModel.clearFileSearch()
                 },
-                onSlashCommand = { cmd ->
+                onSlashCommand = slashCommand@ { cmd ->
+                    if (dev.minios.ocremote.data.api.isObsoleteSessionSharingCommand(cmd.name)) return@slashCommand
                     when (cmd.name) {
+                        "btw" -> viewModel.openContextGeneration()
                         "new" -> {
                             // Create a new session and navigate to it
                             viewModel.createNewSession { session ->
@@ -2331,38 +2527,7 @@ fun ChatScreen(
                                 }
                             }
                         }
-                        "fork" -> {
-                            viewModel.forkSession { session ->
-                                if (session != null) {
-                                    onNavigateToSession(session.id)
-                                } else {
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.chat_fork_failed))
-                                    }
-                                }
-                            }
-                        }
-                        "share" -> {
-                            viewModel.shareSession { url ->
-                                coroutineScope.launch {
-                                    if (url != null) {
-                                        clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(url))
-                                        snackbarHostState.showSnackbar(context.getString(R.string.chat_share_url_copied))
-                                    } else {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.chat_share_failed))
-                                    }
-                                }
-                            }
-                        }
-                        "unshare" -> {
-                            viewModel.unshareSession { ok ->
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        if (ok) context.getString(R.string.chat_session_unshared) else context.getString(R.string.chat_session_unshare_failed)
-                                    )
-                                }
-                            }
-                        }
+                        "fork" -> viewModel.openForkPicker()
                         "undo" -> {
                             viewModel.undoMessage { ok ->
                                 coroutineScope.launch {
@@ -2412,7 +2577,21 @@ fun ChatScreen(
                 lastContextTokens = uiState.lastContextTokens,
                 contextUsage = uiState.contextUsage,
                 isServerConnected = isServerConnected,
+                dictationSessionKey = viewModel.workspaceKey,
+                dictationEnabled = !tabsOverlayVisible && !showSendConfirmDialog,
+                dictationToggleMode = dictationToggleMode,
+                onDictationFailure = { reason ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(context.getString(dictationFailureMessage(reason)))
+                    }
+                },
+                onDictationFinal = { speech ->
+                    inputText = insertDictation(inputText, speech)
+                    viewModel.updateDraftText(inputText.text)
+                    viewModel.clearFileSearch()
+                },
             )
+            }
             }
             }
             }
@@ -2457,8 +2636,27 @@ fun ChatScreen(
                                             )
                                             .padding(vertical = 8.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                    LazyColumn(
+                                     ) {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(terminalStatus ?: stringResource(R.string.tool_terminal),
+                                            Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                                        var terminalMenu by remember { mutableStateOf(false) }
+                                        Box {
+                                            IconButton(onClick = { terminalMenu = true }, modifier = Modifier.testTag("terminalOverflow")) { Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options)) }
+                                            AppDropdownMenu(terminalMenu, { terminalMenu = false }) {
+                                                if (terminalIsPersistent) UnifiedTerminalMenuItems(persistentState, isServerConnected,
+                                                    additionalApiFeatures, viewModel.terminal, dismiss = { terminalMenu = false },
+                                                    onRename = { terminalRename = viewModel.terminal.renameRequest() })
+                                                AppDropdownMenuItem(text = { Text(stringResource(R.string.terminal_extra_keys)) },
+                                                    onClick = { terminalMenu = false; terminalExtraKeysOverride = !desktopExtraKeys })
+                                                AppDropdownMenuItem(text = { Text(stringResource(R.string.terminal_zoom_reset)) },
+                                                    onClick = { terminalMenu = false; viewModel.setTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE_SP) })
+                                                AppDropdownMenuItem(text = { Text(stringResource(R.string.terminal_hide)) },
+                                                    onClick = { terminalMenu = false; isTerminalMode = false; terminalDocked = false })
+                                            }
+                                        }
+                                    }
+                                     LazyColumn(
                                         modifier = Modifier.weight(1f),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -2496,8 +2694,10 @@ fun ChatScreen(
                                                                     overflow = TextOverflow.Ellipsis,
                                                                     style = MaterialTheme.typography.titleMedium,
                                                                     fontWeight = FontWeight.SemiBold
-                                                                )
-                                                                if (!tab.connected) {
+                                                                 )
+                                                                Text(stringResource(if (tab.persistent) R.string.terminal_scope_session else R.string.terminal_scope_workspace),
+                                                                    style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                                 if (tab.showConnectionStatus) {
                                                                     val statusText = stringResource(terminalTabStateLabel(tab.state))
                                                                     Surface(
                                                                         shape = RoundedCornerShape(999.dp),
@@ -2509,10 +2709,8 @@ fun ChatScreen(
                                                                             verticalAlignment = Alignment.CenterVertically,
                                                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                                         ) {
-                                                                            if (tab.state == TerminalTabState.Starting ||
-                                                                                tab.state == TerminalTabState.Reconnecting
-                                                                            ) {
-                                                                                CircularProgressIndicator(
+                                                                            if (tab.connectionBusy) {
+                                                                                dev.minios.ocremote.ui.components.ConnectionIndicator(
                                                                                     modifier = Modifier.size(8.dp),
                                                                                     strokeWidth = 1.5.dp,
                                                                                 )
@@ -2575,7 +2773,7 @@ fun ChatScreen(
                                                                 }
                                                             }
                                                             IconButton(
-                                                                onClick = { viewModel.closeTerminalTab(tab.id) },
+                                                                onClick = { requestTerminalRemoval(tab.id) },
                                                                 modifier = Modifier
                                                                     .size(48.dp)
                                                                     .then(
@@ -2632,16 +2830,9 @@ fun ChatScreen(
                                             .padding(horizontal = 12.dp, vertical = 4.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        AppSecondaryButton(
-                                            onClick = {
-                                                viewModel.createTerminalTab { ok ->
-                                                    if (!ok) {
-                                                        coroutineScope.launch {
-                                                            snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed))
-                                                        }
-                                                    }
-                                                }
-                                            },
+                                         AppSecondaryButton(
+                                            enabled = isServerConnected && !terminalBusy && !persistentState.working,
+                                             onClick = ::requestNewTerminal,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 48.dp),
@@ -2683,6 +2874,8 @@ fun ChatScreen(
                         Box(
                             modifier = Modifier
                                  .fillMaxSize()
+                                 .testTag("terminalPhoneSurface")
+                                 .background(Color.Black)
                                  .windowInsetsPadding(
                                      WindowInsets.safeDrawing.only(
                                          if (isServerConnected) {
@@ -2693,102 +2886,33 @@ fun ChatScreen(
                                      ),
                                  ),
                          ) {
-                            key(activeTerminalTabId) {
-                            val renderedTerminalId = activeTerminalTabId
-                            SessionTerminalInline(
-                                emulator = viewModel.terminalEmulator,
-                                terminalVersion = terminalVersion,
-                                connected = terminalConnected,
-                                focusRequester = terminalFocusRequester,
-                                onSendInput = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) sendTerminalChunk(it) },
-                                onPaste = ::pasteClipboardToTerminal,
-                                onSendRawInput = { text -> renderedTerminalId?.let { viewModel.sendTerminalTabInput(it, text) } },
-                                onInputFocusChange = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) terminalInputFocused = it },
-                                onResize = { cols, rows ->
-                                    viewModel.resizeTerminal(cols, rows)
-                                },
-                                fontSizeSp = terminalFontSizeSp,
-                                onFontSizeChange = viewModel::setTerminalFontSize,
-                                contentBottomPadding = overlayHeightDp,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            }
-
-                            if (activeTerminalTab != null && !activeTerminalTab.connected) {
-                                Surface(
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .padding(12.dp)
-                                        .zIndex(2f),
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isAmoled) {
-                                        Color.Black
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
-                                    ),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        if (activeTerminalTab.state == TerminalTabState.Starting ||
-                                            activeTerminalTab.state == TerminalTabState.Reconnecting
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 2.dp,
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .background(MaterialTheme.colorScheme.error, CircleShape),
-                                            )
-                                        }
-                                        Text(
-                                            text = stringResource(terminalTabStateLabel(activeTerminalTab.state)),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (activeTerminalTab.recoveryAction != TerminalRecoveryAction.None) {
-                                            val recoveryDescription = stringResource(
-                                                terminalRecoveryLabel(activeTerminalTab.recoveryAction),
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    viewModel.recoverTerminalTab(activeTerminalTab.id) { ok ->
-                                                        if (!ok) {
-                                                            coroutineScope.launch {
-                                                                snackbarHostState.showSnackbar(
-                                                                    context.getString(R.string.chat_terminal_connect_failed),
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                modifier = Modifier.size(40.dp),
-                                                colors = IconButtonDefaults.iconButtonColors(
-                                                    containerColor = if (isAmoled) {
-                                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                                                    },
-                                                ),
-                                            ) {
-                                                Icon(
-                                                    Lucide.RefreshCw,
-                                                    contentDescription = recoveryDescription,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        }
-                                    }
+                            Column(Modifier.fillMaxSize()) {
+                                TerminalConnectionStatus(terminalStatus, activeTerminalTab, isServerConnected,
+                                    onRecover = { id -> viewModel.recoverTerminalTab(id) { ok ->
+                                        if (!ok) coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed)) }
+                                    } },
+                                    onOpen = { coroutineScope.launch { terminalDrawerState.open() } })
+                                key(activeTerminalTabId) {
+                                    val renderedTerminalId = activeTerminalTabId
+                                    SessionTerminalInline(
+                                        emulator = viewModel.terminalEmulator,
+                                        terminalVersion = terminalVersion,
+                                        connected = terminalConnected,
+                                        focusRequester = terminalFocusRequester,
+                                        onSendInput = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) sendTerminalChunk(it) },
+                                        onPaste = ::pasteClipboardToTerminal,
+                                        onSendRawInput = { text -> renderedTerminalId?.let { viewModel.sendTerminalTabInput(it, text) } },
+                                        onInputFocusChange = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) terminalInputFocused = it },
+                                        onResize = { cols, rows ->
+                                            renderedTerminalId?.let { viewModel.terminal.resizeTo(it, cols, rows) }
+                                        },
+                                        fontSizeSp = terminalFontSizeSp,
+                                        onFontSizeChange = { size ->
+                                            if (viewModel.activeTerminalTabId.value == renderedTerminalId) viewModel.setTerminalFontSize(size)
+                                        },
+                                        contentBottomPadding = overlayHeightDp,
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    )
                                 }
                             }
 
@@ -2806,8 +2930,9 @@ fun ChatScreen(
                                     .align(Alignment.CenterStart)
                                     .fillMaxHeight()
                                     .padding(bottom = overlayHeightDp)
-                                    .width(24.dp)
-                                    .zIndex(2f)
+                                     .width(24.dp)
+                                     .testTag("terminalDrawerEdge")
+                                     .zIndex(2f)
                                     .pointerInput(terminalDrawerState) {
                                         detectTapGestures(
                                             onTap = {
@@ -2888,7 +3013,7 @@ fun ChatScreen(
                             textStyle = MaterialTheme.typography.bodyLarge,
                             textColor = MaterialTheme.colorScheme.error,
                         )
-                        AppPrimaryButton(onClick = { viewModel.loadMessages() }) {
+                        AppPrimaryButton(onClick = { viewModel.retryLoading() }) {
                             Text(stringResource(R.string.retry))
                         }
                     }
@@ -2958,10 +3083,9 @@ fun ChatScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            PulsingDotsIndicator(
-                                                dotSize = 6.dp,
-                                                dotSpacing = 4.dp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            dev.minios.ocremote.ui.components.LoadingIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                             Text(
                                                 text = stringResource(R.string.chat_loading_earlier),
@@ -3146,7 +3270,7 @@ fun ChatScreen(
                                                     style = MaterialTheme.typography.bodySmall,
                                                 )
                                                 AppPrimaryButton(
-                                                    onClick = onOpenInWebView,
+                                                    onClick = { performSessionAction(SessionMenuAction.WEB) },
                                                     modifier = Modifier.align(Alignment.End),
                                                 ) {
                                                     Text(stringResource(R.string.menu_open_in_web))
@@ -3367,14 +3491,27 @@ fun ChatScreen(
 
     if (showRenameDialog) {
         var renameText by remember { mutableStateOf(uiState.sessionTitle) }
+        val submitRename = {
+            if (showRenameDialog && renameText.isNotBlank()) {
+                showRenameDialog = false
+                viewModel.renameSession(renameText) { ok ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (ok) context.getString(R.string.chat_session_renamed) else context.getString(R.string.chat_session_rename_failed)
+                        )
+                    }
+                }
+            }
+        }
         ChatDialog(onDismiss = { showRenameDialog = false }) {
             Text(stringResource(R.string.session_rename), style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(
+            dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                 value = renameText,
                 onValueChange = { renameText = it },
                 label = { Text(stringResource(R.string.session_rename_title)) },
-                singleLine = true,
+                submitEnabled = renameText.isNotBlank(),
+                onSubmit = submitRename,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(20.dp))
@@ -3383,16 +3520,7 @@ fun ChatScreen(
                     Text(stringResource(R.string.cancel))
                 }
                 AppPrimaryButton(
-                    onClick = {
-                        viewModel.renameSession(renameText) { ok ->
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(
-                                    if (ok) context.getString(R.string.chat_session_renamed) else context.getString(R.string.chat_session_rename_failed)
-                                )
-                            }
-                        }
-                        showRenameDialog = false
-                    },
+                    onClick = submitRename,
                     enabled = renameText.isNotBlank()
                 ) {
                     Text(stringResource(R.string.session_rename_button))
@@ -3544,13 +3672,15 @@ private fun RevertConfirmationDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelPickerDialog(
+internal fun ModelPickerDialog(
     providers: List<ProviderInfo>,
     selectedProviderId: String?,
     selectedModelId: String?,
     onSelect: (providerId: String, modelId: String) -> Unit,
     onManageModels: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    showManageModels: Boolean = true,
+    showModelIds: Boolean = false,
 ) {
     val isAmoled = isAmoledTheme()
     var search by rememberSaveable { mutableStateOf("") }
@@ -3731,6 +3861,9 @@ private fun ModelPickerDialog(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (showModelIds) Text("${provider.id}/${model.id}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (isModelFree(provider.id, model)) {
                                     Text(
                                         text = stringResource(R.string.chat_free_label),
@@ -3752,6 +3885,7 @@ private fun ModelPickerDialog(
                 }
             }
         }
+        if (showManageModels) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         Row(
             modifier = Modifier
@@ -3772,6 +3906,7 @@ private fun ModelPickerDialog(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        }
     }
 }
 
@@ -3783,7 +3918,9 @@ internal fun terminalGestureIsPinch(pressedPointerCount: Int): Boolean = pressed
 
 @androidx.annotation.StringRes
 internal fun terminalTabStateLabel(state: TerminalTabState): Int = when (state) {
+    TerminalTabState.Inactive -> R.string.terminal_tab_inactive
     TerminalTabState.Starting -> R.string.chat_terminal_starting
+    TerminalTabState.Connecting -> R.string.home_connecting
     TerminalTabState.Connected -> R.string.chat_terminal_connected
     TerminalTabState.Reconnecting -> R.string.chat_terminal_reconnecting
     TerminalTabState.Disconnected -> R.string.chat_terminal_disconnected
@@ -3850,6 +3987,20 @@ internal fun SessionTerminalInline(
     val terminalHasFocus = desktopInputState.focused && LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(terminalHasFocus, connected) { onInputFocusChange(terminalHasFocus && connected) }
     var nativeSelectionCopy by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var selectionEpoch by remember { mutableIntStateOf(0) }
+    var pasteMenuVisible by remember { mutableStateOf(false) }
+    var viewportOrigin by remember { mutableStateOf(Offset.Zero) }
+    val currentTerminalConnected by rememberUpdatedState(connected)
+    val currentTerminalPaste by rememberUpdatedState(onPaste)
+    fun dismissTerminalSelection() {
+        baseTextToolbar.hide()
+        nativeSelectionCopy = null
+        desktopInputState.start = null
+        desktopInputState.end = null
+        pasteMenuVisible = false
+        selectionEpoch++
+    }
+    BackHandler(enabled = pasteMenuVisible) { dismissTerminalSelection() }
     var inputCapture by remember { mutableStateOf(TextFieldValue("")) }
     var sentInputCapture by remember { mutableStateOf("") }
     val terminalScrollState = viewportState.scroll
@@ -3871,7 +4022,7 @@ internal fun SessionTerminalInline(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val terminalTextToolbar = remember(baseTextToolbar, onPaste) {
+    val terminalTextToolbar = remember(baseTextToolbar) {
         object : TextToolbar {
             override val status: TextToolbarStatus
                 get() = baseTextToolbar.status
@@ -3879,6 +4030,7 @@ internal fun SessionTerminalInline(
             override fun hide() {
                 baseTextToolbar.hide()
                 nativeSelectionCopy = null
+                pasteMenuVisible = false
             }
 
             override fun showMenu(
@@ -3889,14 +4041,15 @@ internal fun SessionTerminalInline(
                 onSelectAllRequested: (() -> Unit)?
             ) {
                 nativeSelectionCopy = onCopyRequested
+                pasteMenuVisible = true
                 baseTextToolbar.showMenu(
                     rect = rect,
-                    onCopyRequested = onCopyRequested,
-                    onPasteRequested = {
-                        onPaste()
-                        onPasteRequested?.invoke()
-                    },
-                    onCutRequested = onCutRequested,
+                    onCopyRequested = onCopyRequested?.let { copy -> { copy(); dismissTerminalSelection() } },
+                    onPasteRequested = if (currentTerminalConnected && terminalClipboard.hasText()) ({
+                        if (currentTerminalConnected) currentTerminalPaste()
+                        dismissTerminalSelection()
+                    }) else null,
+                    onCutRequested = null,
                     onSelectAllRequested = onSelectAllRequested
                 )
             }
@@ -3995,12 +4148,16 @@ internal fun SessionTerminalInline(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = contentBottomPadding)
-                .pointerInput(Unit) {
+                .onGloballyPositioned { coordinates -> viewportOrigin = coordinates.localToRoot(Offset.Zero) }
+                .pointerInput(terminalTextToolbar, connected) {
                     detectTapGestures(
                         onTap = {
-                            focusRequester.requestFocus()
-                            keyboard?.show()
-                        }
+                            if (pasteMenuVisible) dismissTerminalSelection()
+                            else if (currentTerminalConnected) {
+                                focusRequester.requestFocus()
+                                keyboard?.show()
+                            }
+                        },
                     )
                 }
         ) {
@@ -4295,7 +4452,11 @@ internal fun SessionTerminalInline(
                             enabled = desktopInputState.selectedText().isNotEmpty() || nativeSelectionCopy != null,
                             onClick = ::copyTerminalSelection)
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_paste)) }, enabled = connected,
-                            onClick = { onPaste(); focusRequester.requestFocus() })
+                            onClick = {
+                                desktopInputState.menu = false
+                                onPaste()
+                                focusRequester.requestFocus()
+                            })
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_select_all)) },
                             onClick = { desktopInputState.selectAll(emulator.renderSelectionText(0, totalRows).lines()) })
                         HorizontalDivider()
@@ -4340,9 +4501,45 @@ internal fun SessionTerminalInline(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .pointerInput(terminalTextToolbar, firstVisibleRow, charWidthPx, rowHeightPx, selectionOutput) {
+                                // Observe blank-cell gestures before the selection layer, which otherwise
+                                // consumes them without offering an action mode. Never intercept text,
+                                // scrolling, pinching, or mouse input.
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false,
+                                        pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    if (down.type != PointerType.Touch) return@awaitEachGesture
+                                    val row = firstVisibleRow + (down.position.y / rowHeightPx.coerceAtLeast(1)).toInt()
+                                    val column = (down.position.x / charWidthPx.coerceAtLeast(1f)).toInt()
+                                    val line = selectionOutput.text.lineSequence().drop(row.coerceAtLeast(0)).firstOrNull().orEmpty()
+                                    if (line.getOrNull(column)?.isWhitespace() == false) return@awaitEachGesture
+                                    val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                        while (true) {
+                                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed || event.changes.size != 1 ||
+                                                (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                                return@withTimeoutOrNull true
+                                            }
+                                        }
+                                    }
+                                    if (released == null) {
+                                        val position = viewportOrigin + down.position
+                                        do {
+                                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                            event.changes.forEach { it.consume() }
+                                        } while (event.changes.any { it.pressed })
+                                        // Finish the selection layer's release processing before opening
+                                        // the blank-cell action mode, otherwise it immediately hides it.
+                                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                                        terminalTextToolbar.showMenu(Rect(position.x, position.y, position.x + 1f, position.y + 1f),
+                                            null, null, null, null)
+                                    }
+                                }
+                            }
                             .verticalScroll(terminalScrollState)
                     ) {
-                        SelectionContainer {
+                        key(selectionEpoch) { SelectionContainer {
                             Text(
                                 text = selectionOutput,
                                 style = selectionStyle,
@@ -4351,7 +4548,7 @@ internal fun SessionTerminalInline(
                                 modifier = Modifier.fillMaxWidth()
                                     .clearAndSetSemantics { }
                             )
-                        }
+                        } }
                     }
                 }
 
@@ -4393,16 +4590,8 @@ private fun TerminalPanelEdgeHighlight(
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val transition = rememberInfiniteTransition(label = "terminal_panel_hint")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "terminal_panel_hint_progress",
-    )
+    val clock = dev.minios.ocremote.ui.components.rememberActivityPhase(durationMillis = 2200)
+    val progress = (1f - kotlin.math.cos(clock.value)) / 2f
 
     Box(
         modifier = modifier
@@ -4419,16 +4608,8 @@ private fun TerminalPanelCoachmark(
     val isAmoled = isAmoledTheme()
     val accent = MaterialTheme.colorScheme.primary
     val coachmarkColor = if (isAmoled) Color(0xFF242429) else MaterialTheme.colorScheme.surfaceContainerHigh
-    val transition = rememberInfiniteTransition(label = "terminal_panel_swipe_hint")
-    val swipeProgress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "terminal_panel_swipe_progress",
-    )
+    val clock = dev.minios.ocremote.ui.components.rememberActivityPhase(durationMillis = 1800)
+    val swipeProgress = clock.value / (2f * kotlin.math.PI.toFloat())
     Row(
         modifier = modifier.offset(x = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -4509,7 +4690,7 @@ private fun TerminalPanelCoachmark(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TerminalKeyboardOverlay(
+internal fun TerminalKeyboardOverlay(
     connected: Boolean,
     ctrlLatched: Boolean,
     altLatched: Boolean,
@@ -4700,7 +4881,7 @@ private fun TerminalArrow(direction: TerminalArrowDirection, color: Color) {
     }
 }
 
-private fun applyTerminalModifiers(input: String, ctrl: Boolean, alt: Boolean): String {
+internal fun applyTerminalModifiers(input: String, ctrl: Boolean, alt: Boolean): String {
     if (input.isEmpty()) return input
     var out = input
     if (ctrl) {
@@ -4853,32 +5034,9 @@ private fun ChatMessageBubble(
     val isUser = chatMessage.isUser
     val isAmoled = isAmoledTheme()
     val alignment = if (isUser) Alignment.End else Alignment.Start
-    val backgroundColor = if (isAmoled) {
-        Color.Black
-    } else if (isUser) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val textColor = if (isAmoled) {
-        MaterialTheme.colorScheme.onSurface
-    } else if (isUser) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val bubbleBorder = if (isAmoled) {
-        BorderStroke(
-            1.dp,
-            if (isUser) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-            }
-        )
-    } else {
-        null
-    }
+    val backgroundColor = conversationBubbleColor(isUser)
+    val textColor = conversationBubbleTextColor(isUser)
+    val bubbleBorder = conversationBubbleBorder(isUser)
     val hapticView = LocalView.current
     val hapticOn = LocalHapticFeedbackEnabled.current
 
@@ -4953,16 +5111,7 @@ private fun ChatMessageBubble(
 
     val bubbleContent: @Composable (Modifier) -> Unit = { modifier ->
         Surface(
-            shape = if (isUser) {
-                RoundedCornerShape(
-                    topStart = 12.dp,
-                    topEnd = 4.dp,
-                    bottomStart = 12.dp,
-                    bottomEnd = 12.dp,
-                )
-            } else {
-                RoundedCornerShape(12.dp)
-            },
+            shape = conversationBubbleShape(isUser),
             color = backgroundColor,
             border = bubbleBorder,
             tonalElevation = 0.dp,
@@ -4973,12 +5122,7 @@ private fun ChatMessageBubble(
                 Column(
                     modifier = Modifier
                         .padding(
-                            PaddingValues(
-                                start = if (isUser) 8.dp else if (compact) 10.dp else 12.dp,
-                                end = if (isUser) 8.dp else if (compact) 10.dp else 12.dp,
-                                top = if (isUser) 4.dp else if (compact) 6.dp else 8.dp,
-                                bottom = if (isUser || compact) 2.dp else 4.dp,
-                            ),
+                            conversationBubblePadding(isUser, compact),
                         ),
                     verticalArrangement = Arrangement.spacedBy(if (isUser) 1.dp else 2.dp),
                 ) {
@@ -5395,6 +5539,8 @@ private fun PartContent(
                 // todoread parts are filtered out entirely (WebUI convention)
                 if (part.tool == "todoread") {
                     // skip
+                } else if (part.tool == "task" || part.tool == "subagent") {
+                    TaskToolCard(tool = part, onNavigateToChildSession = onNavigateToChildSession)
                 } else if (hideToolDetails) {
                     ToolCallCard(
                         tool = part,
@@ -5411,7 +5557,6 @@ private fun PartContent(
                         "bash" -> BashToolCard(tool = part)
                         "read" -> ReadToolCard(tool = part)
                         "glob", "grep" -> SearchToolCard(tool = part)
-                        "task" -> TaskToolCard(tool = part, onNavigateToChildSession = onNavigateToChildSession)
                         else -> ToolCallCard(tool = part)
                     }
                 }
@@ -5520,11 +5665,7 @@ private fun MarkdownContent(
 
     // Font size from settings: small=13sp, medium=14sp (default), large=16sp
     val fontSizeSetting = LocalChatFontSize.current
-    val (bodyFontSize, bodyLineHeight) = when (fontSizeSetting) {
-        "small" -> 13.sp to 18.sp
-        "large" -> 16.sp to 26.sp
-        else -> 14.sp to 22.sp // medium
-    }
+    val (bodyFontSize, bodyLineHeight) = conversationBodyMetrics(fontSizeSetting)
     val (codeFontSize, codeLineHeight) = when (fontSizeSetting) {
         "small" -> 11.sp to 16.sp
         "large" -> 15.sp to 22.sp
@@ -7249,35 +7390,33 @@ private fun SearchToolCard(tool: Part.Tool) {
  * Like WebUI: trigger = "Agent (task)" + description, content = child tool list.
  */
 @Composable
-private fun TaskToolCard(
+internal fun TaskToolCard(
     tool: Part.Tool,
     onNavigateToChildSession: (String) -> Unit,
 ) {
     val isAmoled = isAmoledTheme()
-    val input = extractToolInput(tool)
-    val description = input["description"]?.jsonPrimitive?.contentOrNull
-    val subagentType = input["subagent_type"]?.jsonPrimitive?.contentOrNull
-        ?.takeIf { it.isNotBlank() }
+    val activity = LocalSubagentActivities.current[tool.id] ?: dev.minios.ocremote.domain.model.SubagentActivity(
+        null, null, null, null, dev.minios.ocremote.domain.model.SubagentLifecycle.UNKNOWN,
+    )
+    val description = activity.title
+    val subagentType = activity.agent
     val output = extractToolOutput(tool)
-
-    val serverTitle = when (val s = tool.state) {
-        is ToolState.Running -> s.title
-        is ToolState.Completed -> s.title
-        else -> null
-    }
 
     val autoExpand = LocalCollapseTools.current
     val hapticView = LocalView.current
     val hapticOn = LocalHapticFeedbackEnabled.current
     var expanded by remember(autoExpand) { mutableStateOf(autoExpand) }
-    val isRunning = tool.state is ToolState.Running
+    val isRunning = activity.lifecycle == dev.minios.ocremote.domain.model.SubagentLifecycle.RUNNING
     val hasOutput = output.isNotBlank()
-    val childSessionId = when (val state = tool.state) {
-        is ToolState.Running -> state.metadata?.get("sessionId")?.jsonPrimitive?.contentOrNull
-        is ToolState.Completed -> state.metadata?.get("sessionId")?.jsonPrimitive?.contentOrNull
-        is ToolState.Error -> state.metadata?.get("sessionId")?.jsonPrimitive?.contentOrNull
-        is ToolState.Pending -> null
-    }?.takeIf { it.isNotBlank() }
+    val childSessionId = activity.target?.sessionId
+    val lifecycleLabel = stringResource(when (activity.lifecycle) {
+        dev.minios.ocremote.domain.model.SubagentLifecycle.RUNNING -> R.string.subagent_status_running
+        dev.minios.ocremote.domain.model.SubagentLifecycle.WAITING -> R.string.subagent_status_waiting
+        dev.minios.ocremote.domain.model.SubagentLifecycle.COMPLETED -> R.string.subagent_status_completed
+        dev.minios.ocremote.domain.model.SubagentLifecycle.FAILED -> R.string.subagent_status_failed
+        dev.minios.ocremote.domain.model.SubagentLifecycle.CANCELLED -> R.string.subagent_status_cancelled
+        dev.minios.ocremote.domain.model.SubagentLifecycle.UNKNOWN -> R.string.subagent_status_unknown
+    })
 
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -7289,6 +7428,7 @@ private fun TaskToolCard(
         Column(modifier = Modifier.padding(8.dp)) {
             Row(
                 modifier = Modifier
+                    .testTag("subagent-${tool.id}")
                     .fillMaxWidth()
                     .let { mod ->
                         when {
@@ -7319,7 +7459,7 @@ private fun TaskToolCard(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = subagentType ?: serverTitle ?: stringResource(R.string.tool_sub_agent),
+                            text = subagentType ?: stringResource(R.string.tool_sub_agent),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1
                         )
@@ -7328,15 +7468,34 @@ private fun TaskToolCard(
                                 text = description,
                                 style = CodeTypography.copy(fontSize = 11.sp),
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        activity.model?.let { model ->
+                            Text(
+                                text = stringResource(R.string.subagent_model, "${model.providerId}/${model.id}"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!isRunning) Text(
+                            text = lifecycleLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (activity.lifecycle) {
+                                dev.minios.ocremote.domain.model.SubagentLifecycle.FAILED -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
                     }
                 }
                 if (isRunning) {
                     PulsingDotsIndicator(
-                        modifier = Modifier.padding(end = 2.dp),
+                        modifier = Modifier.padding(end = 2.dp).semantics {
+                            stateDescription = lifecycleLabel
+                        },
                         dotSize = 5.dp,
                         dotSpacing = 3.dp,
                         color = MaterialTheme.colorScheme.tertiary,
@@ -7661,12 +7820,24 @@ private fun ImageThumbnailRow(
     var previewIndex by remember { mutableStateOf(-1) }
     val requestSaveImage = LocalImageSaveRequest.current
     val appCacheDirectory = LocalContext.current.cacheDir
+    val loader = LocalMediaImageLoader.current
+    val saveMedia = LocalMediaSaveRequest.current
+    val connected = LocalMediaConnected.current
+    val resolvedFiles = imageFiles.map { file ->
+        if (dev.minios.ocremote.data.api.mediaReferenceHash(file.url) == null) file
+        else key(file.id, file.url) {
+            val resolved by produceState<Part.File?>(null, file.url, connected) {
+                loader(requireNotNull(file.url))?.let { value = file.copy(url = it) }
+            }
+            resolved ?: file
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        for ((index, file) in imageFiles.withIndex()) {
+        for ((index, file) in resolvedFiles.withIndex()) {
             val imageModel = remember(file.url, appCacheDirectory) {
                 partFileImageModel(file, appCacheDirectory)
             }
@@ -7687,11 +7858,12 @@ private fun ImageThumbnailRow(
                     modifier = Modifier
                         .size(80.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surface),
+                        .background(MaterialTheme.colorScheme.surface)
+                        .clickable(enabled = connected && dev.minios.ocremote.data.api.mediaReferenceHash(file.url) != null) { saveMedia(file) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Lucide.ImageOff,
+                        if (dev.minios.ocremote.data.api.mediaReferenceHash(file.url) != null) Lucide.Download else Lucide.ImageOff,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp),
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
@@ -7703,7 +7875,7 @@ private fun ImageThumbnailRow(
 
     // Fullscreen image preview dialog
     if (previewIndex >= 0 && previewIndex < imageFiles.size) {
-        val file = imageFiles[previewIndex]
+        val file = resolvedFiles[previewIndex]
         val imageBytes = remember(file.url, appCacheDirectory) {
             decodePartFileBytes(file, appCacheDirectory)
         }
@@ -7724,6 +7896,16 @@ private fun ImageThumbnailRow(
             )
         }
     }
+}
+
+@Composable
+private fun mediaImageModel(uri: String): Any? {
+    if (dev.minios.ocremote.data.api.mediaReferenceHash(uri) == null) return null
+    val loader = LocalMediaImageLoader.current
+    val connected = LocalMediaConnected.current
+    val cache = LocalContext.current.cacheDir
+    val path by produceState<String?>(null, uri, connected) { value = loader(uri) }
+    return path?.let { resolveCachedMessageImage(it, cache) }
 }
 
 @Composable
@@ -7862,6 +8044,8 @@ private fun FileCard(file: Part.File) {
 
 @Composable
 private fun FileCardFallback(file: Part.File) {
+    val saveMedia = LocalMediaSaveRequest.current
+    val connected = LocalMediaConnected.current
     val isAmoled = isAmoledTheme()
     val containerColor = if (isAmoled) {
         Color.Black
@@ -7901,11 +8085,15 @@ private fun FileCardFallback(file: Part.File) {
                 text = file.filename
                     ?: file.url?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
                     ?: file.mime,
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (dev.minios.ocremote.data.api.mediaReferenceHash(file.url) != null) IconButton(onClick = { saveMedia(file) }, enabled = connected) {
+                Icon(Lucide.Download, stringResource(R.string.workspace_download_file))
+            }
         }
     }
 }
@@ -8109,11 +8297,19 @@ private fun RetryStatusBanner(retry: SessionStatus.Retry) {
 }
 
 @Composable
-private fun SessionActivityRow(messages: List<ChatMessage>) {
+internal fun SessionActivityRow(messages: List<ChatMessage>, backgroundCount: Int = 0) {
     val tool = messages.asReversed().firstNotNullOfOrNull { message ->
         message.parts.filterIsInstance<Part.Tool>().lastOrNull { it.state is ToolState.Running }
     }
     val title = (tool?.state as? ToolState.Running)?.title
+    if (backgroundCount > 0) {
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            WorkActivityBadge(stringResource(R.string.chat_background_agents_compact, backgroundCount),
+                pluralStringResource(R.plurals.chat_background_subagent_count, backgroundCount, backgroundCount),
+                Lucide.Network, true)
+        }
+        return
+    }
     val text = title ?: when (tool?.tool) {
         null -> stringResource(R.string.chat_tool_thinking)
         "read" -> stringResource(R.string.chat_tool_reading_file)
@@ -8132,9 +8328,24 @@ private fun SessionActivityRow(messages: List<ChatMessage>) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PulsingDotsIndicator(dotSize = 4.dp, dotSpacing = 3.dp, color = MaterialTheme.colorScheme.tertiary)
+        WorkActivityPulse()
         Text(text, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** One elevation owner for the entire lower surface, including agent/model controls and composer. */
+@Composable
+internal fun ChatBottomPanel(
+    collapse: Float,
+    elevated: Boolean,
+    backgroundModifier: Modifier,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    // Elevation lives outside the collapse clip; its outline follows the remaining visible height.
+    Box(modifier) {
+        CollapsingChatPanel(collapse, top = false, backgroundModifier = backgroundModifier, content = content)
     }
 }
 
@@ -8161,6 +8372,7 @@ private fun ChatInputBar(
     selectedVariant: String? = null,
     onVariantSelect: (String?) -> Unit = {},
     commands: List<CommandInfo> = emptyList(),
+    supportsSideQuestions: Boolean = false,
     fileSearchResults: List<String> = emptyList(),
     confirmedFilePaths: Set<String> = emptySet(),
     onFileSelected: (String) -> Unit = {},
@@ -8171,9 +8383,35 @@ private fun ChatInputBar(
     lastContextTokens: Int = 0,
     contextUsage: ContextUsageDetails = ContextUsageDetails(),
     isServerConnected: Boolean = true,
+    dictationSessionKey: String = "",
+    dictationEnabled: Boolean = false,
+    dictationToggleMode: Boolean = false,
+    onDictationFailure: (DictationFailure) -> Unit = {},
+    onDictationFinal: (String) -> Unit = {},
 ) {
     val isAmoled = isAmoledTheme()
     val isShellMode = inputMode == ChatInputMode.SHELL
+    var editorExpanded by remember(dictationSessionKey) { mutableStateOf(false) }
+    val composerFocus = remember { FocusRequester() }
+    var restoreComposerFocus by remember(dictationSessionKey) { mutableStateOf(false) }
+    val composerKeyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(editorExpanded, restoreComposerFocus) {
+        if (!editorExpanded && restoreComposerFocus) {
+            composerFocus.requestFocus()
+            composerKeyboard?.show()
+            restoreComposerFocus = false
+        }
+    }
+    val canDictate = dictationEnabled && isServerConnected && !isShellMode && !editorExpanded
+    val dictation = rememberForegroundDictation(
+        sessionKey = dictationSessionKey,
+        enabled = canDictate,
+        onFinal = onDictationFinal,
+        onFailure = onDictationFailure,
+        toggleMode = dictationToggleMode,
+    )
+    val dictationState by dictation.controller.state.collectAsState()
+    var dictationHoldActive by remember(dictation.controller) { mutableStateOf(false) }
     val visibleWindow = dev.minios.ocremote.ui.components.rememberVisibleWindowSize()
     val compactHeight = visibleWindow.height < 480.dp
     val suggestionMaxHeight = dev.minios.ocremote.ui.components.composerExtraHeight(visibleWindow.height)
@@ -8200,18 +8438,23 @@ private fun ChatInputBar(
         ComposerAction.DISABLED
     }
     val canSend = action == ComposerAction.SEND
+    val showDictationAction = composerUsesDictationAction(
+        action = action,
+        text = text,
+        hasAttachments = attachments.isNotEmpty(),
+        isSending = isSending,
+        isShellMode = isShellMode,
+        dictationPhase = dictationState.phase,
+        holdActive = dictationHoldActive,
+    )
     var showContextDetails by remember { mutableStateOf(false) }
     var previewAttachmentIndex by remember { mutableStateOf(-1) }
     var showVariantMenu by remember { mutableStateOf(false) }
 
     // Build merged slash commands: client commands + server commands (deduplicated)
-    val clientCmds = clientCommands()
+    val clientCmds = clientCommands(supportsSideQuestions)
     val allCommands = remember(commands, clientCmds) {
-        val clientNames = clientCmds.map { it.name }.toSet()
-        val serverSlash = commands
-            .filter { it.source != "skill" && it.name !in clientNames }
-            .map { SlashCommand(it.name, it.description, "server") }
-        clientCmds + serverSlash
+        sessionSlashCommands(clientCmds, commands)
     }
 
     // Slash command suggestions
@@ -8229,13 +8472,6 @@ private fun ChatInputBar(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Thin divider
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-            thickness = 0.5.dp
-        )
-
-
         // Slash command suggestions popup (scrollable, max 40% screen height)
         AnimatedVisibility(
             visible = showSlashSuggestions && filteredCommands.isNotEmpty(),
@@ -8254,8 +8490,14 @@ private fun ChatInputBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                onTextFieldValueChange(TextFieldValue(""))
-                                onSlashCommand(cmd)
+                                if (cmd.arguments) {
+                                    val commandText = "/${cmd.name} "
+                                    onTextFieldValueChange(TextFieldValue(commandText, TextRange(commandText.length)))
+                                } else {
+                                    onTextFieldValueChange(TextFieldValue(""))
+                                    dictation.controller.cancel()
+                                    onSlashCommand(cmd)
+                                }
                             }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -8558,7 +8800,7 @@ private fun ChatInputBar(
                         ) {
                             if (attachment.isImage) {
                                 AsyncImage(
-                                    model = imageThumbnailModel(attachment),
+                                    model = mediaImageModel(attachment.dataUrl) ?: imageThumbnailModel(attachment),
                                     contentDescription = attachment.filename,
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -8568,7 +8810,8 @@ private fun ChatInputBar(
                             } else {
                                 Surface(
                                     modifier = Modifier.fillMaxSize(),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = if (isAmoled) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
                                     shape = RoundedCornerShape(10.dp),
                                 ) {
                                     Row(
@@ -8633,14 +8876,18 @@ private fun ChatInputBar(
                     imageBytes?.let { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
                 }
 
-                if (bitmap != null) {
+                val mediaModel = mediaImageModel(attachment.dataUrl)
+                val saveMedia = LocalMediaSaveRequest.current
+                if (bitmap != null || mediaModel != null) {
                     ImagePreviewDialog(
-                        imageModel = bitmap,
+                        imageModel = bitmap ?: requireNotNull(mediaModel),
                         contentDescription = attachment.filename,
                         onDismiss = { previewAttachmentIndex = -1 },
                         onSave = {
                             if (imageBytes != null) {
                                 onSaveAttachment(imageBytes, attachment.mime, attachment.filename)
+                            } else if (dev.minios.ocremote.data.api.mediaReferenceHash(attachment.dataUrl) != null) {
+                                saveMedia(Part.File("draft", "", "", attachment.mime, attachment.filename, url = attachment.dataUrl))
                             }
                         },
                     )
@@ -8740,14 +8987,27 @@ private fun ChatInputBar(
                             }
                         )
                 ) {
+                    if (dictationState.phase != DictationPhase.IDLE) {
+                        DictationRecordingBar(dictationState,
+                            onCancel = { dictation.controller.cancel() },
+                            onStop = { dictation.controller.stop() }, showStop = false)
+                    } else {
                     BasicTextField(
                         value = textFieldValue,
-                        onValueChange = onTextFieldValueChange,
+                        onValueChange = { value ->
+                            // Retire synchronously before the parent converts "!…" to shell mode;
+                            // do not wait for recomposition to disable a late recognition callback.
+                            if (!isShellMode && value.text.startsWith("!")) {
+                                dictation.controller.cancel()
+                            }
+                            onTextFieldValueChange(value)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(composerFocus)
                             .padding(
                                 start = 16.dp,
-                                end = if (showInlineAttach) 48.dp else 16.dp,
+                                end = if (showInlineAttach || text.isNotEmpty()) 48.dp else 16.dp,
                                 top = 10.dp,
                                 bottom = 10.dp,
                             )
@@ -8764,8 +9024,11 @@ private fun ChatInputBar(
                             if (text.isEmpty()) {
                                 Text(
                                     text = placeholder,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                             innerTextField()
@@ -8789,97 +9052,165 @@ private fun ChatInputBar(
                             }
                         }
                     }
+                    if (text.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier.matchParentSize(),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            ComposerExpandButton(
+                                text = text,
+                                onExpand = {
+                                    // Retire before opening a separate editing window, not after
+                                    // recomposition: a late final must not replace this selection.
+                                    dictation.controller.cancel()
+                                    editorExpanded = true
+                                },
+                            )
+                        }
+                    }
+                    }
                 }
 
-                // Send button — tap to send, long-press toggles shell mode
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(
-                            if (action == ComposerAction.STOP) {
-                                if (isAmoled) Color.Transparent else MaterialTheme.colorScheme.errorContainer
-                            } else if (isShellMode && !isSending) {
-                                if (isAmoled) {
-                                    Color.Black
+                if (showDictationAction) {
+                    key(dictation.controller) {
+                        DictationMicButton(
+                            state = dictationState,
+                            enabled = canDictate,
+                            toggleMode = dictationToggleMode,
+                            readState = { dictation.controller.state.value },
+                            onStart = dictation.start,
+                            onRelease = { ticket ->
+                                if (dictation.controller.state.value.generation == ticket) dictation.controller.stop()
+                            },
+                            onCancel = { ticket ->
+                                if (dictation.controller.state.value.generation == ticket) dictation.controller.cancel()
+                            },
+                            onActivate = {
+                                when (dictation.controller.state.value.phase) {
+                                    DictationPhase.IDLE -> {
+                                        dictation.start()
+                                        true
+                                    }
+                                    DictationPhase.PERMISSION, DictationPhase.PREPARING, DictationPhase.MODEL_PREPARING,
+                                    DictationPhase.LISTENING -> {
+                                        dictation.controller.stop()
+                                        true
+                                    }
+                                    DictationPhase.FINISHING -> false
+                                }
+                            },
+                            onAccessibilityCancel = {
+                                dictation.controller.cancel()
+                                true
+                            },
+                            onHoldChange = { dictationHoldActive = it },
+                        )
+                    }
+                } else {
+                    // Same action slot — tap to send/stop, long-press toggles shell mode.
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(
+                                if (action == ComposerAction.STOP) {
+                                    if (isAmoled) Color.Transparent else MaterialTheme.colorScheme.errorContainer
+                                } else if (isShellMode && !isSending) {
+                                    if (isAmoled) {
+                                        Color.Black
+                                    } else {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                    }
                                 } else {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                    Color.Transparent
                                 }
-                            } else {
-                                Color.Transparent
-                            }
-                        )
-                        .then(
-                            if (action == ComposerAction.STOP && isAmoled) {
-                                Modifier.border(
-                                    width = 1.2.dp,
-                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
-                                    shape = RoundedCornerShape(24.dp),
-                                )
-                            } else if (isShellMode && !isSending) {
-                                Modifier.border(
-                                    width = if (isAmoled) 1.2.dp else 1.dp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (isAmoled) 0.88f else 0.75f),
-                                    shape = RoundedCornerShape(24.dp),
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .combinedClickable(
-                            onClick = {
-                                when (action) {
-                                    ComposerAction.SEND -> onSend()
-                                    ComposerAction.STOP -> onStop()
-                                    ComposerAction.DISABLED -> Unit
+                            )
+                            .then(
+                                if (action == ComposerAction.STOP && isAmoled) {
+                                    Modifier.border(
+                                        width = 1.2.dp,
+                                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
+                                        shape = RoundedCornerShape(24.dp),
+                                    )
+                                } else if (isShellMode && !isSending) {
+                                    Modifier.border(
+                                        width = if (isAmoled) 1.2.dp else 1.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (isAmoled) 0.88f else 0.75f),
+                                        shape = RoundedCornerShape(24.dp),
+                                    )
+                                } else {
+                                    Modifier
                                 }
-                            },
-                            onLongClick = {
-                                onInputModeChange(
-                                    if (isShellMode) ChatInputMode.NORMAL else ChatInputMode.SHELL
-                                )
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isSending) {
-                        BreathingCircleIndicator(
-                            size = 20.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else if (action == ComposerAction.STOP) {
-                        Icon(
-                            Lucide.Square,
-                            contentDescription = stringResource(R.string.chat_stop),
-                            modifier = Modifier.size(20.dp),
-                            tint = if (isAmoled) {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.88f)
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
-                        )
-                    } else {
-                        Icon(
-                            Lucide.SendHorizontal,
-                            contentDescription = if (isShellMode) {
-                                stringResource(R.string.chat_send_shell)
-                            } else {
-                                stringResource(R.string.chat_send)
-                            },
-                            modifier = Modifier.size(20.dp).mirrorForRtl(),
-                            tint = if (canSend) {
-                                MaterialTheme.colorScheme.primary
-                            } else if (isShellMode && isAmoled && !isSending) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                            }
-                        )
-
+                            )
+                            .combinedClickable(
+                                onClick = {
+                                    when (action) {
+                                        ComposerAction.SEND -> {
+                                            dictation.controller.cancel()
+                                            onSend()
+                                        }
+                                        ComposerAction.STOP -> onStop()
+                                        ComposerAction.DISABLED -> Unit
+                                    }
+                                },
+                                onLongClick = {
+                                    dictation.controller.cancel()
+                                    onInputModeChange(
+                                        if (isShellMode) ChatInputMode.NORMAL else ChatInputMode.SHELL
+                                    )
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSending) {
+                            BreathingCircleIndicator(
+                                size = 20.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else if (action == ComposerAction.STOP) {
+                            Icon(
+                                Lucide.Square,
+                                contentDescription = stringResource(R.string.chat_stop),
+                                modifier = Modifier.size(20.dp),
+                                tint = if (isAmoled) {
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.88f)
+                                } else {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                },
+                            )
+                        } else {
+                            Icon(
+                                Lucide.SendHorizontal,
+                                contentDescription = if (isShellMode) {
+                                    stringResource(R.string.chat_send_shell)
+                                } else {
+                                    stringResource(R.string.chat_send)
+                                },
+                                modifier = Modifier.size(20.dp).mirrorForRtl(),
+                                tint = if (canSend) {
+                                    MaterialTheme.colorScheme.primary
+                                } else if (isShellMode && isAmoled && !isSending) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+    if (editorExpanded) {
+        FullScreenComposerEditor(
+            value = textFieldValue,
+            onValueChange = onTextFieldValueChange,
+            isShellMode = isShellMode,
+            onClose = { restoreKeyboard ->
+                editorExpanded = false
+                restoreComposerFocus = restoreKeyboard
+            },
+        )
     }
     if (showContextDetails) {
         ContextUsageDialog(
@@ -8998,6 +9329,10 @@ private fun QuestionCard(
     onSubmit: (answers: List<List<String>>, onResult: (Boolean) -> Unit) -> Unit,
     onReject: (onResult: (Boolean) -> Unit) -> Unit,
 ) {
+    question.nativeForm?.let { form ->
+        NativeFormCard(form, position, onSubmit, onReject)
+        return
+    }
     val isAmoled = isAmoledTheme()
     val isSingle = question.questions.size == 1 && question.questions[0].multiple != true
 

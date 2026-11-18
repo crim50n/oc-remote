@@ -25,6 +25,7 @@ data class Draft(
     val selectedVariant: String? = null,
     val selectedProviderId: String? = null,
     val selectedModelId: String? = null,
+    val attachmentSources: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
 ) {
     val isEmpty: Boolean
         get() = text.isBlank() &&

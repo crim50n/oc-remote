@@ -37,6 +37,8 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.LocalServerManager
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.WebOpeningPreferenceDialog
+import dev.minios.ocremote.ui.components.label
 import dev.minios.ocremote.ui.components.AppHaptics
 import dev.minios.ocremote.ui.components.AppHapticConfig
 import dev.minios.ocremote.ui.components.AppDialogActions
@@ -65,9 +67,12 @@ fun SettingsScreen(
     showTopBar: Boolean = true,
     onNavigateToDiagnostics: () -> Unit = {},
     onNavigateToSync: () -> Unit = {},
-    viewModel: SettingsViewModel = hiltViewModel()
+    viewModel: SettingsViewModel = hiltViewModel(),
+    onNavigateToVoice: () -> Unit = {},
 ) {
     val currentLanguage by viewModel.appLanguage.collectAsState()
+    val webOpeningPreference by viewModel.webOpeningPreference.collectAsState()
+    val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
     val currentTheme by viewModel.appTheme.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
     val chatFontSize by viewModel.chatFontSize.collectAsState()
@@ -78,6 +83,7 @@ fun SettingsScreen(
     val recentDirectoryCount by viewModel.recentDirectoryCount.collectAsState()
     val codeWordWrap by viewModel.codeWordWrap.collectAsState()
     val confirmBeforeSend by viewModel.confirmBeforeSend.collectAsState()
+    val dictationToggleMode by viewModel.dictationToggleMode.collectAsState()
     val amoledDark by viewModel.amoledDark.collectAsState()
     val compactMessages by viewModel.compactMessages.collectAsState()
     val collapseTools by viewModel.collapseTools.collectAsState()
@@ -105,6 +111,9 @@ fun SettingsScreen(
     val hasSyncConflict = syncState.status == SyncStatus.CONFLICT
 
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showWebOpeningDialog by remember { mutableStateOf(false) }
+    var savingWebOpening by remember { mutableStateOf(false) }
+    var webOpeningSaveFailed by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showFontSizeDialog by remember { mutableStateOf(false) }
     var showMessageCountDialog by remember { mutableStateOf(false) }
@@ -161,6 +170,23 @@ fun SettingsScreen(
             // ======== General ========
             SectionHeader(stringResource(R.string.settings_section_general))
 
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.voice_title)) },
+                supportingContent = { Text(stringResource(R.string.voice_description)) },
+                leadingContent = { Icon(Lucide.Mic, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onNavigateToVoice),
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_additional_api_features)) },
+                supportingContent = { Text(stringResource(R.string.settings_additional_api_features_desc)) },
+                leadingContent = { Icon(Lucide.SlidersHorizontal, contentDescription = null) },
+                trailingContent = {
+                    Switch(additionalApiFeatures, viewModel::setAdditionalApiFeatures, colors = switchColors)
+                },
+                modifier = Modifier.clickable { viewModel.setAdditionalApiFeatures(!additionalApiFeatures) },
+            )
+
             // Language
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_language)) },
@@ -169,6 +195,13 @@ fun SettingsScreen(
                     Icon(Lucide.Languages, contentDescription = null)
                 },
                 modifier = Modifier.clickable { showLanguageDialog = true }
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_web_opening)) },
+                supportingContent = { Text(stringResource(webOpeningPreference.label())) },
+                leadingContent = { Icon(Lucide.Globe, contentDescription = null) },
+                modifier = Modifier.clickable { webOpeningSaveFailed = false; showWebOpeningDialog = true },
             )
 
             ListItem(
@@ -201,6 +234,14 @@ fun SettingsScreen(
                 },
                 leadingContent = { Icon(Lucide.Folder, contentDescription = null) },
                 modifier = Modifier.clickable { showRecentDirectoryCountDialog = true },
+            )
+
+            val openFileTransfers = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.global_transfers_channel)) },
+                supportingContent = { Text(stringResource(R.string.global_transfers_settings_desc)) },
+                leadingContent = { Icon(Lucide.Download, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = openFileTransfers),
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
@@ -528,6 +569,20 @@ fun SettingsScreen(
                 modifier = Modifier.clickable { viewModel.setConfirmBeforeSend(!confirmBeforeSend) }
             )
 
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_dictation_toggle_mode)) },
+                supportingContent = { Text(stringResource(R.string.settings_dictation_toggle_mode_desc)) },
+                leadingContent = { Icon(Lucide.Mic, contentDescription = null) },
+                trailingContent = {
+                    Switch(
+                        checked = dictationToggleMode,
+                        onCheckedChange = viewModel::setDictationToggleMode,
+                        colors = switchColors,
+                    )
+                },
+                modifier = Modifier.clickable { viewModel.setDictationToggleMode(!dictationToggleMode) },
+            )
+
             // Haptic feedback
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_haptic_feedback)) },
@@ -658,6 +713,7 @@ fun SettingsScreen(
             // ======== Advanced ========
             SectionHeader(stringResource(R.string.settings_section_advanced))
 
+            if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) {
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_local_runtime)) },
                 supportingContent = { Text(stringResource(R.string.settings_local_runtime_desc)) },
@@ -673,6 +729,9 @@ fun SettingsScreen(
                 },
                 modifier = Modifier.clickable { viewModel.setShowLocalRuntime(!showLocalRuntime) },
             )
+
+
+            }
 
             ListItem(
                 headlineContent = { Text(stringResource(R.string.diagnostics_title)) },
@@ -783,6 +842,24 @@ fun SettingsScreen(
             )
         }
 
+        if (showWebOpeningDialog) {
+            WebOpeningPreferenceDialog(
+                current = webOpeningPreference,
+                onSelected = { preference ->
+                    savingWebOpening = true
+                    webOpeningSaveFailed = false
+                    viewModel.setWebOpeningPreference(preference) { saved ->
+                        savingWebOpening = false
+                        webOpeningSaveFailed = !saved
+                        if (saved) showWebOpeningDialog = false
+                    }
+                },
+                onDismiss = { showWebOpeningDialog = false },
+                busy = savingWebOpening,
+                failed = webOpeningSaveFailed,
+            )
+        }
+
         if (showImageMaxSideDialog) {
             ImageCompressionMaxSideDialog(
                 currentMaxSide = imageAttachmentMaxLongSide,
@@ -828,6 +905,12 @@ internal fun SessionCategoriesDialog(
         icon = category?.icon ?: SessionCategoryIconKeys.first()
         editing = true
     }
+    val saveCategory = {
+        if (editing && name.isNotBlank()) {
+            editing = false
+            onSave(editingId, name, color, icon)
+        }
+    }
 
     AppDialog(
         onDismissRequest = onDismiss,
@@ -848,11 +931,12 @@ internal fun SessionCategoriesDialog(
             )
 
             if (editing) {
-                OutlinedTextField(
+                dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(stringResource(R.string.settings_category_name)) },
-                    singleLine = true,
+                    submitEnabled = name.isNotBlank(),
+                    onSubmit = saveCategory,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -921,10 +1005,7 @@ internal fun SessionCategoriesDialog(
                     dismissText = stringResource(R.string.cancel),
                     confirmText = stringResource(R.string.settings_category_save),
                     onDismiss = { editing = false },
-                    onConfirm = {
-                        onSave(editingId, name, color, icon)
-                        editing = false
-                    },
+                    onConfirm = saveCategory,
                     confirmEnabled = name.isNotBlank(),
                 )
             } else {
@@ -1003,6 +1084,7 @@ private fun SectionHeader(title: String) {
 @Composable
 internal fun LocalServerLaunchOptionsDialog(
     enabled: Boolean,
+    v2: Boolean = false,
     proxyUrl: String,
     noProxyList: String,
     allowLanAccess: Boolean,
@@ -1042,6 +1124,15 @@ internal fun LocalServerLaunchOptionsDialog(
     val trimmedNoProxy = localNoProxyList.trim()
     val trimmedServerPassword = localServerPassword.trim()
     val canSave = !localEnabled || trimmedProxyUrl.isNotBlank()
+    var submitted by remember { mutableStateOf(false) }
+    val save = {
+        if (canSave && !submitted) {
+            submitted = true
+            onSave(localEnabled, trimmedProxyUrl, trimmedNoProxy, localAllowLanAccess,
+                localServerUsername.trim(), trimmedServerPassword, localRunInBackground,
+                localAutoStart && localRunInBackground, localStartupTimeoutSec)
+        }
+    }
     val dialogListItemColors = ListItemDefaults.colors(containerColor = Color.Transparent)
     val bodyMaxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.58f
     val bodyScrollState = rememberScrollState()
@@ -1097,23 +1188,28 @@ internal fun LocalServerLaunchOptionsDialog(
 
                 Text(stringResource(R.string.home_local_security_section), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                OutlinedTextField(
+                if (v2) Text(stringResource(R.string.local_runtime_v2_auth_hint),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                     value = localServerUsername,
                     onValueChange = { localServerUsername = it },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
+                    submitEnabled = canSave && !submitted,
+                    onSubmit = save,
                     label = { Text(stringResource(R.string.home_local_server_username_label)) },
                     placeholder = { Text(stringResource(R.string.home_local_server_username_placeholder)) },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Text),
                 )
 
-                OutlinedTextField(
+                dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                     value = localServerPassword,
                     onValueChange = { localServerPassword = it },
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
+                    submitEnabled = canSave && !submitted,
+                    onSubmit = save,
                     label = { Text(stringResource(R.string.home_local_server_password_label)) },
-                    placeholder = { Text(stringResource(R.string.home_local_server_password_placeholder)) },
+                    placeholder = { Text(stringResource(if (v2) R.string.local_runtime_v2_password_placeholder
+                        else R.string.home_local_server_password_placeholder)) },
                     trailingIcon = {
                         IconButton(onClick = { maskServerPassword = !maskServerPassword }) {
                             Icon(
@@ -1126,7 +1222,7 @@ internal fun LocalServerLaunchOptionsDialog(
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
 
-                if (localAllowLanAccess && trimmedServerPassword.isBlank()) {
+                if (!v2 && localAllowLanAccess && trimmedServerPassword.isBlank()) {
                     Text(
                         text = stringResource(R.string.home_local_lan_password_warning),
                         style = MaterialTheme.typography.bodySmall,
@@ -1150,11 +1246,12 @@ internal fun LocalServerLaunchOptionsDialog(
                 )
 
                 if (localEnabled) {
-                    OutlinedTextField(
+                    dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                         value = localProxyUrl,
                         onValueChange = { localProxyUrl = it },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
+                        submitEnabled = canSave && !submitted,
+                        onSubmit = save,
                         label = { Text(stringResource(R.string.home_local_proxy_url_label)) },
                         placeholder = { Text("http://127.0.0.1:8080") },
                         trailingIcon = {
@@ -1267,20 +1364,8 @@ internal fun LocalServerLaunchOptionsDialog(
                 dismissText = stringResource(R.string.cancel),
                 confirmText = stringResource(R.string.server_save),
                 onDismiss = onDismiss,
-                onConfirm = {
-                    onSave(
-                        localEnabled,
-                        trimmedProxyUrl,
-                        trimmedNoProxy,
-                        localAllowLanAccess,
-                        localServerUsername.trim(),
-                        trimmedServerPassword,
-                        localRunInBackground,
-                        localAutoStart && localRunInBackground,
-                        localStartupTimeoutSec,
-                    )
-                },
-                confirmEnabled = canSave,
+                onConfirm = save,
+                confirmEnabled = canSave && !submitted,
             )
         }
     }

@@ -20,7 +20,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.SseClient
-import dev.minios.ocremote.data.repository.EventReducer
+import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
@@ -35,7 +35,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.util.Locale
@@ -128,7 +127,7 @@ class OpenCodeConnectionService : Service() {
     lateinit var sseClient: SseClient
 
     @Inject
-    lateinit var eventReducer: EventReducer
+    lateinit var eventReducer: ServerEventStore
 
     @Inject
     lateinit var settingsRepository: SettingsRepository
@@ -139,8 +138,42 @@ class OpenCodeConnectionService : Service() {
     @Inject
     lateinit var serverConnectionStateRepository: ServerConnectionStateRepository
 
+    @Inject
+    lateinit var permissionNotifications: PermissionNotifications
+
+    @Inject lateinit var voiceCalls: dev.minios.ocremote.data.voice.VoiceCallRuntime
+
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var timedOut = false
+    private val timeoutPreferences by lazy { getSharedPreferences("connection_lifecycle", Context.MODE_PRIVATE) }
+    private val configurationsReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private var acceptedConfigurations: Map<String, ServerConfig> = emptyMap()
+    private val foregroundStarts by lazy {
+        ForegroundConnectionStarts(serviceScope, this,
+            acknowledge = ::ensureForegroundStarted,
+            awaitConfigurations = { configurationsReady.await() },
+            accept = { requested ->
+                exactSavedConnectionOwner(requested, acceptedConfigurations.values)?.let { server ->
+                    timedOut = false
+                    timeoutPreferences.edit().putBoolean("requires_user_connect", false).apply()
+                    explicitlyDisconnectedServerIds.remove(server.id)
+                    connectInternal(server)
+                }
+            },
+            stopIfIdle = {
+                if (connections.isEmpty()) {
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    notificationManager.cancel(PERSISTENT_NOTIFICATION_ID)
+                    lastPersistentNotificationState = null
+                    foregroundStarted = false
+                    stopSelf()
+                }
+            },
+            onFailure = { Log.e(TAG, "Connection start could not resolve configuration", it) },
+        )
+    }
 
     /** All active/pending server connections keyed by serverId. */
     private val connections = ConcurrentHashMap<String, ServerConnectionState>()
@@ -235,19 +268,52 @@ class OpenCodeConnectionService : Service() {
             }
         }
         serviceScope.launch {
-            connectedServerIds.collect(serverConnectionStateRepository::updateConnectedServerIds)
+            connectedServerIds.collect {
+                synchronized(this@OpenCodeConnectionService) {
+                    serverConnectionStateRepository.updateConnectedServerIds(_connectedServerIds.value)
+                }
+            }
         }
         serviceScope.launch {
-            connectingServerIds.collect(serverConnectionStateRepository::updateConnectingServerIds)
+            connectingServerIds.collect {
+                synchronized(this@OpenCodeConnectionService) {
+                    serverConnectionStateRepository.updateConnectingServerIds(_connectingServerIds.value)
+                }
+            }
+        }
+        serviceScope.launch {
+            serverRepository.servers.collect { servers ->
+                synchronized(this@OpenCodeConnectionService) {
+                    acceptedConfigurations = servers.associateBy { it.id }
+                    serverConnectionStateRepository.updateConfigurations(servers)
+                    connections.values.toList().forEach { state ->
+                        val current = acceptedConfigurations[state.config.id]
+                        if (current == null || ServerConnection.from(current.url, current.username, current.password) != state.conn) {
+                            permissionNotifications.configurationChanged(state.config.id)
+                            disconnect(state.config.id)
+                            eventReducer.clearForServer(state.config.id)
+                            dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.clearForServer(state.config.id)
+                        }
+                    }
+                }
+                configurationsReady.complete(Unit)
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (timedOut && intent?.hasExtra("server_id") != true) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (BuildConfig.DEBUG) Log.d(TAG, "Service started, action=${intent?.action}")
+        // Every foreground start is acknowledged before configuration IO, including rejected IDs.
+        ensureForegroundStarted()
 
         when (intent?.action) {
             ACTION_EXIT -> {
                 Log.i(TAG, "Exit requested via notification")
+                voiceCalls.state.value?.id?.let(voiceCalls::end)
                 notificationManager.cancelAll()
                 sendBroadcast(Intent(ACTION_APP_EXIT).setPackage(packageName))
                 disconnectAll()
@@ -259,6 +325,7 @@ class OpenCodeConnectionService : Service() {
                     Log.i(TAG, "Disconnect requested for server $serverId")
                     disconnect(serverId)
                 }
+                foregroundStarts.finishIfIdle()
                 return START_NOT_STICKY
             }
         }
@@ -280,21 +347,28 @@ class OpenCodeConnectionService : Service() {
         }
 
         // A sticky restart has no server extras. Give auto-connect a chance, then remove any orphan notification.
-        ensureForegroundStarted()
-        serviceScope.launch {
-            autoConnectJob?.join()
-            if (connections.isEmpty()) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                notificationManager.cancel(PERSISTENT_NOTIFICATION_ID)
-                foregroundStarted = false
-                stopSelf(startId)
-            }
-        }
+        foregroundStarts.start(null) { autoConnectJob?.join() }
         return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder {
         return binder
+    }
+
+    /** Android 15+ dataSync budget exhausted. A later explicit Connect is required to resume. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        synchronized(this) {
+            timedOut = true
+            foregroundStarts.cancelPending()
+            timeoutPreferences.edit().putBoolean("requires_user_connect", true).commit()
+            autoConnectJob?.cancel()
+            recoveryJob?.cancel()
+            disconnectAllInternal(stopService = true)
+            serverConnectionStateRepository.updateConnectedServerIds(emptySet())
+            serverConnectionStateRepository.updateConnectingServerIds(emptySet())
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -315,12 +389,13 @@ class OpenCodeConnectionService : Service() {
      */
     @Synchronized
     fun connect(server: ServerConfig) {
-        explicitlyDisconnectedServerIds.remove(server.id)
-        connectInternal(server)
+        foregroundStarts.start(server)
     }
 
     @Synchronized
-    private fun connectInternal(server: ServerConfig) {
+    private fun connectInternal(requested: ServerConfig) {
+        if (timedOut) return
+        val server = exactSavedConnectionOwner(requested, acceptedConfigurations.values) ?: return
         val activeEndpointConnection = connections.values.firstOrNull { state ->
             sameServerEndpoint(state.config.url, server.url) && !state.sseJob.isCompleted
         }
@@ -333,7 +408,8 @@ class OpenCodeConnectionService : Service() {
         var replacement: ServerConnectionState? = null
         var replaced: ServerConnectionState? = null
         connections.compute(server.id) { _, existing ->
-            if (existing != null && !existing.sseJob.isCompleted) return@compute existing
+            if (existing != null && !existing.sseJob.isCompleted &&
+                existing.conn == ServerConnection.from(server.url, server.username, server.password)) return@compute existing
             replaced = existing
             val conn = ServerConnection.from(server.url, server.username, server.password)
             ServerConnectionState(
@@ -367,22 +443,22 @@ class OpenCodeConnectionService : Service() {
         if (BuildConfig.DEBUG) Log.d(TAG, "Disconnecting server $serverId")
 
         explicitlyDisconnectedServerIds.add(serverId)
-        val state = connections.remove(serverId) ?: return
+        foregroundStarts.cancelPending(serverId)
+        val state = connections.remove(serverId)
+        if (state == null) {
+            foregroundStarts.finishIfIdle()
+            return
+        }
         state.sseJob.cancel()
         reconciliationJobs.remove(serverId)?.cancel()
 
         _connectedServerIds.update { it - serverId }
         _connectingServerIds.update { it - serverId }
 
-        eventReducer.clearTransientForServer(serverId)
+        clearConnectionTransientState(serverId)
 
         if (connections.isEmpty()) {
-            // Last server disconnected — clean up and stop service
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            lastPersistentNotificationState = null
-            foregroundStarted = false
-            stopSelf()
+            foregroundStarts.finishIfIdle()
         } else {
             updatePersistentNotification()
         }
@@ -398,7 +474,10 @@ class OpenCodeConnectionService : Service() {
     @Synchronized
     private fun disconnectAllInternal(stopService: Boolean) {
         if (BuildConfig.DEBUG) Log.d(TAG, "Disconnecting all servers")
-        if (stopService) autoConnectJob?.cancel()
+        if (stopService) {
+            autoConnectJob?.cancel()
+            foregroundStarts.cancelPending()
+        }
 
         for ((_, state) in connections) {
             state.sseJob.cancel()
@@ -412,7 +491,7 @@ class OpenCodeConnectionService : Service() {
         _connectingServerIds.value = emptySet()
 
         for (serverId in serverIds) {
-            eventReducer.clearTransientForServer(serverId)
+            clearConnectionTransientState(serverId)
         }
 
         releaseWakeLock()
@@ -426,6 +505,8 @@ class OpenCodeConnectionService : Service() {
     }
 
     private suspend fun autoConnectConfiguredServers() {
+        if (timeoutPreferences.getBoolean("requires_user_connect", false)) return
+        configurationsReady.await()
         try {
             val autoConnectServers = serverRepository.servers.first().filter { it.autoConnect }
             if (autoConnectServers.isEmpty()) return
@@ -485,15 +566,19 @@ class OpenCodeConnectionService : Service() {
      */
     @Synchronized
     private fun recoverConnectionsWithoutWakeLock(reason: String) {
-        if (backgroundWakeLockEnabled || connections.isEmpty()) return
+        if (timedOut) return
+        // Unlocking the screen must not reset a healthy SSE epoch and invalidate an active call.
+        // VoiceCallService already holds the CPU awake; actual stream failures still reconnect.
+        if (!recoverConnectionOnWake(backgroundWakeLockEnabled, voiceCalls.hasForegroundLease) || connections.isEmpty()) return
         if (recoveryJob?.isActive == true) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastRecoveryAt < RECOVERY_DEBOUNCE_MS) return
         lastRecoveryAt = now
 
         recoveryJob = serviceScope.launch {
+            synchronized(this@OpenCodeConnectionService) {
             val states = connections.values.toList()
-            if (states.isEmpty() || backgroundWakeLockEnabled) return@launch
+            if (states.isEmpty() || !recoverConnectionOnWake(backgroundWakeLockEnabled, voiceCalls.hasForegroundLease)) return@launch
             Log.i(TAG, "Recovering ${states.size} connection(s) after $reason")
             for (state in states) {
                 val job = startSseConnection(state.config, state.conn, preload = false)
@@ -509,6 +594,7 @@ class OpenCodeConnectionService : Service() {
                 job.start()
             }
             updatePersistentNotification()
+            }
         }
     }
 
@@ -541,24 +627,15 @@ class OpenCodeConnectionService : Service() {
                     // Pre-load once. Reconciliation refreshes state after a successful reconnect.
                     try {
                         val projects = api.listProjects(conn)
-                        if (projects.isEmpty()) {
-                            val sessions = api.listSessions(conn)
-                            eventReducer.setSessions(server.id, sessions)
-                            Log.i(TAG, "[${server.displayName}] Pre-loaded ${sessions.size} sessions (no projects)")
-                        } else {
-                            var totalSessions = 0
-                            for (project in projects) {
-                                try {
-                                    val sessions = api.listSessions(conn, directory = project.worktree)
-                                    eventReducer.setSessions(server.id, sessions)
-                                    totalSessions += sessions.size
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "[${server.displayName}] Failed to pre-load sessions for project ${project.displayName}: ${e.message}")
-                                }
+                        for (directory in api.sessionListDirectories(conn, projects)) {
+                            try {
+                                val sessions = api.listSessions(conn, directory)
+                                eventReducer.setSessions(server.id, sessions)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.e(TAG, "[${server.displayName}] Failed to pre-load checkout $directory", e)
                             }
-                            Log.i(TAG, "[${server.displayName}] Pre-loaded $totalSessions sessions across ${projects.size} projects")
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -572,17 +649,13 @@ class OpenCodeConnectionService : Service() {
                         conn = conn,
                         onOpen = {
                             if (connections[server.id]?.sseJob === currentJob) {
+                                api.notifyServerCatalogChanged(conn)
                                 updateServerConnected(server.id, true, currentJob)
                                 attempt = 0
                                 failureStartedAt = null
                             }
                         },
                     )
-                        .catch { error ->
-                            Log.e(TAG, "[${server.displayName}] SSE stream error", error)
-                            updateServerConnected(server.id, false, currentJob)
-                            throw error
-                        }
                         .collect { scoped ->
                             if (connections[server.id]?.sseJob !== currentJob) return@collect
                             val event = scoped.event
@@ -597,26 +670,30 @@ class OpenCodeConnectionService : Service() {
                             }
                         }
 
-                    // Flow completed normally (server closed connection)
+                    if (!isActive || connections[server.id]?.sseJob !== currentJob) return@launch
+                    // Flow completed normally (server closed connection).
                     Log.w(TAG, "[${server.displayName}] SSE stream completed")
                     updateServerConnected(server.id, false, currentJob)
                 } catch (e: CancellationException) {
                     if (BuildConfig.DEBUG) Log.d(TAG, "[${server.displayName}] SSE job cancelled, not reconnecting")
                     throw e
                 } catch (e: dev.minios.ocremote.data.api.SseAuthException) {
+                    if (!isActive || connections[server.id]?.sseJob !== currentJob) return@launch
                     Log.e(TAG, "[${server.displayName}] Authentication failed; automatic reconnect stopped", e)
                     updateServerConnected(server.id, false, currentJob)
                     cleanupTerminatedConnection(server.id, currentJob)
                     break
                 } catch (e: dev.minios.ocremote.data.api.SseConnectionException) {
-                    Log.e(TAG, "[${server.displayName}] SSE connection failed: ${e.message}")
+                    if (!isActive || connections[server.id]?.sseJob !== currentJob) return@launch
+                    Log.e(TAG, "[${server.displayName}] SSE connection failed: ${e.message ?: e.javaClass.simpleName}", e)
                     updateServerConnected(server.id, false, currentJob)
                     if (!e.retryable) {
                         cleanupTerminatedConnection(server.id, currentJob)
                         break
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "[${server.displayName}] SSE connection failed: ${e.message}")
+                    if (!isActive || connections[server.id]?.sseJob !== currentJob) return@launch
+                    Log.e(TAG, "[${server.displayName}] SSE connection failed: ${e.message ?: e.javaClass.simpleName}", e)
                     updateServerConnected(server.id, false, currentJob)
                 }
 
@@ -640,8 +717,9 @@ class OpenCodeConnectionService : Service() {
     }
 
     private suspend fun reconcileServerState(server: ServerConfig, conn: ServerConnection) {
+        val eventReducer = this.eventReducer.forServer(server.id)
         val directories = try {
-            api.listProjects(conn).map { it.worktree }.ifEmpty { listOf(null) }
+            api.sessionListDirectories(conn, api.listProjects(conn))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -695,6 +773,7 @@ class OpenCodeConnectionService : Service() {
                     SseEvent.QuestionAsked(
                         id = request.id,
                         sessionId = request.sessionId,
+                        nativeForm = request.nativeForm,
                         questions = request.questions.map { question ->
                             SseEvent.QuestionAsked.Question(
                                 header = question.header,
@@ -729,7 +808,7 @@ class OpenCodeConnectionService : Service() {
 
         _connectedServerIds.update { it - serverId }
         _connectingServerIds.update { it - serverId }
-        eventReducer.clearTransientForServer(serverId)
+        clearConnectionTransientState(serverId)
 
         if (connections.isEmpty()) {
             releaseWakeLock()
@@ -742,6 +821,7 @@ class OpenCodeConnectionService : Service() {
         }
     }
 
+    @Synchronized
     private fun updateServerConnected(serverId: String, connected: Boolean, expectedJob: Job) {
         var changed = false
         connections.computeIfPresent(serverId) { _, state ->
@@ -754,6 +834,7 @@ class OpenCodeConnectionService : Service() {
             }
         }
         if (!changed) return
+        dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.setServerAvailable(serverId, connected)
         if (connected) {
             _connectingServerIds.update { it - serverId }
             _connectedServerIds.update { it + serverId }
@@ -762,6 +843,11 @@ class OpenCodeConnectionService : Service() {
             _connectingServerIds.update { it + serverId }
         }
         updatePersistentNotification()
+    }
+
+    private fun clearConnectionTransientState(serverId: String) {
+        dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.setServerAvailable(serverId, false)
+        eventReducer.clearTransientForServer(serverId)
     }
 
     private suspend fun calculateBackoff(attempt: Int): Long {
@@ -781,17 +867,26 @@ class OpenCodeConnectionService : Service() {
      * Child sessions should not trigger user-facing notifications,
      * matching the behavior of the official opencode WebUI and TUI.
      */
-    private fun isChildSession(sessionId: String): Boolean {
-        val session = eventReducer.sessions.value.find { it.id == sessionId }
+    private fun isChildSession(serverId: String, sessionId: String): Boolean {
+        val session = eventReducer.forServer(serverId).sessions.value.find { it.id == sessionId }
         return session?.parentId != null
     }
 
     private fun processEvent(server: ServerConfig, event: SseEvent, directory: String?, workspaceId: String?) {
         eventReducer.processEvent(event, server.id, directory, workspaceId)
+        if (event is SseEvent.ServerCatalogChanged) getServerConnection(server)?.let { conn ->
+            serviceScope.launch {
+                try {
+                    if (api.serverProtocol(conn) == dev.minios.ocremote.data.api.ServerProtocol.V2) api.invalidateProviderCatalog(conn, directory)
+                    else api.notifyServerCatalogChanged(conn)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Log.e(TAG, "Unable to invalidate changed server catalog", e) }
+            }
+        }
 
         when (event) {
             is SseEvent.SessionIdle -> {
-                if (isChildSession(event.sessionId)) return
+                if (isChildSession(server.id, event.sessionId)) return
                 serviceScope.launch {
                     if (!settingsRepository.notificationsEnabled.first()) return@launch
 
@@ -799,7 +894,7 @@ class OpenCodeConnectionService : Service() {
                     delay(250)
                     if (!connections.containsKey(server.id)) return@launch
 
-                    val assistantMessageId = latestNotifiableAssistantMessageId(event.sessionId)
+                    val assistantMessageId = latestNotifiableAssistantMessageId(server.id, event.sessionId)
                     if (assistantMessageId == null) {
                         if (BuildConfig.DEBUG) {
                             Log.d(TAG, "[${server.displayName}] Skip response-ready: no assistant text output (${event.sessionId})")
@@ -808,7 +903,7 @@ class OpenCodeConnectionService : Service() {
                     }
 
                     val previousNotified = lastNotifiedAssistantMessageBySession.put(
-                        event.sessionId,
+                        "${server.id}:${event.sessionId}",
                         assistantMessageId,
                     )
                     if (previousNotified == assistantMessageId) {
@@ -823,18 +918,20 @@ class OpenCodeConnectionService : Service() {
                 }
             }
             is SseEvent.PermissionAsked -> {
-                if (isChildSession(event.sessionId)) return
-                Log.i(TAG, "[${server.displayName}] Permission asked: ${event.permission}")
-                showPermissionNotification(server, event.sessionId, event.permission)
+                if (isChildSession(server.id, event.sessionId)) return
+                showPermissionNotification(server, event, directory, workspaceId)
             }
+            is SseEvent.PermissionReplied -> permissionNotifications.resolved(server.id, event.sessionId, event.requestId)
+            is SseEvent.SessionMoved -> permissionNotifications.resolved(server.id, event.sessionId)
+            is SseEvent.SessionDeleted -> permissionNotifications.resolved(server.id, event.info.id)
             is SseEvent.QuestionAsked -> {
-                if (isChildSession(event.sessionId)) return
+                if (isChildSession(server.id, event.sessionId)) return
                 Log.i(TAG, "[${server.displayName}] Question asked for session ${event.sessionId}")
                 val questionText = event.questions.firstOrNull()?.question ?: getString(R.string.notification_has_question, getString(R.string.notification_new_session))
                 showQuestionNotification(server, event.sessionId, questionText)
             }
             is SseEvent.SessionError -> {
-                if (event.sessionId != null && isChildSession(event.sessionId)) return
+                if (event.sessionId != null && isChildSession(server.id, event.sessionId)) return
                 Log.i(TAG, "[${server.displayName}] Session error: ${event.error.message}")
                 showErrorNotification(server, event.sessionId, event.error.message)
             }
@@ -848,12 +945,13 @@ class OpenCodeConnectionService : Service() {
         return connections[server.id]?.conn
     }
 
-    private fun getSessionInfo(sessionId: String): Pair<String?, String?> {
-        val session = eventReducer.sessions.value.find { it.id == sessionId }
+    private fun getSessionInfo(serverId: String, sessionId: String): Pair<String?, String?> {
+        val session = eventReducer.forServer(serverId).sessions.value.find { it.id == sessionId }
         return Pair(session?.title, session?.directory)
     }
 
-    private fun latestNotifiableAssistantMessageId(sessionId: String): String? {
+    private fun latestNotifiableAssistantMessageId(serverId: String, sessionId: String): String? {
+        val eventReducer = this.eventReducer.forServer(serverId)
         val sessionMessages = eventReducer.messages.value[sessionId] ?: return null
         val latestAssistant = sessionMessages
             .asReversed()
@@ -877,29 +975,12 @@ class OpenCodeConnectionService : Service() {
         return directory.trimEnd('/').substringAfterLast('/')
     }
 
-    private fun base64UrlEncode(value: String): String {
-        val encoded = android.util.Base64.encodeToString(
-            value.toByteArray(Charsets.UTF_8),
-            android.util.Base64.NO_WRAP
-        )
-        return encoded
-            .replace('+', '-')
-            .replace('/', '_')
-            .replace("=", "")
-    }
-
-    private fun buildSessionPath(sessionId: String): String? {
-        val session = eventReducer.sessions.value.find { it.id == sessionId }
-        if (session == null) {
-            Log.w(TAG, "buildSessionPath: session $sessionId not found")
-            return null
-        }
-        val encodedDir = base64UrlEncode(session.directory)
-        return "/$encodedDir/session/$sessionId"
-    }
-
     private fun createSessionPendingIntent(server: ServerConfig, sessionId: String?, requestCode: Int): PendingIntent {
-        val sessionPath = sessionId?.let { buildSessionPath(it) }
+        val conn = ServerConnection.from(server.url, server.username, server.password)
+        val sessionPath = sessionId?.let {
+            dev.minios.ocremote.ui.navigation.sessionWebLink(server.url,
+                dev.minios.ocremote.data.api.ServerProtocolRegistry.knownProtocol(conn), it)?.path
+        }
 
         val intent = Intent(this, MainActivity::class.java).apply {
             action = ACTION_OPEN_SESSION
@@ -1075,10 +1156,10 @@ class OpenCodeConnectionService : Service() {
     // ============ Event Notifications (grouped by server) ============
 
     private suspend fun showTaskCompleteNotification(server: ServerConfig, sessionId: String) {
-        val (sessionTitle, _) = getSessionInfo(sessionId)
+        val (sessionTitle, _) = getSessionInfo(server.id, sessionId)
         val body = sessionTitle?.takeIf { it.isNotBlank() } ?: getString(R.string.notification_new_session)
 
-        val pendingIntent = createSessionPendingIntent(server, sessionId, sessionId.hashCode())
+        val pendingIntent = createSessionPendingIntent(server, sessionId, eventNotificationId(server.id, sessionId, 0))
 
         val silent = settingsRepository.silentNotifications.first()
         val channelId = if (silent) NOTIFICATION_CHANNEL_TASKS_SILENT_ID else NOTIFICATION_CHANNEL_TASKS_ID
@@ -1102,8 +1183,15 @@ class OpenCodeConnectionService : Service() {
         postEventNotification(server, sessionId, notifId, builder.build())
     }
 
-    private fun showPermissionNotification(server: ServerConfig, sessionId: String, permission: String) {
-        val (sessionTitle, directory) = getSessionInfo(sessionId)
+    private fun showPermissionNotification(
+        server: ServerConfig,
+        event: SseEvent.PermissionAsked,
+        eventDirectory: String?,
+        eventWorkspaceId: String?,
+    ) {
+        val session = eventReducer.forServer(server.id).sessions.value.firstOrNull { it.id == event.sessionId }
+        val directory = session?.directory?.takeIf { it.isNotBlank() } ?: eventDirectory?.takeIf { it.isNotBlank() }
+        val sessionTitle = session?.title
         val displayTitle = sessionTitle ?: getString(R.string.notification_new_session)
         val projectName = getProjectName(directory)
         val body = if (projectName != null) {
@@ -1112,27 +1200,13 @@ class OpenCodeConnectionService : Service() {
             getString(R.string.notification_needs_permission, displayTitle)
         }
 
-        val notifId = eventNotificationId(server.id, sessionId, 1000)
-        val pendingIntent = createSessionPendingIntent(server, sessionId, notifId)
-
-        val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_PERMISSIONS_ID)
-            .setContentTitle(getString(R.string.notification_permission_required))
-            .setContentText(body)
-            .setSubText(server.displayName)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .setVibrate(longArrayOf(0, 300, 100, 300))
-            .setGroup("server_${server.id}")
-            .build()
-
-        postEventNotification(server, sessionId, notifId, notification)
+        if (permissionNotifications.post(server, event, directory, session?.workspaceId ?: eventWorkspaceId, body)) {
+            showServerGroupSummary(server, displayName = server.name ?: server.host)
+        }
     }
 
     private fun showQuestionNotification(server: ServerConfig, sessionId: String, questionText: String) {
-        val (sessionTitle, directory) = getSessionInfo(sessionId)
+        val (sessionTitle, directory) = getSessionInfo(server.id, sessionId)
         val displayTitle = sessionTitle ?: getString(R.string.notification_new_session)
         val projectName = getProjectName(directory)
         val body = if (projectName != null) {
@@ -1162,7 +1236,7 @@ class OpenCodeConnectionService : Service() {
 
     private fun showErrorNotification(server: ServerConfig, sessionId: String?, error: String) {
         val body = if (sessionId != null) {
-            val (sessionTitle, _) = getSessionInfo(sessionId)
+            val (sessionTitle, _) = getSessionInfo(server.id, sessionId)
             sessionTitle ?: error.ifBlank { getString(R.string.error_unknown) }
         } else {
             error.ifBlank { getString(R.string.error_unknown) }
@@ -1207,10 +1281,10 @@ class OpenCodeConnectionService : Service() {
      * Post a group summary notification for a server so Android bundles
      * event notifications from the same server together.
      */
-    private fun showServerGroupSummary(server: ServerConfig) {
+    private fun showServerGroupSummary(server: ServerConfig, displayName: String = server.displayName) {
         val summaryId = serverGroupSummaryNotificationId(server.id)
         val summary = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_TASKS_SILENT_ID)
-            .setContentTitle(server.displayName)
+            .setContentTitle(displayName)
             .setContentText(getString(R.string.notification_group_summary))
             .setSmallIcon(R.mipmap.ic_launcher)
             .setGroup("server_${server.id}")

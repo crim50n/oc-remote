@@ -25,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -104,13 +103,16 @@ fun WorkspaceFilesScreen(
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
     viewModel: WorkspaceFilesViewModel = hiltViewModel(),
+    capabilitiesViewModel: dev.minios.ocremote.ui.screens.server.ServerSettingsCapabilitiesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
+    val editorState by viewModel.editorState.collectAsState()
+    val settingsCapabilities by capabilitiesViewModel.capabilities.collectAsState()
+    val additionalApiFeatures by capabilitiesViewModel.additionalApiFeatures.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showActions by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
-    var editText by rememberSaveable(state.preview?.node?.path) { mutableStateOf("") }
+    val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
     var uploadSource by rememberSaveable { mutableStateOf<String?>(null) }
     var uploadPath by rememberSaveable { mutableStateOf("") }
     val uploadLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -139,19 +141,22 @@ fun WorkspaceFilesScreen(
         if (uri != null) viewModel.savePreview(uri)
     }
     val navigateBack = {
-        if (viewModel.openedFromChatLink || !viewModel.navigateUp()) onNavigateBack()
+        if (editorState.editor != null) viewModel.closeEditor()
+        else onNavigateBack()
     }
 
     BackHandler(onBack = navigateBack)
+    val fileLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(viewModel, fileLifecycle) {
+        fun updateVisibility() = viewModel.setVisible(fileLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ -> updateVisibility() }
+        fileLifecycle.addObserver(observer); updateVisibility()
+        onDispose { fileLifecycle.removeObserver(observer); viewModel.setVisible(false) }
+    }
     fun openDownloaded(file: DownloadedWorkspaceFile, share: Boolean = false) {
+        if (!fileLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
         try {
-            if (!share && file.mime == "application/vnd.android.package-archive" && !context.packageManager.canRequestPackageInstalls()) {
-                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    android.net.Uri.parse("package:${context.packageName}")))
-            } else {
-                val intent = workspaceOpenIntent(file, share)
-                context.startActivity(if (share) android.content.Intent.createChooser(intent, file.name) else intent)
-            }
+            context.startActivity(workspaceLaunchIntent(context, file, share))
         } catch (e: Exception) {
             dev.minios.ocremote.logging.AppLogger.e("WorkspaceFiles", "Unable to open downloaded file", e)
             scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.workspace_no_viewer)) }
@@ -170,6 +175,18 @@ fun WorkspaceFilesScreen(
                 WorkspaceFileEvent.Uploaded -> snackbarHostState.showSnackbar(context.getString(R.string.workspace_upload_complete))
             }
         }
+    }
+    LaunchedEffect(editorState.editor, editorState.draft?.savedSubmission) {
+        viewModel.closeSavedEditor()
+    }
+
+    if (editorState.draft != null) {
+        WorkspaceFileEditorSurface(editorState, isServerConnected, isServerConnecting, state.fileChanged,
+            wordWrap = wordWrap, onWordWrap = viewModel::setWordWrap,
+            onEdit = viewModel::editText, onRecover = viewModel::recoverEditorDraft,
+            onSave = viewModel::saveText, onClose = viewModel::closeEditor,
+            onConnect = onConnectServer, snackbarHost = snackbarHostState)
+        return
     }
 
     Scaffold(
@@ -263,6 +280,9 @@ fun WorkspaceFilesScreen(
                     Box {
                         IconButton(onClick = { showActions = true }) { Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options)) }
                         AppDropdownMenu(showActions, { showActions = false }) {
+                            AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
+                                onClick = { showActions = false; openDownloads() },
+                                leadingIcon = { Icon(Lucide.Download, null) })
                             if (!preview?.content?.diff.isNullOrBlank()) AppDropdownMenuItem(
                                 text = { Text(stringResource(if (showDiff) R.string.workspace_show_source else R.string.workspace_show_diff)) },
                                 onClick = { showDiff = !showDiff }, leadingIcon = { Icon(Lucide.GitBranch, null) },
@@ -274,6 +294,12 @@ fun WorkspaceFilesScreen(
                             )
                             AppDropdownMenuItem(text = { Text(stringResource(R.string.retry)) }, enabled = isServerConnected,
                                 onClick = viewModel::retry, leadingIcon = { Icon(Lucide.RefreshCw, null) })
+                            if (additionalApiFeatures && settingsCapabilities.v1 && state.capabilities.gitStatus) AppDropdownMenuItem(
+                                text = { Text(stringResource(R.string.workspace_patch_title)) },
+                                enabled = isServerConnected,
+                                onClick = { showActions = false; viewModel.patchController.open() },
+                                leadingIcon = { Icon(Lucide.GitBranch, null) },
+                            )
                             if (preview != null && (previewBytes != null || state.capabilities.rawDownload || preview.requiresDownload)) {
                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_share_file)) },
                                     enabled = state.transfer == null, onClick = { viewModel.openExternally(share = true) },
@@ -281,10 +307,15 @@ fun WorkspaceFilesScreen(
                             }
                             if (state.capabilities.write && isTextPreview && preview != null && preview.content.content.length <= 1_000_000) {
                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_edit_file)) },
-                                    enabled = isServerConnected && !state.isSaving,
-                                    onClick = { editText = previewBytes?.toString(Charsets.UTF_8).orEmpty(); editing = true },
+                                    enabled = isServerConnected && !state.isLoading,
+                                    onClick = { showActions = false; viewModel.openEditor() },
                                     leadingIcon = { Icon(Lucide.Pencil, null) })
                             }
+                            if (state.capabilities.write && preview != null) AppDropdownMenuItem(
+                                text = { Text(stringResource(R.string.workspace_edit_external)) },
+                                enabled = isServerConnected && state.transfer == null && !state.isLoading,
+                                onClick = { showActions = false; viewModel.editExternally() },
+                                leadingIcon = { Icon(Lucide.ExternalLink, null) })
                             if (preview == null && state.capabilities.textSearch) {
                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_search_contents)) }, enabled = isServerConnected,
                                     onClick = { searchVisible = true; viewModel.setContentSearch(!state.searchContents) },
@@ -302,13 +333,13 @@ fun WorkspaceFilesScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            state.transfer?.let { transfer ->
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (state.fileChanged && state.preview != null) {
                 androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.workspace_transfer_progress, transfer.bytes / 1024),
-                        modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = viewModel::cancelTransfer) { Text(stringResource(R.string.cancel)) }
+                    Text(stringResource(R.string.workspace_file_changed), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = viewModel::retry, enabled = isServerConnected && !state.isLoading) {
+                        Text(stringResource(R.string.usage_refresh))
+                    }
                 }
             }
             if (searchVisible && state.preview == null) OutlinedTextField(
@@ -333,7 +364,8 @@ fun WorkspaceFilesScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
+                        val availability = state.availability
+                        if (availability?.allowsActions == false) dev.minios.ocremote.ui.components.ApiFeatureMessage(availability) else Text(
                             text = state.error ?: stringResource(R.string.workspace_load_failed),
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -361,6 +393,8 @@ fun WorkspaceFilesScreen(
                     loading = state.gitDiffLoading, error = state.gitDiffError, connected = isServerConnected,
                     onMode = viewModel::loadGitStatus, onSelect = viewModel::openGitDiff,
                     wordWrap = wordWrap, onWordWrapChange = viewModel::setWordWrap,
+                    base = state.gitBase, inferredBase = state.gitInferredBase, branches = state.gitBranches,
+                    baseError = state.gitBaseError, onBase = viewModel::setGitBase,
                 )
                 state.searchContents && state.searchQuery.isNotBlank() -> LazyColumn(Modifier.fillMaxSize()) {
                     items(state.matches) { match ->
@@ -393,29 +427,22 @@ fun WorkspaceFilesScreen(
         }
         }
     }
-    if (editing) AppDialog(onDismissRequest = { editing = false }, modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
-        OutlinedTextField(editText, { editText = it }, label = { Text(state.preview?.node?.name.orEmpty()) },
-            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).padding(12.dp), minLines = 1, maxLines = 20)
-        dev.minios.ocremote.ui.components.AppDialogActions(
-            dismissText = stringResource(R.string.cancel), confirmText = stringResource(R.string.workspace_save_file),
-            onDismiss = { editing = false }, onConfirm = { viewModel.saveText(editText); editing = false },
-            confirmEnabled = isServerConnected && !state.isSaving, modifier = Modifier.padding(8.dp),
-        )
-    }
+    if (settingsCapabilities.v1) WorkspacePatchDialog(viewModel, isServerConnected)
     if (uploadSource != null) AppDialog(onDismissRequest = { uploadSource = null }, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        Text(stringResource(R.string.workspace_upload_file), Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
-        OutlinedTextField(uploadPath, { uploadPath = it }, label = { Text(stringResource(R.string.workspace_destination_path)) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true)
-        Text(stringResource(R.string.workspace_upload_overwrite), Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
-        dev.minios.ocremote.ui.components.AppDialogActions(
-            dismissText = stringResource(R.string.cancel), confirmText = stringResource(R.string.workspace_upload_file),
-            onDismiss = { uploadSource = null }, onConfirm = {
-                uploadSource?.let { viewModel.upload(android.net.Uri.parse(it), uploadPath) }
+        val submitUpload = {
+            if (uploadPath.isNotBlank() && isServerConnected) {
+                val source = uploadSource
                 uploadSource = null
-            }, confirmEnabled = uploadPath.isNotBlank() && isServerConnected, modifier = Modifier.padding(8.dp),
-        )
+                source?.let { viewModel.upload(android.net.Uri.parse(it), uploadPath) }
+            }
+        }
+        Text(stringResource(R.string.workspace_upload_file), Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+        Column(Modifier.padding(16.dp)) {
+            WorkspaceUploadDestinationFields(uploadPath, { uploadPath = it },
+                canSubmit = uploadPath.isNotBlank() && isServerConnected, onSubmit = submitUpload,
+                onDismiss = { uploadSource = null })
+        }
     }
     }
 }

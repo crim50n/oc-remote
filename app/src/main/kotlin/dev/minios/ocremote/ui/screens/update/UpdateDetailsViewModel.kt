@@ -56,5 +56,7 @@ class UpdateDetailsViewModel @Inject constructor(private val repository: UpdateR
     }
 
     fun prepareInstall(release: AvailableUpdate) { viewModelScope.launch { repository.prepareInstall(release) } }
+    fun cancelUpdateDownload() = repository.cancelDownload()
+    fun dismissUpdateError() = repository.dismissTransferError()
     fun installerLaunched() = repository.markInstallerLaunched()
 }

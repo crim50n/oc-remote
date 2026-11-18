@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Only the isolated benchmark build type. Never merged into debug/release. -->
+    <application android:allowBackup="false" tools:replace="android:allowBackup">
+        <profileable android:shell="true" />
+    </application>
+</manifest>

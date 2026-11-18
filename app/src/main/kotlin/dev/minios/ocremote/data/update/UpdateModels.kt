@@ -6,7 +6,6 @@ import kotlinx.serialization.Serializable
 private const val REPOSITORY_HOST = "github.com"
 private const val REPOSITORY_OWNER = "crim50n"
 private const val REPOSITORY_NAME = "oc-remote"
-private const val APPLICATION_ID = "dev.minios.ocremote"
 
 @Serializable
 data class UpdateManifestDto(
@@ -26,6 +25,16 @@ data class GitHubReleaseDto(
     val prerelease: Boolean = false,
     val body: String? = null,
     @SerialName("published_at") val publishedAt: String? = null,
+    val assets: List<GitHubReleaseAssetDto> = emptyList(),
+)
+
+@Serializable
+data class GitHubReleaseAssetDto(
+    val name: String = "",
+    @SerialName("browser_download_url") val browserDownloadUrl: String = "",
+    val digest: String? = null,
+    val state: String? = null,
+    val size: Long? = null,
 )
 
 @Serializable
@@ -45,12 +54,15 @@ sealed interface UpdateState {
     data object Checking : UpdateState
     data object UpToDate : UpdateState
     open class Available(open val release: AvailableUpdate) : UpdateState
-    class Downloading(release: AvailableUpdate, val progressPercent: Int?) : Available(release)
+    class Downloading(release: AvailableUpdate, val progressPercent: Int?, val bytes: Long = 0) : Available(release)
     class ReadyToInstall(release: AvailableUpdate, val apkPath: String) : Available(release)
     data class Error(val message: String, val release: AvailableUpdate? = null) : UpdateState
 }
 
 object UpdatePolicy {
+    internal const val APPLICATION_ID = "dev.minios.ocremote"
+    internal const val MAX_APK_BYTES = 250L * 1024 * 1024
+
     internal fun withReleaseNotes(release: AvailableUpdate, dto: GitHubReleaseDto): AvailableUpdate {
         require(!dto.draft && !dto.prerelease && dto.tagName == "v${release.versionName}" && dto.htmlUrl == release.releaseUrl)
         return release.copy(releaseNotes = dto.body.orEmpty().take(32 * 1024), publishedAt = dto.publishedAt)
@@ -63,6 +75,9 @@ object UpdatePolicy {
     fun manifestToRelease(dto: UpdateManifestDto): AvailableUpdate? {
         val versionName = dto.versionName.takeIf(::isValidVersionName) ?: return null
         if (dto.versionCode <= 0) return null
+        // Manifests must supply the complete rich contract, or discovery fields only.
+        val supplied = listOf(dto.packageName, dto.apkUrl, dto.sha256)
+        if (supplied.any { it != null } && supplied.any { it == null }) return null
         val release = AvailableUpdate(
             versionName = versionName,
             versionCode = dto.versionCode,
@@ -84,7 +99,8 @@ object UpdatePolicy {
     }
 
     fun hasValidReleaseUrl(release: AvailableUpdate): Boolean {
-        return release.releaseUrl == "$RELEASE_URL_PREFIX${releaseTag(release.versionName)}"
+        return isValidVersionName(release.versionName) &&
+            release.releaseUrl == "$RELEASE_URL_PREFIX${releaseTag(release.versionName)}"
     }
 
     fun isInstallable(release: AvailableUpdate): Boolean {
@@ -92,7 +108,8 @@ object UpdatePolicy {
     }
 
     fun isInstallableOrDiscoveryOnly(release: AvailableUpdate): Boolean {
-        return hasValidReleaseUrl(release) && hasValidRichMetadata(release)
+        return hasValidReleaseUrl(release) && (release.versionCode == null || release.versionCode > 0) &&
+            hasValidRichMetadata(release)
     }
 
     fun isNewer(release: AvailableUpdate, installedVersionCode: Int, installedVersionName: String): Boolean {
@@ -117,11 +134,40 @@ object UpdatePolicy {
     private fun hasValidRichMetadata(release: AvailableUpdate): Boolean {
         val supplied = listOf(release.packageName, release.apkUrl, release.sha256)
         if (supplied.all { it == null }) return true
-        if (supplied.any { it == null }) return false
-        return release.packageName == APPLICATION_ID &&
+        // GitHub assets attest the bytes, not the Android package or version code. A code
+        // must come from a manifest; an absent package is checked against APPLICATION_ID
+        // when inspecting the APK, never inferred into the release metadata.
+        return (release.packageName == null || release.packageName == APPLICATION_ID) &&
+            (release.versionCode ?: 0) > 0 &&
             release.apkUrl == expectedApkUrl(release.versionName) &&
             release.sha256?.matches(Regex("^[0-9a-fA-F]{64}$")) == true
     }
+
+    internal fun withGitHubApk(release: AvailableUpdate, dto: GitHubReleaseDto): AvailableUpdate {
+        val enriched = withReleaseNotes(release, dto) // Exact tag, URL and stable published release only.
+        if ((release.versionCode ?: 0) <= 0) return enriched
+        val asset = dto.assets.singleOrNull {
+            it.name == "oc-remote-${release.versionName}.apk"
+        } ?: return enriched
+        if (!isValidAsset(asset, "oc-remote-${release.versionName}.apk", expectedApkUrl(release.versionName), MAX_APK_BYTES)) {
+            return enriched
+        }
+        val digest = asset.digest?.takeIf { it.matches(Regex("^sha256:[0-9a-fA-F]{64}$")) }
+            ?.removePrefix("sha256:")?.lowercase() ?: return enriched
+        return enriched.copy(apkUrl = asset.browserDownloadUrl, sha256 = digest).takeIf(::isInstallable) ?: enriched
+    }
+
+    internal fun manifestAssetUrl(release: AvailableUpdate, dto: GitHubReleaseDto): String? {
+        withReleaseNotes(release, dto)
+        val asset = dto.assets.singleOrNull { it.name == "update.json" } ?: return null
+        val url = "https://$REPOSITORY_HOST/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/download/" +
+            "${releaseTag(release.versionName)}/update.json"
+        return asset.browserDownloadUrl.takeIf { isValidAsset(asset, "update.json", url, 8 * 1024L) }
+    }
+
+    private fun isValidAsset(asset: GitHubReleaseAssetDto, name: String, url: String, maxBytes: Long): Boolean =
+        asset.name == name && asset.browserDownloadUrl == url && asset.state == "uploaded" &&
+            asset.size?.let { it in 1..maxBytes } == true
 
     private fun expectedApkUrl(versionName: String): String {
         return "https://$REPOSITORY_HOST/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/download/" +

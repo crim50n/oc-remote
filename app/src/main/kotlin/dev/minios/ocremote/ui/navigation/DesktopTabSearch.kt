@@ -17,19 +17,28 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.PageTab
+import dev.minios.ocremote.data.repository.SessionTab
 import dev.minios.ocremote.data.repository.WorkspaceTab
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 
+internal fun ordinaryWorkspaceTabs(tabs: List<WorkspaceTab>, sessions: List<Session>): List<WorkspaceTab> {
+    val internalKeys = sessions.filter { it.isVoiceReasoning && it.serverId != null }.mapTo(mutableSetOf()) {
+        "${it.serverId}:${it.id}"
+    }
+    return tabs.filterNot { it is SessionTab && it.key in internalKeys }
+}
+
 internal fun filterWorkspaceTabs(tabs: List<WorkspaceTab>, servers: List<ServerConfig>, sessions: List<Session>, query: String): List<WorkspaceTab> {
+    val ordinary = ordinaryWorkspaceTabs(tabs, sessions)
     val needle = query.trim()
-    if (needle.isEmpty()) return tabs
+    if (needle.isEmpty()) return ordinary
     val names = servers.associate { it.id to it.displayName }
-    val directories = sessions.associate { it.id to it.directory }
-    return tabs.filter { tab ->
-        listOf(tab.title, names[tab.serverId].orEmpty(), directories[tab.sessionId].orEmpty(), (tab as? PageTab)?.directory.orEmpty())
+    val directories = sessions.associate { (it.serverId?.let { serverId -> "$serverId:${it.id}" } ?: it.id) to it.directory }
+    return ordinary.filter { tab ->
+        listOf(tab.title, names[tab.serverId].orEmpty(), (directories[tab.key] ?: directories[tab.sessionId]).orEmpty(), (tab as? PageTab)?.directory.orEmpty())
             .any { it.contains(needle, ignoreCase = true) }
     }
 }

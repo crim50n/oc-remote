@@ -9,12 +9,33 @@ import java.security.MessageDigest
 import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 @Singleton
 class MessageImageCache @Inject constructor(
     @ApplicationContext context: Context,
 ) {
     private val directory = File(context.cacheDir, "message-images")
+    private val mediaSlots = Semaphore(2)
+
+    suspend fun cacheMedia(uri: String, download: suspend (java.io.OutputStream) -> Unit): String = mediaSlots.withPermit {
+        withContext(Dispatchers.IO) {
+            val hash = requireNotNull(mediaReferenceHash(uri)) { "Invalid media reference" }
+            check(directory.exists() || directory.mkdirs()) { "Cannot create media cache" }
+            val target = File(directory, "$hash.img")
+            if (target.isFile) { target.setLastModified(System.currentTimeMillis()); return@withContext target.toURI().toString() }
+            pruneCache()
+            val temporary = File.createTempFile("media-", ".part", directory)
+            try {
+                FileOutputStream(temporary).use { download(it) }
+                check(temporary.renameTo(target)) { "Cannot finalize media cache" }
+                target.toURI().toString()
+            } finally { temporary.delete() }
+        }
+    }
 
     @Synchronized
     fun cacheDataUrl(value: String): String? {
@@ -67,12 +88,13 @@ class MessageImageCache @Inject constructor(
     }
 
     private fun pruneCache() {
-        val files = directory.listFiles()?.sortedBy(File::lastModified).orEmpty()
+        val files = directory.listFiles()?.filterNot { it.name.endsWith(".part") || it.name.endsWith(".tmp") }
+            ?.sortedBy(File::lastModified).orEmpty()
         val staleBefore = System.currentTimeMillis() - CACHE_MAX_AGE_MS
         files.filter { it.lastModified() < staleBefore }.forEach(File::delete)
         var totalBytes = directory.listFiles()?.sumOf(File::length) ?: 0L
         if (totalBytes <= CACHE_MAX_BYTES) return
-        directory.listFiles()?.sortedBy(File::lastModified)?.forEach { file ->
+        files.forEach { file ->
             val size = file.length()
             if (totalBytes > CACHE_MAX_BYTES && file.delete()) totalBytes -= size
         }

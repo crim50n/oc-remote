@@ -12,6 +12,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -23,13 +26,16 @@ internal const val DEFAULT_TERMINAL_FONT_SIZE_SP = 13f
 
 internal fun isMissingPtyFailure(error: Throwable): Boolean {
     return generateSequence(error) { it.cause }
-        .any { cause -> cause.message?.contains("404 Not Found", ignoreCase = true) == true }
+        .take(8).any { cause -> cause is dev.minios.ocremote.data.api.OpenCodeHttpException && cause.statusCode == 404 ||
+            cause.message?.contains("404 Not Found", ignoreCase = true) == true }
 }
 
 enum class TerminalTabState {
     Starting,
+    Connecting,
     Connected,
     Reconnecting,
+    Inactive,
     Disconnected,
     Exited,
 }
@@ -41,7 +47,8 @@ enum class TerminalRecoveryAction {
 }
 
 internal fun terminalRecoveryAction(state: TerminalTabState, hasPty: Boolean): TerminalRecoveryAction = when {
-    state == TerminalTabState.Connected || state == TerminalTabState.Starting -> TerminalRecoveryAction.None
+    state == TerminalTabState.Connected || state == TerminalTabState.Starting || state == TerminalTabState.Connecting ||
+        state == TerminalTabState.Reconnecting || state == TerminalTabState.Inactive -> TerminalRecoveryAction.None
     state == TerminalTabState.Exited || !hasPty -> TerminalRecoveryAction.Restart
     else -> TerminalRecoveryAction.Reconnect
 }
@@ -51,14 +58,20 @@ data class TerminalTabUi(
     val title: String,
     val state: TerminalTabState,
     val hasPty: Boolean,
+    val persistent: Boolean = false,
 ) {
     val connected: Boolean get() = state == TerminalTabState.Connected
-    val recoveryAction: TerminalRecoveryAction get() = terminalRecoveryAction(state, hasPty)
+    val connectionBusy: Boolean get() = state == TerminalTabState.Starting || state == TerminalTabState.Connecting ||
+        state == TerminalTabState.Reconnecting
+    val showConnectionStatus: Boolean get() = !connected && state != TerminalTabState.Inactive
+    val recoveryAction: TerminalRecoveryAction get() = if (persistent && state == TerminalTabState.Exited) TerminalRecoveryAction.None
+        else terminalRecoveryAction(state, hasPty)
 }
 
 internal class ServerTerminalWorkspace(
     private val api: OpenCodeApi,
     private val conn: ServerConnection,
+    private val workspaceId: String? = null,
 ) {
     private data class RuntimeTab(
         val id: String,
@@ -168,9 +181,10 @@ internal class ServerTerminalWorkspace(
                     title = tab.title,
                     cwd = cwd,
                     directory = tab.directory,
+                    workspaceId = workspaceId,
                 )
                 createdPtyId = info.id
-                val socket = api.openPtySocket(conn, info.id, cursor = 0, directory = tab.directory)
+                val socket = api.openPtySocket(conn, info.id, cursor = 0, directory = tab.directory, workspaceId = workspaceId)
 
                 val accepted = synchronized(lock) {
                     if (!serverAvailable || tabs.none { it.id == tab.id }) {
@@ -184,7 +198,7 @@ internal class ServerTerminalWorkspace(
                 }
                 if (!accepted) {
                     socket.close()
-                    api.removePty(conn, info.id)
+                    api.removePty(conn, info.id, tab.directory, workspaceId)
                     return@launch
                 }
 
@@ -193,7 +207,8 @@ internal class ServerTerminalWorkspace(
             } catch (e: CancellationException) {
                 createdPtyId?.let { ptyId ->
                     withContext(NonCancellable) {
-                        runCatching { api.removePty(conn, ptyId) }
+                        try { withTimeoutOrNull(2000) { api.removePty(conn, ptyId, tab.directory, workspaceId) } }
+                        catch (cleanup: Exception) { Log.e(WORKSPACE_TAG, "Unable to clean up cancelled PTY", java.io.IOException(cleanup.javaClass.simpleName)) }
                     }
                 }
                 synchronized(lock) {
@@ -209,8 +224,9 @@ internal class ServerTerminalWorkspace(
                 Log.e(WORKSPACE_TAG, "Failed to create tab", e)
                 createdPtyId?.let { ptyId ->
                     try {
-                        api.removePty(conn, ptyId)
-                    } catch (_: Exception) {
+                        api.removePty(conn, ptyId, tab.directory, workspaceId)
+                    } catch (cleanup: Exception) {
+                        Log.e(WORKSPACE_TAG, "Unable to clean up failed PTY", java.io.IOException(cleanup.javaClass.simpleName))
                     }
                 }
                 synchronized(lock) {
@@ -262,7 +278,7 @@ internal class ServerTerminalWorkspace(
             } catch (_: Exception) {
             }
             try {
-                removed.ptyId?.let { api.removePty(conn, it) }
+                removed.ptyId?.let { api.removePty(conn, it, removed.directory, workspaceId) }
             } catch (_: Exception) {
             }
         }
@@ -311,6 +327,31 @@ internal class ServerTerminalWorkspace(
             if (activeTabLocked() == null) {
                 _activeFontSizeSp.value = clamped
             }
+        }
+    }
+
+    fun disposeTransport() {
+        serverAvailable = false
+        val sockets = synchronized(lock) {
+            val current = tabs.mapNotNull { it.socket }
+            tabs.forEach { tab ->
+                tab.socket = null
+                tab.readerJob?.cancel(); tab.reconnectJob?.cancel(); tab.resizeJob?.cancel(); tab.creationJob?.cancel()
+                tab.state = TerminalTabState.Disconnected
+            }
+            publishTabsLocked()
+            current
+        }
+        publishActiveState()
+        scope.launch {
+            try {
+                withTimeoutOrNull(2000) {
+                    coroutineScope { sockets.forEach { socket -> launch {
+                        try { socket.close() }
+                        catch (e: Exception) { Log.e(WORKSPACE_TAG, "Unable to detach terminal transport", java.io.IOException(e.javaClass.simpleName)) }
+                    } } }
+                }
+            } finally { scope.cancel() }
         }
     }
 
@@ -389,6 +430,7 @@ internal class ServerTerminalWorkspace(
                     cols = request.cols,
                     rows = request.rows,
                     directory = request.directory,
+                    workspaceId = workspaceId,
                 )
                 if (!ok) Log.w(WORKSPACE_TAG, "Resize rejected for tab ${request.tabId}")
             } catch (e: Exception) {
@@ -451,8 +493,9 @@ internal class ServerTerminalWorkspace(
                 } catch (_: Exception) {
                 }
                 try {
-                    tab.ptyId?.let { api.removePty(conn, it) }
-                } catch (_: Exception) {
+                    tab.ptyId?.let { api.removePty(conn, it, tab.directory, workspaceId) }
+                } catch (error: Exception) {
+                    Log.e(WORKSPACE_TAG, "Unable to remove terminal process", java.io.IOException(error.javaClass.simpleName))
                 }
             }
         }
@@ -498,7 +541,7 @@ internal class ServerTerminalWorkspace(
             val tab = tabs.firstOrNull { it.id == tabId } ?: return
             if (tab.socket !== socket) return
             tab.socket = null
-            tab.state = TerminalTabState.Reconnecting
+            tab.state = if (serverAvailable) TerminalTabState.Reconnecting else TerminalTabState.Disconnected
             tab.readerJob = null
             tab.resizeJob?.cancel()
             tab.resizeJob = null
@@ -552,7 +595,7 @@ internal class ServerTerminalWorkspace(
             if (delayMs > 0) kotlinx.coroutines.delay(delayMs)
 
             try {
-                val socket = api.openPtySocket(conn, snapshot.first, cursor = -1, directory = snapshot.second)
+                val socket = api.openPtySocket(conn, snapshot.first, cursor = -1, directory = snapshot.second, workspaceId = workspaceId)
                 synchronized(lock) {
                     val tab = tabs.firstOrNull { it.id == tabId }
                     if (tab == null || tab.ptyId != snapshot.first) {
@@ -622,11 +665,34 @@ internal class ServerTerminalWorkspace(
 
 internal object ServerTerminalRegistry {
     private val lock = Any()
-    private val byServer = mutableMapOf<String, ServerTerminalWorkspace>()
+    private data class ScopeKey(val serverId: String, val workspaceId: String?, val conn: ServerConnection)
+    private val byScope = mutableMapOf<ScopeKey, ServerTerminalWorkspace>()
+    private val availability = mutableMapOf<String, Boolean>()
 
-    fun workspaceFor(serverId: String, api: OpenCodeApi, conn: ServerConnection): ServerTerminalWorkspace {
+    fun workspaceFor(serverId: String, api: OpenCodeApi, conn: ServerConnection, workspaceId: String? = null): ServerTerminalWorkspace {
         synchronized(lock) {
-            return byServer.getOrPut(serverId) { ServerTerminalWorkspace(api, conn) }
+            val key = ScopeKey(serverId, workspaceId, conn)
+            return byScope.getOrPut(key) {
+                ServerTerminalWorkspace(api, conn, workspaceId).also { it.setServerAvailable(availability[serverId] == true) }
+            }
         }
+    }
+
+    fun setServerAvailable(serverId: String, available: Boolean) {
+        val workspaces = synchronized(lock) {
+            availability[serverId] = available
+            byScope.filterKeys { it.serverId == serverId }.values.toList()
+        }
+        workspaces.forEach { it.setServerAvailable(available) }
+    }
+
+    fun clearForServer(serverId: String) {
+        val workspaces = synchronized(lock) {
+            val removed = byScope.filterKeys { it.serverId == serverId }
+            removed.keys.forEach(byScope::remove)
+            availability.remove(serverId)
+            removed.values.toList()
+        }
+        workspaces.forEach { it.disposeTransport() }
     }
 }

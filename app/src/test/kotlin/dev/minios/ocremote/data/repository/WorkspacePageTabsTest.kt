@@ -39,4 +39,19 @@ class WorkspacePageTabsTest {
     fun serverPageRequiresAServerIdentity() {
         PageTab(WorkspacePage.FILES, "Files")
     }
+
+    @Test fun workspaceFileTabsRemainDistinctAcrossCloseAndRestore() {
+        val host = PageTab(WorkspacePage.FILES, "Files", serverId = "server", directory = "/project", filePath = "README.md")
+        val first = host.copy(workspaceId = "wrk_first")
+        val second = host.copy(workspaceId = "wrk_second")
+        val tabs = BrowserTabs().open(host).open(first).open(second)
+        assertEquals(3, tabs.tabs.size)
+        val closed = tabs.close(setOf(first.key), first.key)
+        val restored = json.decodeFromString<BrowserTabs>(json.encodeToString(closed.state)).restore()
+        assertEquals(first.key, restored.activeKey)
+        assertEquals(setOf(host.key, first.key, second.key), restored.state.tabs.map { it.key }.toSet())
+        assertEquals("wrk_first", (restored.state.tabs.single { it.key == first.key } as PageTab).workspaceId)
+        val legacy = json.decodeFromString<PageTab>("""{"page":"FILES","title":"Files","serverId":"server","directory":"/project","filePath":"README.md"}""")
+        assertEquals(host.key, legacy.key)
+    }
 }

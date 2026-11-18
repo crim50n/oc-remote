@@ -1,0 +1,161 @@
+package dev.minios.ocremote.voice
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dagger.hilt.android.EntryPointAccessors
+import dev.minios.ocremote.MainActivity
+import dev.minios.ocremote.R
+import dev.minios.ocremote.data.voice.*
+import dev.minios.ocremote.service.VoiceCallNotifications
+import dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/** Real microphone FGS, AudioRecord and audio focus. No provider/key, inference or audio export. */
+@RunWith(AndroidJUnit4::class)
+@androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+class VoiceBackgroundCallTest {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).use {
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText()
+    }
+    private suspend fun waitUntil(predicate: () -> Boolean) = withTimeout(15_000) {
+        while (!predicate()) delay(50)
+    }
+
+    @Test fun realMicrophoneServiceSurvivesStoppedUiRecreationAndScreenOffAndNotificationEndsIt(): Unit = runBlocking {
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33)
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        shell("input keyevent 224")
+        shell("wm dismiss-keyguard")
+        val runtime = EntryPointAccessors.fromApplication(context, VoiceBackgroundTestAccess::class.java).voiceCallRuntime()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val status = MutableStateFlow(VoiceCallStatus())
+        val samples = AtomicLong()
+        val released = AtomicBoolean()
+        val ready = CompletableDeferred<Unit>()
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        fun notification(): Notification? = notifications.activeNotifications
+            .singleOrNull { it.id == VoiceCallNotifications.NOTIFICATION_ID }?.notification
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        var work: Deferred<Unit>? = null
+        var callId: String? = null
+        try {
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            withContext(Dispatchers.Main.immediate) { check(runtime.state.value == null) }
+            work = scope.async {
+                runtime.run(VoiceSessionLaunch("fixture", "fixture-session", "/fixture", null, 1, 0,
+                    sessionCreatedAt = 1, sessionProjectId = "fixture"), status, {}, { muted ->
+                    status.value = VoiceCallStatus(VoiceCallPhase.ACTIVE, muted)
+                    muted
+                }) { current ->
+                    val focus = VoiceAudioFocus(context, VoiceAudioRouteControl(), current) {
+                        runtime.state.value?.id?.let(runtime::end)
+                    }
+                    try {
+                        focus.acquire(false)
+                    focus.awaitInitialRoute()
+                        withContext(Dispatchers.IO) {
+                            val size = maxOf(4096, AudioRecord.getMinBufferSize(16000,
+                                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT))
+                            val record = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000,
+                                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+                            try {
+                                check(record.state == AudioRecord.STATE_INITIALIZED)
+                                record.startRecording()
+                                check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                                status.value = VoiceCallStatus(VoiceCallPhase.ACTIVE)
+                                ready.complete(Unit)
+                                val buffer = ShortArray(800)
+                                while (isActive && current()) {
+                                    val count = record.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
+                                    check(count >= 0) { "AudioRecord stopped: $count" }
+                                    samples.addAndGet(count.toLong())
+                                    buffer.fill(0)
+                                    delay(10)
+                                }
+                            } finally {
+                                try { if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop() }
+                                finally { record.release(); released.set(true) }
+                            }
+                        }
+                    } finally { focus.close() }
+                }
+            }
+            work!!.invokeOnCompletion { failure -> if (failure != null) ready.completeExceptionally(failure) }
+            withTimeout(15_000) { ready.await() }
+            waitUntil { samples.get() >= 1600 && notification() != null }
+            callId = runtime.state.value!!.id
+            suspend fun stillCapturing(stage: String) {
+                val before = samples.get()
+                delay(1200)
+                withContext(Dispatchers.Main.immediate) {
+                    assertTrue(stage, runtime.isAdmitted(callId!!))
+                    assertTrue(stage, runtime.hasForegroundLease)
+                }
+                assertTrue("$stage: actual AudioRecord reads must continue", samples.get() > before + 1600)
+                assertFalse(stage, released.get())
+                assertNotNull(stage, notification())
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            stillCapturing("Activity ON_STOP")
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.recreate()
+            stillCapturing("Activity recreation")
+            shell("input keyevent 3")
+            waitUntil { scenario.state == Lifecycle.State.CREATED }
+            stillCapturing("Home / another window")
+            shell("input keyevent 223")
+            waitUntil { !power.isInteractive }
+            stillCapturing("screen off")
+            shell("input keyevent 224")
+            shell("wm dismiss-keyguard")
+            waitUntil { power.isInteractive }
+            stillCapturing("screen unlock")
+            // ActivityScenario cannot bring a task above Home. Use an actual foreground launch,
+            // as a launcher/user return does, then require the original scenario to be resumed.
+            shell("am start -W -f 0x34000000 -n ${context.packageName}/${MainActivity::class.java.name}")
+            waitUntil { scenario.state == Lifecycle.State.RESUMED }
+            stillCapturing("return to app")
+
+            val muteLabel = context.getString(R.string.voice_mute)
+            val mute = notification()!!.actions.single { it.title.toString() == muteLabel }.actionIntent
+            mute.send()
+            waitUntil { runtime.state.value?.status?.muted == true }
+            mute.send() // A stale notification action must not accidentally unmute.
+            delay(200)
+            assertTrue(runtime.state.value!!.status.muted)
+            val unmuteLabel = context.getString(R.string.voice_unmute)
+            waitUntil { notification()?.actions?.any { it.title.toString() == unmuteLabel } == true }
+            val end = notification()!!.actions.filter { it.title.toString() != unmuteLabel }.single().actionIntent
+            end.send()
+            waitUntil { runtime.state.value == null && released.get() && notification() == null }
+            withContext(Dispatchers.Main.immediate) { assertFalse(runtime.hasForegroundLease) }
+            assertTrue(work!!.isCancelled)
+        } finally {
+            shell("input keyevent 224")
+            shell("wm dismiss-keyguard")
+            withContext(Dispatchers.Main.immediate) { callId?.let(runtime::end) }
+            withTimeoutOrNull(10_000) { work?.cancelAndJoin() }
+            scope.cancel()
+            scenario.close()
+        }
+    }
+}

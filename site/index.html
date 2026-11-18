@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#080a0f">
+    <meta name="description" content="OC Remote is a native Android client for OpenCode. Run coding agents, manage sessions, and use a full terminal from anywhere.">
+    <meta property="og:title" content="OC Remote | OpenCode in your pocket">
+    <meta property="og:description" content="A native Android control surface for OpenCode servers.">
+    <meta property="og:image" content="assets/screenshots/chat.jpg">
+    <title>OC Remote | OpenCode in your pocket</title>
+    <link rel="icon" href="assets/icon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="noise" aria-hidden="true"></div>
+    <header class="nav-shell">
+        <nav class="nav wrap" aria-label="Primary navigation">
+            <a class="brand" href="#top" aria-label="OC Remote home">
+                <img src="assets/icon.png" alt="" width="36" height="36">
+                <span>OC Remote</span>
+            </a>
+            <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false">
+                <span></span><span></span>
+            </button>
+            <div class="nav-links">
+                <a href="#features">Features</a>
+                <a href="#screens">Screens</a>
+                <a href="#setup">Setup</a>
+                <a class="nav-github" href="https://github.com/crim50n/oc-remote" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+            </div>
+        </nav>
+    </header>
+
+    <main id="top">
+        <section class="hero wrap">
+            <div class="hero-copy reveal">
+                <div class="eyebrow"><span></span> Native Android client for OpenCode</div>
+                <h1>Your coding agent.<br><em>In your pocket.</em></h1>
+                <p class="hero-lead">Run sessions, answer permissions, inspect changes, and drop into a real terminal without staying chained to your desk.</p>
+                <div class="hero-actions">
+                    <a class="button button-primary" href="https://github.com/crim50n/oc-remote/releases/latest" target="_blank" rel="noreferrer">
+                        <span>Download APK</span>
+                        <small data-release>Latest release</small>
+                    </a>
+                    <a class="button button-ghost" href="#setup">Connect in 60 seconds</a>
+                </div>
+                <div class="hero-meta">
+                    <span>Android 8.0+</span>
+                    <span>Open source</span>
+                    <span>15 locales</span>
+                </div>
+            </div>
+
+            <div class="hero-visual reveal" style="--delay: 120ms">
+                <div class="orbit orbit-one"></div>
+                <div class="orbit orbit-two"></div>
+                <div class="status-chip status-chip-top"><i></i> Local OpenCode via Termux</div>
+                <div class="phone phone-hero">
+                    <img src="assets/screenshots/home.jpg" alt="OC Remote home screen with local and remote OpenCode servers">
+                </div>
+                <div class="status-chip status-chip-bottom"><strong>One app</strong> for every server</div>
+            </div>
+        </section>
+
+        <section class="signal-strip" aria-label="Highlights">
+            <div class="wrap signal-grid">
+                <div><strong>REST + SSE</strong><span>Live agent state</span></div>
+                <div><strong>PTY + WebSocket</strong><span>Real terminal I/O</span></div>
+                <div><strong>Multi-server</strong><span>One mobile control plane</span></div>
+                <div><strong>Local runtime</strong><span>OpenCode via Termux</span></div>
+            </div>
+        </section>
+
+        <section class="section wrap" id="features">
+            <div class="section-heading reveal">
+                <div class="section-index">01 / CONTROL SURFACE</div>
+                <h2>Not a web page in a shell.<br><span>A native command center.</span></h2>
+                <p>OC Remote is built around the way coding agents actually work: long-running sessions, streaming state, tool output, approvals, context pressure, and the occasional emergency terminal.</p>
+            </div>
+
+            <div class="bento">
+                <article class="card card-wide card-blue reveal">
+                    <div class="card-kicker">Stay in the loop</div>
+                    <h3>Follow every turn in real time</h3>
+                    <p>Stream Markdown, reasoning, tool calls, code, tables, and shell output. Stop, retry, copy, or continue without losing the thread.</p>
+                    <div class="stream-demo" aria-hidden="true">
+                        <div class="stream-line line-long"></div>
+                        <div class="stream-line line-mid"></div>
+                        <div class="tool-pill"><span>&gt;_</span> Running tests <i></i></div>
+                        <div class="stream-line line-short"></div>
+                    </div>
+                </article>
+
+                <article class="card card-terminal reveal" style="--delay: 80ms">
+                    <div class="card-kicker">Full-screen PTY</div>
+                    <h3>A terminal that belongs on mobile</h3>
+                    <div class="terminal-window" aria-label="Terminal example">
+                        <div class="terminal-title"><span></span><span></span><span></span><b>opencode</b></div>
+                        <pre><code><span class="term-dim">~/project</span> $ opencode
+<span class="term-blue">●</span> connected to session
+<span class="term-dim">agent</span> build
+<span class="term-cursor">_</span></code></pre>
+                    </div>
+                </article>
+
+                <article class="card card-sessions reveal">
+                    <div class="card-kicker">Across every server</div>
+                    <h3>Sessions that stay organized</h3>
+                    <p>Favorite, categorize, search, reorder, fork, export, and keep offline sessions visible.</p>
+                    <div class="category-row" aria-hidden="true">
+                        <span class="cat-all">All</span><span class="cat-cyan">Mobile</span><span class="cat-yellow">Projects</span>
+                    </div>
+                </article>
+
+                <article class="card card-context reveal" style="--delay: 80ms">
+                    <div class="context-ring" aria-hidden="true"><span>54<small>%</small></span></div>
+                    <div>
+                        <div class="card-kicker">Know the limits</div>
+                        <h3>Context, decoded</h3>
+                        <p>See input, output, reasoning, cache, cost, and remaining capacity.</p>
+                    </div>
+                </article>
+
+                <article class="card card-files reveal">
+                    <div>
+                        <div class="card-kicker">Bring the evidence</div>
+                        <h3>Attach more than screenshots</h3>
+                        <p>Send images, PDFs, source code, text, and configuration files from Android or reference files already in your project.</p>
+                    </div>
+                    <div class="file-stack" aria-hidden="true">
+                        <span>.KT</span><span>.PDF</span><span>.JSON</span>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <section class="section screens-section" id="screens">
+            <div class="wrap">
+                <div class="section-heading compact reveal">
+                    <div class="section-index">02 / THE APP</div>
+                    <h2>Built for the moments<br><span>between the commits.</span></h2>
+                    <p>Tap any screen for a closer look.</p>
+                </div>
+            </div>
+            <div class="screen-rail" role="list">
+                <button class="screen-card reveal" type="button" data-full="assets/screenshots/home.jpg" data-title="Local and remote servers" role="listitem">
+                    <img src="assets/screenshots/home.jpg" alt="Home screen with local and remote servers">
+                    <span><b>01</b> Servers</span>
+                </button>
+                <button class="screen-card reveal" type="button" data-full="assets/screenshots/favorites.jpg" data-title="Cross-server favorites" role="listitem">
+                    <img src="assets/screenshots/favorites.jpg" alt="Cross-server favorites with categories">
+                    <span><b>02</b> Favorites</span>
+                </button>
+                <button class="screen-card reveal" type="button" data-full="assets/screenshots/attachments.jpg" data-title="Flexible attachments" role="listitem">
+                    <img src="assets/screenshots/attachments.jpg" alt="Attachment picker">
+                    <span><b>03</b> Attachments</span>
+                </button>
+                <button class="screen-card reveal" type="button" data-full="assets/screenshots/actions.jpg" data-title="Session actions" role="listitem">
+                    <img src="assets/screenshots/actions.jpg" alt="Session action menu">
+                    <span><b>04</b> Actions</span>
+                </button>
+                <button class="screen-card reveal" type="button" data-full="assets/screenshots/context.jpg" data-title="Context usage" role="listitem">
+                    <img src="assets/screenshots/context.jpg" alt="Detailed context usage">
+                    <span><b>05</b> Context</span>
+                </button>
+                <button class="screen-card reveal" type="button" data-full="assets/screenshots/settings.jpg" data-title="Fine-grained settings" role="listitem">
+                    <img src="assets/screenshots/settings.jpg" alt="OC Remote settings">
+                    <span><b>06</b> Settings</span>
+                </button>
+            </div>
+        </section>
+
+        <section class="section wrap anywhere-section">
+            <div class="anywhere-grid">
+                <div class="section-heading reveal">
+                    <div class="section-index">03 / ANYWHERE</div>
+                    <h2>Your server.<br><span>Your network.</span><br>Your rules.</h2>
+                    <p>Connect to one OpenCode server or many. Keep a local runtime on your phone through Termux. OC Remote does not put a cloud service between you and your agent.</p>
+                    <div class="privacy-note"><i></i><span>Direct connection to infrastructure you control</span></div>
+                </div>
+                <div class="network-map reveal" style="--delay: 100ms" aria-label="Connection diagram">
+                    <div class="map-node map-phone"><img src="assets/icon.png" alt=""><span>OC Remote</span></div>
+                    <div class="map-line line-a"></div>
+                    <div class="map-line line-b"></div>
+                    <div class="map-line line-c"></div>
+                    <div class="map-node map-server server-a"><i></i><span>Home lab</span><small>Connected</small></div>
+                    <div class="map-node map-server server-b"><i></i><span>Workstation</span><small>Connected</small></div>
+                    <div class="map-node map-server server-c"><i></i><span>Termux</span><small>On device</small></div>
+                </div>
+            </div>
+        </section>
+
+        <section class="section setup-section" id="setup">
+            <div class="wrap">
+                <div class="section-heading compact reveal">
+                    <div class="section-index">04 / GET CONNECTED</div>
+                    <h2>From zero to agent<br><span>in three moves.</span></h2>
+                </div>
+                <div class="steps">
+                    <article class="step reveal">
+                        <span class="step-number">01</span>
+                        <h3>Start OpenCode</h3>
+                        <p>Expose your server on the network.</p>
+                        <code>opencode serve --hostname 0.0.0.0</code>
+                    </article>
+                    <article class="step reveal" style="--delay: 80ms">
+                        <span class="step-number">02</span>
+                        <h3>Add the server</h3>
+                        <p>Enter its URL and optional credentials in OC Remote.</p>
+                        <code>http://192.168.1.10:4096</code>
+                    </article>
+                    <article class="step reveal" style="--delay: 160ms">
+                        <span class="step-number">03</span>
+                        <h3>Open a session</h3>
+                        <p>Pick a project, choose your model, and keep shipping.</p>
+                        <div class="ready"><i></i> Ready</div>
+                    </article>
+                </div>
+            </div>
+        </section>
+
+        <section class="final-cta wrap reveal">
+            <div class="cta-glow" aria-hidden="true"></div>
+            <img src="assets/icon.png" alt="OC Remote app icon" width="84" height="84">
+            <div>
+                <div class="eyebrow"><span></span> Free and open source</div>
+                <h2>Leave the desk.<br>Keep the agent moving.</h2>
+            </div>
+            <a class="button button-light" href="https://github.com/crim50n/oc-remote/releases/latest" target="_blank" rel="noreferrer">Get OC Remote <span aria-hidden="true">↗</span></a>
+        </section>
+    </main>
+
+    <footer class="footer wrap">
+        <div class="brand footer-brand"><img src="assets/icon.png" alt="" width="32" height="32"><span>OC Remote</span></div>
+        <p>Unofficial community project. Not affiliated with the OpenCode team.</p>
+        <div class="footer-links">
+            <a href="https://github.com/crim50n/oc-remote" target="_blank" rel="noreferrer">Source</a>
+            <a href="https://github.com/crim50n/oc-remote/releases" target="_blank" rel="noreferrer">Releases</a>
+            <a href="https://github.com/crim50n/oc-remote/blob/master/LICENSE" target="_blank" rel="noreferrer">MIT License</a>
+        </div>
+    </footer>
+
+    <dialog class="lightbox" aria-label="Screenshot preview">
+        <button type="button" class="lightbox-close" aria-label="Close preview">Close</button>
+        <figure><img src="" alt=""><figcaption></figcaption></figure>
+    </dialog>
+
+    <script src="script.js"></script>
+</body>
+</html>

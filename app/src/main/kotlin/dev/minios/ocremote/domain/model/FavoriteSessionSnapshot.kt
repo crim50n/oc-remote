@@ -10,13 +10,16 @@ data class FavoriteSessionSnapshot(
     val title: String?,
     val createdAt: Long,
     val updatedAt: Long,
+    val archivedAt: Long? = null,
+    val metadata: SessionMetadata = SessionMetadata(),
 ) {
     fun toSession() = Session(
         id = id,
         projectId = projectId,
         directory = directory,
         title = title,
-        time = Session.Time(created = createdAt, updated = updatedAt),
+        time = Session.Time(created = createdAt, updated = updatedAt, archived = archivedAt),
+        metadata = metadata,
     )
 
     companion object {
@@ -27,6 +30,8 @@ data class FavoriteSessionSnapshot(
             title = session.title,
             createdAt = session.time.created,
             updatedAt = session.time.updated,
+            archivedAt = session.time.archived,
+            metadata = session.metadata,
         )
     }
 }

@@ -1,64 +1,199 @@
 package dev.minios.ocremote.ui.screens.chat
 
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
-import dev.minios.ocremote.ui.components.isAmoledTheme
+import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.ApiFeatureMessage
+import dev.minios.ocremote.domain.model.FeatureAvailability
 
 internal enum class SessionMenuAction {
     ATTACH, COMPRESS_IMAGES, TERMINAL, FILES, WEB, RELOAD, RENAME, NEW, FORK,
-    COMPACT, REVIEW, SHARE, UNSHARE, EXPORT, FULL_WIDTH, SETTINGS, SERVERS, ABOUT, ADD_SERVER,
+    COMPACT, REVIEW, EXPORT, FULL_WIDTH, SETTINGS, SERVERS, ABOUT, ADD_SERVER,
+    EXTENSIONS,
+    SCHEDULES,
+    ARTIFACTS,
+    SESSION_DETAILS,
+    SHELL_JOBS,
+    BACKGROUND,
+    GENERATE_CONTEXT,
+    GUI_PROTOTYPE,
+    CAPABILITIES,
+    COPY_ID,
+    VOICE_CONTROL,
+}
+
+private fun SessionMenuAction.label(): Int = when (this) {
+    SessionMenuAction.ATTACH -> R.string.chat_attach
+    SessionMenuAction.COMPRESS_IMAGES -> R.string.menu_compress_images
+    SessionMenuAction.TERMINAL -> R.string.tool_terminal
+    SessionMenuAction.FILES -> R.string.menu_workspace_files
+    SessionMenuAction.WEB -> R.string.menu_open_in_web
+    SessionMenuAction.RELOAD -> R.string.menu_reload_session
+    SessionMenuAction.RENAME -> R.string.menu_rename_session
+    SessionMenuAction.NEW -> R.string.menu_new_session
+    SessionMenuAction.FORK -> R.string.menu_fork_session
+    SessionMenuAction.COMPACT -> R.string.menu_compact_session
+    SessionMenuAction.REVIEW -> R.string.menu_review_changes
+    SessionMenuAction.EXPORT -> R.string.menu_export_session
+    SessionMenuAction.FULL_WIDTH -> R.string.chat_use_window_width
+    SessionMenuAction.SETTINGS -> R.string.settings_title
+    SessionMenuAction.SERVERS -> R.string.menu_servers_sessions
+    SessionMenuAction.ABOUT -> R.string.about_title
+    SessionMenuAction.ADD_SERVER -> R.string.home_add_server
+    SessionMenuAction.EXTENSIONS -> R.string.extensions_title
+    SessionMenuAction.SCHEDULES -> R.string.schedules_title
+    SessionMenuAction.ARTIFACTS -> R.string.artifacts_title
+    SessionMenuAction.SESSION_DETAILS -> R.string.session_details_title
+    SessionMenuAction.SHELL_JOBS -> R.string.session_jobs_title
+    SessionMenuAction.BACKGROUND -> R.string.session_move_active_work_to_background
+    SessionMenuAction.GENERATE_CONTEXT -> R.string.side_question_title
+    SessionMenuAction.GUI_PROTOTYPE -> R.string.gui_prototype_title
+    SessionMenuAction.CAPABILITIES -> R.string.session_menu_capabilities
+    SessionMenuAction.COPY_ID -> R.string.menu_copy_session_id
+    SessionMenuAction.VOICE_CONTROL -> R.string.voice_control
+}
+
+private fun SessionMenuAction.icon(): ImageVector = when (this) {
+    SessionMenuAction.ATTACH -> Lucide.Paperclip
+    SessionMenuAction.COMPRESS_IMAGES -> Lucide.Scaling
+    SessionMenuAction.TERMINAL, SessionMenuAction.SHELL_JOBS -> Lucide.Terminal
+    SessionMenuAction.FILES -> Lucide.FolderOpen
+    SessionMenuAction.WEB -> Lucide.Globe
+    SessionMenuAction.RELOAD -> Lucide.RefreshCw
+    SessionMenuAction.RENAME -> Lucide.Pencil
+    SessionMenuAction.NEW, SessionMenuAction.ADD_SERVER -> Lucide.Plus
+    SessionMenuAction.FORK -> Lucide.GitFork
+    SessionMenuAction.COMPACT -> Lucide.Shrink
+    SessionMenuAction.REVIEW -> Lucide.ClipboardCheck
+    SessionMenuAction.EXPORT -> Lucide.FileDown
+    SessionMenuAction.FULL_WIDTH -> Lucide.Maximize2
+    SessionMenuAction.SETTINGS -> Lucide.Settings
+    SessionMenuAction.SERVERS, SessionMenuAction.CAPABILITIES -> Lucide.Server
+    SessionMenuAction.ABOUT -> Lucide.Info
+    SessionMenuAction.EXTENSIONS, SessionMenuAction.GUI_PROTOTYPE -> Lucide.Puzzle
+    SessionMenuAction.SCHEDULES -> Lucide.CalendarClock
+    SessionMenuAction.ARTIFACTS -> Lucide.AppWindow
+    SessionMenuAction.SESSION_DETAILS -> Lucide.ListTree
+    SessionMenuAction.BACKGROUND -> Lucide.ArrowDownToLine
+    SessionMenuAction.GENERATE_CONTEXT -> Lucide.Sparkles
+    SessionMenuAction.COPY_ID -> Lucide.Copy
+    SessionMenuAction.VOICE_CONTROL -> Lucide.Mic
 }
 
 @Composable
 internal fun ChatSessionMenu(
     expanded: Boolean, onDismiss: () -> Unit, onAction: (SessionMenuAction) -> Unit,
-    sessionActions: Boolean, connected: Boolean, supportsSharing: Boolean, shared: Boolean,
-    compressImages: Boolean, desktop: Boolean, fullWidth: Boolean,
+    sessionActions: Boolean, connected: Boolean,
+    desktop: Boolean, fullWidth: Boolean,
+    v2Supported: Boolean = false,
+    persistentSupported: Boolean = false,
+    compressImages: Boolean = false,
+    capabilities: SessionMenuCapabilities = SessionMenuCapabilities(),
+    copyState: SessionCopyState = SessionCopyState(),
+    additionalFeatures: Boolean = false,
 ) {
-    val colors = if (isAmoledTheme()) SwitchDefaults.colors(
-        checkedThumbColor = MaterialTheme.colorScheme.primary,
-        checkedTrackColor = Color.Black, checkedBorderColor = MaterialTheme.colorScheme.primary,
-        uncheckedTrackColor = Color.Black, uncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-    ) else SwitchDefaults.colors()
+    val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
     @Composable
-    fun Item(label: Int, icon: ImageVector, action: SessionMenuAction, enabled: Boolean = true, checked: Boolean? = null) {
-        AppDropdownMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Icon(icon, null) },
-            trailingIcon = checked?.let { { Switch(it, onCheckedChange = null, colors = colors) } },
-            enabled = enabled, onClick = { onAction(action) })
+    fun Item(action: SessionMenuAction) {
+        AppDropdownMenuItem(text = { Text(stringResource(action.label())) }, leadingIcon = { Icon(action.icon(), null) },
+            trailingIcon = when (action) {
+                SessionMenuAction.FULL_WIDTH -> ({ Checkbox(fullWidth, onCheckedChange = null) })
+                SessionMenuAction.COMPRESS_IMAGES -> ({ Checkbox(compressImages, onCheckedChange = null) })
+                else -> null
+            },
+            enabled = sessionMenuActionEnabled(action, connected) &&
+                (action != SessionMenuAction.COPY_ID || copyState.sessionId != null) &&
+                (action != SessionMenuAction.WEB || copyState.webLink != null) &&
+                (action !in listOf(SessionMenuAction.SCHEDULES, SessionMenuAction.ARTIFACTS) || !capabilities.refreshing),
+            onClick = { onAction(action) })
     }
     AppDropdownMenu(expanded, onDismiss) {
-        if (sessionActions) {
-            Item(R.string.chat_attach, Lucide.Paperclip, SessionMenuAction.ATTACH)
-            Item(R.string.menu_compress_images, Lucide.Scaling, SessionMenuAction.COMPRESS_IMAGES, checked = compressImages)
-            Item(R.string.tool_terminal, Lucide.Terminal, SessionMenuAction.TERMINAL)
-            Item(R.string.menu_workspace_files, Lucide.FolderOpen, SessionMenuAction.FILES)
-            Item(R.string.menu_open_in_web, Lucide.Globe, SessionMenuAction.WEB)
-            HorizontalDivider()
-            Item(R.string.menu_reload_session, Lucide.RefreshCw, SessionMenuAction.RELOAD, connected)
-            Item(R.string.menu_rename_session, Lucide.Pencil, SessionMenuAction.RENAME, connected)
-            Item(R.string.menu_new_session, Lucide.Plus, SessionMenuAction.NEW, connected)
-            Item(R.string.menu_fork_session, Lucide.GitFork, SessionMenuAction.FORK, connected)
-            HorizontalDivider()
-            Item(R.string.menu_compact_session, Lucide.Shrink, SessionMenuAction.COMPACT, connected)
-            Item(R.string.menu_review_changes, Lucide.ClipboardCheck, SessionMenuAction.REVIEW, connected)
-            if (shared) Item(R.string.cmd_unshare, Lucide.Unlink, SessionMenuAction.UNSHARE, connected && supportsSharing)
-            else Item(R.string.menu_share_session, Lucide.Share2, SessionMenuAction.SHARE, connected && supportsSharing)
-            Item(R.string.menu_export_session, Lucide.FileDown, SessionMenuAction.EXPORT, connected)
+        val sections = SessionMenuSection.entries.mapNotNull { section ->
+            val actions = sessionMenuActions(section, sessionActions, desktop, v2Supported, persistentSupported, capabilities, additionalFeatures)
+            actions.takeIf { it.isNotEmpty() }?.let { section to it }
         }
-        if (desktop) {
-            if (sessionActions) HorizontalDivider()
-            Item(R.string.chat_use_window_width, Lucide.Maximize2, SessionMenuAction.FULL_WIDTH, checked = fullWidth)
-            Item(R.string.menu_servers_sessions, Lucide.Server, SessionMenuAction.SERVERS)
-            Item(R.string.home_add_server, Lucide.Plus, SessionMenuAction.ADD_SERVER)
-            Item(R.string.settings_title, Lucide.Settings, SessionMenuAction.SETTINGS)
-            Item(R.string.about_title, Lucide.Info, SessionMenuAction.ABOUT)
+        sections.forEachIndexed { index, (section, actions) ->
+            if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Text(
+                stringResource(when (section) {
+                    SessionMenuSection.MESSAGE -> R.string.session_menu_message
+                    SessionMenuSection.WORKSPACE -> R.string.session_menu_workspace
+                    SessionMenuSection.ACTIVITY -> R.string.session_menu_activity_results
+                    SessionMenuSection.SESSION -> R.string.session_menu_session
+                    SessionMenuSection.DATA -> R.string.session_menu_data
+                    SessionMenuSection.EXPERIMENTAL -> R.string.session_menu_experimental
+                    SessionMenuSection.APP -> R.string.session_menu_app
+                }),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            actions.forEach { Item(it) }
+            if (section == SessionMenuSection.APP) AppDropdownMenuItem(
+                text = { Text(stringResource(R.string.downloads_title)) },
+                leadingIcon = { Icon(Lucide.Download, null) },
+                onClick = { onDismiss(); openDownloads() })
         }
+    }
+}
+
+/** Focused availability diagnostics; opening this dialog never probes the server. */
+@Composable
+internal fun SessionCapabilitiesDialog(
+    state: SessionMenuCapabilities,
+    sessionTitle: String,
+    connected: Boolean,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AppDialog(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.session_menu_capabilities), style = MaterialTheme.typography.titleLarge)
+            Text(sessionTitle, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            state.target?.directory?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (state.target == null) Text(stringResource(R.string.workspace_context_unavailable), style = MaterialTheme.typography.bodySmall)
+            if (!connected) Text(stringResource(R.string.chat_server_disconnected), color = MaterialTheme.colorScheme.error)
+            Text(stringResource(R.string.session_menu_availability_hint), style = MaterialTheme.typography.bodySmall)
+            SessionCapabilitiesArea(state, connected, onRefresh)
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.close)) }
+        }
+    }
+}
+
+@Composable
+private fun SessionCapabilitiesArea(
+    state: SessionMenuCapabilities,
+    connected: Boolean,
+    onRefresh: () -> Unit,
+) {
+    listOf(R.string.schedules_title to state.schedules, R.string.artifacts_title to state.artifacts).forEach { (label, availability) ->
+        Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
+        when (availability) {
+            FeatureAvailability.UNKNOWN -> Text(stringResource(R.string.session_menu_capability_unknown), style = MaterialTheme.typography.bodySmall)
+            FeatureAvailability.AVAILABLE -> Text(stringResource(R.string.session_menu_capability_available), style = MaterialTheme.typography.bodySmall)
+            else -> ApiFeatureMessage(availability)
+        }
+    }
+    if (state.refreshing) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
+    TextButton(onClick = onRefresh, enabled = connected && state.target != null && !state.refreshing &&
+        state.target.protocol != dev.minios.ocremote.data.api.ServerProtocol.V1) {
+        Text(stringResource(R.string.usage_refresh))
     }
 }

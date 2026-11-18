@@ -31,7 +31,8 @@ internal data class FixtureResponse(
 @OptIn(io.ktor.util.InternalAPI::class)
 internal class FixtureEngine(private val handler: suspend (HttpRequestData) -> FixtureResponse) : HttpClientEngineBase("fixture") {
     override val config = HttpClientEngineConfig()
-    val requests = mutableListOf<HttpRequestData>()
+    override val supportedCapabilities = setOf(io.ktor.client.plugins.HttpTimeout)
+    val requests = java.util.concurrent.CopyOnWriteArrayList<HttpRequestData>()
 
     override suspend fun execute(data: HttpRequestData): HttpResponseData {
         requests += data
@@ -42,8 +43,9 @@ internal class FixtureEngine(private val handler: suspend (HttpRequestData) -> F
     }
 }
 
-internal fun fixtureClient(engine: FixtureEngine, json: Json): HttpClient = HttpClient(engine) {
+internal fun fixtureClient(engine: FixtureEngine, json: Json, withTimeouts: Boolean = false): HttpClient = HttpClient(engine) {
     install(ContentNegotiation) { json(json) }
+    if (withTimeouts) install(io.ktor.client.plugins.HttpTimeout)
 }
 
 internal fun HttpRequestData.jsonBody(json: Json): JsonObject =
@@ -216,7 +218,7 @@ class OpenCodeV2ApiTest {
     }
 
     @Test fun `optional empty form fields are omitted including implicit optional fields`() {
-        val form = json.parseToJsonElement("""{"fields":[{"key":"text","type":"string"},{"key":"flag","type":"boolean","required":false},{"key":"number","type":"number","required":false},{"key":"tags","type":"multiselect","required":false},{"key":"required","type":"string","required":true}]}""").jsonObject
+        val form = json.parseToJsonElement("""{"fields":[{"key":"text","type":"string"},{"key":"flag","type":"boolean","required":false},{"key":"number","type":"number","required":false},{"key":"tags","type":"multiselect","options":[],"custom":true,"required":false},{"key":"required","type":"string","required":true}]}""").jsonObject
         assertEquals(json.parseToJsonElement("""{"required":"value"}"""),
             v2FormAnswer(form, listOf(listOf(""), emptyList(), emptyList(), emptyList(), listOf("value"))))
     }
@@ -398,6 +400,39 @@ class OpenCodeV2ApiTest {
         }
     }
 
+    @Test fun `cross directory mutation discards an in flight catalog result`() = runBlocking {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var loads = 0
+        val engine = FixtureEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/provider" -> FixtureResponse("""{"data":[{"id":"p","name":"Provider","activation":"enabled"}]}""")
+                "/api/model" -> {
+                    val first = ++loads == 1
+                    if (first) { started.complete(Unit); release.await() }
+                    val model = if (first) "stale" else "fresh"
+                    FixtureResponse("""{"data":[{"id":"$model","providerID":"p","name":"Model","enabled":true}]}""")
+                }
+                "/api/model/default" -> FixtureResponse("""{"data":null}""")
+                "/api/provider/p" -> FixtureResponse("""{"data":{"integrationID":"integration"}}""")
+                "/api/integration/integration" -> FixtureResponse("""{"data":{"id":"integration"}}""")
+                "/api/integration/integration/connect/key" -> FixtureResponse()
+                else -> error("Unexpected fixture route")
+            }
+        }
+        fixtureClient(engine, json).use { client ->
+            val api = OpenCodeV2Api(client, json)
+            val pending = async { api.providers(conn, "/a") }
+            try {
+                kotlinx.coroutines.withTimeout(5_000) { started.await() }
+                api.setApiKey(conn, "p", "fixture", "/b")
+                release.complete(Unit)
+                assertEquals(setOf("fresh"), pending.await().all.single().models.keys)
+                assertEquals(2, loads)
+            } finally { release.complete(Unit) }
+        }
+    }
+
     @Test fun `export preserves importable payload without HTTP envelope`() = runBlocking {
         val data = """{"info":{"id":"ses_1","location":{"directory":"/workspace"},"metadata":{"nullable":null}},"messages":[{"id":"msg_1","type":"user","text":"Unicode: ação; quoted brace: \"}\""}]}"""
         val engine = FixtureEngine { request ->
@@ -525,7 +560,7 @@ class OpenCodeV2ApiTest {
         val client = fixtureClient(engine, json)
         try {
             assertTrue(OpenCodeV2Api(client, json).replyQuestion(conn, "form_1",
-                listOf(listOf("Visible option"), listOf("true"), listOf("3"), listOf("1.5"), listOf("Tag A", "Tag B")), null))
+                listOf(listOf("internal-option"), listOf("true"), listOf("3"), listOf("1.5"), listOf("a", "b")), null))
             assertEquals(2, engine.requests.size)
         } finally { client.close() }
     }

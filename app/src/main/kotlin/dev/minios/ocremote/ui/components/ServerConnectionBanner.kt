@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,12 +26,14 @@ fun ServerConnectionBanner(
     connecting: Boolean,
     onConnect: () -> Unit,
     modifier: Modifier = Modifier,
+    canConnect: Boolean = true,
 ) {
     val isAmoled = isAmoledTheme()
+    val accent = if (connecting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.errorContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+        color = if (isAmoled) Color.Black else if (connecting) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.errorContainer,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
     ) {
         Row(
             modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -40,10 +41,10 @@ fun ServerConnectionBanner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (connecting) {
-                CircularProgressIndicator(
+                dev.minios.ocremote.ui.components.ConnectionIndicator(
                     modifier = Modifier.size(17.dp),
                     strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.error,
+                    color = accent,
                 )
             } else {
                 Icon(
@@ -59,10 +60,10 @@ fun ServerConnectionBanner(
                 ),
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isAmoled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer,
+                color = if (isAmoled || connecting) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer,
             )
             if (!connecting) {
-                TextButton(onClick = onConnect) {
+                TextButton(onClick = onConnect, enabled = canConnect) {
                     Text(stringResource(R.string.connect))
                 }
             }

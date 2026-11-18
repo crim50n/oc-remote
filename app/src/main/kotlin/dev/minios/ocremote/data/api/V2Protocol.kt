@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
@@ -33,12 +34,15 @@ object V2Protocol {
             directory = value.obj("location")?.string("directory") ?: value.string("directory").orEmpty(),
             parentId = value.string("parentID"),
             title = value.string("title"),
+            metadata = dev.minios.ocremote.domain.model.SessionMetadata.fromJson(value["metadata"]),
             agent = value.string("agent"),
+            outcome = value.string("outcome"),
             model = value.obj("model")?.let {
                 Session.Model(it.required("id"), it.required("providerID"), it.string("variant"))
             },
             version = value.string("version").orEmpty(),
-            time = Session.Time(created, time?.long("updated") ?: created, archived = time?.long("archived")),
+            time = Session.Time(created, time?.long("updated") ?: created, archived = time?.long("archived"),
+                busy = time?.long("busy"), idle = time?.long("idle"), viewed = time?.long("viewed")),
             permission = value.array("permissions")?.objects()?.map { rule ->
                 Session.PermissionRule(rule.required("action"), rule.required("resource"), rule.required("effect"))
             },
@@ -91,7 +95,7 @@ object V2Protocol {
                 val data = file.string("data")
                 parts += Part.File(
                     "$id:file:$index", sessionId, id, mime, file.string("name"),
-                    url = data?.let { "data:$mime;base64,$it" } ?: file.obj("source")?.string("uri"),
+                    url = file.string("uri") ?: data?.let { "data:$mime;base64,$it" } ?: file.obj("source")?.string("uri"),
                     source = file["source"],
                 )
             }
@@ -263,6 +267,7 @@ object V2Protocol {
                 options = provider.obj("settings").orEmpty(),
                 models = allModels.filter { it.string("providerID") == id && it.bool("enabled") != false }
                     .associate { item -> item.required("id") to model(item) },
+                integrationId = if ("integrationID" in provider) provider.string("integrationID") else id,
             )
         }
         return ProviderCatalogResponse(all = all,
@@ -300,7 +305,9 @@ object V2Protocol {
         val canonical = value.string("canonical") ?: value.string("directory").orEmpty()
         return Project(id = value.required("id"), worktree = canonical, name = value.string("name"),
             path = canonical, vcs = value.string("vcs"), directory = canonical,
-            sandboxes = value.array("sandboxes")?.strings().orEmpty())
+            sandboxes = value.array("sandboxes")?.strings().orEmpty(),
+            icon = value.obj("icon"), commands = value.obj("commands"),
+            time = value.obj("time")?.let { json.decodeFromJsonElement<Project.Time>(it) })
     }
 
     fun permission(json: Json, value: JsonObject) = PermissionRequest(
@@ -314,21 +321,14 @@ object V2Protocol {
         },
     )
 
-    /** Forms requiring conditional rendering or external interaction need the server's web UI. */
+    /** Preserve the schema for native typed/conditional forms; unfamiliar constraints use web UI. */
     fun question(json: Json, value: JsonObject): QuestionRequest {
         val fields = value.array("fields")?.objects().orEmpty()
-        // The native UI cannot validate numeric input or field constraints, or render dependencies.
-        val requiresWebUi = fields.isEmpty() || fields.any {
-            it.bool("hidden") == true || !it.array("when").isNullOrEmpty() ||
-                it.string("type") !in setOf("string", "multiselect", "boolean") ||
-                (it.string("type") in setOf("string", "multiselect") &&
-                    it.bool("custom") == false && it.array("options").isNullOrEmpty()) ||
-                listOf("minimum", "maximum", "minLength", "maxLength", "pattern", "format", "minItems", "maxItems")
-                    .any { key -> it[key] != null && it[key] != JsonNull }
-        }
+        val requiresWebUi = !supportsNativeForm(value)
         return QuestionRequest(
             id = value.required("id"), sessionId = value.required("sessionID"),
             requiresWebUi = requiresWebUi,
+            nativeForm = value.takeUnless { requiresWebUi },
             questions = if (requiresWebUi) emptyList() else fields.map { field ->
                 val type = field.required("type")
                 val title = field.string("title") ?: field.required("key")

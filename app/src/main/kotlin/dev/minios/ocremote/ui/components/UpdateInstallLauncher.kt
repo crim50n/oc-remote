@@ -19,6 +19,9 @@ fun rememberUpdateInstallLauncher(
     onInstallerLaunched: () -> Unit,
     onError: ((Throwable) -> Unit)? = null,
 ): (String) -> Unit {
+    if (!dev.minios.ocremote.distribution.DistributionPolicy.APK_INSTALL) {
+        return { dev.minios.ocremote.distribution.DistributionPolicy.requireApkInstall() }
+    }
     val context = LocalContext.current
     val currentOnInstallerLaunched = rememberUpdatedState(onInstallerLaunched)
     val currentOnError = rememberUpdatedState(onError)

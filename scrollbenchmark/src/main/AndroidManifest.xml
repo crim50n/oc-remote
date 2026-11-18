@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries>
+        <package android:name="dev.minios.ocremote.benchmark" />
+        <package android:name="dev.minios.ocremote.play.benchmark" />
+    </queries>
+    <application android:usesCleartextTraffic="true" />
+</manifest>

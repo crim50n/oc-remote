@@ -22,6 +22,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class V2SseEventParserTest {
+    @Test fun skillActivationPreservesItsSyntheticMessage() {
+        val event = parseV2SseEvent(json.parseToJsonElement("""{"id":"evt_skill1","type":"session.skill.activated","created":1000,"data":{"sessionID":"s","id":"skill-id","name":"review","text":"Instructions"}}""").jsonObject, json) as SseEvent.SkillActivated
+        assertEquals("msg_skill1", event.message.info.id)
+        val text = event.message.parts.filterIsInstance<Part.Text>().single()
+        assertEquals("Instructions", text.text)
+        assertTrue(text.synthetic == true)
+        val reducer = EventReducer()
+        reducer.processEvent(event, "server")
+        reducer.processEvent(event, "server")
+        assertEquals(1, reducer.messages.value["s"]!!.size)
+    }
+    @Test fun parsesFilesystemChangeWithItsLocation() {
+        assertEquals(SseEvent.FileSystemChanged("/project", "src/file.kt", "change"),
+            event("filesystem.changed", """{"file":"src/file.kt","event":"change"}"""))
+    }
+    @Test fun parsesArchiveAndRestoreEvents() {
+        assertEquals(SseEvent.SessionArchiveChanged("s1", true, 1000), event("session.archived", """{"sessionID":"s1"}"""))
+        assertEquals(SseEvent.SessionArchiveChanged("s1", false, 2000), event("session.unarchived", """{"sessionID":"s1"}""", 2000))
+    }
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun payload(type: String, data: String, created: Long = 1_000): JsonObject = buildJsonObject {
@@ -39,6 +58,14 @@ class V2SseEventParserTest {
     fun usesReleasedV2RouteAndPreservesV1Route() {
         assertEquals("/api/event", sseEventPath(ServerProtocol.V2))
         assertEquals("/global/event", sseEventPath(ServerProtocol.V1))
+    }
+
+    @Test
+    fun modelAndSearchCatalogEventsInvalidateNativeSelectors() {
+        for (type in listOf("provider.updated", "model.updated", "agent.updated", "command.updated",
+            "skill.updated", "plugin.updated", "websearch.updated")) {
+            assertEquals(SseEvent.ServerCatalogChanged, event(type, "{}"))
+        }
     }
 
     @Test
@@ -149,8 +176,8 @@ class V2SseEventParserTest {
 
     @Test
     fun statusAndExecutionEventsUpdateReducerWithoutV1StatusShapeChanges() {
-        assertEquals(SseEvent.SessionStatus("session", SessionStatus.Busy), event("session.execution.started", """{"sessionID":"session"}"""))
-        assertEquals(SseEvent.SessionIdle("session"), event("session.execution.succeeded", """{"sessionID":"session"}"""))
+        assertEquals(SseEvent.SessionStatus("session", SessionStatus.Busy, 1_000), event("session.execution.started", """{"sessionID":"session"}"""))
+        assertEquals(SseEvent.SessionIdle("session", "succeeded", 1_000), event("session.execution.succeeded", """{"sessionID":"session"}"""))
         val retry = event("session.status", """{"sessionID":"session","status":{"type":"retry","attempt":2,"message":"later","next":4000}}""") as SseEvent.SessionStatus
         assertEquals(SessionStatus.Retry(2, "later", 4_000), retry.status)
     }
@@ -173,8 +200,12 @@ class V2SseEventParserTest {
         reducer.processEvent(SseEvent.SessionCreated(original), "server")
         reducer.processEvent(event("session.renamed", """{"sessionID":"session","title":"After"}"""), "server")
         reducer.processEvent(event("session.moved", """{"sessionID":"session","projectID":"new-project","location":{"directory":"/after","workspaceID":"new-workspace"}}"""), "server")
-        assertEquals(original.copy(title = "After", directory = "/after", projectId = "new-project", workspaceId = "new-workspace"),
-            reducer.sessions.value.single())
+        val expected = original.copy(title = "After", directory = "/after", projectId = "new-project", workspaceId = "new-workspace",
+            time = original.time.copy(updated = 1_000))
+        assertEquals(expected,
+             reducer.sessions.value.single())
+        reducer.setSessions("server", listOf(original))
+        assertEquals(expected, reducer.sessions.value.single())
     }
 
     @Test

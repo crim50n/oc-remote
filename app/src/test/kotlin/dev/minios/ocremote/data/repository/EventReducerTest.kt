@@ -20,6 +20,18 @@ import kotlinx.serialization.json.put
 
 class EventReducerTest {
 
+    @Test fun archiveAndRestoreEventsPreserveSessionAndRejectStaleArchive() {
+        val reducer = EventReducer()
+        reducer.upsertSession("server", Session("s", title = "Keep this", time = Session.Time(1, 2)))
+        reducer.processEvent(SseEvent.SessionArchiveChanged("s", true, 10), "server")
+        assertTrue(reducer.sessions.value.single().isArchived)
+        reducer.processEvent(SseEvent.SessionArchiveChanged("s", false, 20), "server")
+        reducer.processEvent(SseEvent.SessionArchiveChanged("s", true, 10), "server")
+        assertFalse(reducer.sessions.value.single().isArchived)
+        assertEquals("Keep this", reducer.sessions.value.single().title)
+        assertEquals(setOf("s"), reducer.serverSessions.value["server"])
+    }
+
     @Test fun confirmedInboxCancellationRejectsOlderSnapshots() {
         val reducer = EventReducer()
         reducer.processEvent(SseEvent.PromptEnqueued("s", "id", "queue"), "server")
@@ -515,6 +527,30 @@ class EventReducerTest {
 
         assertFalse(replaced)
         assertTrue(reducer.pendingInteractions.value.isEmpty())
+    }
+
+    @Test
+    fun workspaceTransitionInvalidatesOnlyMovedSessionRequestsAndStaleSnapshots() {
+        val reducer = EventReducer()
+        val original = session("session")
+        reducer.setSessions("server", listOf(original, session("other")))
+        val request = SseEvent.PermissionAsked("permission", original.id, "read")
+        val other = question("other-question", "other", "Keep")
+        reducer.processEvent(request, "server")
+        reducer.processEvent(other, "server")
+        val revision = reducer.pendingSnapshotRevision()
+        val moved = original.copy(workspaceId = "wrk_new", time = original.time.copy(updated = original.time.updated + 1))
+        reducer.upsertSession("server", moved)
+        assertEquals(listOf(PendingInteraction.Question(other)), reducer.pendingInteractions.value)
+        assertFalse(reducer.replacePendingRequestsForSessions(setOf(original.id), listOf(request), emptyList(), revision))
+
+        val currentRequest = request.copy(id = "current")
+        reducer.processEvent(currentRequest, "server")
+        val currentRevision = reducer.pendingSnapshotRevision()
+        reducer.setSessions("server", listOf(original))
+        assertEquals(moved, reducer.sessions.value.single { it.id == original.id })
+        assertEquals(currentRevision, reducer.pendingSnapshotRevision())
+        assertTrue(reducer.pendingInteractions.value.contains(PendingInteraction.Permission(currentRequest)))
     }
 
     @Test
