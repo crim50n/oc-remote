@@ -30,14 +30,14 @@ class VoiceAppReadTools @Inject constructor(
     private val events: ServerEventStore,
     private val connections: ServerConnectionStateRepository,
 ) {
-    private data class Scope(
+    internal data class Scope(
         val serverId: String,
         val session: Session,
         val connection: ServerConnection,
         val revision: ServerConnectionSnapshot,
     )
 
-    private suspend fun resolve(
+    internal suspend fun resolve(
         args: JsonObject, defaultServerId: String, defaultSessionId: String?,
     ): Scope? {
         val serverId = args["server_id"]?.takeUnless { it == JsonNull }
@@ -59,7 +59,7 @@ class VoiceAppReadTools @Inject constructor(
         return Scope(serverId, session, connection, revision)
     }
 
-    private suspend fun current(scope: Scope): Boolean {
+    internal suspend fun current(scope: Scope): Boolean {
         val configured = servers.servers.first().singleOrNull { it.id == scope.serverId }
             ?: return false
         if (ServerConnection.from(configured.url, configured.username, configured.password) != scope.connection ||
@@ -72,6 +72,14 @@ class VoiceAppReadTools @Inject constructor(
                 it.projectId == scope.session.projectId && it.time.created == scope.session.time.created
         } == 1
     }
+
+    /** A call owns its own queue-read grants and one-shot mutation ledger. */
+    internal fun queueLease(serverId: String, originalSessionId: String,
+        viewed: () -> VoiceViewedSession?, currentCall: () -> Boolean) =
+        VoiceQueueCallLease(OpenCodeInboxGateway(api), { sessionId ->
+            resolve(buildJsonObject { put("server_id", serverId); put("session_id", sessionId) },
+                serverId, originalSessionId)
+        }, ::current, viewed, serverId, originalSessionId, currentCall)
 
     internal suspend fun execute(
         name: String, args: JsonObject, defaultServerId: String, defaultSessionId: String?,

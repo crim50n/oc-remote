@@ -24,6 +24,7 @@ class VoiceAppTools @Inject constructor(
 ) {
     internal companion object {
         val NAMES = setOf("read_session", "list_requests",
+            "list_queued", "steer_queued", "cancel_queued",
             "list_servers", "list_sessions", "search_sessions", "list_projects",
             "pin_session", "unpin_session", "open_session", "send_message", "wait_for_session")
     }
@@ -51,8 +52,15 @@ class VoiceAppTools @Inject constructor(
         return repository.select(serverId, connection, session.directory, sessionId)
     }
 
+    /** A new voice call gets its own scoped, one-shot inbox mutation ledger. */
+    internal fun queueLease(serverId: String, originalSessionId: String,
+        currentCall: () -> Boolean) =
+        reads.queueLease(serverId, originalSessionId,
+            { location.state.value.visibleSession }, currentCall)
+
     internal suspend fun execute(name: String, args: JsonObject, defaultServerId: String,
-        scopedTasks: VoiceScopedTasks? = null, originalSessionId: String? = null): String {
+        scopedTasks: VoiceScopedTasks? = null, originalSessionId: String? = null,
+        queueLease: VoiceQueueCallLease? = null): String {
         VoiceAssistantProtocol.validate(name, args)
         val savedServers = servers.servers.first()
         val serverId = args["server_id"]?.let {
@@ -61,6 +69,10 @@ class VoiceAppTools @Inject constructor(
         val found = savedServers.firstOrNull { it.id == serverId }
         val view = location.state.value.visibleSession
         return when (name) {
+            "list_queued", "steer_queued", "cancel_queued" -> {
+                val lease = queueLease ?: return failure("queue_tools_not_enabled")
+                lease.execute(name, args)
+            }
             "read_session", "list_requests" ->
                 reads.execute(name, args, defaultServerId, originalSessionId)
             "list_servers" -> buildJsonObject {

@@ -55,6 +55,13 @@ admission and completion are NOT confirmed. Use wait_for_session with that exact
 never resend an uncertain operation. Neither a screen switch nor another voice request
 cancels an admitted coding task. Never invent navigation success or completion.
 Pin and unpin a session only on explicit user request, using existing app favorites.
+For queued V2 messages: list_queued reads the server's actual pending messages.
+steer_queued makes a *listed, still-queued* message eligible for the running session's
+next step; it does not interrupt work. cancel_queued attempts to remove only a listed
+message still waiting; this never interrupts an already running task. Both mutations
+must reflect the user's explicit request. A queue entry may be delivered concurrently,
+so an unconfirmed result is NOT proof of cancellation or steering. Do not automatically
+retry any queue mutation, even after network errors or a lost response. V1 has no queue API.
 Projects inferred from loaded session metadata are partial, not a complete server catalog.
 Return a useful spoken summary, normally a few sentences. Never output the tool protocol as prose."""
 
@@ -92,6 +99,26 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("limit") { put("type", "integer") }
             }, listOf("query", "server_id", "limit")),
+        function("list_queued", "List user messages still waiting in the selected server's V2 inbox. " +
+            "A null session_id uses the currently viewed session (or the call's original). " +
+            "Read this fresh before attempting a steering or cancellation action.",
+            buildJsonObject {
+                putJsonObject("session_id") { putJsonArray("type") { add("string"); add("null") } }
+            }, listOf("session_id")),
+        function("steer_queued", "Make a previously listed still-queued message steering. " +
+            "The user must explicitly request this. Does not interrupt running work; " +
+            "a concurrent delivery can make the result uncertain.",
+            buildJsonObject {
+                putJsonObject("session_id") { putJsonArray("type") { add("string"); add("null") } }
+                putJsonObject("message_id") { put("type", "string") }
+            }, listOf("session_id", "message_id")),
+        function("cancel_queued", "Cancel one previously listed still-queued message only. " +
+            "The user must explicitly request this. Never aborts running work; a concurrent " +
+            "promotion may make the cancellation unconfirmed.",
+            buildJsonObject {
+                putJsonObject("session_id") { putJsonArray("type") { add("string"); add("null") } }
+                putJsonObject("message_id") { put("type", "string") }
+            }, listOf("session_id", "message_id")),
         function("list_projects", "List projects known from cached sessions on the specified server. " +
             "This is a partial snapshot, not an exhaustive server catalog.",
             buildJsonObject {
@@ -198,6 +225,19 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 }
             }
             "session_status", "list_servers" -> require(arguments.isEmpty())
+            "list_queued", "steer_queued", "cancel_queued" -> {
+                require(arguments.keys == if (name == "list_queued") setOf("session_id")
+                    else setOf("session_id", "message_id"))
+                val session = arguments["session_id"]
+                require(session == JsonNull || session is JsonPrimitive && session.isString &&
+                    session.content.startsWith("ses_") && session.content.length <= 256 &&
+                    session.content.none(Char::isISOControl))
+                if (name != "list_queued") {
+                    val id = (arguments["message_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    require(id != null && id.startsWith("msg_") && id.length <= 256 &&
+                        id.none(Char::isISOControl))
+                }
+            }
             "list_projects" -> {
                 require(arguments.keys == setOf("server_id"))
                 val server = arguments["server_id"]
