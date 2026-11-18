@@ -59,7 +59,10 @@ class VoiceRetainedOwnerTest {
         val second = ViewModelStore()
         try {
             withContext(Dispatchers.Main.immediate) {
-                val registry = VoiceSessionOwners(json, connections, context, servers, events, preferences, runtime)
+                val appLocation = VoiceAppLocationHub()
+                val appTools = VoiceAppTools(servers, events, settings, appLocation, VoiceAppNavigation())
+                val registry = VoiceSessionOwners(json, connections, context, servers, events,
+                    preferences, runtime, appLocation, appTools)
                 fun handle() = SavedStateHandle(mapOf(
                     "serverId" to launch.serverId, "sessionId" to launch.sessionId, "directory" to launch.directory,
                     "configurationRevision" to launch.configurationRevision, "locationRevision" to 0L,

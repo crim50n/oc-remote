@@ -38,6 +38,8 @@ data class VoiceCallSnapshot(
     val id: String,
     val launch: VoiceSessionLaunch,
     val status: VoiceCallStatus = VoiceCallStatus(),
+    /** Monotonic process-local call start; preserved by status.copy and UI detachment. */
+    val startedMonotonicMs: Long = 0L,
 )
 
 /** The service must acknowledge successful microphone-type promotion before any media may run. */
@@ -103,7 +105,11 @@ class VoiceCallRuntime internal constructor(
     ) {
         if (active != null) throw VoiceCallStartFailure(VoiceCallStartFailure.Reason.ALREADY_ACTIVE)
         currentCoroutineContext().ensureActive()
-        val call = Active(VoiceCallSnapshot(newId(), launch), onEnd, onMute)
+        val call = Active(
+            VoiceCallSnapshot(newId(), launch,
+                startedMonotonicMs = System.nanoTime() / 1_000_000),
+            onEnd, onMute,
+        )
         active = call
         _state.value = call.snapshot
         val work = scope.async(start = CoroutineStart.LAZY) {

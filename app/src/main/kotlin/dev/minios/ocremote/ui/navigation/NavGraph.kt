@@ -1346,9 +1346,18 @@ fun NavGraph(
     // This surface has no media or tool ownership: opening it reattaches the existing call.
     val ongoingCall = voiceCallRuntime?.state?.collectAsState()?.value
     if (voiceOwners != null && currentEntry?.destination?.route != Screen.Voice.routePattern) {
-        dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay(ongoingCall, voiceOwners) { call ->
-            navController.navigate(Screen.Voice.createRoute(call.launch)) { launchSingleTop = true }
-        }
+        val lastViewed = voiceAppLocation?.state?.collectAsState()?.value?.lastViewedSession
+        val presented = viewed ?: lastViewed
+        val currentTitle = presented?.title?.takeIf { it.isNotBlank() }
+            ?: presented?.sessionId
+        dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay(
+            snapshot = ongoingCall,
+            owners = voiceOwners,
+            onOpen = { call ->
+                navController.navigate(Screen.Voice.createRoute(call.launch)) { launchSingleTop = true }
+            },
+            currentSessionTitle = currentTitle,
+        )
     }
     if (showClosedTabs) ClosedTabsDialog(if (desktopTabs) workspace.closed else workspace.closed.filter { it.tab is SessionTab }, sharePickerServers,
         onRestore = { showClosedTabs = false; restoreClosedTab(it) }, onDismiss = { showClosedTabs = false })

@@ -1865,6 +1865,10 @@
     <string name="voice_mute">Выключить микрофон</string>
     <string name="voice_unmute">Включить микрофон</string>
     <string name="voice_muted">Подключено — микрофон выключен</string>
+    <string name="voice_talking_in">Разговор в сессии</string>
+    <string name="voice_hide_controls">Свернуть управление звонком</string>
+    <string name="voice_listening_short">Слушаю</string>
+    <string name="voice_speaking_short">Говорю</string>
     <string name="voice_end">Завершить голосовой вызов</string>
     <string name="subagent_status_running">Выполняется</string>
     <string name="subagent_status_waiting">Ожидание</string>

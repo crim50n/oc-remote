@@ -58,6 +58,14 @@ class VoiceSessionOwners @Inject constructor(
         }?.owner?.controller?.let { VoiceInAppPresentation(it.state, it.audioLevels) }
     }
 
+    /** Same active FGS call as the notification controls; stale UI cannot affect a newer call. */
+    internal fun toggleMute(snapshot: dev.minios.ocremote.data.voice.VoiceCallSnapshot): Boolean =
+        sameActiveVoiceCall(snapshot, runtime.state.value) &&
+            runtime.toggleMute(snapshot.id, expectedMuted = snapshot.status.muted)
+
+    internal fun end(snapshot: dev.minios.ocremote.data.voice.VoiceCallSnapshot): Boolean =
+        sameActiveVoiceCall(snapshot, runtime.state.value) && runtime.end(snapshot.id)
+
     internal fun attach(handle: SavedStateHandle): VoiceSessionOwner {
         val key = listOf("serverId", "sessionId", "directory", "workspaceId", "configurationRevision",
             "locationRevision", "launchProcess", "sessionCreatedAt", "sessionProjectId").map { handle.get<Any?>(it) }

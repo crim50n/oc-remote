@@ -1566,6 +1566,10 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_mute">Mute</string>
     <string name="voice_unmute">Unmute</string>
     <string name="voice_muted">Connected — microphone muted</string>
+    <string name="voice_talking_in">Talking in</string>
+    <string name="voice_hide_controls">Collapse call controls</string>
+    <string name="voice_listening_short">Listening</string>
+    <string name="voice_speaking_short">Speaking</string>
     <string name="voice_end">End voice</string>
     <string name="persistent_workspace_title">Terminal workspace</string>
     <string name="terminal_checking_support">Checking terminal support…</string>
