@@ -5,6 +5,7 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
+import dev.minios.ocremote.domain.model.FavoriteSessionSnapshot
 import dev.minios.ocremote.data.api.ServerConnection
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
@@ -21,8 +22,8 @@ class VoiceAppTools @Inject constructor(
     private val navigation: VoiceAppNavigation,
 ) {
     internal companion object {
-        val NAMES = setOf("list_servers", "list_sessions", "search_sessions", "open_session",
-            "send_message", "wait_for_session")
+        val NAMES = setOf("list_servers", "list_sessions", "search_sessions", "list_projects",
+            "pin_session", "unpin_session", "open_session", "send_message", "wait_for_session")
     }
 
     /** Resolve from saved app state, then use the existing audited V2 target selection. */
@@ -109,6 +110,52 @@ class VoiceAppTools @Inject constructor(
                     }
                 }.toString()
             }
+            "list_projects" -> {
+                if (found == null) return failure("unknown_server")
+                val projects = voiceCachedProjects(sessions.sessions.value, serverId)
+                buildJsonObject {
+                    put("status", "ok")
+                    put("server_id", serverId)
+                    put("source", "cached_sessions")
+                    put("complete", false)
+                    put("truncated", projects.size > 50)
+                    putJsonArray("projects") {
+                        projects.take(50).forEach { project ->
+                            add(buildJsonObject {
+                                put("project_id", project.id?.let(::JsonPrimitive) ?: JsonNull)
+                                put("directory", project.directory.take(1024))
+                                put("name", project.directory.trimEnd('/').substringAfterLast('/').take(120))
+                                put("known_sessions", project.sessionCount)
+                            })
+                        }
+                    }
+                }.toString()
+            }
+            "pin_session", "unpin_session" -> {
+                // The official pin tools are scoped to the current call's server.
+                if (found == null) return failure("unknown_server")
+                val sessionId = args.getValue("session_id").jsonPrimitive.content
+                val isPin = name == "pin_session"
+                val pinned = settings.favoriteSessionIds(serverId).first()
+                val target = sessions.sessions.value.singleOrNull {
+                    it.serverId == serverId && it.id == sessionId &&
+                        it.parentId == null && !it.isArchived && !it.isVoiceReasoning
+                }
+                if (isPin && target == null) return failure("unknown_session")
+                if (!isPin && target == null && sessionId !in pinned)
+                    return failure("unknown_session")
+                if (isPin && sessionId !in pinned)
+                    settings.setSessionFavorite(serverId, sessionId, favorite = true,
+                        snapshot = target?.let(FavoriteSessionSnapshot::from))
+                else if (!isPin && sessionId in pinned)
+                    settings.setSessionFavorite(serverId, sessionId, favorite = false)
+                buildJsonObject {
+                    put("status", "ok")
+                    put("server_id", serverId)
+                    put("session_id", sessionId)
+                    put("pinned", isPin)
+                }.toString()
+            }
             "send_message" -> {
                 if (scopedTasks == null) return failure("coding_not_enabled")
                 if (found == null) return failure("unknown_server")
@@ -186,3 +233,28 @@ internal fun voiceAppSessionSearch(
         else 0
     }.thenByDescending { it.time.updated }).toList()
 }
+
+
+/** Loaded sessions are a partial local cache, never a complete remote project listing. */
+internal data class VoiceCachedProject(
+    val id: String?,
+    val directory: String,
+    val sessionCount: Int,
+    val lastUpdated: Long,
+)
+
+internal fun voiceCachedProjects(all: List<Session>, serverId: String): List<VoiceCachedProject> =
+    all.asSequence().filter {
+        it.serverId == serverId && it.parentId == null && !it.isArchived &&
+            !it.isVoiceReasoning && it.directory.isNotBlank()
+    }.groupBy {
+        it.projectId.takeIf(String::isNotBlank) ?: "directory:" + it.directory
+    }.values.map { group ->
+        val recent = group.maxBy { it.time.updated }
+        VoiceCachedProject(
+            recent.projectId.takeIf(String::isNotBlank),
+            recent.directory,
+            group.size,
+            recent.time.updated,
+        )
+    }.sortedByDescending { it.lastUpdated }

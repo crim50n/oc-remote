@@ -49,6 +49,47 @@ class VoiceAppToolsTest {
             setOf("s1:ses_same"), emptyList()).size)
     }
 
+    @Test fun partialProjectCatalogNeverCrossesServersOrIncludesChildSessions() {
+        val all = listOf(
+            session("ses_a", "s1", "Alpha", updated = 5).copy(projectId = "project_x"),
+            session("ses_b", "s1", "Beta", updated = 9).copy(projectId = "project_x"),
+            session("ses_child", "s1", "Child", updated = 10, parent = "ses_a")
+                .copy(projectId = "project_x"),
+            session("ses_old", "s1", "Old", archived = true).copy(projectId = "project_x"),
+            session("ses_different", "s2", "Different", updated = 25).copy(projectId = "project_x"),
+            session("ses_unknown", "s1", "Unnamed", updated = 12)
+                .copy(directory = "/other/worktree"),
+        )
+        val projects = voiceCachedProjects(all, "s1")
+        assertEquals(2, projects.size)
+        assertEquals(null, projects.first().id)
+        assertEquals("/other/worktree", projects.first().directory)
+        assertEquals("project_x", projects.last().id)
+        assertEquals(2, projects.last().sessionCount)
+        assertEquals(9L, projects.last().lastUpdated)
+    }
+
+    @Test fun localFavoritesHaveStrictSessionIdentifiersAndProjectServerIds() {
+        VoiceAssistantProtocol.validate("pin_session", buildJsonObject { put("session_id", "ses_a") })
+        VoiceAssistantProtocol.validate("unpin_session", buildJsonObject { put("session_id", "ses_a") })
+        VoiceAssistantProtocol.validate("list_projects", buildJsonObject { put("server_id", JsonNull) })
+        for (name in listOf("pin_session", "unpin_session")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                VoiceAssistantProtocol.validate(name, buildJsonObject { put("session_id", "not-a-session") })
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                VoiceAssistantProtocol.validate(name, buildJsonObject {
+                    put("session_id", "ses_a"); put("server_id", "server2")
+                })
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VoiceAssistantProtocol.validate("list_projects", buildJsonObject {
+                put("server_id", JsonNull); put("credentials", "PRIVATE")
+            })
+        }
+    }
+
     @Test fun navigatorRequiresAcknowledgementForSuccess() = runBlocking {
         val nav = VoiceAppNavigation()
         val consumer = launch(start = CoroutineStart.UNDISPATCHED) {

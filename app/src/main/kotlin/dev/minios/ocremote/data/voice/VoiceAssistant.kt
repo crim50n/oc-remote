@@ -50,6 +50,8 @@ server_id/session_id for another existing session. When a task is queued, its se
 admission and completion are NOT confirmed. Use wait_for_session with that exact task_id,
 never resend an uncertain operation. Neither a screen switch nor another voice request
 cancels an admitted coding task. Never invent navigation success or completion.
+Pin and unpin a session only on explicit user request, using existing app favorites.
+Projects inferred from loaded session metadata are partial, not a complete server catalog.
 Return a useful spoken summary, normally a few sentences. Never output the tool protocol as prose."""
 
     val tools: List<JsonObject> = listOf(
@@ -75,6 +77,21 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("limit") { put("type", "integer") }
             }, listOf("query", "server_id", "limit")),
+        function("list_projects", "List projects known from cached sessions on the specified server. " +
+            "This is a partial snapshot, not an exhaustive server catalog.",
+            buildJsonObject {
+                putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
+            }, listOf("server_id")),
+        function("pin_session", "Add an existing session on this call's server to the app favorites. " +
+            "Only when the user explicitly asks to pin it.",
+            buildJsonObject {
+                putJsonObject("session_id") { put("type", "string") }
+            }, listOf("session_id")),
+        function("unpin_session", "Remove a session from the app favorites. " +
+            "Only when requested; does not submit a coding prompt.",
+            buildJsonObject {
+                putJsonObject("session_id") { put("type", "string") }
+            }, listOf("session_id")),
         function("open_session", "Show an existing session on screen without interrupting this call " +
             "or submitting a coding task. Use the exact server_id and session_id from session search.",
             buildJsonObject {
@@ -147,6 +164,18 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                     cursor.content.length in 1..2048 && cursor.content.none(Char::isISOControl))
             }
             "session_status", "list_servers" -> require(arguments.isEmpty())
+            "list_projects" -> {
+                require(arguments.keys == setOf("server_id"))
+                val server = arguments["server_id"]
+                require(server == JsonNull || server is JsonPrimitive && server.isString &&
+                    server.content.length in 1..256 && server.content.none(Char::isISOControl))
+            }
+            "pin_session", "unpin_session" -> {
+                require(arguments.keys == setOf("session_id"))
+                val id = (arguments["session_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                require(id != null && id.startsWith("ses_") && id.length <= 256 &&
+                    id.none(Char::isISOControl))
+            }
             "list_sessions", "search_sessions", "open_session", "send_message", "wait_for_session" -> {
                 val expected = when (name) {
                     "list_sessions" -> setOf("server_id", "filter", "limit")
