@@ -91,11 +91,14 @@ internal class VoiceReasoningLease private constructor(
                     }, current = current, json = json)
             else null
             val worker = VoiceAssistantWorker(backend, read = { name, args ->
-                if (name in VoiceAppTools.NAMES) {
+                // The old one-argument reader remains bound to its immutable original coding
+                // target. Extended reads use explicit app-session routing, never prompt admission.
+                if (name in VoiceAppTools.NAMES &&
+                    (name != "read_session" || args.keys != setOf("cursor"))) {
                     val app = appTools ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
                     val currentServer = defaultServerId
                         ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
-                    app.execute(name, args, currentServer, scopedTasks)
+                    app.execute(name, args, currentServer, scopedTasks, originalSessionId)
                 } else {
                 if (!codingCurrent()) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
                 val original = target ?: resolveTarget?.invoke()

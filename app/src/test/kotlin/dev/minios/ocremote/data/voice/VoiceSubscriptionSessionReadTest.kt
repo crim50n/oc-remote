@@ -86,8 +86,11 @@ class VoiceSubscriptionSessionReadTest {
             assertFalse(body.toString().contains("ORIGINAL_CODING_FIXTURE"))
             val namespace = body.getValue("tools").jsonArray.single().jsonObject
             assertEquals(JsonPrimitive("voice"), namespace["name"])
-            assertEquals(setOf("session_status", "read_session", "delegate"), namespace.getValue("tools")
-                .jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet())
+            val tools = namespace.getValue("tools").jsonArray
+                .map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet()
+            assertEquals(VoiceAssistantProtocol.tools.map { it.getValue("name").jsonPrimitive.content }.toSet(), tools)
+            assertTrue(tools.containsAll(setOf("session_status", "read_session", "delegate", "list_requests")))
+            assertFalse(tools.contains("shell"))
             val history = body.getValue("input").jsonArray
             val outputs = history.map { it.jsonObject }
                 .filter { it["type"] == JsonPrimitive("function_call_output") }

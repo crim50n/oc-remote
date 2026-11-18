@@ -20,9 +20,11 @@ class VoiceAppTools @Inject constructor(
     private val settings: SettingsRepository,
     private val location: VoiceAppLocationHub,
     private val navigation: VoiceAppNavigation,
+    private val reads: VoiceAppReadTools,
 ) {
     internal companion object {
-        val NAMES = setOf("list_servers", "list_sessions", "search_sessions", "list_projects",
+        val NAMES = setOf("read_session", "list_requests",
+            "list_servers", "list_sessions", "search_sessions", "list_projects",
             "pin_session", "unpin_session", "open_session", "send_message", "wait_for_session")
     }
 
@@ -50,7 +52,7 @@ class VoiceAppTools @Inject constructor(
     }
 
     internal suspend fun execute(name: String, args: JsonObject, defaultServerId: String,
-        scopedTasks: VoiceScopedTasks? = null): String {
+        scopedTasks: VoiceScopedTasks? = null, originalSessionId: String? = null): String {
         VoiceAssistantProtocol.validate(name, args)
         val savedServers = servers.servers.first()
         val serverId = args["server_id"]?.let {
@@ -59,6 +61,8 @@ class VoiceAppTools @Inject constructor(
         val found = savedServers.firstOrNull { it.id == serverId }
         val view = location.state.value.visibleSession
         return when (name) {
+            "read_session", "list_requests" ->
+                reads.execute(name, args, defaultServerId, originalSessionId)
             "list_servers" -> buildJsonObject {
                 put("status", "ok")
                 putJsonArray("servers") {

@@ -33,7 +33,8 @@ class VoiceRetainedOwnerTest {
         }
         val settings = SettingsRepository(data, json, context)
         val client = NetworkModule.provideHttpClient(json)
-        val servers = ServerRepository(data, OpenCodeApi(client, json, settings, MessageImageCache(context)), json)
+        val api = OpenCodeApi(client, json, settings, MessageImageCache(context))
+        val servers = ServerRepository(data, api, json)
         val server = servers.addServer("https://no-network.invalid", username = "")
         val connections = ServerConnectionStateRepository().apply {
             updateConfigurations(listOf(server))
@@ -60,7 +61,9 @@ class VoiceRetainedOwnerTest {
         try {
             withContext(Dispatchers.Main.immediate) {
                 val appLocation = VoiceAppLocationHub()
-                val appTools = VoiceAppTools(servers, events, settings, appLocation, VoiceAppNavigation())
+                val readTools = VoiceAppReadTools(api, servers, events, connections)
+                val appTools = VoiceAppTools(servers, events, settings, appLocation,
+                    VoiceAppNavigation(), readTools)
                 val registry = VoiceSessionOwners(json, connections, context, servers, events,
                     preferences, runtime, appLocation, appTools)
                 fun handle() = SavedStateHandle(mapOf(

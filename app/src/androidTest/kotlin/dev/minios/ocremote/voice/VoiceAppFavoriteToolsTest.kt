@@ -9,10 +9,12 @@ import dev.minios.ocremote.data.api.MessageImageCache
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
+import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.voice.VoiceAppLocationHub
 import dev.minios.ocremote.data.voice.VoiceAppNavigation
 import dev.minios.ocremote.data.voice.VoiceAppTools
+import dev.minios.ocremote.data.voice.VoiceAppReadTools
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.Session
 import kotlinx.coroutines.*
@@ -38,8 +40,8 @@ class VoiceAppFavoriteToolsTest {
         val client = NetworkModule.provideHttpClient(json)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val servers = ServerRepository(store,
-                OpenCodeApi(client, json, settings, MessageImageCache(context)), json)
+            val api = OpenCodeApi(client, json, settings, MessageImageCache(context))
+            val servers = ServerRepository(store, api, json)
             val server = servers.addServer("https://no-network.invalid", username = "")
             val other = servers.addServer("https://other.invalid", username = "")
             val events = ServerEventStore(scope)
@@ -54,8 +56,13 @@ class VoiceAppFavoriteToolsTest {
             withTimeout(5_000) {
                 events.sessions.first { all -> all.count { it.id == "ses_pin" } == 2 }
             }
+            val connectionState = ServerConnectionStateRepository().apply {
+                updateConfigurations(listOf(server, other))
+                updateConnectedServerIds(setOf(server.id, other.id))
+            }
+            val reads = VoiceAppReadTools(api, servers, events, connectionState)
             val tools = VoiceAppTools(servers, events, settings, VoiceAppLocationHub(),
-                VoiceAppNavigation())
+                VoiceAppNavigation(), reads)
             fun args(session: String) = buildJsonObject { put("session_id", session) }
             val pinned = Json.parseToJsonElement(tools.execute("pin_session", args("ses_pin"),
                 server.id)).jsonObject
