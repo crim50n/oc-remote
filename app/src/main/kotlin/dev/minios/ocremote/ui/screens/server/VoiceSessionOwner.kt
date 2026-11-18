@@ -565,7 +565,8 @@ internal class VoiceSessionOwner(
                     }
                 }, codingCurrent = { currentTargetProblem() == null },
                 appLocation = { appLocation?.state?.value },
-                appTools = appTools, defaultServerId = picked.serverId)
+                appTools = appTools, defaultServerId = picked.serverId,
+                callIdentity = identity)
             try {
                 val bound = media.attach(identity, null, VoiceEngine.LIVE, transport, ::live,
                     input = { event -> controller.executionResult(identity,
@@ -616,7 +617,8 @@ internal class VoiceSessionOwner(
                 acquireKey = { requireNotNull(reasoningKey) }, current = ::currentCall,
                 codingCurrent = { currentTargetProblem() == null },
                 appLocation = { appLocation?.state?.value },
-                appTools = appTools, defaultServerId = call.target.serverId)
+                appTools = appTools, defaultServerId = call.target.serverId,
+                callIdentity = call.identity)
             val bound = voiceStage(VoiceStage.DELEGATION_MEDIA) {
                 media.attach(call.identity, call.target, engine, call.transport, ::currentCall, call.input, call.end,
                     reasoning = reasoner?.agent,

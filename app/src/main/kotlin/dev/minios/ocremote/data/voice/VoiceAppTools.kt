@@ -5,6 +5,7 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
+import dev.minios.ocremote.data.api.ServerConnection
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import javax.inject.Inject
@@ -20,10 +21,35 @@ class VoiceAppTools @Inject constructor(
     private val navigation: VoiceAppNavigation,
 ) {
     internal companion object {
-        val NAMES = setOf("list_servers", "list_sessions", "search_sessions", "open_session")
+        val NAMES = setOf("list_servers", "list_sessions", "search_sessions", "open_session",
+            "send_message", "wait_for_session")
     }
 
-    internal suspend fun execute(name: String, args: JsonObject, defaultServerId: String): String {
+    /** Resolve from saved app state, then use the existing audited V2 target selection. */
+    internal suspend fun resolveCodingTarget(
+        repository: V2VoiceDelegationRepository,
+        serverId: String,
+        sessionId: String,
+        callServerId: String,
+        originalSessionId: String,
+    ): VoiceCodingTarget {
+        // The coding grant currently covers only the explicitly selected server. Never infer
+        // permission to mutate some other saved server from a model-supplied server ID.
+        if (serverId != callServerId || sessionId == originalSessionId)
+            throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
+        val server = servers.servers.first().singleOrNull { it.id == serverId }
+            ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
+        val session = sessions.sessions.value.singleOrNull {
+            it.serverId == serverId && it.id == sessionId &&
+                it.parentId == null && !it.isArchived && !it.isVoiceReasoning &&
+                it.directory.isNotBlank()
+        } ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
+        val connection = ServerConnection.from(server.url, server.username, server.password)
+        return repository.select(serverId, connection, session.directory, sessionId)
+    }
+
+    internal suspend fun execute(name: String, args: JsonObject, defaultServerId: String,
+        scopedTasks: VoiceScopedTasks? = null): String {
         VoiceAssistantProtocol.validate(name, args)
         val savedServers = servers.servers.first()
         val serverId = args["server_id"]?.let {
@@ -82,6 +108,19 @@ class VoiceAppTools @Inject constructor(
                         }
                     }
                 }.toString()
+            }
+            "send_message" -> {
+                if (scopedTasks == null) return failure("coding_not_enabled")
+                if (found == null) return failure("unknown_server")
+                val sessionId = args.getValue("session_id").jsonPrimitive.content
+                // Explicit target; never fall back to whatever session happens to be visible.
+                scopedTasks.send(serverId, sessionId, args.getValue("text").jsonPrimitive.content)
+            }
+            "wait_for_session" -> {
+                if (scopedTasks == null) return failure("coding_not_enabled")
+                scopedTasks.waitFor(args.getValue("task_id").jsonPrimitive.content,
+                    serverId, args.getValue("session_id").jsonPrimitive.content,
+                    args.getValue("timeout_ms").jsonPrimitive.long)
             }
             "open_session" -> {
                 if (found == null) return failure("unknown_server")

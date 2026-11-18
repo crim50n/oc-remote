@@ -30,6 +30,7 @@ internal class VoiceReasoningLease private constructor(
             appLocation: () -> VoiceAppLocation? = { null },
             appTools: VoiceAppTools? = null,
             defaultServerId: String? = target?.serverId,
+            callIdentity: VoiceCallIdentity? = null,
         ): VoiceReasoningLease {
             if (!current()) throw CancellationException("Reasoning configuration changed")
             var key: PhoneVoiceKey? = null
@@ -74,12 +75,22 @@ internal class VoiceReasoningLease private constructor(
                     else -> selection.serverModel
                 }.takeIf { it.isNotBlank() }, source = selection.source)
             dev.minios.ocremote.logging.AppLogger.i("VoiceCascade", "assistant_source=${selection.source.name}")
+            // A call creates one separate multi-session registry. Writes to the original session
+            // must still go through its existing delegate binding and replay/quarantine ledger.
+            val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val scopedTasks = if (target != null && callIdentity != null && appTools != null)
+                VoiceScopedTasks(taskScope, callIdentity, repository,
+                    resolve = { serverId, sessionId ->
+                        appTools.resolveCodingTarget(repository, serverId, sessionId,
+                            target.serverId, target.sessionId)
+                    }, current = current, json = json)
+            else null
             val worker = VoiceAssistantWorker(backend, read = { name, args ->
                 if (name in VoiceAppTools.NAMES) {
                     val app = appTools ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
                     val currentServer = defaultServerId
                         ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
-                    app.execute(name, args, currentServer)
+                    app.execute(name, args, currentServer, scopedTasks)
                 } else {
                 if (!codingCurrent()) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
                 val original = target ?: resolveTarget?.invoke()
@@ -115,6 +126,8 @@ internal class VoiceReasoningLease private constructor(
             }
             return VoiceReasoningLease(withView) {
                 worker.close()
+                scopedTasks?.close()
+                taskScope.cancel()
                 server?.close()
                 key?.close()
             }
