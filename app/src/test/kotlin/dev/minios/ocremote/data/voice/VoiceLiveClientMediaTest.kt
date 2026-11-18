@@ -135,6 +135,29 @@ class VoiceLiveClientMediaTest {
         fun close() = media.close()
     }
 
+    @Test fun lateBackgroundResultAndViewChangeShareExistingLiveMediaPump() = runTest {
+        val h = Harness(this, VoiceReasoningAgent { VoiceReasoningDecision.Answer("Hello") })
+        val pump = h.start()
+        runCurrent()
+        val notice = VoiceBackgroundTaskNotice("app_" + "1".repeat(32), "selected-server",
+            "ses_other", "completed", "Finished the work in ses_other")
+        assertTrue(h.attachment.backgroundTaskNotice(notice))
+        val view = VoiceAppLocationHub().apply {
+            publish(VoiceAppPage.CHAT, VoiceViewedSession("selected-server", "ses_other", "/project", "Other"))
+        }
+        assertTrue(h.attachment.viewedSessionChanged(view.state.value))
+        runCurrent()
+        assertTrue(pump.isActive)
+        assertTrue(h.errors.isEmpty())
+        assertEquals(2, h.sent.size)
+        assertEquals(listOf("session.commentary.append", "session.thinking.append"),
+            h.sent.map { it["type"]!!.jsonPrimitive.content })
+        assertEquals(JsonNull, h.sent.first()["delegation_id"])
+        assertTrue(h.sent.first()["content"]!!.jsonPrimitive.content.contains("ses_other"))
+        assertEquals(0, h.repository.admitted.size)
+        h.close()
+    }
+
     @Test fun retiredLazyLaunchCannotReadmitAfterLocationAbaButOrdinaryReasoningStaysLive() = runTest {
         val h = Harness(this, VoiceReasoningAgent {
             if (it.utterance == "Hello") VoiceReasoningDecision.Answer("Phone reasoning still works")

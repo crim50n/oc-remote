@@ -1,8 +1,11 @@
 package dev.minios.ocremote.data.voice
 
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.PermissionRequest
 import dev.minios.ocremote.data.repository.ServerConnectionSnapshot
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,11 +14,13 @@ import org.junit.Test
 class VoiceScopedTasksTest {
     private class Repo : VoiceDelegationRepository {
         var failure: VoiceDelegationFailure.Reason? = null
+        var afterAdmitPending = VoicePendingRequests()
         val attempted = mutableListOf<Triple<String, String, String>>()
         val completed = mutableSetOf<String>()
         override fun isCurrent(target: VoiceCodingTarget) = true
         override suspend fun preflight(target: VoiceCodingTarget, requireIdle: Boolean) = Unit
-        override suspend fun pending(target: VoiceCodingTarget) = VoicePendingRequests()
+        override suspend fun pending(target: VoiceCodingTarget) =
+            if (attempted.isEmpty()) VoicePendingRequests() else afterAdmitPending
         override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String): VoicePromptAdmission {
             attempted += Triple(target.sessionId, promptId, text)
             failure?.let { throw VoiceDelegationFailure(it) }
@@ -89,6 +94,83 @@ class VoiceScopedTasksTest {
         } finally {
             manager.close()
         }
+    }
+
+    @Test fun backgroundNoticesAreCorrelatedWhenSecondSessionFinishesFirst() = runTest {
+        val repo = Repo()
+        val tasks = VoiceScopedTasks(this, VoiceCallIdentity("notify-call", 1L), repo,
+            { _, session -> target(session) }, { true })
+        try {
+            val a = Json.parseToJsonElement(tasks.send("server1", "ses_a", "check A")).jsonObject
+            val b = Json.parseToJsonElement(tasks.send("server1", "ses_b", "check B")).jsonObject
+            runCurrent()
+            repo.completed += b.getValue("prompt_id").jsonPrimitive.content
+            advanceTimeBy(1_000)
+            runCurrent()
+            val noticeB = tasks.notices.first()
+            assertEquals(b.getValue("task_id").jsonPrimitive.content, noticeB.taskId)
+            assertEquals("ses_b", noticeB.sessionId)
+            assertEquals("completed", noticeB.status)
+            assertTrue(noticeB.excerpt.orEmpty().contains("ses_b"))
+            repo.completed += a.getValue("prompt_id").jsonPrimitive.content
+            advanceTimeBy(1_000)
+            runCurrent()
+            val noticeA = tasks.notices.first()
+            assertEquals(a.getValue("task_id").jsonPrimitive.content, noticeA.taskId)
+            assertEquals("ses_a", noticeA.sessionId)
+            assertEquals("completed", noticeA.status)
+            assertTrue(noticeA.excerpt.orEmpty().contains("ses_a"))
+            assertNull(withTimeoutOrNull(1) { tasks.notices.first() })
+            assertEquals(2, repo.attempted.size)
+        } finally { tasks.close() }
+    }
+
+    @Test fun uncertainAdmissionProducesExactlyOneBoundedNoticeAndNeverRetries() = runTest {
+        val repo = Repo().apply { failure = VoiceDelegationFailure.Reason.NETWORK }
+        val tasks = VoiceScopedTasks(this, VoiceCallIdentity("uncertain-call", 1L), repo,
+            { _, session -> target(session) }, { true })
+        try {
+            val task = Json.parseToJsonElement(tasks.send("server1", "ses_a", "change files")).jsonObject
+            runCurrent()
+            val notice = tasks.notices.first()
+            assertEquals(task.getValue("task_id").jsonPrimitive.content, notice.taskId)
+            assertEquals("uncertain", notice.status)
+            assertNull(notice.excerpt)
+            assertEquals(1, repo.attempted.size)
+            assertNull(withTimeoutOrNull(1) { tasks.notices.first() })
+        } finally { tasks.close() }
+    }
+
+    @Test fun permissionRequestAlertsOnceBeforeLaterVerifiedCompletion() = runTest {
+        val repo = Repo()
+        val tasks = VoiceScopedTasks(this, VoiceCallIdentity("pending-call", 1L), repo,
+            { _, session -> target(session) }, { true })
+        try {
+            val task = Json.parseToJsonElement(tasks.send("server1", "ses_permission", "run task")).jsonObject
+            runCurrent()
+            assertEquals(1, repo.attempted.size)
+            repo.afterAdmitPending = VoicePendingRequests(permissions =
+                listOf(PermissionRequest("perm1", "ses_permission", "shell")))
+            advanceTimeBy(1_000)
+            runCurrent()
+            val notice = tasks.notices.first()
+            assertEquals("needs_input", notice.status)
+            assertEquals(task.getValue("task_id").jsonPrimitive.content, notice.taskId)
+            assertEquals("ses_permission", notice.sessionId)
+            assertNull(notice.excerpt)
+            val waiting = Json.parseToJsonElement(tasks.waitFor(notice.taskId,
+                "server1", "ses_permission", 0)).jsonObject
+            assertEquals("needs_input", waiting.getValue("status").jsonPrimitive.content)
+            repo.afterAdmitPending = VoicePendingRequests()
+            repo.completed += task.getValue("prompt_id").jsonPrimitive.content
+            advanceTimeBy(1_000)
+            runCurrent()
+            val finished = tasks.notices.first()
+            assertEquals("completed", finished.status)
+            assertEquals(notice.taskId, finished.taskId)
+            assertEquals(1, repo.attempted.size)
+            assertNull(withTimeoutOrNull(1) { tasks.notices.first() })
+        } finally { tasks.close() }
     }
 
     @Test fun targetResolutionFailureCannotAdmitPrompt() = runTest {

@@ -119,6 +119,7 @@ internal class VoiceMediaAttachment internal constructor(
         class Raw(val root: JsonObject, val rejection: VoiceClientRejection?) : Command
         class Text(val id: String, val text: String) : Command
         class View(val location: VoiceAppLocation) : Command
+        class Background(val notice: VoiceBackgroundTaskNotice) : Command
         class Output(val events: List<JsonObject>) : Command
         class Input(val event: VoiceDelegationInputEvent) : Command
         class Reason(val id: String, val input: VoiceReasoningInput) : Command
@@ -263,6 +264,12 @@ internal class VoiceMediaAttachment internal constructor(
         return commands.trySend(Command.View(location)).isSuccess
     }
 
+    /** Previous multi-session task resolved; the call's existing media writer owns delivery. */
+    fun backgroundTaskNotice(notice: VoiceBackgroundTaskNotice): Boolean {
+        if (client == null || !isCurrent) return false
+        return commands.trySend(Command.Background(notice)).isSuccess
+    }
+
     fun receive(root: JsonObject, rejection: VoiceClientRejection? = null) {
         if (!isCurrent) return
         if (!commands.trySend(Command.Raw(root, rejection)).isSuccess) throw VoiceFailure(VoiceFailure.Reason.PROTOCOL)
@@ -307,6 +314,16 @@ internal class VoiceMediaAttachment internal constructor(
                 if (closed.get() || !current()) break
                 if (!targetCurrent()) throw VoiceFailure(VoiceFailure.Reason.CONNECTION)
                 when (command) {
+                    is Command.Background -> {
+                        if (client != null && isCurrent) synchronized(writes) {
+                            if (isCurrent) {
+                                val event = VoiceLiveClientProtocol().backgroundTaskNotice(command.notice)
+                                // A previous coding result is context, never a new coding prompt.
+                                // A failed append is not replayed; exact task status remains queryable.
+                                if (!send(listOf(event))) report("Background task notice could not be delivered")
+                            }
+                        }
+                    }
                     is Command.View -> {
                         if (client != null && isCurrent) synchronized(writes) {
                             if (isCurrent) {

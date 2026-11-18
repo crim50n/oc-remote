@@ -458,6 +458,7 @@ internal class VoiceSessionOwner(
         selectedSource: VoiceCredentialSource = source,
         selectedBroker: ServerConnection? = brokerServer?.connection(),
         capturedAudioKey: dev.minios.ocremote.data.voice.PhoneVoiceKey? = null,
+        backgroundNotices: kotlinx.coroutines.flow.Flow<dev.minios.ocremote.data.voice.VoiceBackgroundTaskNotice>? = null,
     ) {
         if (!current()) throw CancellationException("Voice configuration changed")
         val identity = controller.activeCallIdentity()
@@ -468,6 +469,7 @@ internal class VoiceSessionOwner(
         var activityJob: Job? = null
         var meterJob: Job? = null
         var viewContextJob: Job? = null
+        var backgroundNoticeJob: Job? = null
         val plan = voiceMediaPlan(selectedSource, model.model, transport)
         val privateEvidence = rejectionCapture.start()
         val route = voiceStage(VoiceStage.CREDENTIAL) { if (selectedSource == VoiceCredentialSource.PHONE_OPENAI_KEY) {
@@ -490,6 +492,13 @@ internal class VoiceSessionOwner(
                 viewContextJob = viewModelScope.launch {
                     appLocation.state.collect { location ->
                         if (current()) attachment.viewedSessionChanged(location)
+                    }
+                }
+            }
+            if (attachment != null && engine == VoiceEngine.LIVE && backgroundNotices != null) {
+                backgroundNoticeJob = viewModelScope.launch {
+                    backgroundNotices.collect { notice ->
+                        if (current()) attachment.backgroundTaskNotice(notice)
                     }
                 }
             }
@@ -525,6 +534,7 @@ internal class VoiceSessionOwner(
         } finally {
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 activityJob?.cancel(); meterJob?.cancel(); viewContextJob?.cancel()
+                backgroundNoticeJob?.cancel()
                 if (identity != null) {
                     controller.audioLevels(identity, dev.minios.ocremote.data.voice.VoiceAudioLevels())
                     controller.assistantWorking(identity, false)
@@ -574,7 +584,7 @@ internal class VoiceSessionOwner(
                 }, codingCurrent = { currentTargetProblem() == null },
                 appLocation = { appLocation?.state?.value },
                 appTools = appTools, defaultServerId = picked.serverId,
-                callIdentity = identity)
+                callIdentity = identity, originalSessionId = picked.sessionId)
             try {
                 val bound = media.attach(identity, null, VoiceEngine.LIVE, transport, ::live,
                     input = { event -> controller.executionResult(identity,
@@ -591,7 +601,8 @@ internal class VoiceSessionOwner(
                     }, codingCurrent = { currentTargetProblem() == null },
                     textResult = { result -> viewModelScope.launch { controller.textResult(identity, result) } })
                 runSourceMedia(model, transport, instructions, speaker, ::live, ready, transcript, bound,
-                    selectedSource = selectedSource, selectedBroker = selectedBroker)
+                    selectedSource = selectedSource, selectedBroker = selectedBroker,
+                    backgroundNotices = reasoner.backgroundNotices)
             } finally { media.close(); reasoner.close(); reasoningPhone.endCall() }
         }
     }
@@ -626,7 +637,7 @@ internal class VoiceSessionOwner(
                 codingCurrent = { currentTargetProblem() == null },
                 appLocation = { appLocation?.state?.value },
                 appTools = appTools, defaultServerId = call.target.serverId,
-                callIdentity = call.identity)
+                callIdentity = call.identity, originalSessionId = call.target.sessionId)
             val bound = voiceStage(VoiceStage.DELEGATION_MEDIA) {
                 media.attach(call.identity, call.target, engine, call.transport, ::currentCall, call.input, call.end,
                     reasoning = reasoner?.agent,
@@ -635,7 +646,8 @@ internal class VoiceSessionOwner(
             attachment = bound
             fun current() = currentCall() && currentTargetProblem() == null && bound.isCurrent
             runSourceMedia(call.model, call.transport, call.instructions, call.speaker, ::current,
-                call.ready, call.transcript, bound, codingContext, selectedSource, selectedBroker, audioKey)
+                call.ready, call.transcript, bound, codingContext, selectedSource, selectedBroker, audioKey,
+                reasoner?.backgroundNotices)
         } finally {
             attachment?.close()
             reasoner?.close()

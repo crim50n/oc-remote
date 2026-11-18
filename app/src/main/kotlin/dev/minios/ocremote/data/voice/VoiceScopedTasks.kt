@@ -2,6 +2,8 @@ package dev.minios.ocremote.data.voice
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.json.*
 import java.util.UUID
 
@@ -13,6 +15,15 @@ import java.util.UUID
  * This is separate from the legacy delegate binding, which remains exclusively on its original
  * session. It is call-scoped; ending a call stops local observers but never aborts server work.
  */
+/** Correlated notification from an existing coding task, not a new model tool invocation. */
+internal data class VoiceBackgroundTaskNotice(
+    val taskId: String,
+    val serverId: String,
+    val sessionId: String,
+    val status: String,
+    val excerpt: String? = null,
+)
+
 internal class VoiceScopedTasks(
     private val scope: CoroutineScope,
     private val call: VoiceCallIdentity,
@@ -38,7 +49,11 @@ internal class VoiceScopedTasks(
     private val contexts = linkedMapOf<Pair<String, String>, TargetBridge>()
     private val tasks = linkedMapOf<String, Task>()
     private val ownedScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
-    private var ended = false
+    @Volatile private var ended = false
+    // One non-replaying process-local queue per call; a slow/closed voice client never retries
+    // a server-side mutation. Max 48 admitted tasks, capacity 64 notifications.
+    private val noticeQueue = Channel<VoiceBackgroundTaskNotice>(64)
+    val notices = noticeQueue.receiveAsFlow()
 
     suspend fun send(serverId: String, sessionId: String, text: String): String {
         if (text.isBlank() || text.length > VoiceDelegationProtocol.MAX_TEXT)
@@ -94,6 +109,36 @@ internal class VoiceScopedTasks(
         return when (dispatch) {
             is VoiceDelegationDispatch.Accepted -> {
                 task.prompt = dispatch.promptId
+                // Observe *only this task's* bridge state. A later completion from another
+                // session cannot change its attribution, even when results arrive out of order.
+                ownedScope.launch {
+                    fun row(snapshot: VoiceDelegationState) =
+                        snapshot.requests.firstOrNull { it.toolCallId == id }
+                    fun terminal(state: VoiceDelegationRequestState) =
+                        state.phase in setOf(VoiceDelegationPhase.DELIVERED,
+                            VoiceDelegationPhase.FAILED, VoiceDelegationPhase.CANCELLED)
+                    val first = row(context.bridge.state.first { snapshot ->
+                        val state = row(snapshot)
+                        state != null && (terminal(state) ||
+                            state.phase == VoiceDelegationPhase.WAITING_FOR_INPUT)
+                    }) ?: return@launch
+                    if (first.phase == VoiceDelegationPhase.WAITING_FOR_INPUT) {
+                        if (current() && !ended) noticeQueue.trySend(VoiceBackgroundTaskNotice(
+                            id, serverId, sessionId, "needs_input"))
+                        // A user may answer the permission/form later; wait for the correlated
+                        // terminal answer without re-admitting the task or spamming alerts.
+                        val finished = row(context.bridge.state.first { snapshot ->
+                            row(snapshot)?.let(::terminal) == true
+                        }) ?: return@launch
+                        taskNotice(task, finished)?.let { event ->
+                            if (current() && !ended) noticeQueue.trySend(event)
+                        }
+                    } else {
+                        taskNotice(task, first)?.let { event ->
+                            if (current() && !ended) noticeQueue.trySend(event)
+                        }
+                    }
+                }
                 buildJsonObject {
                     put("status", "queued")
                     put("task_id", id)
@@ -112,6 +157,22 @@ internal class VoiceScopedTasks(
                 error("duplicate")
             }
         }
+    }
+
+    /** Terminal notification is derived from the already-audited bridge outcome, not raw output. */
+    private fun taskNotice(task: Task, state: VoiceDelegationRequestState): VoiceBackgroundTaskNotice? {
+        val status = when {
+            state.admissionUncertain || state.replyUncertain -> "uncertain"
+            state.outcome is VoiceDelegationOutcome.NeedsInput -> "needs_input"
+            state.outcome is VoiceDelegationOutcome.Failed -> "failed"
+            state.phase == VoiceDelegationPhase.DELIVERED &&
+                state.outcome is VoiceDelegationOutcome.Completed -> "completed"
+            else -> return null
+        }
+        // The raw answer remains in the user's coding session. At most a bounded excerpt goes
+        // to the voice model and only for a verified, completed, owned prompt.
+        val excerpt = if (status == "completed") task.final else null
+        return VoiceBackgroundTaskNotice(task.id, task.server, task.session, status, excerpt)
     }
 
     /** Bounded observation of an exact previously submitted task, not an invitation to re-send. */
@@ -139,7 +200,8 @@ internal class VoiceScopedTasks(
             when {
                 state.admissionUncertain -> { put("status", "uncertain"); put("reason", "uncertain_admission") }
                 state.replyUncertain -> { put("status", "uncertain"); put("reason", "ambiguous_reply") }
-                state.outcome is VoiceDelegationOutcome.NeedsInput -> {
+                state.outcome is VoiceDelegationOutcome.NeedsInput ||
+                    state.phase == VoiceDelegationPhase.WAITING_FOR_INPUT -> {
                     put("status", "needs_input")
                     put("instruction", "Open the session and answer its permission/form request in the app.")
                 }
@@ -171,6 +233,7 @@ internal class VoiceScopedTasks(
             contexts.values.toList()
         }
         all.forEach { it.bridge.invalidate(it.binding) }
+        noticeQueue.close()
         ownedScope.cancel()
     }
 }

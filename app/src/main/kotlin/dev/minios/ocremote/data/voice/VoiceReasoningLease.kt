@@ -2,11 +2,14 @@ package dev.minios.ocremote.data.voice
 
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Immutable, call-owned assistant route; credentials never cross the voice/text boundary. */
 internal class VoiceReasoningLease private constructor(
     val agent: VoiceReasoningAgent,
+    val backgroundNotices: Flow<VoiceBackgroundTaskNotice>,
     private val release: suspend () -> Unit,
 ) {
     private val closed = AtomicBoolean()
@@ -31,6 +34,7 @@ internal class VoiceReasoningLease private constructor(
             appTools: VoiceAppTools? = null,
             defaultServerId: String? = target?.serverId,
             callIdentity: VoiceCallIdentity? = null,
+            originalSessionId: String? = target?.sessionId,
         ): VoiceReasoningLease {
             if (!current()) throw CancellationException("Reasoning configuration changed")
             var key: PhoneVoiceKey? = null
@@ -78,11 +82,12 @@ internal class VoiceReasoningLease private constructor(
             // A call creates one separate multi-session registry. Writes to the original session
             // must still go through its existing delegate binding and replay/quarantine ledger.
             val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val scopedTasks = if (target != null && callIdentity != null && appTools != null)
+            val scopedTasks = if (callIdentity != null && appTools != null &&
+                defaultServerId != null && originalSessionId != null)
                 VoiceScopedTasks(taskScope, callIdentity, repository,
                     resolve = { serverId, sessionId ->
                         appTools.resolveCodingTarget(repository, serverId, sessionId,
-                            target.serverId, target.sessionId)
+                            defaultServerId, originalSessionId)
                     }, current = current, json = json)
             else null
             val worker = VoiceAssistantWorker(backend, read = { name, args ->
@@ -124,7 +129,7 @@ internal class VoiceReasoningLease private constructor(
                     input.requestId, appLocation(),
                 ))
             }
-            return VoiceReasoningLease(withView) {
+            return VoiceReasoningLease(withView, scopedTasks?.notices ?: emptyFlow()) {
                 worker.close()
                 scopedTasks?.close()
                 taskScope.cancel()
