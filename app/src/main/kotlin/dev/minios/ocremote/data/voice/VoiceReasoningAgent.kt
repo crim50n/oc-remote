@@ -22,6 +22,7 @@ internal class VoiceReasoningInput(
     val conversation: List<VoiceLiveClientProtocol.Event.Transcript> = emptyList(),
     val typed: Boolean = false,
     val requestId: String? = null,
+    val appLocation: VoiceAppLocation? = null,
 )
 
 enum class VoiceReasoningSource { SESSION_MODEL, SERVER_MODEL, PHONE_RESPONSES, PHONE_SUBSCRIPTION }
@@ -72,6 +73,7 @@ internal class VoiceReasoningProtocol(private val json: Json) {
         require(input.references.size <= 6)
         return buildJsonObject {
             put("latestUserUtterance", input.utterance)
+            input.appLocation?.let { put("applicationView", voiceAppLocationContext(it)) }
             putJsonArray("conversationReferences") {
                 input.references.forEach {
                     add(buildJsonObject {

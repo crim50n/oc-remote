@@ -115,6 +115,8 @@ class MainActivity : ComponentActivity() {
     private val _voiceCallFlow = MutableSharedFlow<String>(replay = 1)
     @Inject lateinit var voiceCalls: dev.minios.ocremote.data.voice.VoiceCallRuntime
     @Inject lateinit var voiceOwners: dev.minios.ocremote.ui.screens.server.VoiceSessionOwners
+    @Inject lateinit var voiceAppLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub
+    @Inject lateinit var voiceAppNavigation: dev.minios.ocremote.data.voice.VoiceAppNavigation
 
     /**
      * Shared flow for attachments received via ACTION_SEND / ACTION_SEND_MULTIPLE.
@@ -256,6 +258,8 @@ class MainActivity : ComponentActivity() {
                             resolveVoiceCall = voiceCalls::launch,
                             voiceCallRuntime = voiceCalls,
                             voiceOwners = voiceOwners,
+                            voiceAppLocation = voiceAppLocation,
+                            voiceAppNavigation = voiceAppNavigation,
                         )
                         }
                     }

@@ -80,6 +80,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -200,6 +201,8 @@ fun NavGraph(
     resolveVoiceCall: (String) -> dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = { null },
     voiceCallRuntime: dev.minios.ocremote.data.voice.VoiceCallRuntime? = null,
     voiceOwners: dev.minios.ocremote.ui.screens.server.VoiceSessionOwners? = null,
+    voiceAppLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub? = null,
+    voiceAppNavigation: dev.minios.ocremote.data.voice.VoiceAppNavigation? = null,
 ) {
     val navController = rememberNavController()
     val sessionFeatures = dev.minios.ocremote.ui.components.LocalSessionFeatures.current
@@ -246,6 +249,34 @@ fun NavGraph(
     var addServerRequest by remember { mutableIntStateOf(0) }
     val sharePickerServers by serverRepository.servers.collectAsState(initial = emptyList())
     val sharePickerSessions by eventReducer.sessions.collectAsState()
+    // Navigation changes the viewed session but must never mutate the current coding target or
+    // recreate the admitted foreground voice call. Do not include connection secrets in this view.
+    val voicePage = when (currentEntry?.destination?.route) {
+        Screen.Home.route -> dev.minios.ocremote.data.voice.VoiceAppPage.HOME
+        Screen.Voice.routePattern -> dev.minios.ocremote.data.voice.VoiceAppPage.VOICE
+        Screen.Chat.routePattern -> dev.minios.ocremote.data.voice.VoiceAppPage.CHAT
+        else -> dev.minios.ocremote.data.voice.VoiceAppPage.OTHER
+    }
+    val activeServerId = currentEntry?.arguments?.getString("serverId").orEmpty()
+    val activeSessionId = currentEntry?.arguments?.getString("sessionId").orEmpty()
+    val observedSession = if (voicePage == dev.minios.ocremote.data.voice.VoiceAppPage.CHAT)
+        sharePickerSessions.firstOrNull { it.id == activeSessionId &&
+            (it.serverId == null || it.serverId == activeServerId) } else null
+    val viewed = if (voicePage == dev.minios.ocremote.data.voice.VoiceAppPage.CHAT &&
+        activeServerId.isNotBlank() && activeSessionId.isNotBlank())
+        dev.minios.ocremote.data.voice.VoiceViewedSession(
+            activeServerId, activeSessionId,
+            observedSession?.directory.orEmpty().filterNot(Char::isISOControl).take(4096),
+            observedSession?.title?.filterNot(Char::isISOControl)?.take(1024),
+        ) else null
+    LaunchedEffect(voiceAppLocation, voicePage, viewed) {
+        // Empty/malformed navigation arguments never create model-controlled session targets.
+        if (voiceAppLocation != null) {
+            if (voicePage == dev.minios.ocremote.data.voice.VoiceAppPage.CHAT && viewed == null)
+                voiceAppLocation.publish(dev.minios.ocremote.data.voice.VoiceAppPage.OTHER)
+            else voiceAppLocation.publish(voicePage, viewed)
+        }
+    }
     val sessionStatuses by eventReducer.sessionStatuses.collectAsState()
     val attentionSessionKeys by eventReducer.attentionKeys.collectAsState()
     val sharePickerServerSessions by eventReducer.serverSessions.collectAsState()
@@ -683,6 +714,37 @@ fun NavGraph(
             voiceCallFlow.resetReplayCache()
             val launch = resolveVoiceCall(id) ?: return@collect
             navController.navigate(Screen.Voice.createRoute(launch)) { launchSingleTop = true }
+        }
+    }
+    // A voice navigation action is a request to the existing UI, never a command to the
+    // coding server. Revalidate the saved server and cached session before opening anything.
+    LaunchedEffect(voiceAppNavigation) {
+        voiceAppNavigation?.commands?.collect { command ->
+            if (!voiceAppNavigation.isPending(command.id)) return@collect
+            var opened = false
+            try {
+                val server = serverRepository.servers.first().singleOrNull { it.id == command.serverId }
+                val session = eventReducer.sessions.value.singleOrNull {
+                    it.serverId == command.serverId && it.id == command.sessionId &&
+                        !it.isArchived && !it.isVoiceReasoning && it.parentId == null
+                }
+                if (server != null && session != null && voiceAppNavigation.isPending(command.id)) {
+                    val route = Screen.Chat.createRoute(server.url, server.username,
+                        server.password.orEmpty(), server.displayName, server.id, session.id)
+                    leaveChildSessions()
+                    navController.navigate(route)
+                    val destination = navController.currentBackStackEntry
+                    opened = destination?.destination?.route == Screen.Chat.routePattern &&
+                        destination.arguments?.getString("serverId") == server.id &&
+                        destination.arguments?.getString("sessionId") == session.id
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                voiceAppNavigation.acknowledge(command.id, false)
+                throw cancel
+            } catch (error: Exception) {
+                Log.w(TAG, "Voice navigation failed: " + error.javaClass.simpleName)
+            }
+            voiceAppNavigation.acknowledge(command.id, opened)
         }
     }
     

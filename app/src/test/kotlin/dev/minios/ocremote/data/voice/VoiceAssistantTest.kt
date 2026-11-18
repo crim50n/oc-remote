@@ -134,7 +134,7 @@ class VoiceAssistantTest {
         rpc.reply(request(1, "initialize"))
         rpc.reply(buildJsonObject { put("jsonrpc", "2.0"); put("method", "notifications/initialized") })
         val tools = rpc.reply(request(2, "tools/list"))!!["result"]!!.jsonObject["tools"]!!.jsonArray
-        assertEquals(setOf("read_session", "session_status", "delegate"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
+        assertEquals(setOf("read_session", "session_status", "list_servers", "list_sessions", "search_sessions", "open_session", "delegate"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
         fun call(owner: String) = request(3, "tools/call", buildJsonObject {
             put("name", "read_session"); putJsonObject("arguments") { put("cursor", JsonNull) }
             putJsonObject("_meta") { put("ai.opencode/sessionID", owner) }
@@ -147,11 +147,11 @@ class VoiceAssistantTest {
         assertEquals(1, count)
     }
 
-    @Test fun assistantPermissionsExposeOnlyThreeOwnedToolsNotShellOrOtherSessions() {
+    @Test fun assistantPermissionsExposeOnlyKnownToolsNotShellOrOtherSessions() {
         val permissions = reasoningPermissions("voice_" + "a".repeat(24))
-        assertEquals(4, permissions.size)
+        assertEquals(8, permissions.size)
         assertEquals(JsonPrimitive("deny"), permissions.first().jsonObject["effect"])
-        assertEquals(setOf("read_session", "session_status", "delegate"), permissions.drop(1).map {
+        assertEquals(setOf("read_session", "session_status", "list_servers", "list_sessions", "search_sessions", "open_session", "delegate"), permissions.drop(1).map {
             assertEquals(JsonPrimitive("allow"), it.jsonObject["effect"])
             it.jsonObject["action"]!!.jsonPrimitive.content.removePrefix("voice_" + "a".repeat(24) + "_")
         }.toSet())

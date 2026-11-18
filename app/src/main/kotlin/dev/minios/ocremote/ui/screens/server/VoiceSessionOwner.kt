@@ -61,6 +61,8 @@ internal class VoiceSessionOwner(
     private val runtime: dev.minios.ocremote.data.voice.VoiceCallRuntime? = null,
     private val subscriptionRepository: dev.minios.ocremote.data.voice.PhoneSubscriptionRepository? = null,
     private val networkProxy: dev.minios.ocremote.data.voice.VoiceProxyRepository? = null,
+    private val appLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub? = null,
+    private val appTools: dev.minios.ocremote.data.voice.VoiceAppTools? = null,
 ) {
     private val viewModelScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val launch = savedStateHandle.get<String>("sessionId")?.takeIf { it.isNotBlank() }?.let { session ->
@@ -561,7 +563,9 @@ internal class VoiceSessionOwner(
                         if (requireNotNull(targetGuard).checkSelected(it) != null)
                             throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
                     }
-                }, codingCurrent = { currentTargetProblem() == null })
+                }, codingCurrent = { currentTargetProblem() == null },
+                appLocation = { appLocation?.state?.value },
+                appTools = appTools, defaultServerId = picked.serverId)
             try {
                 val bound = media.attach(identity, null, VoiceEngine.LIVE, transport, ::live,
                     input = { event -> controller.executionResult(identity,
@@ -610,7 +614,9 @@ internal class VoiceSessionOwner(
             if (engine == VoiceEngine.LIVE) reasoner = VoiceReasoningLease.open(
                 reasoningChoice, call.target, coding, reasoningApi, json,
                 acquireKey = { requireNotNull(reasoningKey) }, current = ::currentCall,
-                codingCurrent = { currentTargetProblem() == null })
+                codingCurrent = { currentTargetProblem() == null },
+                appLocation = { appLocation?.state?.value },
+                appTools = appTools, defaultServerId = call.target.serverId)
             val bound = voiceStage(VoiceStage.DELEGATION_MEDIA) {
                 media.attach(call.identity, call.target, engine, call.transport, ::currentCall, call.input, call.end,
                     reasoning = reasoner?.agent,

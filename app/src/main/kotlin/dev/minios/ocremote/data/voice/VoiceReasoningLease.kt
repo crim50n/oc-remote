@@ -27,6 +27,9 @@ internal class VoiceReasoningLease private constructor(
             subscriptionApi: PhoneSubscriptionReasoningApi? = null,
             resolveTarget: (suspend () -> VoiceCodingTarget)? = null,
             codingCurrent: () -> Boolean = current,
+            appLocation: () -> VoiceAppLocation? = { null },
+            appTools: VoiceAppTools? = null,
+            defaultServerId: String? = target?.serverId,
         ): VoiceReasoningLease {
             if (!current()) throw CancellationException("Reasoning configuration changed")
             var key: PhoneVoiceKey? = null
@@ -72,6 +75,12 @@ internal class VoiceReasoningLease private constructor(
                 }.takeIf { it.isNotBlank() }, source = selection.source)
             dev.minios.ocremote.logging.AppLogger.i("VoiceCascade", "assistant_source=${selection.source.name}")
             val worker = VoiceAssistantWorker(backend, read = { name, args ->
+                if (name in VoiceAppTools.NAMES) {
+                    val app = appTools ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
+                    val currentServer = defaultServerId
+                        ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
+                    app.execute(name, args, currentServer)
+                } else {
                 if (!codingCurrent()) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
                 val original = target ?: resolveTarget?.invoke()
                     ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
@@ -93,8 +102,18 @@ internal class VoiceReasoningLease private constructor(
                     request = request, server = original.serverId, session = original.sessionId, tool = name)
                 dev.minios.ocremote.logging.AppLogger.i("VoiceCascade", "session_read_completed tool=$name chars=${result.length}")
                 result
+                }
             }, current = current)
-            return VoiceReasoningLease(worker.agent) {
+            // Capture the current app view per incoming user turn. A call must not be torn down
+            // or silently retargeted when NavGraph switches screens; the coding target stays
+            // pinned to its original, separately validated tool binding.
+            val withView = VoiceReasoningAgent { input ->
+                worker.agent.decide(VoiceReasoningInput(
+                    input.utterance, input.references, input.conversation, input.typed,
+                    input.requestId, appLocation(),
+                ))
+            }
+            return VoiceReasoningLease(withView) {
                 worker.close()
                 server?.close()
                 key?.close()
