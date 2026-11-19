@@ -311,6 +311,34 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
         }
     }
 
+    /**
+     * Missing parameters on read-only tools have safe defaults. Models can omit optional
+     * fields, but may never supply unknown keys or acquire an implicit write target.
+     * All mutation tools keep their exact original argument contract.
+     */
+    fun normalizedReadOnlyArguments(name: String, args: JsonObject): JsonObject {
+        val fields = when (name) {
+            "read_session" -> setOf("server_id", "session_id", "cursor", "limit")
+            "list_requests" -> setOf("server_id", "session_id")
+            "list_sessions" -> setOf("server_id", "filter", "limit")
+            "search_sessions" -> setOf("server_id", "query", "limit")
+            "list_projects" -> setOf("server_id")
+            "list_models", "list_queued" -> setOf("session_id")
+            else -> return args
+        }
+        if (!fields.containsAll(args.keys)) return args // Reject unknown fields in validate.
+        if (name == "read_session" && args.keys.all { it == "cursor" })
+            return buildJsonObject { put("cursor", args["cursor"] ?: JsonNull) }
+        return buildJsonObject {
+            fields.forEach { field ->
+                put(field, args[field] ?: when (field) {
+                    "limit" -> JsonPrimitive(if (name == "read_session") 8 else 20)
+                    else -> JsonNull
+                })
+            }
+        }
+    }
+
     fun validate(name: String, arguments: JsonObject) {
         when (name) {
             "read_session", "list_requests" -> {
@@ -520,14 +548,22 @@ internal class VoiceAssistantWorker(
                             checkCurrent()
                             VoiceRouteTrace.record(VoiceRouteStage.MODEL_TOOL_SELECTED, VoiceRouteOutcome.ACCEPTED,
                                 request = request, tool = name)
-                            try { VoiceAssistantProtocol.validate(name, arguments) }
-                            catch (e: Exception) {
+                            val safeArguments = try {
+                                VoiceAssistantProtocol.normalizedReadOnlyArguments(name, arguments).also {
+                                    VoiceAssistantProtocol.validate(name, it)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // A malformed model tool call is not a media protocol failure.
+                                // Return an explicit tool result so the model can correct it.
                                 VoiceRouteTrace.record(VoiceRouteStage.TOOL_REJECTED, VoiceRouteOutcome.REJECTED,
                                     request = request, tool = name)
-                                throw e
+                                null
                             }
                             if (++toolCount > 32) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.CAPACITY)
-                            if (name == "send_message" && submitted)
+                            if (safeArguments == null) VoiceAssistantProtocol.error("invalid_tool_arguments")
+                            else if (name == "send_message" && submitted)
                                 VoiceAssistantProtocol.error("one_coding_task_per_request")
                             else if (name == "delegate") {
                                 if (submitted) VoiceAssistantProtocol.error("one_coding_task_per_request")
@@ -545,7 +581,7 @@ internal class VoiceAssistantWorker(
                                     val continuation = AtomicBoolean()
                                     VoiceRouteTrace.record(VoiceRouteStage.TOOL_STARTED, VoiceRouteOutcome.STARTED,
                                         request = request, tool = "delegate")
-                                    reply.complete(VoiceReasoningDecision.Delegate(arguments.getValue("text").jsonPrimitive.content) { output ->
+                                    reply.complete(VoiceReasoningDecision.Delegate(safeArguments.getValue("text").jsonPrimitive.content) { output ->
                                         check(continuation.compareAndSet(false, true)) { "Tool result already consumed" }
                                         require(output.length <= VoiceAssistantProtocol.MAX_RESULT)
                                         val status = runCatching { Json.parseToJsonElement(output).jsonObject["status"]?.jsonPrimitive?.content }.getOrNull()
@@ -569,19 +605,30 @@ internal class VoiceAssistantWorker(
                                     request = request, tool = name)
                                 try {
                                     if (name == "send_message") submitted = true
-                                    read(name, arguments).also {
-                                    require(it.length <= VoiceAssistantProtocol.MAX_RESULT)
-                                    if (name in setOf("read_session", "session_status"))
-                                        usedSession = true
-                                    VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED, VoiceRouteOutcome.COMPLETED,
-                                        request = request, tool = name)
-                                }
+                                    read(name, safeArguments).also {
+                                        require(it.length <= VoiceAssistantProtocol.MAX_RESULT)
+                                        val status = runCatching {
+                                            Json.parseToJsonElement(it).jsonObject["status"]?.jsonPrimitive?.content
+                                        }.getOrNull()
+                                        if (name in setOf("read_session", "session_status") && status != "failed")
+                                            usedSession = true
+                                        VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED,
+                                            if (status == "failed") VoiceRouteOutcome.FAILED else VoiceRouteOutcome.COMPLETED,
+                                            request = request, tool = name)
+                                    }
                                 }
                                 catch (e: CancellationException) { throw e }
                                 catch (e: VoiceDelegationFailure) {
                                     VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED, VoiceRouteOutcome.FAILED,
                                         request = request, tool = name, reason = e.reason)
                                     VoiceAssistantProtocol.error(e.reason.name.lowercase())
+                                } catch (e: Exception) {
+                                    if (name !in setOf("read_session", "session_status", "list_requests",
+                                            "list_sessions", "search_sessions", "list_projects", "list_models",
+                                            "list_queued", "list_servers", "local_runtime_status")) throw e
+                                    VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED, VoiceRouteOutcome.FAILED,
+                                        request = request, tool = name)
+                                    VoiceAssistantProtocol.error("read_unavailable")
                                 }
                             }
                             }
@@ -617,6 +664,12 @@ internal class VoiceResponsesAssistant(
     private val namespace: String? = null,
 ) : VoiceAssistantBackend {
     private val history = ArrayDeque<List<JsonElement>>()
+
+    private companion object {
+        val RECOVERABLE_READ_TOOLS = setOf("read_session", "session_status", "list_requests",
+            "list_servers", "list_sessions", "search_sessions", "list_projects",
+            "list_models", "list_queued", "local_runtime_status")
+    }
 
     override suspend fun run(input: VoiceReasoningInput, execute: suspend (String, JsonObject) -> String): String {
         val conversation = history.flatten().toMutableList()
@@ -658,8 +711,19 @@ internal class VoiceResponsesAssistant(
                         require(id.isString && id.content.length in 1..256)
                         val arguments = item.getValue("arguments").jsonPrimitive
                         require(arguments.isString && arguments.content.length <= 8192)
-                        VoiceAssistantProtocol.validate(item.getValue("name").jsonPrimitive.content,
-                            voiceEnvelope(json, arguments.content))
+                        val name = item.getValue("name").jsonPrimitive.content
+                        val decoded = voiceEnvelope(json, arguments.content)
+                        // Validate the complete batch before any mutation. A malformed read
+                        // alone is recoverable: the worker returns a tool error to the model.
+                        // Mutating tools, unknown names and invalid envelopes stay fail-closed.
+                        if (name in RECOVERABLE_READ_TOOLS) {
+                            try {
+                                VoiceAssistantProtocol.validate(
+                                    name, VoiceAssistantProtocol.normalizedReadOnlyArguments(name, decoded))
+                            } catch (_: IllegalArgumentException) {
+                                // The worker returns invalid_tool_arguments, without an API call.
+                            }
+                        } else VoiceAssistantProtocol.validate(name, decoded)
                         functions += item
                     }
                     else -> error("Unsupported response item")

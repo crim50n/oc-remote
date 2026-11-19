@@ -20,6 +20,56 @@ class VoiceAssistantTest {
         put("name", name); put("arguments", arguments.toString())
     }
 
+    @Test fun omittedReadOnlyParametersUseSafeDefaultsWithoutChangingMutations() {
+        val local = VoiceAssistantProtocol.normalizedReadOnlyArguments("read_session", buildJsonObject {})
+        assertEquals(setOf("cursor"), local.keys)
+        VoiceAssistantProtocol.validate("read_session", local)
+        val other = VoiceAssistantProtocol.normalizedReadOnlyArguments("read_session", buildJsonObject {
+            put("session_id", "ses_other")
+        })
+        VoiceAssistantProtocol.validate("read_session", other)
+        assertEquals(JsonPrimitive("ses_other"), other["session_id"])
+        assertEquals(JsonNull, other["server_id"])
+        assertEquals(JsonNull, other["cursor"])
+        assertEquals(JsonPrimitive(8), other["limit"])
+        val search = VoiceAssistantProtocol.normalizedReadOnlyArguments("search_sessions", buildJsonObject {
+            put("query", "tests")
+        })
+        VoiceAssistantProtocol.validate("search_sessions", search)
+        assertEquals(JsonPrimitive(20), search["limit"])
+        val write = buildJsonObject { put("session_id", "ses_other") }
+        assertEquals(write, VoiceAssistantProtocol.normalizedReadOnlyArguments("send_message", write))
+        assertThrows(IllegalArgumentException::class.java) {
+            VoiceAssistantProtocol.validate("send_message", write)
+        }
+    }
+
+    @Test fun invalidReadArgumentsReturnToolErrorAndDoNotKillAssistant() = runBlocking {
+        var requests = 0
+        VoiceAssistantWorker(VoiceAssistantBackend { _, execute ->
+            val bad = execute("read_session", buildJsonObject { put("session_id", "../../private") })
+            assertTrue(bad.contains("invalid_tool_arguments"))
+            val valid = execute("read_session", buildJsonObject { put("session_id", "ses_known") })
+            assertTrue(valid.contains("verified history"))
+            val missing = execute("read_session", buildJsonObject { put("session_id", "ses_missing") })
+            assertTrue(missing.contains("read_unavailable"))
+            "History was retrieved for one session; the other was unavailable."
+        }, { name, arguments ->
+            requests++
+            assertEquals("read_session", name)
+            assertEquals(JsonPrimitive(8), arguments["limit"])
+            when (arguments["session_id"]?.jsonPrimitive?.content) {
+                "ses_known" -> "{\"status\":\"ok\",\"text\":\"verified history\"}"
+                else -> throw IllegalArgumentException("history parse failure")
+            }
+        }, { true }).use { worker ->
+            val answer = withTimeout(5000) { worker.agent.decide(input()) } as VoiceReasoningDecision.Answer
+            assertEquals(2, requests)
+            assertTrue(answer.sessionBound)
+            assertTrue(answer.text.contains("retrieved"))
+        }
+    }
+
     @Test fun otherSessionTargetGuardRecognizesExplicitRequestsWithoutAffectingOriginal() {
         assertTrue(VoiceAssistantProtocol.explicitlyOtherSession(
             "Find a different session named OC Remote and delegate a read-only task"))
@@ -184,6 +234,49 @@ class VoiceAssistantTest {
             val decision = withTimeout(5000) { worker.agent.decide(input()) } as VoiceReasoningDecision.Delegate
             val result = withTimeout(5000) { decision.resume!!.invoke(VoiceAssistantProtocol.error("uncertain")) }
             assertTrue(result is VoiceReasoningDecision.Answer)
+        }
+    }
+
+    @Test fun responsesToolLoopNormalizesPartialReadSessionArguments() = runBlocking {
+        var calls = 0
+        val backend = VoiceResponsesAssistant(json, { history ->
+            if (history.none { it.jsonObject["type"] == JsonPrimitive("function_call_output") })
+                output(function("read_session", buildJsonObject { put("session_id", "ses_selected") }))
+            else {
+                assertTrue(history.last().toString().contains("verified-history"))
+                output(message("Verified history from selected session"))
+            }
+        })
+        VoiceAssistantWorker(backend, { name, args ->
+            calls++
+            assertEquals("read_session", name)
+            assertEquals(JsonPrimitive("ses_selected"), args["session_id"])
+            assertEquals(JsonNull, args["server_id"])
+            assertEquals(JsonPrimitive(8), args["limit"])
+            "{\"status\":\"ok\",\"messages\":[\"verified-history\"]}"
+        }, { true }).use { worker ->
+            val answer = withTimeout(5000) { worker.agent.decide(input()) } as VoiceReasoningDecision.Answer
+            assertEquals(1, calls)
+            assertTrue(answer.sessionBound)
+            assertEquals("Verified history from selected session", answer.text)
+        }
+    }
+
+    @Test fun invalidReadInResponsesReturnsToolErrorAndConversationRecovers() = runBlocking {
+        var calls = 0
+        val backend = VoiceResponsesAssistant(json, { history ->
+            if (history.none { it.jsonObject["type"] == JsonPrimitive("function_call_output") })
+                output(function("read_session", buildJsonObject { put("session_id", "../../private") }))
+            else {
+                assertTrue(history.last().toString().contains("invalid_tool_arguments"))
+                output(message("I could not read that session."))
+            }
+        })
+        VoiceAssistantWorker(backend, { _, _ -> calls++; error("No read expected") }, { true }).use { worker ->
+            val answer = withTimeout(5000) { worker.agent.decide(input()) } as VoiceReasoningDecision.Answer
+            assertEquals(0, calls)
+            assertFalse(answer.sessionBound)
+            assertEquals("I could not read that session.", answer.text)
         }
     }
 
