@@ -255,13 +255,33 @@ class VoiceLiveClientCoordinatorTest {
         assertTrue(h.content().contains("No coding request was submitted")); h.close()
     }
 
-    @Test fun transcriptFragmentCapacityFailsExplicitlyInsteadOfDroppingEarlierConstraints() = runTest {
+    @Test fun transcriptFragmentOverflowKeepsCallAliveAndRefusesPartialCoding() = runTest {
         val h = Harness(this)
         repeat(96) { h.receive(transcript("piece-$it", "part ", it * 100L, it * 100L + 50)) }
-        assertFailure(VoiceDelegationFailure.Reason.CAPACITY) {
-            h.receive(transcript("overflow", "must not become the only task", 10_000, 10_100))
+        assertTrue(h.receive(transcript("overflow", "must not become the only task", 10_000, 10_100)))
+        assertTrue(h.receive(delegation("over-capacity", 10_200)))
+        h.client.tick(); h.flush()
+        assertTrue(h.repository.admissions.isEmpty())
+        assertTrue(h.content().contains("Please repeat your complete request"))
+        // The previous, incomplete utterance must not contaminate a later valid request.
+        h.receive(transcript("fresh", "Only list the test names.", 10_300, 10_400))
+        h.receive(delegation("fresh-request", 10_500))
+        advanceTimeBy(500); h.client.tick(); runCurrent()
+        assertEquals(1, h.repository.admissions.size)
+        assertEquals("Only list the test names.", h.task())
+        h.close()
+    }
+
+    @Test fun unconsumedTextByteOverflowRequestsClarificationWithoutClosingMedia() = runTest {
+        val h = Harness(this)
+        repeat(5) {
+            h.receive(transcript("large-$it", "x".repeat(3000), it * 100L, it * 100L + 50))
         }
-        assertTrue(h.repository.admissions.isEmpty()); h.close()
+        h.receive(delegation("large-request", 700))
+        h.client.tick(); h.flush()
+        assertTrue(h.repository.admissions.isEmpty())
+        assertTrue(h.content().contains("safe buffer"))
+        h.close()
     }
 
     @Test fun interruptionDoesNotCancelCodingAndCompletedResultRemainsSpeakableWithOriginalDelegation() = runTest {

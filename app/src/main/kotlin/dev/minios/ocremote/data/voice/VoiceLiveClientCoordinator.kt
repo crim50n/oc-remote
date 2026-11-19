@@ -43,6 +43,8 @@ internal class VoiceLiveClientCoordinator(
     private val requests = linkedMapOf<String, Request>()
     private val transcripts = ArrayDeque<VoiceLiveClientProtocol.Event.Transcript>()
     private val seenTranscript = linkedSetOf<String>()
+    // A missing unconsumed fragment invalidates the next delegation, not the voice call.
+    private var transcriptOverflowed = false
     private var consumedThrough = -1L
     private var latestInputEnd = -1L
     private var revision = 0L
@@ -57,15 +59,27 @@ internal class VoiceLiveClientCoordinator(
         when (val event = protocol.decode(root)) {
             is VoiceLiveClientProtocol.Event.Transcript -> {
                 if (event.id in seenTranscript) return true
-                if (seenTranscript.size >= 2048) capacity()
+                if (seenTranscript.size >= 2048) {
+                    // Keep recent de-duplication without terminating a long conversation.
+                    // Refuse the next task rather than allowing an old replay into its input.
+                    val recent = seenTranscript.toList().takeLast(1024)
+                    seenTranscript.clear()
+                    seenTranscript.addAll(recent)
+                    transcriptOverflowed = true
+                    transcripts.clear()
+                }
                 seenTranscript += event.id
                 if (event.user && event.end <= consumedThrough) return true
                 if (transcripts.size >= 96 || transcripts.sumOf { it.text.length } + event.text.length > 12 * 1024) {
                     // Never truncate a not-yet-admitted user request into a different command.
                     while (transcripts.isNotEmpty() && (!transcripts.first().user ||
                             transcripts.first().end <= consumedThrough)) transcripts.removeFirst()
-                    if (transcripts.size >= 96 || transcripts.sumOf { it.text.length } + event.text.length > 12 * 1024)
-                        capacity()
+                    if (transcripts.size >= 96 || transcripts.sumOf { it.text.length } + event.text.length > 12 * 1024) {
+                        // No partially reconstructed coding task is ever submitted. The
+                        // following delegation gets a clarification instead of killing Live.
+                        transcriptOverflowed = true
+                        transcripts.clear()
+                    }
                 }
                 transcripts += event
                 if (event.user && event.text.isNotBlank()) {
@@ -95,8 +109,14 @@ internal class VoiceLiveClientCoordinator(
                 }
                 val request = Request(event.id, event.offset, now())
                 requests[event.id] = request
-                if (event.offset <= consumedThrough || latestInputEnd > event.offset)
+                if (transcriptOverflowed) {
+                    consumedThrough = maxOf(consumedThrough, event.offset)
+                    transcripts.removeAll { it.end <= consumedThrough }
+                    transcriptOverflowed = false
+                    queue(request, TRANSCRIPT_OVERFLOW_NOTICE, false, reasoning = reason != null)
+                } else if (event.offset <= consumedThrough || latestInputEnd > event.offset) {
                     request.phase = Phase.SUPERSEDED
+                }
             }
             is VoiceLiveClientProtocol.Event.Acknowledged -> {
                 val request = requests.values.firstOrNull { event.eventId != null && event.eventId in it.eventIds }
@@ -138,6 +158,12 @@ internal class VoiceLiveClientCoordinator(
 
     fun tick() {
         if (!live()) return
+        if (transcriptOverflowed) {
+            requests.values.filter { it.phase == Phase.SETTLING }.forEach { request ->
+                consumedThrough = maxOf(consumedThrough, request.offset)
+                queue(request, TRANSCRIPT_OVERFLOW_NOTICE, false, reasoning = reason != null)
+            }
+        }
         requests.values.filter { it.phase == Phase.SETTLING }.forEach { request ->
             val frontier = consumedThrough
             val crossingConsumed = transcripts.any {
@@ -367,6 +393,13 @@ internal class VoiceLiveClientCoordinator(
     }
 
     private fun live() = !closed && current()
+
+    private companion object {
+        const val TRANSCRIPT_OVERFLOW_NOTICE =
+            "No coding request was submitted: voice transcript context exceeded the safe buffer. " +
+            "Please repeat your complete request. The live call remains active."
+    }
+
     private fun capacity(): Nothing = throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.CAPACITY)
     private fun protocolFailure(): Nothing = throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.PROTOCOL)
 }
