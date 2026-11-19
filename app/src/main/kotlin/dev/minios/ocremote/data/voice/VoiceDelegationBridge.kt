@@ -124,6 +124,8 @@ internal class VoiceDelegationBridge(
     }
 
     fun dispatch(owner: VoiceDelegationBinding, tool: VoiceDelegationToolCall): VoiceDelegationDispatch {
+        if (tool.delivery !in setOf("steer", "queue"))
+            return VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.INVALID_ARGUMENTS)
         val text = try { protocol.text(tool) }
         catch (e: VoiceDelegationFailure) {
             VoiceRouteTrace.record(VoiceRouteStage.TOOL_REJECTED, VoiceRouteOutcome.REJECTED,
@@ -138,7 +140,8 @@ internal class VoiceDelegationBridge(
             ledger[owner.call to tool.id]?.let { previous ->
                 return@synchronized if (previous.text == text && sameTarget(previous.binding.target, owner.target) &&
                     previous.tool.dialect == tool.dialect && previous.tool.delegationId == tool.delegationId &&
-                    previous.tool.responseId == tool.responseId)
+                    previous.tool.responseId == tool.responseId &&
+                    previous.tool.delivery == tool.delivery)
                     VoiceDelegationDispatch.Duplicate(previous.state.promptId)
                 else VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.DUPLICATE_MISMATCH)
             }
@@ -322,7 +325,7 @@ internal class VoiceDelegationBridge(
         VoiceRouteTrace.record(VoiceRouteStage.CODING_ADMIT, VoiceRouteOutcome.STARTED,
             request = entry.tool.id, call = entry.binding.call.id, prompt = entry.state.promptId,
             server = target.serverId, session = target.sessionId)
-        val ack = repository.admit(target, entry.state.promptId, entry.text) // NEVER retried
+        val ack = repository.admit(target, entry.state.promptId, entry.text, entry.tool.delivery) // NEVER retried
         if (ack.promptId != entry.state.promptId || ack.sessionId != target.sessionId)
             throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION)
         synchronized(lock) {

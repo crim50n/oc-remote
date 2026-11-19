@@ -27,6 +27,8 @@ TARGET SELECTION IS THE FIRST STEP BEFORE ANY CODING TOOL:
   ask or explain instead of silently falling back to delegate or the currently visible chat.
 - Reading existing conversation history uses read_session; inspecting files in another
   coding session is a coding task sent by send_message, never a read_session shortcut.
+- send_message supports explicitly requested delivery: steer joins at the next safe step,
+  queue waits for the current work. Do not substitute one policy for the other.
 - send_message returns an admission/task ID, not the finished analysis; monitor with
   wait_for_session, and keep the same voice call alive. Never auto-retry an uncertain send.
 Typed user messages are part of this same conversation, not messages sent directly to the coding
@@ -263,13 +265,14 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
         function("send_message", "REQUIRED when a user targets another/different/named session " +
             "on the original server, even if they say 'delegate'. Locate its exact IDs via search_sessions. " +
             "Never fall back to delegate, which can ONLY address the original linked session. " +
-            "Send exactly one task without switching screens or changing models. Returns a task_id " +
+            "Send exactly one task without switching screens or changing models. " +
+            "delivery=queue waits its turn, delivery=steer runs at the next safe step. Returns a task_id " +
             "for wait_for_session, NOT completion confirmation.",
             buildJsonObject {
                 putJsonObject("server_id") { put("type", "string") }
                 putJsonObject("session_id") { put("type", "string") }
                 putJsonObject("text") { put("type", "string") }
-                putJsonObject("delivery") { put("type", "string"); put("enum", JsonArray(listOf(JsonPrimitive("steer")))) }
+                putJsonObject("delivery") { put("type", "string"); put("enum", JsonArray(listOf(JsonPrimitive("steer"), JsonPrimitive("queue")))) }
             }, listOf("server_id", "session_id", "text", "delivery")),
         function("wait_for_session", "Check an exact previously queued voice task without re-sending it. " +
             "Return queued/running/needs_input/completed/failed/uncertain and a bounded final answer.",
@@ -504,7 +507,7 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                     require(arguments["server_id"] != JsonNull)
                 }
                 if (name == "send_message") {
-                    require(arguments["delivery"] == JsonPrimitive("steer"))
+                    require(arguments["delivery"] in setOf(JsonPrimitive("steer"), JsonPrimitive("queue")))
                     val text = (arguments["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
                     require(text != null && text.isNotBlank() &&
                         text.length <= VoiceDelegationProtocol.MAX_TEXT)

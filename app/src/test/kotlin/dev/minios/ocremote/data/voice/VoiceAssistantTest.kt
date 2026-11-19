@@ -110,6 +110,21 @@ class VoiceAssistantTest {
             "What did the assistant say earlier?"))
     }
 
+    @Test fun explicitlyQueuedMessagesAreAllowedButUnknownDeliveryIsRejected() {
+        val send = VoiceAssistantProtocol.tools.first { it["name"] == JsonPrimitive("send_message") }
+        val schema = send.getValue("parameters").jsonObject.getValue("properties").jsonObject
+            .getValue("delivery").jsonObject.getValue("enum").jsonArray
+        assertEquals(setOf(JsonPrimitive("steer"), JsonPrimitive("queue")), schema.toSet())
+        val allowed = buildJsonObject {
+            put("server_id", "server"); put("session_id", "ses_another")
+            put("text", "Run after the current task"); put("delivery", "queue")
+        }
+        VoiceAssistantProtocol.validate("send_message", allowed)
+        assertThrows(IllegalArgumentException::class.java) {
+            VoiceAssistantProtocol.validate("send_message", JsonObject(allowed + ("delivery" to JsonPrimitive("immediate"))))
+        }
+    }
+
     @Test fun explicitOtherSessionMustNotUseOriginalDelegateByContract() = runBlocking {
         val policy = VoiceAssistantProtocol.POLICY
         assertTrue(policy.contains("TARGET SELECTION IS THE FIRST STEP"))

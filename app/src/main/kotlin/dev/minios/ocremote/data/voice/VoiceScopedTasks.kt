@@ -55,7 +55,8 @@ internal class VoiceScopedTasks(
     private val noticeQueue = Channel<VoiceBackgroundTaskNotice>(64)
     val notices = noticeQueue.receiveAsFlow()
 
-    suspend fun send(serverId: String, sessionId: String, text: String): String {
+    suspend fun send(serverId: String, sessionId: String, text: String, delivery: String = "steer"): String {
+        if (delivery !in setOf("steer", "queue")) return error("invalid_delivery")
         if (text.isBlank() || text.length > VoiceDelegationProtocol.MAX_TEXT)
             return error("invalid_arguments")
         if (!current()) return error("call_closed")
@@ -92,7 +93,7 @@ internal class VoiceScopedTasks(
         val id = "app_" + UUID.randomUUID().toString().replace("-", "")
         val tool = VoiceDelegationToolCall(id, "delegate",
             buildJsonObject { put("text", text) }.toString(),
-            VoiceDelegationDialect.LIVE_CLIENT_APPEND, delegationId = id)
+            VoiceDelegationDialect.LIVE_CLIENT_APPEND, delegationId = id, delivery = delivery)
         val task = Task(id, serverId, sessionId, "", context)
         synchronized(lock) {
             if (ended || !current() || tasks.size >= maxTasks) return error("capacity")
@@ -145,6 +146,7 @@ internal class VoiceScopedTasks(
                     put("server_id", serverId)
                     put("session_id", sessionId)
                     put("prompt_id", dispatch.promptId)
+                    put("requested_delivery", delivery)
                     put("instruction", "Queued locally, NOT yet confirmed by the coding server. Use wait_for_session to check.")
                 }.toString()
             }

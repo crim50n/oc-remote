@@ -211,7 +211,8 @@ class VoiceAppTools @Inject constructor(
                 if (found == null) return failure("unknown_server")
                 val sessionId = args.getValue("session_id").jsonPrimitive.content
                 // Explicit target; never fall back to whatever session happens to be visible.
-                scopedTasks.send(serverId, sessionId, args.getValue("text").jsonPrimitive.content)
+                scopedTasks.send(serverId, sessionId, args.getValue("text").jsonPrimitive.content,
+                    args.getValue("delivery").jsonPrimitive.content)
             }
             "wait_for_session" -> {
                 if (scopedTasks == null) return failure("coding_not_enabled")

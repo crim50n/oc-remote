@@ -54,6 +54,12 @@ internal interface VoiceDelegationRepository {
     suspend fun pending(target: VoiceCodingTarget): VoicePendingRequests
     /** Exactly one mutation attempt. Transport failures may have admitted the supplied ID. */
     suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String): VoicePromptAdmission
+    /** Explicit delivery policy. Old delegates retain steer; a different mode must never
+     * silently degrade to steer on an adapter that lacks queue support. */
+    suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String): VoicePromptAdmission {
+        if (delivery != "steer") throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
+        return admit(target, promptId, text)
+    }
     suspend fun reply(target: VoiceCodingTarget, promptId: String): VoiceCodingReply
 }
 
@@ -84,6 +90,7 @@ internal class VoiceDelegationToolCall(
     val dialect: VoiceDelegationDialect,
     val delegationId: String? = null,
     val responseId: String? = null,
+    val delivery: String = "steer",
 ) {
     override fun toString() = "VoiceDelegationToolCall(redacted)"
 }

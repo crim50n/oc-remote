@@ -16,6 +16,7 @@ class VoiceScopedTasksTest {
         var failure: VoiceDelegationFailure.Reason? = null
         var afterAdmitPending = VoicePendingRequests()
         val attempted = mutableListOf<Triple<String, String, String>>()
+        val deliveries = mutableListOf<String>()
         val completed = mutableSetOf<String>()
         override fun isCurrent(target: VoiceCodingTarget) = true
         override suspend fun preflight(target: VoiceCodingTarget, requireIdle: Boolean) = Unit
@@ -26,6 +27,10 @@ class VoiceScopedTasksTest {
             failure?.let { throw VoiceDelegationFailure(it) }
             return VoicePromptAdmission(target.sessionId, promptId)
         }
+        override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String): VoicePromptAdmission {
+            deliveries += delivery
+            return admit(target, promptId, text)
+        }
         override suspend fun reply(target: VoiceCodingTarget, promptId: String) =
             if (promptId in completed) VoiceCodingReply.Final("done:" + target.sessionId + ":" + promptId)
             else VoiceCodingReply.Waiting
@@ -35,6 +40,29 @@ class VoiceScopedTasksTest {
         ServerConnectionSnapshot(true, true, 4L, 7L), session,
         VoiceCodingIdentity("/project", "project1", 1L, "build", null),
     )
+
+    @Test fun queuedAndSteeredMessagesUseIndependentExplicitDeliveryAndReceipts() = runTest {
+        val repo = Repo()
+        val tasks = VoiceScopedTasks(this, VoiceCallIdentity("delivery-call", 1), repo,
+            { _, session -> target(session) }, { true })
+        try {
+            val queued = Json.parseToJsonElement(tasks.send("server1", "ses_a", "wait please", "queue")).jsonObject
+            val steered = Json.parseToJsonElement(tasks.send("server1", "ses_b", "next step", "steer")).jsonObject
+            assertEquals("queue", queued.getValue("requested_delivery").jsonPrimitive.content)
+            assertEquals("steer", steered.getValue("requested_delivery").jsonPrimitive.content)
+            assertTrue(Json.parseToJsonElement(tasks.send("server1", "ses_b", "no", "instant"))
+                .jsonObject.getValue("reason").jsonPrimitive.content.contains("invalid_delivery"))
+            runCurrent()
+            assertEquals(listOf("queue", "steer"), repo.deliveries)
+            assertEquals(2, repo.attempted.size)
+            assertNotEquals(queued.getValue("prompt_id"), steered.getValue("prompt_id"))
+            assertEquals("unknown_task", Json.parseToJsonElement(tasks.waitFor(
+                queued.getValue("task_id").jsonPrimitive.content, "server1", "ses_b", 0))
+                .jsonObject.getValue("reason").jsonPrimitive.content)
+        } finally {
+            tasks.close()
+        }
+    }
 
     @Test fun differentSessionsRetainTargetsAcrossOutOfOrderReplies() = runTest {
         val repo = Repo()

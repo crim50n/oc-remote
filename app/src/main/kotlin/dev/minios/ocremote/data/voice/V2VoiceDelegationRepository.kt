@@ -143,19 +143,23 @@ internal class V2VoiceDelegationRepository(
         }
     }
 
-    override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String): VoicePromptAdmission {
+    override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String): VoicePromptAdmission =
+        admit(target, promptId, text, "steer")
+
+    override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String): VoicePromptAdmission {
         require(promptId.startsWith("msg_") && promptId.length <= 256)
         require(text.isNotBlank() && text.length <= VoiceDelegationProtocol.MAX_TEXT)
+        require(delivery in setOf("steer", "queue"))
         val ack = scoped(target, "${sessionPath(target.sessionId)}/prompt", HttpMethod.Post, buildJsonObject {
             put("id", promptId)
             put("text", text)
-            put("delivery", "steer")
+            put("delivery", delivery)
             put("resume", true)
             // No model/agent/account changes. The selected session's exact existing route is inherited.
         }, operation = VoiceServerOperation.POST_CODING_PROMPT).dataObject()
         if (ack.string("id") != promptId || ack.string("sessionID") != target.sessionId ||
             ack.string("type") != "user" || ack.obj("payload")?.string("text") != text ||
-            ack.string("delivery") != "steer")
+            ack.string("delivery") != delivery)
             fail(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION)
         return VoicePromptAdmission(target.sessionId, promptId)
     }
