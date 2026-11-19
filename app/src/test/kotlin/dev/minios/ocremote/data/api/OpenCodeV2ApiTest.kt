@@ -521,7 +521,65 @@ class OpenCodeV2ApiTest {
             val result = OpenCodeV2Api(client, json).boundedRootSessions(conn, 2)
             assertEquals(listOf("ses_latest", "ses_older"), result.sessions.map { it.id })
             assertFalse("A server cursor must be reported as partial", result.complete)
+            assertEquals("third-page", result.nextCursor)
             assertEquals(2, engine.requests.size)
+        } finally { client.close() }
+    }
+
+    @Test fun assistantSessionCursorCanContinuePastFirstPageWithoutSkippingOrRefetching() = runBlocking {
+        val engine = FixtureEngine { request ->
+            assertEquals("/api/session", request.url.encodedPath)
+            assertEquals(conn.authHeader, request.headers[HttpHeaders.Authorization])
+            when (request.url.parameters["cursor"]) {
+                null -> {
+                    assertEquals("null", request.url.parameters["parentID"])
+                    assertEquals("false", request.url.parameters["archived"])
+                    assertEquals("2", request.url.parameters["limit"])
+                    FixtureResponse("""{"data":[{"id":"ses_new1","location":{"directory":"/work"},"time":{"created":4}},
+                        {"id":"ses_new2","location":{"directory":"/work"},"time":{"created":3}}],
+                        "cursor":{"next":"older-token"}}""")
+                }
+                "older-token" -> {
+                    assertEquals(setOf("limit", "cursor"), request.url.parameters.names())
+                    assertEquals("2", request.url.parameters["limit"])
+                    FixtureResponse("""{"data":[{"id":"ses_old","location":{"directory":"/old"},"time":{"created":2}}],
+                        "cursor":{"next":null}}""")
+                }
+                else -> error("Must not skip a page or repeat an earlier cursor")
+            }
+        }
+        val client = fixtureClient(engine, json)
+        try {
+            val api = OpenCodeV2Api(client, json)
+            val first = api.boundedRootSessions(conn, 2)
+            assertEquals(listOf("ses_new1", "ses_new2"), first.sessions.map { it.id })
+            assertFalse(first.complete)
+            assertEquals("older-token", first.nextCursor)
+            val second = api.boundedRootSessions(conn, 2, first.nextCursor)
+            assertEquals(listOf("ses_old"), second.sessions.map { it.id })
+            assertTrue(second.complete)
+            assertNull(second.nextCursor)
+            assertEquals(2, engine.requests.size)
+        } finally { client.close() }
+    }
+
+    @Test fun assistantSessionCursorRejectsRepeatedOrMalformedContinuation() = runBlocking {
+        val engine = FixtureEngine { request ->
+            assertEquals("loop", request.url.parameters["cursor"])
+            FixtureResponse("""{"data":[],"cursor":{"next":"loop"}}""")
+        }
+        val client = fixtureClient(engine, json)
+        try {
+            val api = OpenCodeV2Api(client, json)
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { api.boundedRootSessions(conn, 3, "bad\nline") }
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { api.boundedRootSessions(conn, 3, "x".repeat(2049)) }
+            }
+            assertTrue(runCatching { api.boundedRootSessions(conn, 3, "loop") }
+                .exceptionOrNull() is IllegalStateException)
+            assertEquals(1, engine.requests.size)
         } finally { client.close() }
     }
 

@@ -37,6 +37,35 @@ class VoiceAssistantTest {
         })
         VoiceAssistantProtocol.validate("search_sessions", search)
         assertEquals(JsonPrimitive(20), search["limit"])
+        assertEquals(JsonNull, search["cursor"])
+        val older = VoiceAssistantProtocol.normalizedReadOnlyArguments("search_sessions", buildJsonObject {
+            put("query", "tests")
+            put("cursor", "opaque-next-page")
+            put("server_id", "server-1")
+            put("limit", 10)
+        })
+        VoiceAssistantProtocol.validate("search_sessions", older)
+        assertEquals(JsonPrimitive("opaque-next-page"), older["cursor"])
+        for (invalid in listOf("bad\nline", "x".repeat(2049), "")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                VoiceAssistantProtocol.validate("search_sessions", buildJsonObject {
+                    put("query", "tests")
+                    put("server_id", JsonNull)
+                    put("limit", 10)
+                    put("cursor", invalid)
+                })
+            }
+        }
+        val list = VoiceAssistantProtocol.normalizedReadOnlyArguments("list_sessions", buildJsonObject {})
+        VoiceAssistantProtocol.validate("list_sessions", list)
+        assertEquals(JsonNull, list["cursor"])
+        for (name in listOf("list_sessions", "search_sessions")) {
+            val tool = VoiceAssistantProtocol.tools.single { it["name"]?.jsonPrimitive?.content == name }
+            val parameters = tool["parameters"]!!.jsonObject
+            val declared = parameters["properties"]!!.jsonObject.keys
+            val required = parameters["required"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet()
+            assertEquals("Strict tool schema must require every nullable field", declared, required)
+        }
         val write = buildJsonObject { put("session_id", "ses_other") }
         assertEquals(write, VoiceAssistantProtocol.normalizedReadOnlyArguments("send_message", write))
         assertThrows(IllegalArgumentException::class.java) {

@@ -141,10 +141,13 @@ class VoiceAppTools @Inject constructor(
                 val query = if (name == "search_sessions") args.getValue("query").jsonPrimitive.content else null
                 val filter = if (name == "list_sessions") args["filter"]?.takeUnless { it == JsonNull }
                     ?.jsonPrimitive?.content else null
+                val cursor = args["cursor"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content
                 val pinnedIds = settings.favoriteSessionIds(serverId).first()
                 val status = sessions.sessionStatuses.value
                 val attention = sessions.attentionKeys.value
-                val remote = reads.serverRootSessions(serverId)
+                val remote = reads.serverRootSessions(serverId, limit, cursor)
+                // Do not substitute the first cached page for an unsupported/failed continuation.
+                if (cursor != null && remote == null) return failure("session_page_unavailable_or_unsupported")
                 val candidates = remote?.sessions?.map { it.copy(serverId = serverId) }
                     ?: sessions.sessions.value
                 val matches = voiceAppSessionSearch(candidates, serverId, query, filter,
@@ -156,6 +159,7 @@ class VoiceAppTools @Inject constructor(
                     put("source", if (remote == null) "cached_sessions" else "server_sessions")
                     put("complete", remote?.complete == true)
                     put("truncated", remote?.complete != true || matches.size > limit)
+                    put("next_cursor", remote?.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
                     if (remote == null) put("warning", "server_read_unavailable_using_cached_sessions")
                     putJsonArray("sessions") {
                         filtered.forEach { item ->

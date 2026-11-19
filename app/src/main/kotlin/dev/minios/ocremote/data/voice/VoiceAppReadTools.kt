@@ -58,10 +58,12 @@ class VoiceAppReadTools @Inject constructor(
     }
 
     /** The server's actual root sessions, not the reducer's recently loaded subset. */
-    internal suspend fun serverRootSessions(serverId: String): BoundedSessionCatalogue? {
+    internal suspend fun serverRootSessions(
+        serverId: String, pageSize: Int = 50, cursor: String? = null,
+    ): BoundedSessionCatalogue? {
         val read = activeServer(serverId) ?: return null
         val result = try {
-            withTimeoutOrNull(15_000L) { api.boundedVoiceSessions(read.connection, 500) }
+            withTimeoutOrNull(15_000L) { api.voiceSessionPage(read.connection, pageSize, cursor) }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
         return result?.takeIf { serverUnchanged(serverId, read) }

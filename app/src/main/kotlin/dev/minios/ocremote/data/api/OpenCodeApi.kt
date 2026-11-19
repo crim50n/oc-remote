@@ -607,6 +607,15 @@ class OpenCodeApi @Inject constructor(
         }.body()
     }
 
+    /** A bounded V2 page with an opaque continuation. V1 has no server cursor, so it
+     * retains its existing bounded catalogue and explicitly refuses continuation. */
+    internal suspend fun voiceSessionPage(conn: ServerConnection, pageSize: Int, cursor: String?): BoundedSessionCatalogue {
+        require(pageSize in 1..50)
+        if (isV2(conn)) return v2.boundedRootSessions(conn, pageSize, cursor)
+        require(cursor == null) { "V1 session pagination is not supported" }
+        return boundedVoiceSessions(conn, 500)
+    }
+
     /** Bounded root discovery for assistant queries; never use unbounded sessions() here. */
     internal suspend fun boundedVoiceSessions(conn: ServerConnection, maxRows: Int = 500): BoundedSessionCatalogue {
         require(maxRows in 1..500)

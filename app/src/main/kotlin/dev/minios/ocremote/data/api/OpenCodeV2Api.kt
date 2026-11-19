@@ -32,6 +32,8 @@ import dev.minios.ocremote.logging.AppLogger as Log
 internal data class BoundedSessionCatalogue(
     val sessions: List<Session>,
     val complete: Boolean,
+    /** V2-only continuation. Never invent a V1 pagination token. */
+    val nextCursor: String? = null,
 )
 
 /** Adapter for the released @opencode/client 2.0.30 HTTP contract. */
@@ -326,11 +328,15 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
 
     /** Full-server root discovery, same endpoint as sessions(), but with a strict request budget.
      * More than maxRows results accurately report complete=false. */
-    suspend fun boundedRootSessions(conn: ServerConnection, maxRows: Int = 500): BoundedSessionCatalogue {
+    suspend fun boundedRootSessions(
+        conn: ServerConnection, maxRows: Int = 500, after: String? = null,
+    ): BoundedSessionCatalogue {
         require(maxRows in 1..500)
+        require(after == null || after.length in 1..2048 && after.none(Char::isISOControl))
         val found = mutableListOf<Session>()
         val cursors = mutableSetOf<String>()
-        var cursor: String? = null
+        var cursor: String? = after
+        if (cursor != null) cursors += cursor
         var complete = false
         do {
             val left = maxRows - found.size
@@ -347,7 +353,7 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
             complete = cursor == null
             check(cursor == null || cursors.add(cursor)) { "Repeated OpenCode session cursor" }
         } while (!complete && found.size < maxRows)
-        return BoundedSessionCatalogue(found.distinctBy { it.id }, complete)
+        return BoundedSessionCatalogue(found.distinctBy { it.id }, complete, cursor)
     }
 
     /** Child-family recovery has a caller budget; do not fetch the unbounded all-session pager first. */

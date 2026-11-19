@@ -158,22 +158,26 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             "This is not a task submission.", buildJsonObject {}, emptyList()),
         function("list_servers", "List configured servers and their display names without credentials.",
             buildJsonObject {}, emptyList()),
-        function("list_sessions", "List root sessions from the connected server (bounded pagination), " +
-            "or explicitly labeled cached results on server read failure. Use null server_id " +
-            "for the server this call started on; status may be unknown.",
+        function("list_sessions", "List root sessions from the connected server. V2 returns an " +
+            "opaque next_cursor for older pages; repeat with cursor=next_cursor until complete. " +
+            "V1 has no cursor. Cached fallback is explicitly partial. Use null server_id for the " +
+            "call's original server; running status may be unknown.",
             buildJsonObject {
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("filter") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("limit") { put("type", "integer") }
-            }, listOf("server_id", "filter", "limit")),
-        function("search_sessions", "Search root sessions directly on the connected server by title or " +
-            "project words; results may be partial when the page budget is exhausted. On failure, " +
-            "explicitly labeled cached results are returned. Never infer that an absent match does not exist.",
+                putJsonObject("cursor") { putJsonArray("type") { add("string"); add("null") } }
+            }, listOf("server_id", "filter", "limit", "cursor")),
+        function("search_sessions", "Search root sessions by title/project words. On V2, " +
+            "a search without matches may need older pages: use next_cursor as cursor and " +
+            "continue until complete. Never claim absence while incomplete. " +
+            "On read failure cached results are explicitly partial; V1 has no cursor.",
             buildJsonObject {
                 putJsonObject("query") { put("type", "string") }
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("limit") { put("type", "integer") }
-            }, listOf("query", "server_id", "limit")),
+                putJsonObject("cursor") { putJsonArray("type") { add("string"); add("null") } }
+            }, listOf("query", "server_id", "limit", "cursor")),
         function("connect_server", "Request connection to a configured saved OpenCode server " +
             "using the app's existing foreground service. No credentials are returned.",
             buildJsonObject { putJsonObject("server_id") { put("type","string") } },
@@ -370,8 +374,8 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
         val fields = when (name) {
             "read_session" -> setOf("server_id", "session_id", "cursor", "limit")
             "list_requests" -> setOf("server_id", "session_id")
-            "list_sessions" -> setOf("server_id", "filter", "limit")
-            "search_sessions" -> setOf("server_id", "query", "limit")
+            "list_sessions" -> setOf("server_id", "filter", "limit", "cursor")
+            "search_sessions" -> setOf("server_id", "query", "limit", "cursor")
             "list_projects" -> setOf("server_id")
             "list_models", "list_queued" -> setOf("session_id")
             else -> return args
@@ -506,13 +510,20 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             }
             "list_sessions", "search_sessions", "open_session", "send_message", "wait_for_session" -> {
                 val expected = when (name) {
-                    "list_sessions" -> setOf("server_id", "filter", "limit")
-                    "search_sessions" -> setOf("query", "server_id", "limit")
+                    "list_sessions" -> setOf("server_id", "filter", "limit", "cursor")
+                    "search_sessions" -> setOf("query", "server_id", "limit", "cursor")
                     "open_session" -> setOf("server_id", "session_id")
                     "send_message" -> setOf("server_id", "session_id", "text", "delivery")
                     else -> setOf("server_id", "session_id", "task_id", "timeout_ms")
                 }
-                require(arguments.keys == expected)
+                val legacyNoCursor = name in setOf("list_sessions", "search_sessions") &&
+                    arguments.keys == expected - "cursor"
+                require(arguments.keys == expected || legacyNoCursor)
+                if (name in setOf("list_sessions", "search_sessions")) {
+                    val cursor = arguments["cursor"] ?: JsonNull
+                    require(cursor == JsonNull || cursor is JsonPrimitive && cursor.isString &&
+                        cursor.content.length in 1..2048 && cursor.content.none(Char::isISOControl))
+                }
                 arguments["server_id"]?.let { value ->
                     require(value == JsonNull || value is JsonPrimitive && value.isString &&
                         value.content.length in 1..256 && value.content.none(Char::isISOControl))
