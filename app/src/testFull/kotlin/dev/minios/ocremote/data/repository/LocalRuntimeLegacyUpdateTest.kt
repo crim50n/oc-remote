@@ -12,9 +12,23 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-/** Native processes and atomic file replacements; only npm transport and proot path mapping are fixtures. */
+/** Native processes and atomic file replacements; official curl installers are offline fixtures. */
 class LocalRuntimeLegacyUpdateTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun bothChannelsUseOfficialInstallersWithoutNpmOrRegistryBootstrapping() {
+        val v1 = LocalRuntimeLegacyUpdate.command(LocalServerChannel.V1, "1.19.5", verifyOnly = true)
+        val v2 = LocalRuntimeLegacyUpdate.command(LocalServerChannel.V2, "2.2.7", verifyOnly = true)
+        assertTrue(v1.contains("guest install 'https://opencode.ai/install'"))
+        assertFalse(v1.contains("guest install 'https://opencode.ai/v2/install'"))
+        assertTrue(v2.contains("guest install 'https://opencode.ai/v2/install'"))
+        for (script in listOf(v1, v2)) {
+            assertFalse(script.contains("npm install"))
+            assertFalse(script.contains("registry.npmjs.org"))
+            assertTrue(script.contains("--no-modify-path"))
+            assertTrue(script.contains("official-install.sh"))
+        }
+    }
 
     @Test fun legacyUpdatePreservesDataSymlinksOldClientAndAnotherRunningPort() {
         Fixture(symlink = true).use { f ->
@@ -127,7 +141,8 @@ class LocalRuntimeLegacyUpdateTest {
             val original = f.binary.readBytes()
             val server = f.start()
             val result = f.update(if (failure == "checksum") mapOf("CORRUPT_ARCHIVE" to "1") else emptyMap())
-            assertEquals("verify", result["reason"]?.jsonPrimitive?.content)
+            assertEquals(if (failure == "checksum") "download" else "verify",
+                result["reason"]?.jsonPrimitive?.content)
             assertArrayEquals(original, f.binary.readBytes())
             assertTrue(server.isAlive)
             assertTrue(f.healthy())
@@ -148,12 +163,12 @@ class LocalRuntimeLegacyUpdateTest {
     @Test fun latestStableResolutionStaysInsideV1OrV2() {
         Fixture().use { f ->
             assertEquals("1.19.5", f.update()["version"]?.jsonPrimitive?.content)
-            assertFalse(f.requests.readText().contains("/@opencode/cli/"))
+            assertEquals("https://opencode.ai/install\n", f.requests.readText())
         }
         Fixture(installedVersion = "2.2.5", candidateVersion = "2.2.6", releaseVersion = "2.2.6", channel = LocalServerChannel.V2).use { f ->
             assertEquals("2.2.6", f.update()["version"]?.jsonPrimitive?.content)
             assertEquals("2.2.6", f.version())
-            assertTrue(f.requests.readText().contains("/@opencode/cli"))
+            assertTrue(f.requests.readText().contains("https://opencode.ai/v2/install"))
             assertFalse(f.requests.readText().contains("/opencode-ai"))
         }
     }
@@ -282,6 +297,9 @@ class LocalRuntimeLegacyUpdateTest {
                     binding = args[args.index('--bind') + 1].split(':')[0]
                     code = code.replace('/oc-remote-update', binding)
                 code = code.replace('/usr/local/bin/opencode', os.environ['GUEST'] + '/local-opencode')
+                # The production installer isolates PATH; keep fixture-only curl stub reachable.
+                code = code.replace('export PATH="/usr/bin:/bin"',
+                                    'export PATH="' + os.environ['FIXTURE'] + '/bin:/usr/bin:/bin"')
                 os.execv('/bin/bash', ['bash', '--noprofile', '--norc', '-c', code] + args[i + 2:])
             """)
             executable("curl", """
@@ -290,24 +308,36 @@ class LocalRuntimeLegacyUpdateTest {
                 from pathlib import Path
                 root = Path(os.environ['FIXTURE'])
                 args = sys.argv[1:]
-                url = next(a for a in args if a.startswith('https://'))
+                urls = [url for url in args if url.startswith('https://')]
+                if len(urls) != 1 or urls[0] not in (
+                    'https://opencode.ai/install', 'https://opencode.ai/v2/install'):
+                    sys.exit(22)
+                url = urls[0]
                 output = args[args.index('-o') + 1]
                 with (root / 'requests').open('a') as log: log.write(url + '\n')
-                metadata = url == 'https://registry.npmjs.org/' + os.environ['PACKAGE_NAME']
-                archive = url.endswith('.tgz')
-                if os.environ.get('FAIL_DOWNLOAD') == ('metadata' if metadata else 'archive' if archive else ''): sys.exit(22)
-                if metadata and os.environ.get('HOLD_METADATA') == '1':
+                if os.environ.get('FAIL_DOWNLOAD') == 'metadata': sys.exit(22)
+                if os.environ.get('HOLD_METADATA') == '1':
                     (root / 'held').touch()
                     deadline = time.monotonic() + 10
                     while not (root / 'release').exists() and time.monotonic() < deadline: time.sleep(.02)
-                shutil.copyfile(root / ('versions.json' if metadata else 'package.tgz' if archive else 'package.json'), output)
-                if archive and os.environ.get('CORRUPT_ARCHIVE') == '1':
-                    with open(output, 'ab') as file: file.write(b'corrupt')
-                if archive and os.environ.get('REPLACE_DURING_DOWNLOAD'):
+                if os.environ.get('REPLACE_DURING_DOWNLOAD'):
                     replacement = os.environ['TARGET'] + '.external'
                     shutil.copyfile(os.environ['REPLACE_DURING_DOWNLOAD'], replacement)
                     os.chmod(replacement, 0o755)
                     os.replace(replacement, os.environ['TARGET'])
+                if os.environ.get('CORRUPT_ARCHIVE') == '1':
+                    Path(output).write_text('#!/bin/bash\nthis is invalid syntax (()\n')
+                else:
+                    Path(output).write_text('\n'.join([
+                        '#!/bin/bash',
+                        'set -e',
+                        'echo "Official installer fixture banner"',
+                        '[[ "${'$'}1" == "--no-modify-path" ]] || exit 3',
+                        '[[ "${'$'}{FAIL_DOWNLOAD:-}" != "archive" ]] || exit 4',
+                        'mkdir -p "${'$'}HOME/.opencode/bin"',
+                        'cp "${'$'}FIXTURE/package/bin/opencode" "${'$'}HOME/.opencode/bin/opencode"',
+                        'chmod 700 "${'$'}HOME/.opencode/bin/opencode"',
+                    ]) + '\n')
             """)
             File(home, "opencode-local").mkdirs()
             File(home, "opencode-local/start.sh").writeText("#!/bin/bash\nexec " +

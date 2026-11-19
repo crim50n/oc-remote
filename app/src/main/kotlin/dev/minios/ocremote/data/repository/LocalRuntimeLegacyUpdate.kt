@@ -11,8 +11,8 @@ internal object LocalRuntimeLegacyUpdate {
         require(LocalServerChannel.fromVersion(expectedVersion) == channel)
         require(!upgradeToV2 || channel == LocalServerChannel.V1)
         val target = if (upgradeToV2) LocalServerChannel.V2 else channel
-        val packageName = if (target == LocalServerChannel.V1) "opencode-ai" else "@opencode/cli"
-        val binaryPackage = if (target == LocalServerChannel.V1) "opencode-linux-arm64" else "@opencode/cli-linux-arm64"
+        val installerUrl = if (target == LocalServerChannel.V1)
+            "https://opencode.ai/install" else "https://opencode.ai/v2/install"
         return """
             # OC_REMOTE_LEGACY_UPDATE
             set -uo pipefail
@@ -33,7 +33,7 @@ internal object LocalRuntimeLegacyUpdate {
             trap cleanup EXIT
             trap 'exit 130' INT
             trap 'exit 143' TERM
-            for tool in curl jq tar sha512sum sha256sum base64 od flock proot-distro; do
+            for tool in flock proot-distro; do
                 command -v "${'$'}tool" >/dev/null || fail tools
             done
             [[ "${'$'}(uname -m)" == aarch64 ]] || fail tools
@@ -47,42 +47,15 @@ internal object LocalRuntimeLegacyUpdate {
             flock -n 9 || fail busy
             work=${'$'}(mktemp -d) || fail tools
             guest inspect "${'$'}expected" || fail changed
-            # Resolve from the CLI package, not an unconstrained latest tag or a different major.
-            curl --proto '=https' --proto-redir '=https' -fsSL --compressed --connect-timeout 15 --max-time 45 \
-                --max-filesize 25000000 -H 'Accept: application/vnd.npm.install-v1+json' \
-                'https://registry.npmjs.org/$packageName' -o "${'$'}work/versions.json" 2>/dev/null || fail download
-            version=${'$'}(jq -er --arg major '${target.major}' '
-                .versions | to_entries |
-                map(select(.key | test("^" + ${'$'}major + "\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)${'$'}"))) |
-                max_by(.key | split(".") | map([length, .])) | .key
-                ' "${'$'}work/versions.json" 2>/dev/null) || fail verify
+            # Both V1 and V2 use the official installation script in a private HOME.
+            # The live binary is untouched until the fresh candidate passes version/identity checks.
+            guest install '$installerUrl' >/dev/null || fail download
+            version=${'$'}(cat "${'$'}work/version") || fail verify
             [[ "${'$'}version" =~ ^${target.major}\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)${'$'} ]] || fail verify
             newest=${'$'}(printf '%s\n%s\n' "${'$'}expected" "${'$'}version" | LC_ALL=C sort -V | tail -n 1) || fail verify
             if [[ "${'$'}newest" == "${'$'}expected" ]]; then
                 printf '{"result":"unchanged","version":"%s"}\n' "${'$'}expected"; exit 0
             fi
-            jq -e --arg version "${'$'}version" --arg package '$binaryPackage' \
-                '.versions[${'$'}version].optionalDependencies[${'$'}package] == ${'$'}version' "${'$'}work/versions.json" >/dev/null 2>&1 || fail verify
-            curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 45 \
-                --max-filesize 1000000 'https://registry.npmjs.org/$binaryPackage/'"${'$'}version" \
-                -o "${'$'}work/package.json" 2>/dev/null || fail download
-            jq -e --arg version "${'$'}version" --arg package '$binaryPackage' \
-                '.name == ${'$'}package and .version == ${'$'}version' "${'$'}work/package.json" >/dev/null 2>&1 || fail verify
-            url=${'$'}(jq -er '.dist.tarball' "${'$'}work/package.json") || fail verify
-            [[ "${'$'}url" == 'https://registry.npmjs.org/$binaryPackage/-/${binaryPackage.substringAfterLast('/')}-'"${'$'}version"'.tgz' ]] || fail verify
-            integrity=${'$'}(jq -er '.dist.integrity' "${'$'}work/package.json") || fail verify
-            [[ "${'$'}integrity" =~ ^sha512-[A-Za-z0-9+/]+={0,2}${'$'} ]] || fail verify
-            digest=${'$'}(printf '%s' "${'$'}{integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n') || fail verify
-            [[ "${'$'}digest" =~ ^[0-9a-f]{128}${'$'} ]] || fail verify
-            curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 150 \
-                --max-filesize 300000000 "${'$'}url" -o "${'$'}work/package.tgz" 2>/dev/null || fail download
-            actual=${'$'}(sha512sum "${'$'}work/package.tgz") || fail verify
-            [[ "${'$'}{actual%% *}" == "${'$'}digest" ]] || fail verify
-            # Stream only this member: archive paths, links and install scripts are never extracted/run.
-            [[ "${'$'}(tar -tzf "${'$'}work/package.tgz" 2>/dev/null | awk '${'$'}0 == "package/bin/opencode" {n++} END {print n+0}')" == 1 ]] || fail verify
-            tar -xOzf "${'$'}work/package.tgz" package/bin/opencode >"${'$'}work/opencode" 2>/dev/null || fail verify
-            [[ "${'$'}(od -An -N4 -tx1 "${'$'}work/opencode" | tr -d ' \n')" == 7f454c46 ]] || fail verify
-            chmod 700 "${'$'}work/opencode" || fail verify
             guest prepare "${'$'}version" || fail verify
             control_unchanged || fail changed
             ${if (verifyOnly) """printf '{"result":"ready","version":"%s"}\n' "${'$'}version"; exit 0""" else ""}
@@ -155,6 +128,32 @@ internal object LocalRuntimeLegacyUpdate {
                 find_binary || exit 1
                 [[ "${'$'}(probe "${'$'}binary")" == "${'$'}2" ]] || exit 1
                 printf '%s\n%s\n%s\n' "${'$'}binary" "${'$'}resolved" "${'$'}fingerprint" >"${'$'}base/identity" || exit 1
+                ;;
+            install)
+                same_installation || exit 1
+                url="${'$'}2"
+                case "${'$'}url" in
+                    https://opencode.ai/install|https://opencode.ai/v2/install) ;;
+                    *) exit 1 ;;
+                esac
+                install_home="${'$'}base/official-home"
+                mkdir -p "${'$'}install_home/.cache/tmp" || exit 1
+                export HOME="${'$'}install_home"
+                export XDG_DATA_HOME="${'$'}HOME/.local/share" XDG_CONFIG_HOME="${'$'}HOME/.config"
+                export XDG_STATE_HOME="${'$'}HOME/.local/state" XDG_CACHE_HOME="${'$'}HOME/.cache"
+                export TMPDIR="${'$'}HOME/.cache/tmp"
+                export PATH="/usr/bin:/bin"
+                unset VERSION OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT
+                unset OPENCODE_BIN_PATH OPENCODE_TEST_HOME
+                cd "${'$'}HOME" || exit 1
+                curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https'                     --connect-timeout 15 --max-time 60 "${'$'}url" -o "${'$'}base/official-install.sh" || exit 1
+                [[ -s "${'$'}base/official-install.sh" ]] || exit 1
+                bash -n "${'$'}base/official-install.sh" || exit 1
+                bash "${'$'}base/official-install.sh" --no-modify-path || exit 1
+                [[ -x "${'$'}HOME/.opencode/bin/opencode" ]] || exit 1
+                cp "${'$'}HOME/.opencode/bin/opencode" "${'$'}base/opencode" || exit 1
+                chmod 700 "${'$'}base/opencode" || exit 1
+                probe "${'$'}base/opencode" > "${'$'}base/version" || exit 1
                 ;;
             prepare)
                 same_installation || exit 1

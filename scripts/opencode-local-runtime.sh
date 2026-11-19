@@ -635,7 +635,8 @@ stage_release() {
         bash \"\$prefix/.official-install.sh\" --no-modify-path
         test -x \"\$prefix/.opencode/bin/opencode\"
         mkdir -p \"\$prefix/bin\"
-        install -m 700 \"\$prefix/.opencode/bin/opencode\" \"\$prefix/bin/opencode\"
+        mv \"\$prefix/.opencode/bin/opencode\" \"\$prefix/bin/opencode\"
+        chmod 700 \"\$prefix/bin/opencode\"
         rm -f \"\$prefix/.official-install.sh\"" >&2 \
         || die "Official OpenCode installation failed; active binary/profile preserved"
     version="$(binary_version "$prefix/bin/opencode")" || die "Candidate did not report a stable V1/V2 version"
