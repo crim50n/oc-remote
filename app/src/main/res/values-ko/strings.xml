@@ -1820,14 +1820,13 @@
     <string name="voice_paste_key">붙여넣기</string>
     <string name="voice_show_key">키 표시</string>
     <string name="voice_hide_key">키 숨기기</string>
-    <string name="voice_key_once">한 번의 통화에 사용</string>
-    <string name="voice_save_key">이 기기에 저장</string>
-    <string name="voice_replace_key">저장된 키 교체</string>
+    <string name="voice_save_key">저장</string>
+    <string name="voice_replace_key">교체</string>
     <string name="voice_delete_key">저장된 키 삭제</string>
     <string name="voice_delete_key_confirm">기기에 저장된 음성 키를 삭제하시겠습니까? 현재 진행 중인 음성 통화도 종료됩니다. 서버 계정에는 영향을 주지 않습니다.</string>
     <string name="voice_edit_key">키 입력 또는 교체</string>
     <string name="voice_use_saved_key">저장된 키 사용</string>
-    <string name="voice_saved_missing">저장된 키가 없습니다. 한 번의 통화용 키를 입력하거나, 이 기기에 저장하세요.</string>
+    <string name="voice_saved_missing">저장된 키가 없습니다. API 키를 입력하고 저장하세요.</string>
     <string name="voice_saved_available">암호화된 키가 이 기기에 저장되어 있습니다. 사용하려면 명시적으로 선택하세요.</string>
     <string name="voice_saved_selected">저장된 기기 키를 사용 중입니다. 앱 동기화 및 내보내기에는 포함되지 않습니다.</string>
     <string name="voice_saved_corrupt">저장된 키를 읽을 수 없습니다. 교체하거나 삭제하세요. 다른 자격 증명은 자동으로 사용되지 않습니다.</string>

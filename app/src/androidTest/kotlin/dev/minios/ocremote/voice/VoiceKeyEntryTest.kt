@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -31,11 +32,12 @@ class VoiceKeyEntryTest {
         compose.setContent {
             MaterialTheme {
                 VoiceKeyEntry(enabled = true, hasSavedKey = false,
-                    submit = { chars, persist -> submitted = chars; saved = persist },
+                    submit = { chars -> submitted = chars; saved = true },
                     clipboardRead = { reads++; "fixture-not-a-real-key" })
             }
         }
-        compose.onNodeWithTag("voice_key_once").assertIsNotEnabled()
+        compose.onNodeWithTag("voice_key_once").assertDoesNotExist()
+        compose.onNodeWithTag("voice_key_save").assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(0, reads)
             val field = compose.activity.window.decorView.findViewWithTag<EditText>("voice_native_key")
@@ -44,16 +46,26 @@ class VoiceKeyEntryTest {
             assertFalse(field.isSaveFromParentEnabled)
             assertNotNull(field.transformationMethod)
         }
-        compose.onNodeWithTag("voice_key_paste").performClick()
-        compose.onNodeWithTag("voice_key_once").assertIsEnabled().performClick()
+        compose.onNodeWithTag("voice_key_paste").assertContentDescriptionEquals(
+            compose.activity.getString(dev.minios.ocremote.R.string.voice_paste_key)).performClick()
+        compose.onNodeWithTag("voice_key_visibility").assertContentDescriptionEquals(
+            compose.activity.getString(dev.minios.ocremote.R.string.voice_show_key)).performClick()
+        compose.runOnIdle {
+            val field = compose.activity.window.decorView.findViewWithTag<EditText>("voice_native_key")
+            assertNull(field.transformationMethod)
+        }
+        compose.onNodeWithTag("voice_key_visibility").assertContentDescriptionEquals(
+            compose.activity.getString(dev.minios.ocremote.R.string.voice_hide_key)).performClick()
+        compose.onNodeWithTag("voice_key_save").assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(1, reads)
             assertArrayEquals("fixture-not-a-real-key".toCharArray(), submitted)
-            assertEquals(false, saved)
+            assertEquals(true, saved)
             submitted?.fill('\u0000')
             assertEquals("", compose.activity.window.decorView.findViewWithTag<EditText>("voice_native_key").text.toString())
         }
-        compose.onNodeWithTag("voice_key_once").assertIsNotEnabled()
+        compose.onNodeWithTag("voice_key_once").assertDoesNotExist()
+        compose.onNodeWithTag("voice_key_save").assertIsNotEnabled()
     }
 
     @Test fun ordinaryManualEntryUsesTheSameExplicitSaveActionWithoutClipboardRead() {
@@ -62,7 +74,7 @@ class VoiceKeyEntryTest {
         var saved = false
         compose.setContent {
             MaterialTheme {
-                VoiceKeyEntry(true, true, submit = { chars, persist -> submitted = chars; saved = persist },
+                VoiceKeyEntry(true, true, submit = { chars -> submitted = chars; saved = true },
                     clipboardRead = { reads++; null })
             }
         }

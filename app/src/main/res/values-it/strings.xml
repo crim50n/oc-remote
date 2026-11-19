@@ -1820,14 +1820,13 @@ Area di lavoro: %2$s</string>
     <string name="voice_paste_key">Incolla</string>
     <string name="voice_show_key">Mostra chiave</string>
     <string name="voice_hide_key">Nascondi chiave</string>
-    <string name="voice_key_once">Usa per una chiamata</string>
-    <string name="voice_save_key">Salva su questo dispositivo</string>
-    <string name="voice_replace_key">Sostituisci chiave salvata</string>
+    <string name="voice_save_key">Salva</string>
+    <string name="voice_replace_key">Sostituisci</string>
     <string name="voice_delete_key">Elimina chiave salvata</string>
     <string name="voice_delete_key_confirm">Eliminare la chiave vocale salvata del dispositivo? Questo terminerà anche eventuali chiamate vocali in corso. Non modifica gli account server.</string>
     <string name="voice_edit_key">Inserisci o sostituisci chiave</string>
     <string name="voice_use_saved_key">Usa chiave salvata</string>
-    <string name="voice_saved_missing">Nessuna chiave salvata. Inserisci una chiave per una chiamata o salvala esplicitamente su questo dispositivo.</string>
+    <string name="voice_saved_missing">Nessuna chiave salvata. Inserisci e salva una chiave API.</string>
     <string name="voice_saved_available">Una chiave criptata è salvata su questo dispositivo. Selezionala esplicitamente per utilizzarla.</string>
     <string name="voice_saved_selected">Utilizzo della chiave dispositivo salvata. È esclusa dalla sincronizzazione e dall’esportazione dell’app.</string>
     <string name="voice_saved_corrupt">La chiave salvata non può essere letta. Sostituiscila o eliminala; nessun’altra credenziale verrà usata automaticamente.</string>

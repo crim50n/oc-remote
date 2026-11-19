@@ -101,7 +101,7 @@ internal fun VoiceKeySettings(phone: VoicePhoneAccessState, enabled: Boolean,
             TextButton(onClick = { deleting = true }, enabled = enabled && !busy) { Text(stringResource(R.string.voice_delete_key)) }
     }
     if (showEditor) VoiceKeyEntry(enabled && !busy, phone.saved == VoiceSavedKeyStatus.AVAILABLE,
-        submit = { input, save -> editing = false; submit(input, save) })
+        submit = { input -> editing = false; submit(input, true) })
     if (deleting && enabled) VoiceSettingsFormDialog(
         title = stringResource(R.string.voice_delete_key), onDismissRequest = { deleting = false },
         confirmText = stringResource(R.string.delete), confirmEnabled = !busy, destructive = true,

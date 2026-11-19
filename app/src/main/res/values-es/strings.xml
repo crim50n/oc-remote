@@ -1820,14 +1820,13 @@ Espacio de trabajo: %2$s</string>
     <string name="voice_paste_key">Pegar</string>
     <string name="voice_show_key">Mostrar clave</string>
     <string name="voice_hide_key">Ocultar clave</string>
-    <string name="voice_key_once">Usar para una llamada</string>
-    <string name="voice_save_key">Guardar en este dispositivo</string>
-    <string name="voice_replace_key">Reemplazar clave guardada</string>
+    <string name="voice_save_key">Guardar</string>
+    <string name="voice_replace_key">Reemplazar</string>
     <string name="voice_delete_key">Eliminar clave guardada</string>
     <string name="voice_delete_key_confirm">¿Eliminar la clave de voz guardada en el dispositivo? Esto también finalizará cualquier llamada de voz en curso. No afecta las cuentas de servidor.</string>
     <string name="voice_edit_key">Ingresar o reemplazar clave</string>
     <string name="voice_use_saved_key">Usar clave guardada</string>
-    <string name="voice_saved_missing">No hay ninguna clave guardada. Ingresa una clave para una llamada o guárdala explícitamente en este dispositivo.</string>
+    <string name="voice_saved_missing">No hay ninguna clave guardada. Introduce y guarda una clave API.</string>
     <string name="voice_saved_available">Hay una clave cifrada guardada en este dispositivo. Selecciónala explícitamente para usarla.</string>
     <string name="voice_saved_selected">Usando la clave de dispositivo guardada. Se excluye de la sincronización y exportaciones de la app.</string>
     <string name="voice_saved_corrupt">No se puede leer la clave guardada. Reemplázala o elimínala; no se usará automáticamente otra credencial.</string>

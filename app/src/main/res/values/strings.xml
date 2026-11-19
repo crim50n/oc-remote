@@ -1503,13 +1503,12 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_paste_key">Paste</string>
     <string name="voice_show_key">Show key</string>
     <string name="voice_hide_key">Hide key</string>
-    <string name="voice_key_once">Use for one call</string>
-    <string name="voice_save_key">Save on this device</string>
-    <string name="voice_replace_key">Replace saved key</string>
+    <string name="voice_save_key">Save</string>
+    <string name="voice_replace_key">Replace</string>
     <string name="voice_delete_key">Delete saved key</string>
     <string name="voice_delete_key_confirm">Delete the device’s saved voice key? This also ends any current voice call. It does not change server accounts.</string>
     <string name="voice_edit_key">Enter or replace key</string>
-    <string name="voice_saved_missing">No key is saved. Enter a key for one call or explicitly save it on this device.</string>
+    <string name="voice_saved_missing">No key saved. Enter and save an API key.</string>
     <string name="voice_saved_on_device">An encrypted API key is saved on this device.</string>
     <string name="voice_key_loading">Loading the saved device key…</string>
     <string name="voice_playback_limited">Playback could not keep up, so buffered voice replies were interrupted.</string>

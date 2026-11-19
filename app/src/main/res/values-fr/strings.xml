@@ -1820,14 +1820,13 @@ Espace de travail : %2$s</string>
     <string name="voice_paste_key">Coller</string>
     <string name="voice_show_key">Afficher la clé</string>
     <string name="voice_hide_key">Masquer la clé</string>
-    <string name="voice_key_once">Utiliser pour un appel</string>
-    <string name="voice_save_key">Enregistrer sur cet appareil</string>
-    <string name="voice_replace_key">Remplacer la clé enregistrée</string>
+    <string name="voice_save_key">Enregistrer</string>
+    <string name="voice_replace_key">Remplacer</string>
     <string name="voice_delete_key">Supprimer la clé enregistrée</string>
     <string name="voice_delete_key_confirm">Supprimer la clé vocale enregistrée de l’appareil ? Cela mettra aussi fin à tout appel vocal en cours. Cela ne modifie pas les comptes serveur.</string>
     <string name="voice_edit_key">Saisir ou remplacer la clé</string>
     <string name="voice_use_saved_key">Utiliser la clé enregistrée</string>
-    <string name="voice_saved_missing">Aucune clé n’est enregistrée. Saisissez une clé pour un appel ou enregistrez-la explicitement sur cet appareil.</string>
+    <string name="voice_saved_missing">Aucune clé enregistrée. Saisissez puis enregistrez une clé API.</string>
     <string name="voice_saved_available">Une clé chiffrée est enregistrée sur cet appareil. Sélectionnez-la explicitement pour l’utiliser.</string>
     <string name="voice_saved_selected">Utilisation de la clé d’appareil enregistrée. Elle est exclue de la synchronisation et des exports de l’application.</string>
     <string name="voice_saved_corrupt">La clé enregistrée ne peut pas être lue. Remplacez-la ou supprimez-la ; aucun autre identifiant ne sera utilisé automatiquement.</string>

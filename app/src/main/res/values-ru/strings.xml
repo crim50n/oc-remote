@@ -1821,14 +1821,13 @@
     <string name="voice_paste_key">Вставить</string>
     <string name="voice_show_key">Показать ключ</string>
     <string name="voice_hide_key">Скрыть ключ</string>
-    <string name="voice_key_once">Использовать для одного вызова</string>
-    <string name="voice_save_key">Сохранить на этом устройстве</string>
-    <string name="voice_replace_key">Заменить сохранённый ключ</string>
+    <string name="voice_save_key">Сохранить</string>
+    <string name="voice_replace_key">Заменить</string>
     <string name="voice_delete_key">Удалить сохранённый ключ</string>
     <string name="voice_delete_key_confirm">Удалить сохранённый голосовой ключ устройства? Это также завершит текущий голосовой вызов. Аккаунты серверов не изменятся.</string>
     <string name="voice_edit_key">Введите или замените ключ</string>
     <string name="voice_use_saved_key">Использовать сохранённый ключ</string>
-    <string name="voice_saved_missing">Ключ не сохранён. Введите ключ для одного вызова или сохраните его на этом устройстве.</string>
+    <string name="voice_saved_missing">Ключ не сохранён. Введите и сохраните API-ключ.</string>
     <string name="voice_saved_available">На этом устройстве сохранён зашифрованный ключ. Выберите его вручную для использования.</string>
     <string name="voice_saved_selected">Используется сохранённый ключ устройства. Он не синхронизируется с приложением и не экспортируется.</string>
     <string name="voice_saved_corrupt">Сохранённый ключ не может быть прочитан. Замените или удалите его; другие учётные данные не будут использоваться автоматически.</string>

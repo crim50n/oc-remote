@@ -1820,14 +1820,13 @@ Workspace: %2$s</string>
     <string name="voice_paste_key">Einfügen</string>
     <string name="voice_show_key">Schlüssel anzeigen</string>
     <string name="voice_hide_key">Schlüssel verbergen</string>
-    <string name="voice_key_once">Für einen Anruf verwenden</string>
-    <string name="voice_save_key">Auf diesem Gerät speichern</string>
-    <string name="voice_replace_key">Gespeicherten Schlüssel ersetzen</string>
+    <string name="voice_save_key">Speichern</string>
+    <string name="voice_replace_key">Ersetzen</string>
     <string name="voice_delete_key">Gespeicherten Schlüssel löschen</string>
     <string name="voice_delete_key_confirm">Gespeicherten Sprachschlüssel des Geräts löschen? Dadurch wird auch ein laufender Sprachanruf beendet. Server-Konten bleiben unverändert.</string>
     <string name="voice_edit_key">Schlüssel eingeben oder ersetzen</string>
     <string name="voice_use_saved_key">Gespeicherten Schlüssel verwenden</string>
-    <string name="voice_saved_missing">Kein Schlüssel gespeichert. Geben Sie einen Schlüssel für einen Anruf ein oder speichern Sie ihn explizit auf diesem Gerät.</string>
+    <string name="voice_saved_missing">Kein Schlüssel gespeichert. Geben Sie einen API-Schlüssel ein und speichern Sie ihn.</string>
     <string name="voice_saved_available">Ein verschlüsselter Schlüssel ist auf diesem Gerät gespeichert. Wählen Sie ihn explizit aus, um ihn zu verwenden.</string>
     <string name="voice_saved_selected">Der gespeicherte Geräteschlüssel wird verwendet. Er ist von App-Synchronisierung und Exporten ausgeschlossen.</string>
     <string name="voice_saved_corrupt">Der gespeicherte Schlüssel kann nicht gelesen werden. Ersetzen oder löschen Sie ihn; keine andere Zugangsdaten werden automatisch verwendet.</string>

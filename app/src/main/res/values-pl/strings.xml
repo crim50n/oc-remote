@@ -1820,14 +1820,13 @@ Przestrzeń robocza: %2$s</string>
     <string name="voice_paste_key">Wklej</string>
     <string name="voice_show_key">Pokaż klucz</string>
     <string name="voice_hide_key">Ukryj klucz</string>
-    <string name="voice_key_once">Użyj do jednego połączenia</string>
-    <string name="voice_save_key">Zapisz na tym urządzeniu</string>
-    <string name="voice_replace_key">Zamień zapisany klucz</string>
+    <string name="voice_save_key">Zapisz</string>
+    <string name="voice_replace_key">Zastąp</string>
     <string name="voice_delete_key">Usuń zapisany klucz</string>
     <string name="voice_delete_key_confirm">Usunąć zapisany klucz głosowy urządzenia? Spowoduje to również zakończenie bieżącego połączenia głosowego. Nie zmienia kont serwera.</string>
     <string name="voice_edit_key">Wprowadź lub zamień klucz</string>
     <string name="voice_use_saved_key">Użyj zapisanego klucza</string>
-    <string name="voice_saved_missing">Brak zapisanego klucza. Wprowadź klucz do jednego połączenia lub zapisz go wyraźnie na tym urządzeniu.</string>
+    <string name="voice_saved_missing">Nie zapisano klucza. Wprowadź i zapisz klucz API.</string>
     <string name="voice_saved_available">Zaszyfrowany klucz jest zapisany na tym urządzeniu. Wybierz go wyraźnie, aby go użyć.</string>
     <string name="voice_saved_selected">Używany jest zapisany klucz urządzenia. Jest wykluczony z synchronizacji i eksportu aplikacji.</string>
     <string name="voice_saved_corrupt">Nie można odczytać zapisanego klucza. Zamień go lub usuń; żadne inne dane logowania nie zostaną użyte automatycznie.</string>

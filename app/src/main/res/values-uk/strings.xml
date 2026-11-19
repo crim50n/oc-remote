@@ -1820,14 +1820,13 @@
     <string name="voice_paste_key">Вставити</string>
     <string name="voice_show_key">Показати ключ</string>
     <string name="voice_hide_key">Сховати ключ</string>
-    <string name="voice_key_once">Використати для одного виклику</string>
-    <string name="voice_save_key">Зберегти на цьому пристрої</string>
-    <string name="voice_replace_key">Замінити збережений ключ</string>
+    <string name="voice_save_key">Зберегти</string>
+    <string name="voice_replace_key">Замінити</string>
     <string name="voice_delete_key">Видалити збережений ключ</string>
     <string name="voice_delete_key_confirm">Видалити збережений голосовий ключ пристрою? Це також завершить поточний голосовий дзвінок. Облікові записи серверів не змінюються.</string>
     <string name="voice_edit_key">Введіть або замініть ключ</string>
     <string name="voice_use_saved_key">Використати збережений ключ</string>
-    <string name="voice_saved_missing">Ключ не збережено. Введіть ключ для одного виклику або збережіть його на цьому пристрої.</string>
+    <string name="voice_saved_missing">Ключ не збережено. Введіть і збережіть ключ API.</string>
     <string name="voice_saved_available">На цьому пристрої збережено зашифрований ключ. Щоб використати його, виберіть явно.</string>
     <string name="voice_saved_selected">Використовується збережений ключ пристрою. Він не синхронізується із застосунком і не експортується.</string>
     <string name="voice_saved_corrupt">Збережений ключ не вдалося прочитати. Замініть або видаліть його; інші облікові дані автоматично не використовуватимуться.</string>

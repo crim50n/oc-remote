@@ -1820,14 +1820,13 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_paste_key">Yapıştır</string>
     <string name="voice_show_key">Anahtarı göster</string>
     <string name="voice_hide_key">Anahtarı gizle</string>
-    <string name="voice_key_once">Bir kez kullan</string>
-    <string name="voice_save_key">Bu cihaza kaydet</string>
-    <string name="voice_replace_key">Kayıtlı anahtarı değiştir</string>
+    <string name="voice_save_key">Kaydet</string>
+    <string name="voice_replace_key">Değiştir</string>
     <string name="voice_delete_key">Kayıtlı anahtarı sil</string>
     <string name="voice_delete_key_confirm">Cihazda kayıtlı sesli anahtarı silmek istiyor musunuz? Bu işlem mevcut sesli aramayı da sonlandırır. Sunucu hesaplarında değişiklik yapılmaz.</string>
     <string name="voice_edit_key">Anahtar gir veya değiştir</string>
     <string name="voice_use_saved_key">Kayıtlı anahtarı kullan</string>
-    <string name="voice_saved_missing">Kayıtlı anahtar yok. Bir arama için anahtar girin veya bu cihaza kaydedin.</string>
+    <string name="voice_saved_missing">Kayıtlı anahtar yok. API anahtarını girip kaydedin.</string>
     <string name="voice_saved_available">Bu cihazda şifreli bir anahtar kayıtlı. Kullanmak için açıkça seçin.</string>
     <string name="voice_saved_selected">Kayıtlı cihaz anahtarı kullanılıyor. Uygulama senkronizasyonu ve dışa aktarmalara dahil edilmez.</string>
     <string name="voice_saved_corrupt">Kayıtlı anahtar okunamıyor. Değiştirin veya silin; başka bir kimlik bilgisi otomatik olarak kullanılmaz.</string>

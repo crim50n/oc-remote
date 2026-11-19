@@ -1826,14 +1826,13 @@ Workspace: %2$s</string>
     <string name="voice_paste_key">Tempel</string>
     <string name="voice_show_key">Tampilkan kunci</string>
     <string name="voice_hide_key">Sembunyikan kunci</string>
-    <string name="voice_key_once">Gunakan untuk satu panggilan</string>
-    <string name="voice_save_key">Simpan di perangkat ini</string>
-    <string name="voice_replace_key">Ganti kunci yang tersimpan</string>
+    <string name="voice_save_key">Simpan</string>
+    <string name="voice_replace_key">Ganti</string>
     <string name="voice_delete_key">Hapus kunci yang tersimpan</string>
     <string name="voice_delete_key_confirm">Hapus kunci suara yang tersimpan di perangkat? Ini juga akan mengakhiri panggilan suara yang sedang berlangsung. Tidak memengaruhi akun server.</string>
     <string name="voice_edit_key">Masukkan atau ganti kunci</string>
     <string name="voice_use_saved_key">Gunakan kunci yang tersimpan</string>
-    <string name="voice_saved_missing">Tidak ada kunci yang tersimpan. Masukkan kunci untuk satu panggilan atau simpan secara eksplisit di perangkat ini.</string>
+    <string name="voice_saved_missing">Belum ada kunci tersimpan. Masukkan dan simpan kunci API.</string>
     <string name="voice_saved_available">Kunci terenkripsi tersimpan di perangkat ini. Pilih secara eksplisit untuk menggunakannya.</string>
     <string name="voice_saved_selected">Menggunakan kunci perangkat yang tersimpan. Kunci ini tidak disinkronkan atau diekspor bersama aplikasi.</string>
     <string name="voice_saved_corrupt">Kunci yang tersimpan tidak dapat dibaca. Ganti atau hapus; tidak ada kredensial lain yang akan digunakan secara otomatis.</string>

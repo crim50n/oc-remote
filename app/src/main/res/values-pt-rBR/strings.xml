@@ -1820,14 +1820,13 @@ Workspace: %2$s</string>
     <string name="voice_paste_key">Colar</string>
     <string name="voice_show_key">Mostrar chave</string>
     <string name="voice_hide_key">Ocultar chave</string>
-    <string name="voice_key_once">Usar para uma chamada</string>
-    <string name="voice_save_key">Salvar neste dispositivo</string>
-    <string name="voice_replace_key">Substituir chave salva</string>
+    <string name="voice_save_key">Salvar</string>
+    <string name="voice_replace_key">Substituir</string>
     <string name="voice_delete_key">Excluir chave salva</string>
     <string name="voice_delete_key_confirm">Excluir a chave de voz salva neste dispositivo? Isso também encerra qualquer chamada de voz em andamento. Não altera contas do servidor.</string>
     <string name="voice_edit_key">Inserir ou substituir chave</string>
     <string name="voice_use_saved_key">Usar chave salva</string>
-    <string name="voice_saved_missing">Nenhuma chave está salva. Insira uma chave para uma chamada ou salve-a explicitamente neste dispositivo.</string>
+    <string name="voice_saved_missing">Nenhuma chave salva. Insira e salve uma chave de API.</string>
     <string name="voice_saved_available">Uma chave criptografada está salva neste dispositivo. Selecione-a explicitamente para usá-la.</string>
     <string name="voice_saved_selected">Usando a chave salva do dispositivo. Ela está excluída da sincronização e exportação do app.</string>
     <string name="voice_saved_corrupt">Não foi possível ler a chave salva. Substitua ou exclua-a; nenhuma outra credencial será usada automaticamente.</string>

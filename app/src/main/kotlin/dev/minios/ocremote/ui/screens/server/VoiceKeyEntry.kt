@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.composables.icons.lucide.*
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -53,7 +54,7 @@ internal class VoiceKeyEditor {
 internal fun VoiceKeyEntry(
     enabled: Boolean,
     hasSavedKey: Boolean,
-    submit: (CharArray, Boolean) -> Unit,
+    submit: (CharArray) -> Unit,
     clipboardRead: (() -> CharSequence?)? = null,
 ) {
     val editor = remember { VoiceKeyEditor() }
@@ -73,47 +74,68 @@ internal fun VoiceKeyEntry(
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Surface(shape = MaterialTheme.shapes.small, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
-            AndroidView(
-                factory = { context ->
-                    EditText(context).apply {
-                        tag = "voice_native_key"
-                        isSaveEnabled = false
-                        isSaveFromParentEnabled = false
-                        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                        imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
-                        setSingleLine(true)
-                        filters = arrayOf(android.text.InputFilter.LengthFilter(16_384))
-                        transformationMethod = PasswordTransformationMethod.getInstance()
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        setPadding(24, 16, 24, 16)
-                        doAfterTextChanged { hasInput = !it.isNullOrEmpty() }
-                        editor.attach(this)
+            Box(Modifier.fillMaxWidth()) {
+                AndroidView(
+                    factory = { context ->
+                        EditText(context).apply {
+                            tag = "voice_native_key"
+                            isSaveEnabled = false
+                            isSaveFromParentEnabled = false
+                            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
+                            setSingleLine(true)
+                            filters = arrayOf(android.text.InputFilter.LengthFilter(16_384))
+                            transformationMethod = PasswordTransformationMethod.getInstance()
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            // Reserve the right side of the native editor for both 48dp buttons.
+                            val density = resources.displayMetrics.density
+                            setPadding((24 * density).toInt(), (16 * density).toInt(),
+                                (112 * density).toInt(), (16 * density).toInt())
+                            doAfterTextChanged { hasInput = !it.isNullOrEmpty() }
+                            editor.attach(this)
+                        }
+                    },
+                    update = {
+                        it.isEnabled = enabled
+                        it.hint = hint
+                        it.contentDescription = hint
+                        it.setTextColor(textColor); it.setHintTextColor(hintColor)
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                )
+                Row(
+                    Modifier.align(androidx.compose.ui.Alignment.CenterEnd).padding(end = 4.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { editor.paste(clipboardRead ?: { clipboard.getText()?.text }) },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("voice_key_paste"),
+                    ) {
+                        Icon(Lucide.ClipboardPaste,
+                            contentDescription = stringResource(R.string.voice_paste_key),
+                            modifier = Modifier.size(20.dp))
                     }
-                },
-                update = {
-                    it.isEnabled = enabled
-                    it.hint = hint
-                    it.contentDescription = hint
-                    it.setTextColor(textColor); it.setHintTextColor(hintColor)
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { editor.paste(clipboardRead ?: { clipboard.getText()?.text }) }, enabled = enabled,
-                modifier = Modifier.testTag("voice_key_paste")) { Text(stringResource(R.string.voice_paste_key)) }
-            TextButton(onClick = { revealed = !revealed; editor.reveal(revealed) }, enabled = enabled) {
-                Text(stringResource(if (revealed) R.string.voice_hide_key else R.string.voice_show_key))
+                    IconButton(
+                        onClick = { revealed = !revealed; editor.reveal(revealed) },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("voice_key_visibility"),
+                    ) {
+                        Icon(if (revealed) Lucide.EyeOff else Lucide.Eye,
+                            contentDescription = stringResource(
+                                if (revealed) R.string.voice_hide_key else R.string.voice_show_key),
+                            modifier = Modifier.size(20.dp))
+                    }
+                }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { submit(editor.take(), false) }, enabled = enabled && hasInput,
-                modifier = Modifier.weight(1f).testTag("voice_key_once")) { Text(stringResource(R.string.voice_key_once)) }
-            OutlinedButton(onClick = { submit(editor.take(), true) }, enabled = enabled && hasInput,
-                modifier = Modifier.weight(1f).testTag("voice_key_save")) {
-                Text(stringResource(if (hasSavedKey) R.string.voice_replace_key else R.string.voice_save_key))
-            }
+        Button(
+            onClick = { submit(editor.take()) },
+            enabled = enabled && hasInput,
+            modifier = Modifier.fillMaxWidth().testTag("voice_key_save"),
+        ) {
+            Text(stringResource(if (hasSavedKey) R.string.voice_replace_key else R.string.voice_save_key))
         }
     }
 }

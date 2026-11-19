@@ -1820,14 +1820,13 @@
     <string name="voice_paste_key">لصق</string>
     <string name="voice_show_key">إظهار المفتاح</string>
     <string name="voice_hide_key">إخفاء المفتاح</string>
-    <string name="voice_key_once">استخدم لمكالمة واحدة</string>
-    <string name="voice_save_key">حفظ على هذا الجهاز</string>
-    <string name="voice_replace_key">استبدال المفتاح المحفوظ</string>
+    <string name="voice_save_key">حفظ</string>
+    <string name="voice_replace_key">استبدال</string>
     <string name="voice_delete_key">حذف المفتاح المحفوظ</string>
     <string name="voice_delete_key_confirm">هل تريد حذف مفتاح الصوت المحفوظ على الجهاز؟ سيؤدي ذلك أيضاً إلى إنهاء أي مكالمة صوتية حالية. لن يؤثر ذلك على حسابات الخادم.</string>
     <string name="voice_edit_key">أدخل أو استبدل المفتاح</string>
     <string name="voice_use_saved_key">استخدم المفتاح المحفوظ</string>
-    <string name="voice_saved_missing">لا يوجد مفتاح محفوظ. أدخل مفتاحاً لمكالمة واحدة أو احفظه صراحةً على هذا الجهاز.</string>
+    <string name="voice_saved_missing">لم يتم حفظ مفتاح. أدخل مفتاح API واحفظه.</string>
     <string name="voice_saved_available">تم حفظ مفتاح مشفر على هذا الجهاز. اختره صراحةً لاستخدامه.</string>
     <string name="voice_saved_selected">يتم استخدام مفتاح الجهاز المحفوظ. يتم استثناؤه من مزامنة التطبيق والتصدير.</string>
     <string name="voice_saved_corrupt">لا يمكن قراءة المفتاح المحفوظ. استبدله أو احذفه؛ لن يتم استخدام أي بيانات اعتماد أخرى تلقائياً.</string>
