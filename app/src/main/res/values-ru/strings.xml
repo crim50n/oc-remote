@@ -2073,4 +2073,5 @@
     <string name="voice_text_superseded_short">Новый ввод изменил этот запрос.</string>
     <string name="voice_text_uncertain_short">Статус запроса не подтверждён.</string>
     <string name="voice_interrupt_warning">Прервать выполняемое задание OpenCode в этой сессии? Уже внесённые изменения не откатятся. Очередь заданий не будет очищена.</string>
+    <string name="voice_call_log_share_confirmation">Поделиться обезличенным журналом голосового звонка через системное меню Android? Ничего не отправляется, пока вы не выберете получателя.</string>
 </resources>

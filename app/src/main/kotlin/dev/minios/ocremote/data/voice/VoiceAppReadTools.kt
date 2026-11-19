@@ -38,6 +38,7 @@ class VoiceAppReadTools @Inject constructor(
         val session: Session,
         val connection: ServerConnection,
         val revision: ServerConnectionSnapshot,
+        val fromServer: Boolean = false,
     )
 
     /** Shared read-only server scope for full catalog and project discovery. */
@@ -87,7 +88,8 @@ class VoiceAppReadTools @Inject constructor(
         if (session == null || session.id != sessionId || session.parentId != null ||
             session.isArchived || session.isVoiceReasoning || session.directory.isBlank() ||
             !serverUnchanged(serverId, read)) return null
-        return Scope(serverId, session.copy(serverId = serverId), read.connection, read.revision)
+        return Scope(serverId, session.copy(serverId = serverId), read.connection, read.revision,
+            fromServer = true)
     }
 
     internal suspend fun resolve(
@@ -108,8 +110,12 @@ class VoiceAppReadTools @Inject constructor(
         val session = events.sessions.value.singleOrNull {
             it.serverId == serverId && it.id == sessionId && it.parentId == null &&
                 !it.isArchived && !it.isVoiceReasoning && it.directory.isNotBlank()
-        } ?: return null
-        return Scope(serverId, session, connection, revision)
+        }
+        if (session != null) return Scope(serverId, session, connection, revision)
+        // A named/exact remote session can be absent from the recently loaded UI cache.
+        // Verify via the same authenticated GET; never infer a write target from its title.
+        return resolvedRootSession(serverId, sessionId)
+            ?.takeIf { it.connection == connection && it.revision == revision }
     }
 
     internal suspend fun current(scope: Scope): Boolean {
@@ -118,12 +124,30 @@ class VoiceAppReadTools @Inject constructor(
         if (ServerConnection.from(configured.url, configured.username, configured.password) != scope.connection ||
             connections.connectionSnapshot(scope.serverId, scope.connection) != scope.revision)
             return false
-        return events.sessions.value.count {
-            it.serverId == scope.serverId && it.id == scope.session.id && !it.isArchived &&
-                it.parentId == null && !it.isVoiceReasoning &&
+        val cached = events.sessions.value.filter {
+            it.serverId == scope.serverId && it.id == scope.session.id
+        }
+        if (cached.isNotEmpty()) return cached.size == 1 && cached.single().let {
+            !it.isArchived && it.parentId == null && !it.isVoiceReasoning &&
                 it.directory == scope.session.directory &&
-                it.projectId == scope.session.projectId && it.time.created == scope.session.time.created
-        } == 1
+                it.projectId == scope.session.projectId &&
+                it.time.created == scope.session.time.created
+        }
+        if (!scope.fromServer) return false
+        val remote = try {
+            withTimeoutOrNull(5_000L) {
+                api.getSession(scope.connection, scope.session.id, scope.session.directory)
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null } ?: return false
+        return remote.id == scope.session.id && remote.parentId == null &&
+            !remote.isArchived && !remote.isVoiceReasoning &&
+            remote.directory == scope.session.directory &&
+            remote.projectId == scope.session.projectId &&
+            remote.time.created == scope.session.time.created &&
+            servers.servers.first().singleOrNull { it.id == scope.serverId }?.let {
+                ServerConnection.from(it.url, it.username, it.password) == scope.connection
+            } == true && connections.connectionSnapshot(scope.serverId, scope.connection) == scope.revision
     }
 
     /**
@@ -143,7 +167,7 @@ class VoiceAppReadTools @Inject constructor(
             return location
         val page = try {
             withTimeoutOrNull(4_000L) {
-                api.listMessagesPage(scope.connection, scope.session.id, 3,
+                api.listMessagesPage(scope.connection, scope.session.id, 6,
                     directory = scope.session.directory)
             }
         } catch (cancel: CancellationException) {
@@ -152,8 +176,19 @@ class VoiceAppReadTools @Inject constructor(
             return location
         } ?: return location
         if (!current(scope)) return location
+        val key = scope.serverId + ":" + scope.session.id
+        val status = when (events.sessionStatuses.value[key]) {
+            dev.minios.ocremote.domain.model.SessionStatus.Busy -> "running"
+            dev.minios.ocremote.domain.model.SessionStatus.Idle -> "idle"
+            is dev.minios.ocremote.domain.model.SessionStatus.Retry -> "retry"
+            else -> null
+        }
         return location.copy(recentMessagesNewestFirst = voiceRecentMessages(page, scope.session.id),
-            recentHistoryLoaded = true)
+            recentHistoryLoaded = true,
+            viewedStatus = status,
+            viewedNeedsInput = if (status != null) key in events.attentionKeys.value else null,
+            isNewSession = page.messages.isEmpty() && page.nextCursor == null,
+            managesSessions = true)
     }
 
     /** A call owns its own queue-read grants and one-shot mutation ledger. */
@@ -237,7 +272,7 @@ class VoiceAppReadTools @Inject constructor(
 
 /** Passive previews contain no reasoning, attachments, tool input or tool stdout. */
 internal fun voiceRecentMessages(page: MessagePage, sessionId: String): List<VoiceViewedMessage> {
-    require(page.messages.size <= 3)
+    require(page.messages.size <= 6)
     return page.messages.asReversed().mapNotNull { message ->
         require(message.info.sessionId == sessionId &&
             message.parts.all { it.sessionId == sessionId && it.messageId == message.info.id })
@@ -247,7 +282,7 @@ internal fun voiceRecentMessages(page: MessagePage, sessionId: String): List<Voi
             .joinToString("\n") { it.text.take(1024) }
             .replace(Regex("""(?i)\bBearer\s+[^\s"<>]+"""), "Bearer [redacted]")
             .replace(Regex("""\bsk-[A-Za-z0-9_-]{8,}"""), "[redacted]")
-            .take(240)
+            .take(384)
         val preview = text.ifBlank {
             message.parts.filterIsInstance<Part.Tool>().take(2)
                 .joinToString(", ", prefix = "Tools: ") { it.tool.take(48) }

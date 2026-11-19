@@ -27,7 +27,7 @@ internal data class VoiceViewedSession(
 internal data class VoiceViewedMessage(val role: String, val excerpt: String) {
     init {
         require(role in setOf("user", "assistant"))
-        require(excerpt.length <= 240)
+        require(excerpt.length <= 384)
     }
 }
 
@@ -39,6 +39,13 @@ internal data class VoiceAppLocation(
     // Only call-scoped copies produced by VoiceAppReadTools carry message content.
     val recentMessagesNewestFirst: List<VoiceViewedMessage> = emptyList(),
     val recentHistoryLoaded: Boolean = false,
+    val previousViewedSession: VoiceViewedSession? = null,
+    val previousTail: List<VoiceViewedMessage> = emptyList(),
+    val viewedStatus: String? = null,
+    val viewedNeedsInput: Boolean? = null,
+    val isNewSession: Boolean? = null,
+    val managesSessions: Boolean = false,
+    val navigationReason: String? = null,
 )
 
 /**
@@ -68,6 +75,12 @@ class VoiceAppLocationHub @Inject constructor() {
 internal fun voiceAppLocationContext(location: VoiceAppLocation): JsonObject = buildJsonObject {
     put("screen", location.page.name.lowercase())
     put("revision", location.revision)
+    put("viewing", location.visibleSession != null)
+    put("managesSessions", location.managesSessions)
+    location.viewedStatus?.let { put("status", it) }
+    location.viewedNeedsInput?.let { put("needsInput", it) }
+    location.isNewSession?.let { put("isNewSession", it) }
+    location.navigationReason?.let { put("navigationReason", it) }
     location.visibleSession?.let { session ->
         putJsonObject("onScreenSession") {
             put("server_id", session.serverId)
@@ -86,11 +99,23 @@ internal fun voiceAppLocationContext(location: VoiceAppLocation): JsonObject = b
         // This preview is never the entire history; explicit read_session pages further back.
         put("recentHistoryIsPartial", true)
         putJsonArray("recentMessagesNewestFirst") {
-            location.recentMessagesNewestFirst.take(3).forEach { message ->
+            location.recentMessagesNewestFirst.take(6).forEach { message ->
                 add(buildJsonObject {
                     put("role", message.role)
                     put("text", message.excerpt)
                 })
+            }
+        }
+    }
+    if (location.previousViewedSession != null && location.previousTail.isNotEmpty()) {
+        putJsonObject("previousTail") {
+            put("server_id", location.previousViewedSession.serverId)
+            put("session_id", location.previousViewedSession.sessionId)
+            put("historyIsPartial", true)
+            putJsonArray("messagesNewestFirst") {
+                location.previousTail.take(2).forEach { message ->
+                    add(buildJsonObject { put("role", message.role); put("text", message.excerpt) })
+                }
             }
         }
     }

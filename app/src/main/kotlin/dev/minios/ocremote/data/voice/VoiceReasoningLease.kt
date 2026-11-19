@@ -35,6 +35,7 @@ internal class VoiceReasoningLease private constructor(
             defaultServerId: String? = target?.serverId,
             callIdentity: VoiceCallIdentity? = null,
             originalSessionId: String? = target?.sessionId,
+            endCall: () -> Boolean = { false },
         ): VoiceReasoningLease {
             if (!current()) throw CancellationException("Reasoning configuration changed")
             var key: PhoneVoiceKey? = null
@@ -102,16 +103,24 @@ internal class VoiceReasoningLease private constructor(
             val globalActions = if (selection.source in setOf(
                 VoiceReasoningSource.PHONE_SUBSCRIPTION, VoiceReasoningSource.PHONE_RESPONSES))
                 appTools?.globalActions(current) else null
+            val endRequested = AtomicBoolean()
             val worker = VoiceAssistantWorker(backend, read = { name, args ->
+                if (name == "end_call") {
+                    if (!current()) VoiceAssistantProtocol.error("call_closed")
+                    else if (!endRequested.compareAndSet(false, true))
+                        VoiceAssistantProtocol.error("end_already_requested")
+                    else if (endCall()) """{"status":"end_requested","instruction":"Audio call is ending; previously submitted coding work remains active."}"""
+                    else VoiceAssistantProtocol.error("end_unavailable")
+                }
                 // The old one-argument reader remains bound to its immutable original coding
                 // target. Extended reads use explicit app-session routing, never prompt admission.
-                if (name in VoiceAppTools.NAMES &&
+                else if (name in VoiceAppTools.NAMES &&
                     (name != "read_session" || args.keys != setOf("cursor"))) {
                     val app = appTools ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
                     val currentServer = defaultServerId
                         ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
                     app.execute(name, args, currentServer, scopedTasks, originalSessionId,
-                        queueLease, sessionActions, interactions, globalActions)
+                        queueLease, sessionActions, interactions, globalActions, current)
                 } else {
                 if (!codingCurrent()) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
                 val original = target ?: resolveTarget?.invoke()

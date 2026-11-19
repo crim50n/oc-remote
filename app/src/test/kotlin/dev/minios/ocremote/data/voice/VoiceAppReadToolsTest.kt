@@ -82,9 +82,23 @@ class VoiceAppReadToolsTest {
         assertFalse(preview.joinToString().contains("VERY_PRIVATE_TOKEN"))
         assertFalse(preview.joinToString().contains("sk-abcdef0123456789"))
         assertEquals("user", preview[1].role)
-        assertTrue(preview[1].excerpt.length <= 240)
+        assertTrue(preview[1].excerpt.length <= 384)
         assertThrows(IllegalArgumentException::class.java) {
             voiceRecentMessages(recent, "ses_other")
+        }
+    }
+
+    @Test fun recentViewCanIncludeSixVerifiedMessagesButNotSeventh() {
+        val six = (0 until 6).map { i ->
+            val id = "msg_" + i
+            MessageWithParts(user.copy(id = id), listOf(text("msg_a", "result" + i)
+                .copy(messageId = id)))
+        }
+        val preview = voiceRecentMessages(MessagePage(six, "old"), "ses_target")
+        assertEquals(6, preview.size)
+        assertEquals("result5", preview.first().excerpt)
+        assertThrows(IllegalArgumentException::class.java) {
+            voiceRecentMessages(MessagePage(six + six.first(), null), "ses_target")
         }
     }
 

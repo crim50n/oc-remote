@@ -510,8 +510,17 @@ internal class VoiceSessionOwner(
                             location // Optional passive context must never stop audio.
                         }
                         if (current()) {
-                            liveViewSnapshot = snapshot
-                            attachment.viewedSessionChanged(snapshot)
+                            val previous = liveViewSnapshot
+                            val from = previous?.visibleSession ?: previous?.lastViewedSession
+                            val to = location.visibleSession
+                            val moved = from != null && to != null &&
+                                (from.serverId != to.serverId || from.sessionId != to.sessionId)
+                            val enriched = if (moved && previous?.recentHistoryLoaded == true)
+                                snapshot.copy(previousViewedSession = from,
+                                    previousTail = previous.recentMessagesNewestFirst.take(2),
+                                    navigationReason = "view_changed") else snapshot
+                            liveViewSnapshot = enriched
+                            attachment.viewedSessionChanged(enriched)
                         }
                     }
                 }
@@ -606,7 +615,8 @@ internal class VoiceSessionOwner(
                 }, codingCurrent = { currentTargetProblem() == null },
                 appLocation = ::voiceViewContext,
                 appTools = appTools, defaultServerId = picked.serverId,
-                callIdentity = identity, originalSessionId = picked.sessionId)
+                callIdentity = identity, originalSessionId = picked.sessionId,
+                endCall = { if (live()) { controllerStop(::live); true } else false })
             try {
                 val bound = media.attach(identity, null, VoiceEngine.LIVE, transport, ::live,
                     input = { event -> controller.executionResult(identity,
@@ -659,7 +669,8 @@ internal class VoiceSessionOwner(
                 codingCurrent = { currentTargetProblem() == null },
                 appLocation = ::voiceViewContext,
                 appTools = appTools, defaultServerId = call.target.serverId,
-                callIdentity = call.identity, originalSessionId = call.target.sessionId)
+                callIdentity = call.identity, originalSessionId = call.target.sessionId,
+                endCall = { if (currentCall()) { controllerStop(::currentCall); true } else false })
             val bound = voiceStage(VoiceStage.DELEGATION_MEDIA) {
                 media.attach(call.identity, call.target, engine, call.transport, ::currentCall, call.input, call.end,
                     reasoning = reasoner?.agent,

@@ -91,6 +91,42 @@ class VoiceAssistantTest {
         }
     }
 
+    @Test fun callLifecycleToolsAreScopedToExplicitUserRequests() = runBlocking {
+        assertTrue(VoiceAssistantProtocol.explicitlyEndsCall("Заверши голосовой звонок"))
+        assertTrue(VoiceAssistantProtocol.explicitlyEndsCall("End this call"))
+        assertFalse(VoiceAssistantProtocol.explicitlyEndsCall("Analyze this call"))
+        assertTrue(VoiceAssistantProtocol.explicitlyRequestsCallLog("Отправь лог звонка"))
+        assertTrue(VoiceAssistantProtocol.explicitlyRequestsCallLog("Share voice diagnostics"))
+        assertFalse(VoiceAssistantProtocol.explicitlyRequestsCallLog("Explain logging"))
+        for (name in listOf("end_call", "send_call_log")) {
+            VoiceAssistantProtocol.validate(name, buildJsonObject {})
+            assertThrows(IllegalArgumentException::class.java) {
+                VoiceAssistantProtocol.validate(name, buildJsonObject { put("force", true) })
+            }
+        }
+        var calls = 0
+        VoiceAssistantWorker(VoiceAssistantBackend { _, execute ->
+            val denied = execute("end_call", buildJsonObject {})
+            assertTrue(denied.contains("explicit_end_request_required"))
+            val deniedLog = execute("send_call_log", buildJsonObject {})
+            assertTrue(deniedLog.contains("explicit_log_request_required"))
+            "Nothing was terminated or shared."
+        }, { _, _ -> calls++; error("No calls allowed") }, { true }).use { worker ->
+            val answer = withTimeout(5000) { worker.agent.decide(input("Summarize this conversation")) }
+            assertTrue(answer is VoiceReasoningDecision.Answer)
+            assertEquals(0, calls)
+        }
+        VoiceAssistantWorker(VoiceAssistantBackend { _, execute ->
+            assertTrue(execute("end_call", buildJsonObject {}).contains("end_requested"))
+            "Ending voice."
+        }, { name, _ ->
+            calls++; assertEquals("end_call", name); "{\"status\":\"end_requested\"}"
+        }, { true }).use { worker ->
+            assertTrue(withTimeout(5000) { worker.agent.decide(input("End this call")) } is VoiceReasoningDecision.Answer)
+        }
+        assertEquals(1, calls)
+    }
+
     @Test fun otherSessionTargetGuardRecognizesExplicitRequestsWithoutAffectingOriginal() {
         assertTrue(VoiceAssistantProtocol.explicitlyOtherSession(
             "Find a different session named OC Remote and delegate a read-only task"))
@@ -336,7 +372,7 @@ class VoiceAssistantTest {
         rpc.reply(request(1, "initialize"))
         rpc.reply(buildJsonObject { put("jsonrpc", "2.0"); put("method", "notifications/initialized") })
         val tools = rpc.reply(request(2, "tools/list"))!!["result"]!!.jsonObject["tools"]!!.jsonArray
-        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "delegate"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
+        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "send_call_log", "end_call", "delegate"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
         fun call(owner: String) = request(3, "tools/call", buildJsonObject {
             put("name", "read_session"); putJsonObject("arguments") { put("cursor", JsonNull) }
             putJsonObject("_meta") { put("ai.opencode/sessionID", owner) }
@@ -351,9 +387,9 @@ class VoiceAssistantTest {
 
     @Test fun assistantPermissionsExposeOnlyKnownToolsNotShellOrOtherSessions() {
         val permissions = reasoningPermissions("voice_" + "a".repeat(24))
-        assertEquals(32, permissions.size)
+        assertEquals(34, permissions.size)
         assertEquals(JsonPrimitive("deny"), permissions.first().jsonObject["effect"])
-        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "delegate"), permissions.drop(1).map {
+        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "send_call_log", "end_call", "delegate"), permissions.drop(1).map {
             assertEquals(JsonPrimitive("allow"), it.jsonObject["effect"])
             it.jsonObject["action"]!!.jsonPrimitive.content.removePrefix("voice_" + "a".repeat(24) + "_")
         }.toSet())

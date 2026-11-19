@@ -717,8 +717,9 @@ fun NavGraph(
             navController.navigate(Screen.Voice.createRoute(launch)) { launchSingleTop = true }
         }
     }
-    // A voice navigation action is a request to the existing UI, never a command to the
-    // coding server. Revalidate the saved server and cached session before opening anything.
+    // A voice navigation action is a request to the existing UI, never a coding prompt.
+    // Known sessions use reducer state; uncached roots require fresh authenticated verification
+    // in VoiceAppTools before its private one-shot navigation command is created.
     LaunchedEffect(voiceAppNavigation) {
         voiceAppNavigation?.commands?.collect { command ->
             if (!voiceAppNavigation.isPending(command.id)) return@collect
@@ -729,15 +730,16 @@ fun NavGraph(
                     it.serverId == command.serverId && it.id == command.sessionId &&
                         !it.isArchived && !it.isVoiceReasoning && it.parentId == null
                 }
-                if (server != null && session != null && voiceAppNavigation.isPending(command.id)) {
+                if (server != null && (session != null || command.verifiedRemoteRoot) &&
+                    voiceAppNavigation.isPending(command.id)) {
                     val route = Screen.Chat.createRoute(server.url, server.username,
-                        server.password.orEmpty(), server.displayName, server.id, session.id)
+                        server.password.orEmpty(), server.displayName, server.id, command.sessionId)
                     leaveChildSessions()
                     navController.navigate(route)
                     val destination = navController.currentBackStackEntry
                     opened = destination?.destination?.route == Screen.Chat.routePattern &&
                         destination.arguments?.getString("serverId") == server.id &&
-                        destination.arguments?.getString("sessionId") == session.id
+                        destination.arguments?.getString("sessionId") == command.sessionId
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 voiceAppNavigation.acknowledge(command.id, false)

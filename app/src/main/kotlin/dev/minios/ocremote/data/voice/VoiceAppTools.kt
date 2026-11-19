@@ -22,6 +22,7 @@ class VoiceAppTools @Inject constructor(
     private val navigation: VoiceAppNavigation,
     private val reads: VoiceAppReadTools,
     private val globalFactory: VoiceGlobalActionsFactory? = null,
+    private val logAction: VoiceCallLogAction? = null,
 ) {
     internal companion object {
         val NAMES = setOf("connect_server", "disconnect_server", "reconnect_server",
@@ -32,7 +33,8 @@ class VoiceAppTools @Inject constructor(
             "read_session", "list_requests",
             "list_queued", "steer_queued", "cancel_queued",
             "list_servers", "list_sessions", "search_sessions", "list_projects",
-            "pin_session", "unpin_session", "open_session", "send_message", "wait_for_session")
+            "pin_session", "unpin_session", "open_session", "send_message", "wait_for_session",
+            "send_call_log")
     }
 
     /** Resolve from saved app state, then use the existing audited V2 target selection. */
@@ -88,7 +90,8 @@ class VoiceAppTools @Inject constructor(
         scopedTasks: VoiceScopedTasks? = null, originalSessionId: String? = null,
         queueLease: VoiceQueueCallLease? = null, sessionActions: VoiceSessionActions? = null,
         interactions: VoiceInteractionActions? = null,
-        global: VoiceGlobalActions? = null): String {
+        global: VoiceGlobalActions? = null,
+        callCurrent: () -> Boolean = { true }): String {
         VoiceAssistantProtocol.validate(name, args)
         val savedServers = servers.servers.first()
         val serverId = args["server_id"]?.let {
@@ -97,6 +100,7 @@ class VoiceAppTools @Inject constructor(
         val found = savedServers.firstOrNull { it.id == serverId }
         val view = location.state.value.visibleSession
         return when (name) {
+            "send_call_log" -> (logAction ?: return failure("diagnostics_not_enabled")).share(callCurrent)
             "connect_server", "disconnect_server", "reconnect_server",
             "local_runtime_status", "start_local_server", "stop_local_server",
             "restart_local_server" -> (global ?: return failure("global_scope_not_available")).execute(name, args)
@@ -218,12 +222,13 @@ class VoiceAppTools @Inject constructor(
                     it.serverId == serverId && it.id == sessionId &&
                         it.parentId == null && !it.isArchived && !it.isVoiceReasoning
                 }
-                if (isPin && target == null) return failure("unknown_session")
-                if (!isPin && target == null && sessionId !in pinned)
+                val verified = if (target == null) reads.resolvedRootSession(serverId, sessionId)?.session else null
+                if (isPin && target == null && verified == null) return failure("unknown_session")
+                if (!isPin && target == null && verified == null && sessionId !in pinned)
                     return failure("unknown_session")
                 if (isPin && sessionId !in pinned)
                     settings.setSessionFavorite(serverId, sessionId, favorite = true,
-                        snapshot = target?.let(FavoriteSessionSnapshot::from))
+                        snapshot = (target ?: verified)?.let(FavoriteSessionSnapshot::from))
                 else if (!isPin && sessionId in pinned)
                     settings.setSessionFavorite(serverId, sessionId, favorite = false)
                 buildJsonObject {
@@ -251,11 +256,13 @@ class VoiceAppTools @Inject constructor(
                 if (found == null) return failure("unknown_server")
                 val sessionId = args.getValue("session_id").jsonPrimitive.content
                 // A model-supplied ID cannot fabricate a route to an unknown session/server.
-                val match = sessions.sessions.value.singleOrNull {
+                val cached = sessions.sessions.value.singleOrNull {
                     it.serverId == serverId && it.id == sessionId &&
                         it.parentId == null && !it.isArchived && !it.isVoiceReasoning
-                } ?: return failure("unknown_session")
-                when (navigation.open(serverId, match.id)) {
+                }
+                val verified = if (cached == null) reads.resolvedRootSession(serverId, sessionId) else null
+                val match = cached ?: verified?.session ?: return failure("unknown_session")
+                when (navigation.open(serverId, match.id, verifiedRemoteRoot = verified != null)) {
                     true -> buildJsonObject {
                         put("status", "ok"); put("action", "open_session")
                         put("server_id", serverId); put("session_id", match.id)

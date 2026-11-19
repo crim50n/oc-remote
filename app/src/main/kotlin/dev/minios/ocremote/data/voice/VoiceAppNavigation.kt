@@ -13,6 +13,8 @@ internal data class VoiceAppOpenCommand(
     val id: String,
     val serverId: String,
     val sessionId: String,
+    // Only populated after a fresh authenticated server-side root-session check.
+    val verifiedRemoteRoot: Boolean = false,
 )
 
 /**
@@ -25,9 +27,10 @@ class VoiceAppNavigation @Inject constructor() {
     private val changes = MutableSharedFlow<VoiceAppOpenCommand>(extraBufferCapacity = 8)
     internal val commands = changes.asSharedFlow()
 
-    internal suspend fun open(serverId: String, sessionId: String): Boolean? {
-        require(serverId.isNotBlank() && sessionId.isNotBlank())
-        val command = VoiceAppOpenCommand(UUID.randomUUID().toString(), serverId, sessionId)
+    internal suspend fun open(serverId: String, sessionId: String, verifiedRemoteRoot: Boolean = false): Boolean? {
+        require(serverId.isNotBlank() && sessionId.startsWith("ses_"))
+        val command = VoiceAppOpenCommand(UUID.randomUUID().toString(), serverId, sessionId,
+            verifiedRemoteRoot)
         val reply = CompletableDeferred<Boolean>()
         pending[command.id] = reply
         try {

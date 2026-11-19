@@ -122,6 +122,33 @@ class VoiceAppLocationHubTest {
         assertEquals(frames.size, frames.map { it["event_id"] }.distinct().size)
     }
 
+    @Test fun richerViewRetainsPreviousTailAndStatusWithoutRetargetingDelegate() {
+        val hub = VoiceAppLocationHub()
+        hub.publish(VoiceAppPage.CHAT, a)
+        hub.publish(VoiceAppPage.CHAT, b)
+        val recent = (0 until 6).map { VoiceViewedMessage("assistant", "answer " + it) }
+        val previous = listOf(VoiceViewedMessage("user", "previous task"), VoiceViewedMessage("assistant", "old answer"))
+        val view = hub.state.value.copy(recentMessagesNewestFirst = recent, recentHistoryLoaded = true,
+            previousViewedSession = a, previousTail = previous, navigationReason = "view_changed",
+            viewedStatus = "running", viewedNeedsInput = false, isNewSession = false, managesSessions = true)
+        assertEquals("ses_b", view.visibleSession?.sessionId)
+        val facts = voiceAppLocationContext(view)
+        assertEquals("ses_b", facts.getValue("onScreenSession").jsonObject.getValue("session_id").jsonPrimitive.content)
+        assertEquals("running", facts.getValue("status").jsonPrimitive.content)
+        assertEquals("false", facts.getValue("isNewSession").jsonPrimitive.content)
+        assertEquals("true", facts.getValue("managesSessions").jsonPrimitive.content)
+        assertEquals(6, facts.getValue("recentMessagesNewestFirst").jsonArray.size)
+        assertEquals("ses_a", facts.getValue("previousTail").jsonObject.getValue("session_id").jsonPrimitive.content)
+        val frames = VoiceLiveClientProtocol().viewedSessionContextEvents(view)
+        assertEquals(9, frames.size) // metadata + 6 current + 2 previous
+        assertTrue(frames.last().getValue("content").jsonPrimitive.content.contains("old answer"))
+        frames.forEach { frame ->
+            assertEquals("session.thinking.append", frame.getValue("type").jsonPrimitive.content)
+            assertTrue(frame.getValue("content").jsonPrimitive.content.toByteArray(Charsets.UTF_8).size <= 480)
+        }
+        assertTrue(hub.state.value.previousTail.isEmpty()) // No transcript in process-wide app state.
+    }
+
     @Test fun longNavigationTitleNeverProducesBrokenJsonInBoundedViewFrame() {
         val view = VoiceAppLocation(VoiceAppPage.CHAT,
             VoiceViewedSession("server", "ses_current", "/private", "\"hidden\"".repeat(100)),

@@ -22,7 +22,11 @@ internal fun VoiceApprovalDialog(request: VoiceApprovalRequest, onDecision: (Boo
     AlertDialog(
         modifier = Modifier.testTag("voiceUserApprovalDialog"),
         onDismissRequest = { onDecision(false) },
-        title = { Text(stringResource(if (interrupt) R.string.chat_abort else R.string.permission_title)) },
+        title = { Text(stringResource(when {
+            interrupt -> R.string.chat_abort
+            request.operation == "send_call_log" -> R.string.diagnostics_share
+            else -> R.string.permission_title
+        })) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!interrupt) Text(request.operation, fontWeight = FontWeight.Bold)
