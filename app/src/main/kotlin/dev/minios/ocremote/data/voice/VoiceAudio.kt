@@ -42,15 +42,51 @@ internal class VoiceAudioFocus(
     private val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(voiceAudioAttributes()).setOnAudioFocusChangeListener { change ->
             if (change < 0 && ownsAudio && !closed) {
+                // Fixed event category only; no recorded audio or device identifiers.
+                Log.w("Voice", "Voice call stopping: audio_focus_loss kind=" + when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS -> "permanent"
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "transient"
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "duck"
+                    else -> "other"
+                })
                 stop()
             }
         }.build()
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (!closed && ownsAudio && communicationRouting?.usesSpeakerOverride != true &&
-                disconnects.hasActiveOrLostExternal()) stop()
+            if (closed || !ownsAudio || communicationRouting?.usesSpeakerOverride == true) return
+            // A2DP music disconnects often send AUDIO_BECOMING_NOISY while the actual
+            // Bluetooth SCO voice route is still present (notably on Samsung). Never
+            // interpret that unrelated profile transition as loss of the voice headset.
+            val lost = runCatching { noisyCommunicationOutputLost() }.getOrElse {
+                Log.w("Voice", "Voice audio route inspection failed after noisy broadcast")
+                true // Fail safely if we cannot establish whether audio became public.
+            }
+            if (lost) {
+                Log.w("Voice", "Voice call stopping: active_communication_output_lost")
+                stop()
+            } else {
+                Log.d("Voice", "Ignored noisy broadcast: communication output still available")
+            }
         }
     }
+    /** Inspect only the actual communication device, not the unrelated A2DP media route. */
+    private fun noisyCommunicationOutputLost(): Boolean {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val available = manager.availableCommunicationDevices
+                .filter(AudioDeviceInfo::isSink)
+            val active = manager.communicationDevice
+            val externalId = active?.id?.takeIf { active.isSink &&
+                active.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER &&
+                active.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+            return disconnects.noisyRequiresStop(externalId, available.map { it.id }.toSet())
+        }
+        // Pre-31 has no authoritative communication-device API. readRoute() already
+        // tracks a uniquely identifiable SCO/wired voice route, if one exists.
+        readRoute()
+        return disconnects.hasLostExternal()
+    }
+
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             if (closed || !ownsAudio || !current()) return
@@ -65,7 +101,10 @@ internal class VoiceAudioFocus(
             // Only the actual communication output may end the call. The tracker also retains
             // an active device lost before an earlier route callback reported its fallback.
             val lostActive = disconnects.removed(removedDevices.filter { it.isSink }.map { it.id }.toSet())
-            if (lostActive && communicationRouting?.usesSpeakerOverride != true) stop()
+            if (lostActive && communicationRouting?.usesSpeakerOverride != true) {
+                Log.w("Voice", "Voice call stopping: active_communication_output_removed")
+                stop()
+            }
             observeRoute()
         }
     }

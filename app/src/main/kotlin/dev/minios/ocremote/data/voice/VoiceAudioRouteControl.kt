@@ -114,6 +114,22 @@ internal class VoiceAudioRouteDisconnects {
     }
 
     @Synchronized fun hasActiveOrLostExternal(): Boolean = activeExternalId != null || awaitingRemoval.isNotEmpty()
+    @Synchronized fun hasLostExternal(): Boolean = awaitingRemoval.isNotEmpty()
+
+    /**
+     * ACTION_AUDIO_BECOMING_NOISY is not scoped to the communication output. On a
+     * Bluetooth headset it may describe ONLY the A2DP music profile disconnecting
+     * while the HFP/SCO communication device is still available. Ending the call
+     * because *any* external route exists would falsely treat that as a call drop.
+     *
+     * Use the current communication route plus available communication device IDs.
+     * An active route that has genuinely disappeared is retained in awaitingRemoval,
+     * even when the platform sends this broadcast before onAudioDevicesRemoved.
+     */
+    @Synchronized fun noisyRequiresStop(externalId: Int?, availableIds: Set<Int>): Boolean {
+        observe(externalId?.takeIf(availableIds::contains), availableIds)
+        return awaitingRemoval.isNotEmpty()
+    }
 
     @Synchronized fun removed(ids: Set<Int>): Boolean {
         val activeRemoved = activeExternalId?.let { it in ids } == true
