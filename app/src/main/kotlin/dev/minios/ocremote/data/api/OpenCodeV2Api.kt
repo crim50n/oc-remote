@@ -28,6 +28,12 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import dev.minios.ocremote.logging.AppLogger as Log
 
+/** Bounded, page-verified session catalogue for voice/search. */
+internal data class BoundedSessionCatalogue(
+    val sessions: List<Session>,
+    val complete: Boolean,
+)
+
 /** Adapter for the released @opencode/client 2.0.30 HTTP contract. */
 internal class OpenCodeV2Api(private val client: HttpClient, private val json: Json,
     private val imageCache: MessageImageCache? = null,
@@ -316,6 +322,32 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
             check(cursor == null || cursors.add(cursor)) { "Repeated OpenCode session pagination cursor" }
         } while (cursor != null)
         return result.distinctBy { it.id }
+    }
+
+    /** Full-server root discovery, same endpoint as sessions(), but with a strict request budget.
+     * More than maxRows results accurately report complete=false. */
+    suspend fun boundedRootSessions(conn: ServerConnection, maxRows: Int = 500): BoundedSessionCatalogue {
+        require(maxRows in 1..500)
+        val found = mutableListOf<Session>()
+        val cursors = mutableSetOf<String>()
+        var cursor: String? = null
+        var complete = false
+        do {
+            val left = maxRows - found.size
+            if (left <= 0) break
+            val query = if (cursor == null)
+                mapOf("parentID" to "null", "archived" to "false",
+                    "order" to "desc", "limit" to minOf(left, 100).toString())
+            else mapOf("limit" to minOf(left, 100).toString(), "cursor" to cursor)
+            val page = payload(conn, "/api/session", query = query).jsonObject
+            val rows = page.data().jsonArray
+            require(rows.size <= minOf(left, 100))
+            found += rows.map { V2Protocol.session(json, it.jsonObject) }
+            cursor = page["cursor"]?.jsonObject?.get("next")?.jsonPrimitive?.contentOrNull
+            complete = cursor == null
+            check(cursor == null || cursors.add(cursor)) { "Repeated OpenCode session cursor" }
+        } while (!complete && found.size < maxRows)
+        return BoundedSessionCatalogue(found.distinctBy { it.id }, complete)
     }
 
     /** Child-family recovery has a caller budget; do not fetch the unbounded all-session pager first. */

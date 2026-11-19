@@ -607,6 +607,14 @@ class OpenCodeApi @Inject constructor(
         }.body()
     }
 
+    /** Bounded root discovery for assistant queries; never use unbounded sessions() here. */
+    internal suspend fun boundedVoiceSessions(conn: ServerConnection, maxRows: Int = 500): BoundedSessionCatalogue {
+        require(maxRows in 1..500)
+        if (isV2(conn)) return v2.boundedRootSessions(conn, maxRows)
+        val sessions = listSessions(conn)
+        return BoundedSessionCatalogue(sessions.take(maxRows), sessions.size <= maxRows)
+    }
+
     suspend fun listSessionStatuses(
         conn: ServerConnection,
         directory: String? = null,

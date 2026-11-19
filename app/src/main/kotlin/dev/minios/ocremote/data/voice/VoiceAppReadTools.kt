@@ -3,6 +3,8 @@ package dev.minios.ocremote.data.voice
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.MessagePage
+import dev.minios.ocremote.data.api.BoundedSessionCatalogue
+import dev.minios.ocremote.domain.model.Project
 import dev.minios.ocremote.data.api.PermissionRequest
 import dev.minios.ocremote.data.api.QuestionRequest
 import dev.minios.ocremote.data.repository.ServerConnectionSnapshot
@@ -37,6 +39,56 @@ class VoiceAppReadTools @Inject constructor(
         val connection: ServerConnection,
         val revision: ServerConnectionSnapshot,
     )
+
+    /** Shared read-only server scope for full catalog and project discovery. */
+    private data class ServerRead(val connection: ServerConnection, val revision: ServerConnectionSnapshot)
+
+    private suspend fun activeServer(serverId: String): ServerRead? {
+        val configured = servers.servers.first().singleOrNull { it.id == serverId } ?: return null
+        val conn = ServerConnection.from(configured.url, configured.username, configured.password)
+        val snapshot = connections.connectionSnapshot(serverId, conn)
+        return if (snapshot.connected && snapshot.matchesConfiguration) ServerRead(conn, snapshot) else null
+    }
+
+    private suspend fun serverUnchanged(serverId: String, read: ServerRead): Boolean {
+        val configured = servers.servers.first().singleOrNull { it.id == serverId } ?: return false
+        return ServerConnection.from(configured.url, configured.username, configured.password) == read.connection &&
+            connections.connectionSnapshot(serverId, read.connection) == read.revision
+    }
+
+    /** The server's actual root sessions, not the reducer's recently loaded subset. */
+    internal suspend fun serverRootSessions(serverId: String): BoundedSessionCatalogue? {
+        val read = activeServer(serverId) ?: return null
+        val result = try {
+            withTimeoutOrNull(15_000L) { api.boundedVoiceSessions(read.connection, 500) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+        return result?.takeIf { serverUnchanged(serverId, read) }
+    }
+
+    /** Full list of server projects through the same authenticated API as Projects UI. */
+    internal suspend fun serverProjects(serverId: String): List<Project>? {
+        val read = activeServer(serverId) ?: return null
+        val result = try {
+            withTimeoutOrNull(15_000L) { api.listProjects(read.connection) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+        return result?.takeIf { serverUnchanged(serverId, read) }
+    }
+
+    /** Verify an exact root session on the saved connected server even when not in UI cache. */
+    internal suspend fun resolvedRootSession(serverId: String, sessionId: String): Scope? {
+        if (!sessionId.startsWith("ses_") || sessionId.length > 256) return null
+        val read = activeServer(serverId) ?: return null
+        val session = try {
+            withTimeoutOrNull(8_000L) { api.getSession(read.connection, sessionId) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+        if (session == null || session.id != sessionId || session.parentId != null ||
+            session.isArchived || session.isVoiceReasoning || session.directory.isBlank() ||
+            !serverUnchanged(serverId, read)) return null
+        return Scope(serverId, session.copy(serverId = serverId), read.connection, read.revision)
+    }
 
     internal suspend fun resolve(
         args: JsonObject, defaultServerId: String, defaultSessionId: String?,

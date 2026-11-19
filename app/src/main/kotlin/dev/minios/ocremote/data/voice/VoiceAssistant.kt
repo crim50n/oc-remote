@@ -97,7 +97,9 @@ message still waiting; this never interrupts an already running task. Both mutat
 must reflect the user's explicit request. A queue entry may be delivered concurrently,
 so an unconfirmed result is NOT proof of cancellation or steering. Do not automatically
 retry any queue mutation, even after network errors or a lost response. V1 has no queue API.
-Projects inferred from loaded session metadata are partial, not a complete server catalog.
+Server session discovery uses bounded pagination and reports whether it is complete.
+A missing match in an incomplete page is not proof that no such session exists.
+Project discovery uses the server's Projects endpoint and labels cache-only fallbacks explicitly.
 Return a useful spoken summary, normally a few sentences. Never output the tool protocol as prose."""
 
     /**
@@ -138,15 +140,17 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             "This is not a task submission.", buildJsonObject {}, emptyList()),
         function("list_servers", "List configured servers and their display names without credentials.",
             buildJsonObject {}, emptyList()),
-        function("list_sessions", "List recent cached root sessions from the specified server. " +
-            "Use null server_id for the server this call started on; status may be unknown.",
+        function("list_sessions", "List root sessions from the connected server (bounded pagination), " +
+            "or explicitly labeled cached results on server read failure. Use null server_id " +
+            "for the server this call started on; status may be unknown.",
             buildJsonObject {
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("filter") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("limit") { put("type", "integer") }
             }, listOf("server_id", "filter", "limit")),
-        function("search_sessions", "Search known sessions by title or project words, regardless of word order. " +
-            "Results are based on the local cache and may omit sessions not loaded yet.",
+        function("search_sessions", "Search root sessions directly on the connected server by title or " +
+            "project words; results may be partial when the page budget is exhausted. On failure, " +
+            "explicitly labeled cached results are returned. Never infer that an absent match does not exist.",
             buildJsonObject {
                 putJsonObject("query") { put("type", "string") }
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
@@ -241,8 +245,8 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("session_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("message_id") { put("type", "string") }
             }, listOf("session_id", "message_id")),
-        function("list_projects", "List projects known from cached sessions on the specified server. " +
-            "This is a partial snapshot, not an exhaustive server catalog.",
+        function("list_projects", "List projects from the connected server's actual Projects API, " +
+            "or explicitly labeled cached projects on read failure. Results are bounded.",
             buildJsonObject {
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
             }, listOf("server_id")),

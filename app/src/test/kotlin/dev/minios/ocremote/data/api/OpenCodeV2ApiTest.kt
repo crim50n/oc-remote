@@ -496,6 +496,49 @@ class OpenCodeV2ApiTest {
         } finally { client.close() }
     }
 
+    @Test fun boundedAssistantSessionDiscoveryReadsServerNotLocalCacheAndStopsAtBudget() = runBlocking {
+        val engine = FixtureEngine { request ->
+            assertEquals("/api/session", request.url.encodedPath)
+            assertEquals(conn.authHeader, request.headers[HttpHeaders.Authorization])
+            when (request.url.parameters["cursor"]) {
+                null -> {
+                    assertEquals("null", request.url.parameters["parentID"])
+                    assertEquals("false", request.url.parameters["archived"])
+                    assertEquals("desc", request.url.parameters["order"])
+                    assertEquals("2", request.url.parameters["limit"])
+                    FixtureResponse("""{"data":[{"id":"ses_latest","location":{"directory":"/work"},"time":{"created":4,"updated":9}}],"cursor":{"next":"older"}}""")
+                }
+                "older" -> {
+                    assertEquals(setOf("limit", "cursor"), request.url.parameters.names())
+                    assertEquals("1", request.url.parameters["limit"])
+                    FixtureResponse("""{"data":[{"id":"ses_older","location":{"directory":"/other"},"time":{"created":3}}],"cursor":{"next":"third-page"}}""")
+                }
+                else -> error("Must never access a third page after reaching the bound")
+            }
+        }
+        val client = fixtureClient(engine, json)
+        try {
+            val result = OpenCodeV2Api(client, json).boundedRootSessions(conn, 2)
+            assertEquals(listOf("ses_latest", "ses_older"), result.sessions.map { it.id })
+            assertFalse("A server cursor must be reported as partial", result.complete)
+            assertEquals(2, engine.requests.size)
+        } finally { client.close() }
+    }
+
+    @Test fun boundedSessionDiscoveryReportsCompleteWhenLastCursorAbsent() = runBlocking {
+        val engine = FixtureEngine { request ->
+            assertEquals("/api/session", request.url.encodedPath)
+            FixtureResponse("""{"data":[{"id":"ses_target","location":{"directory":"/work"},"time":{"created":1}}],"cursor":{"next":null}}""")
+        }
+        val client = fixtureClient(engine, json)
+        try {
+            val result = OpenCodeV2Api(client, json).boundedRootSessions(conn, 50)
+            assertEquals("ses_target", result.sessions.single().id)
+            assertTrue(result.complete)
+            assertEquals(1, engine.requests.size)
+        } finally { client.close() }
+    }
+
     @Test fun `session pagination fails when server repeats cursor`() = runBlocking {
         val engine = FixtureEngine { FixtureResponse("""{"data":[],"cursor":{"next":"repeated"}}""") }
         val client = fixtureClient(engine, json)

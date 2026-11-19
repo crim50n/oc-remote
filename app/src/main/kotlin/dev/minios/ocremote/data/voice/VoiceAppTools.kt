@@ -49,12 +49,19 @@ class VoiceAppTools @Inject constructor(
             throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
         val server = servers.servers.first().singleOrNull { it.id == serverId }
             ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
-        val session = sessions.sessions.value.singleOrNull {
+        val cached = sessions.sessions.value.singleOrNull {
             it.serverId == serverId && it.id == sessionId &&
                 it.parentId == null && !it.isArchived && !it.isVoiceReasoning &&
                 it.directory.isNotBlank()
-        } ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
+        }
+        // Search can find root sessions not yet loaded by the reducer.
+        // A fresh GET is mandatory before admitting coding work to an uncached target.
+        val scoped = if (cached == null) reads.resolvedRootSession(serverId, sessionId) else null
+        val session = cached ?: scoped?.session
+            ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
         val connection = ServerConnection.from(server.url, server.username, server.password)
+        if (scoped != null && scoped.connection != connection)
+            throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
         return repository.select(serverId, connection, session.directory, sessionId)
     }
 
@@ -133,13 +140,19 @@ class VoiceAppTools @Inject constructor(
                 val pinnedIds = settings.favoriteSessionIds(serverId).first()
                 val status = sessions.sessionStatuses.value
                 val attention = sessions.attentionKeys.value
-                val filtered = voiceAppSessionSearch(sessions.sessions.value, serverId, query, filter,
-                    status, attention, pinnedIds).take(limit)
+                val remote = reads.serverRootSessions(serverId)
+                val candidates = remote?.sessions?.map { it.copy(serverId = serverId) }
+                    ?: sessions.sessions.value
+                val matches = voiceAppSessionSearch(candidates, serverId, query, filter,
+                    status, attention, pinnedIds)
+                val filtered = matches.take(limit)
                 buildJsonObject {
                     put("status", "ok")
                     put("server_id", serverId)
-                    put("source", "cached_sessions")
-                    put("complete", false) // Snapshot is not an exhaustive remote database query.
+                    put("source", if (remote == null) "cached_sessions" else "server_sessions")
+                    put("complete", remote?.complete == true)
+                    put("truncated", remote?.complete != true || matches.size > limit)
+                    if (remote == null) put("warning", "server_read_unavailable_using_cached_sessions")
                     putJsonArray("sessions") {
                         filtered.forEach { item ->
                             val key = serverId + ":" + item.id
@@ -162,18 +175,32 @@ class VoiceAppTools @Inject constructor(
             }
             "list_projects" -> {
                 if (found == null) return failure("unknown_server")
+                val remote = reads.serverProjects(serverId)
                 val projects = voiceCachedProjects(sessions.sessions.value, serverId)
+                val cachedCounts = projects.associate { it.directory to it.sessionCount }
+                val available = remote?.filter { !it.isArchived }
                 buildJsonObject {
                     put("status", "ok")
                     put("server_id", serverId)
-                    put("source", "cached_sessions")
-                    put("complete", false)
-                    put("truncated", projects.size > 50)
+                    put("source", if (remote == null) "cached_sessions" else "server_projects")
+                    put("complete", available != null && available.size <= 50)
+                    put("truncated", if (available == null) projects.size > 50 else available.size > 50)
+                    if (remote == null) put("warning", "server_read_unavailable_using_cached_projects")
                     putJsonArray("projects") {
-                        projects.take(50).forEach { project ->
+                        if (available != null) {
+                            available.take(50).forEach { project ->
+                                val directory = (project.directory ?: project.worktree).take(512)
+                                add(buildJsonObject {
+                                    put("project_id", project.id)
+                                    put("directory", directory)
+                                    put("name", project.displayName.take(120))
+                                    put("known_sessions", cachedCounts[directory] ?: 0)
+                                })
+                            }
+                        } else projects.take(50).forEach { project ->
                             add(buildJsonObject {
                                 put("project_id", project.id?.let(::JsonPrimitive) ?: JsonNull)
-                                put("directory", project.directory.take(1024))
+                                put("directory", project.directory.take(512))
                                 put("name", project.directory.trimEnd('/').substringAfterLast('/').take(120))
                                 put("known_sessions", project.sessionCount)
                             })
