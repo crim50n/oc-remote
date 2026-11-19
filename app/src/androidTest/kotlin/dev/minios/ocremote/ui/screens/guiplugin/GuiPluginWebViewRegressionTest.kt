@@ -110,6 +110,37 @@ class GuiPluginWebViewRegressionTest {
     }
 
     @Test
+    fun bundledWebPageVerticallyCentersShortContentWithoutClippingTallContent() {
+        mountDialog()
+        val webView = captureWebView()
+        awaitJs(webView, "document.getElementById('status')?.hidden === true",
+            "bundled web content is ready")
+        assertJs(webView, """
+            (() => {
+                const body = document.body;
+                const root = document.getElementById('root');
+                const status = document.getElementById('status');
+                status.hidden = true;
+                root.replaceChildren(Object.assign(document.createElement('div'), {
+                    textContent: 'Centered fixture'
+                }));
+                const item = root.firstElementChild;
+                item.style.height = '24px';
+                const rect = root.getBoundingClientRect();
+                const center = rect.top + rect.height / 2;
+                const viewport = document.documentElement.clientHeight / 2;
+                const shortCentered = getComputedStyle(body).display === 'flex' &&
+                    getComputedStyle(body).justifyContent.includes('center') &&
+                    Math.abs(center - viewport) < 5;
+                item.style.height = '150vh';
+                const tallRect = root.getBoundingClientRect();
+                return shortCentered && tallRect.top >= -1 &&
+                    document.documentElement.scrollHeight > window.innerHeight;
+            })()
+        """.trimIndent())
+    }
+
+    @Test
     fun serverBundleExecutesSdkOptionsLiveSnapshotAndReloadsInOpaqueNetworkIsolatedRealm() {
         val source = ServerSource()
         val controller = serverController(source)

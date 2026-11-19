@@ -1,5 +1,20 @@
 :root { color-scheme: light dark; font: 14px system-ui,sans-serif; --v2-text-text-base: CanvasText; --v2-text-text-faint: GrayText; --v2-icon-icon-base: CanvasText; --icon-base: CanvasText; --v2-background-bg-layer-04: GrayText; }
-body { margin: 0; background: transparent; color: CanvasText; }
+/* The bundled, sandboxed WebView is a fixed-height viewport. Center short content
+   vertically without clipping taller plugins, which must remain scrollable. */
+html { min-height: 100%; }
+body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    box-sizing: border-box;
+    background: transparent;
+    color: CanvasText;
+    display: flex;
+    flex-direction: column;
+    justify-content: safe center;
+}
+#root { width: 100%; min-width: 0; }
+
 header { padding: 10px; border-bottom: 1px solid GrayText; }
 .tab { padding: 12px; border-bottom: 1px solid GrayText; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 18px; padding: 16px; overflow-wrap: anywhere; }
