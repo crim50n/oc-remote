@@ -55,6 +55,11 @@ admission and completion are NOT confirmed. Use wait_for_session with that exact
 never resend an uncertain operation. Neither a screen switch nor another voice request
 cancels an admitted coding task. Never invent navigation success or completion.
 Pin and unpin a session only on explicit user request, using existing app favorites.
+For new sessions, prepare a draft first; this does NOT write to OpenCode. Creating a
+session is a single mutation per draft, only on explicit user request. Never retry
+create_session after an uncertain reply, even if no new session is visible.
+Models for coding sessions are not assistant models. Only explicitly switch the named
+session to an available provider/model/variant; do not implicitly change other chats.
 For queued V2 messages: list_queued reads the server's actual pending messages.
 steer_queued makes a *listed, still-queued* message eligible for the running session's
 next step; it does not interrupt work. cancel_queued attempts to remove only a listed
@@ -99,6 +104,25 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("limit") { put("type", "integer") }
             }, listOf("query", "server_id", "limit")),
+        function("new_session_draft", "Prepare a title for one new root session in this call's original project. " +
+            "Does not create anything on the server. Must precede create_session.",
+            buildJsonObject { putJsonObject("title") { put("type", "string") } }, listOf("title")),
+        function("create_session", "Create one session from its previously prepared draft ID. " +
+            "Only when the user explicitly requests creation. A lost response must never be retried.",
+            buildJsonObject { putJsonObject("draft_id") { put("type", "string") } }, listOf("draft_id")),
+        function("list_models", "List connected coding models available for the specified root session; " +
+            "null selects the call's original session. Does not change any model.",
+            buildJsonObject { putJsonObject("session_id") {
+                putJsonArray("type") { add("string"); add("null") }
+            } }, listOf("session_id")),
+        function("switch_model", "Change the coding model of exactly the requested session, never " +
+            "the voice or text assistant. Use a model ID from list_models. Explicit user request required.",
+            buildJsonObject {
+                putJsonObject("session_id") { put("type", "string") }
+                putJsonObject("provider_id") { put("type", "string") }
+                putJsonObject("model_id") { put("type", "string") }
+                putJsonObject("variant") { putJsonArray("type") { add("string"); add("null") } }
+            }, listOf("session_id", "provider_id", "model_id", "variant")),
         function("list_queued", "List user messages still waiting in the selected server's V2 inbox. " +
             "A null session_id uses the currently viewed session (or the call's original). " +
             "Read this fresh before attempting a steering or cancellation action.",
@@ -225,6 +249,34 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 }
             }
             "session_status", "list_servers" -> require(arguments.isEmpty())
+            "new_session_draft" -> {
+                require(arguments.keys == setOf("title"))
+                val title = (arguments["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                require(title != null && title.trim().length in 1..160 &&
+                    title.none(Char::isISOControl))
+            }
+            "create_session" -> {
+                require(arguments.keys == setOf("draft_id"))
+                val id = (arguments["draft_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                require(id != null && id.matches(Regex("draft_[a-f0-9]{32}")))
+            }
+            "list_models", "switch_model" -> {
+                require(arguments.keys == if (name == "list_models") setOf("session_id")
+                    else setOf("session_id", "provider_id", "model_id", "variant"))
+                val value = arguments["session_id"]
+                require(value == JsonNull && name == "list_models" ||
+                    value is JsonPrimitive && value.isString && value.content.startsWith("ses_") &&
+                    value.content.length <= 256 && value.content.none(Char::isISOControl))
+                if (name == "switch_model") {
+                    for (key in listOf("provider_id", "model_id")) {
+                        val id = (arguments[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        require(id != null && id.length in 1..192 && id.none(Char::isISOControl))
+                    }
+                    val variant = arguments["variant"]
+                    require(variant == JsonNull || variant is JsonPrimitive && variant.isString &&
+                        variant.content.length in 1..80 && variant.content.none(Char::isISOControl))
+                }
+            }
             "list_queued", "steer_queued", "cancel_queued" -> {
                 require(arguments.keys == if (name == "list_queued") setOf("session_id")
                     else setOf("session_id", "message_id"))

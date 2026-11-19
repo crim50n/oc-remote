@@ -81,6 +81,12 @@ class VoiceAppReadTools @Inject constructor(
                 serverId, originalSessionId)
         }, ::current, viewed, serverId, originalSessionId, currentCall)
 
+    internal fun sessionActions(serverId: String, originalId: String, currentCall: () -> Boolean) =
+        VoiceSessionActions(OpenCodeVoiceSessionActionsGateway(api), { id ->
+            resolve(buildJsonObject { put("server_id", serverId); put("session_id", id) },
+                serverId, originalId)
+        }, ::current, originalId, currentCall)
+
     internal suspend fun execute(
         name: String, args: JsonObject, defaultServerId: String, defaultSessionId: String?,
     ): String {
