@@ -129,11 +129,31 @@ class VoiceBackgroundCallTest {
             shell("wm dismiss-keyguard")
             waitUntil { power.isInteractive }
             stillCapturing("screen unlock")
-            // ActivityScenario cannot bring a task above Home. Use an actual foreground launch,
-            // as a launcher/user return does, then require the original scenario to be resumed.
-            shell("am start -W -f 0x34000000 -n ${context.packageName}/${MainActivity::class.java.name}")
+            // Return through the actual call notification PendingIntent, not the launcher.
+            // The process-owned call and its target must remain identical.
+            val originalCall = runtime.state.value!!.id
+            // SystemUI grants user-initiated background launch rights when a real
+            // notification is tapped. Instrumentation has no such privilege by default,
+            // so explicitly model that sender privilege without changing app behavior.
+            val options = if (Build.VERSION.SDK_INT >= 34)
+                android.app.ActivityOptions.makeBasic().apply {
+                    setPendingIntentBackgroundActivityStartMode(
+                        android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                }.toBundle() else null
+            notification()!!.contentIntent.send(context, 0, null, null, null, null, options)
             waitUntil { scenario.state == Lifecycle.State.RESUMED }
-            stillCapturing("return to app")
+            assertEquals("Notification returned to the same call", originalCall, runtime.state.value!!.id)
+            stillCapturing("return through notification")
+
+            // Re-entering through the same ongoing notification a second time should neither
+            // create new media nor release the original microphone foreground service.
+            shell("input keyevent 3")
+            waitUntil { scenario.state == Lifecycle.State.CREATED }
+            stillCapturing("second Home before notification")
+            notification()!!.contentIntent.send(context, 0, null, null, null, null, options)
+            waitUntil { scenario.state == Lifecycle.State.RESUMED }
+            assertEquals("Repeated notification retained call identity", originalCall, runtime.state.value!!.id)
+            stillCapturing("second notification entry")
 
             val muteLabel = context.getString(R.string.voice_mute)
             val mute = notification()!!.actions.single { it.title.toString() == muteLabel }.actionIntent

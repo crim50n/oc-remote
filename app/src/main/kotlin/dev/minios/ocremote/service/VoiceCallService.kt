@@ -124,7 +124,14 @@ class VoiceCallService : Service() {
                 delay(1_000)
                 val id = callId ?: continue
                 if (!foreground.ownedBy(id, owner)) continue
-                if (!microphoneAllowed() || !notificationAllowed()) runtime.serviceStopped(id)
+                if (!microphoneAllowed()) {
+                    // Persist an actionable failure category, not audio, credentials or call IDs.
+                    Log.e("VoiceCallService", "Unexpected call stop: microphone_permission_lost")
+                    runtime.serviceStopped(id)
+                } else if (!notificationAllowed()) {
+                    Log.e("VoiceCallService", "Unexpected call stop: notifications_unavailable")
+                    runtime.serviceStopped(id)
+                }
                 // Partial (CPU-only) wake lock: screen remains free to turn off normally.
                 else if (SystemClock.elapsedRealtime() - wakeRenewedAt >= WAKE_RENEW_MS) {
                     try {
@@ -169,6 +176,8 @@ class VoiceCallService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        if (callId?.let(runtime::isCurrent) == true)
+            Log.e("VoiceCallService", "Unexpected call stop: microphone_fgs_timeout")
         callId?.let(runtime::serviceStopped)
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -176,7 +185,10 @@ class VoiceCallService : Service() {
     }
 
     override fun onDestroy() {
-        callId?.takeIf { foreground.ownedBy(it, owner) }?.let(runtime::serviceStopped)
+        val owned = callId?.takeIf { foreground.ownedBy(it, owner) }
+        if (owned?.let(runtime::isCurrent) == true)
+            Log.e("VoiceCallService", "Unexpected call stop: foreground_service_destroyed")
+        owned?.let(runtime::serviceStopped)
         releaseWakeLock()
         scope.cancel()
         super.onDestroy()
