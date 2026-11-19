@@ -327,10 +327,10 @@ internal class VoiceMediaAttachment internal constructor(
                     is Command.View -> {
                         if (client != null && isCurrent) synchronized(writes) {
                             if (isCurrent) {
-                                val event = VoiceLiveClientProtocol().viewedSessionChanged(command.location)
-                                // Only the media pump writes to the voice provider. Context is bounded
-                                // and fire-once; a failed write never causes a duplicate coding task.
-                                if (!send(listOf(event))) report("Voice view context update not delivered")
+                                val events = VoiceLiveClientProtocol().viewedSessionContextEvents(command.location)
+                                // All context deltas use the existing serialized media pump.
+                                // Failure is not retried and never touches coding admission.
+                                if (!send(events)) report("Voice view context update not delivered")
                             }
                         }
                     }

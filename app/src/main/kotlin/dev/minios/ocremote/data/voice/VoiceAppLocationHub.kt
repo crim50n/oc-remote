@@ -23,11 +23,22 @@ internal data class VoiceViewedSession(
     }
 }
 
+/** Bounded, quoted preview from the same verified OpenCode history API as the chat UI. */
+internal data class VoiceViewedMessage(val role: String, val excerpt: String) {
+    init {
+        require(role in setOf("user", "assistant"))
+        require(excerpt.length <= 240)
+    }
+}
+
 internal data class VoiceAppLocation(
     val page: VoiceAppPage = VoiceAppPage.HOME,
     val visibleSession: VoiceViewedSession? = null,
     val lastViewedSession: VoiceViewedSession? = null,
     val revision: Long = 0,
+    // Only call-scoped copies produced by VoiceAppReadTools carry message content.
+    val recentMessagesNewestFirst: List<VoiceViewedMessage> = emptyList(),
+    val recentHistoryLoaded: Boolean = false,
 )
 
 /**
@@ -69,6 +80,18 @@ internal fun voiceAppLocationContext(location: VoiceAppLocation): JsonObject = b
             put("server_id", session.serverId)
             put("session_id", session.sessionId)
             put("title", session.title?.let(::JsonPrimitive) ?: JsonNull)
+        }
+    }
+    if (location.recentHistoryLoaded) {
+        // This preview is never the entire history; explicit read_session pages further back.
+        put("recentHistoryIsPartial", true)
+        putJsonArray("recentMessagesNewestFirst") {
+            location.recentMessagesNewestFirst.take(3).forEach { message ->
+                add(buildJsonObject {
+                    put("role", message.role)
+                    put("text", message.excerpt)
+                })
+            }
         }
     }
 }

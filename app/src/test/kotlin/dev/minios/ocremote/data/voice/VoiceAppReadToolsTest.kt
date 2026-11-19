@@ -63,6 +63,31 @@ class VoiceAppReadToolsTest {
             .jsonObject["text"]!!.jsonPrimitive.content.length)
     }
 
+    @Test fun viewPreviewKeepsOnlySessionTextAndSanitizesCommonTokens() {
+        val recent = MessagePage(listOf(
+            MessageWithParts(user, listOf(text("msg_a", "Bearer VERY_PRIVATE_TOKEN sk-abcdef0123456789 " + "Тест".repeat(250)))),
+            MessageWithParts(assistant, listOf(
+                Part.Reasoning("prt_hidden", "ses_target", "msg_b", text = "NEVER_SHOW_THIS"),
+                text("msg_b", "Новая сессия: проверка завершена."),
+                Part.Tool("prt_tool", "ses_target", "msg_b", "call_1", "shell",
+                    dev.minios.ocremote.domain.model.ToolState.Completed(output = "secret output")),
+            ))
+        ), null)
+        val preview = voiceRecentMessages(recent, "ses_target")
+        assertEquals(2, preview.size)
+        assertEquals("assistant", preview[0].role)
+        assertTrue(preview[0].excerpt.contains("проверка завершена"))
+        assertFalse(preview.joinToString().contains("NEVER_SHOW_THIS"))
+        assertFalse(preview.joinToString().contains("secret output"))
+        assertFalse(preview.joinToString().contains("VERY_PRIVATE_TOKEN"))
+        assertFalse(preview.joinToString().contains("sk-abcdef0123456789"))
+        assertEquals("user", preview[1].role)
+        assertTrue(preview[1].excerpt.length <= 240)
+        assertThrows(IllegalArgumentException::class.java) {
+            voiceRecentMessages(recent, "ses_other")
+        }
+    }
+
     @Test fun listRequestsIsReadOnlyAndSeparatesPermissionFromQuestionContent() {
         val permissions = listOf(PermissionRequest("per_1", "ses_target", "shell",
             patterns = listOf("npm test", "printf")))

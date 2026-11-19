@@ -3,6 +3,7 @@ package dev.minios.ocremote.data.voice
 import org.junit.Assert.*
 import org.junit.Test
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -92,6 +93,45 @@ class VoiceAppLocationHubTest {
         assertFalse(content.contains("session.instructions.append"))
         assertTrue(content.toByteArray(Charsets.UTF_8).size <= 480)
         assertNotEquals(frame["event_id"], proto.viewedSessionChanged(hub.state.value)["event_id"])
+    }
+
+    @Test fun verifiedRecentHistoryIsCallScopedAndQuietlyReachesTheExistingLiveConnection() {
+        val hub = VoiceAppLocationHub()
+        hub.publish(VoiceAppPage.CHAT, VoiceViewedSession("local", "ses_active", "/project", "Visible"))
+        val preview = listOf(
+            VoiceViewedMessage("assistant", "Tests finished: 3 suites passed."),
+            VoiceViewedMessage("user", "Какие тесты завершены?"),
+        )
+        val enriched = hub.state.value.copy(recentMessagesNewestFirst = preview,
+            recentHistoryLoaded = true)
+        assertTrue(hub.state.value.recentMessagesNewestFirst.isEmpty()) // No shared app transcript.
+        val modelFacts = voiceAppLocationContext(enriched)
+        assertEquals(true, modelFacts["recentHistoryIsPartial"]?.jsonPrimitive?.content?.toBoolean())
+        assertEquals(2, modelFacts["recentMessagesNewestFirst"]?.jsonArray?.size)
+        val frames = VoiceLiveClientProtocol().viewedSessionContextEvents(enriched)
+        assertEquals(3, frames.size)
+        assertTrue(frames.first()["content"]!!.jsonPrimitive.content.contains("ses_active"))
+        assertTrue(frames[1]["content"]!!.jsonPrimitive.content.contains("3 suites passed"))
+        assertTrue(frames[2]["content"]!!.jsonPrimitive.content.contains("Какие тесты"))
+        frames.forEach { frame ->
+            assertEquals("session.thinking.append", frame["type"]!!.jsonPrimitive.content)
+            assertEquals(JsonNull, frame["delegation_id"])
+            assertTrue(frame["content"]!!.jsonPrimitive.content.toByteArray(Charsets.UTF_8).size <= 480)
+            assertFalse(frame.toString().contains("session.instructions.append"))
+        }
+        assertEquals(frames.size, frames.map { it["event_id"] }.distinct().size)
+    }
+
+    @Test fun longNavigationTitleNeverProducesBrokenJsonInBoundedViewFrame() {
+        val view = VoiceAppLocation(VoiceAppPage.CHAT,
+            VoiceViewedSession("server", "ses_current", "/private", "\"hidden\"".repeat(100)),
+            revision = 12)
+        val payload = VoiceLiveClientProtocol().viewedSessionChanged(view)
+            .getValue("content").jsonPrimitive.content
+        assertTrue(payload.toByteArray(Charsets.UTF_8).size <= 480)
+        val doc = kotlinx.serialization.json.Json.parseToJsonElement(payload.substringAfter("\n")).jsonObject
+        assertEquals("chat", doc["screen"]?.jsonPrimitive?.content)
+        assertFalse(payload.contains("/private"))
     }
 
     @Test fun backgroundNoticeFrameUsesBoundedUtf8AndRedactsCommonTokens() {

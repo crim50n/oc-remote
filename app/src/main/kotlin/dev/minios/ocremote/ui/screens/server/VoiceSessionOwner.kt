@@ -65,6 +65,13 @@ internal class VoiceSessionOwner(
     private val appTools: dev.minios.ocremote.data.voice.VoiceAppTools? = null,
 ) {
     private val viewModelScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @Volatile private var liveViewSnapshot: dev.minios.ocremote.data.voice.VoiceAppLocation? = null
+
+    private fun voiceViewContext(): dev.minios.ocremote.data.voice.VoiceAppLocation? {
+        val view = appLocation?.state?.value ?: return null
+        return liveViewSnapshot?.takeIf { it.revision == view.revision } ?: view
+    }
+
     private val launch = savedStateHandle.get<String>("sessionId")?.takeIf { it.isNotBlank() }?.let { session ->
         VoiceSessionLaunch(
             savedStateHandle.get<String>("serverId").orEmpty(), session,
@@ -490,8 +497,22 @@ internal class VoiceSessionOwner(
             val engine = requireNotNull(VoiceEngine.of(model.model))
             if (attachment != null && engine == VoiceEngine.LIVE && appLocation != null) {
                 viewContextJob = viewModelScope.launch {
-                    appLocation.state.collect { location ->
-                        if (current()) attachment.viewedSessionChanged(location)
+                    appLocation.state.collectLatest { location ->
+                        // A navigation supersedes the previous read. No HTTP mutation or
+                        // UI-blocking lookup: verified history comes from the chat's API.
+                        val snapshot = try {
+                            withContext(Dispatchers.IO) {
+                                appTools?.viewedContext(location) ?: location
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            location // Optional passive context must never stop audio.
+                        }
+                        if (current()) {
+                            liveViewSnapshot = snapshot
+                            attachment.viewedSessionChanged(snapshot)
+                        }
                     }
                 }
             }
@@ -534,6 +555,7 @@ internal class VoiceSessionOwner(
         } finally {
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 activityJob?.cancel(); meterJob?.cancel(); viewContextJob?.cancel()
+                liveViewSnapshot = null
                 backgroundNoticeJob?.cancel()
                 if (identity != null) {
                     controller.audioLevels(identity, dev.minios.ocremote.data.voice.VoiceAudioLevels())
@@ -582,7 +604,7 @@ internal class VoiceSessionOwner(
                             throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
                     }
                 }, codingCurrent = { currentTargetProblem() == null },
-                appLocation = { appLocation?.state?.value },
+                appLocation = ::voiceViewContext,
                 appTools = appTools, defaultServerId = picked.serverId,
                 callIdentity = identity, originalSessionId = picked.sessionId)
             try {
@@ -635,7 +657,7 @@ internal class VoiceSessionOwner(
                 reasoningChoice, call.target, coding, reasoningApi, json,
                 acquireKey = { requireNotNull(reasoningKey) }, current = ::currentCall,
                 codingCurrent = { currentTargetProblem() == null },
-                appLocation = { appLocation?.state?.value },
+                appLocation = ::voiceViewContext,
                 appTools = appTools, defaultServerId = call.target.serverId,
                 callIdentity = call.identity, originalSessionId = call.target.sessionId)
             val bound = voiceStage(VoiceStage.DELEGATION_MEDIA) {

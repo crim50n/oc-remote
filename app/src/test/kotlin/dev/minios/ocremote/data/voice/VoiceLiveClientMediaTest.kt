@@ -158,6 +158,24 @@ class VoiceLiveClientMediaTest {
         h.close()
     }
 
+    @Test fun verifiedHistoryUsesOnlyPassiveLiveContextAndDoesNotAdmitCoding() = runTest {
+        val h = Harness(this, VoiceReasoningAgent { VoiceReasoningDecision.Answer("Still connected") })
+        val pump = h.start()
+        runCurrent()
+        val view = VoiceAppLocationHub().apply {
+            publish(VoiceAppPage.CHAT, VoiceViewedSession("selected-server", "ses_other", "/project", "Other"))
+        }.state.value.copy(recentHistoryLoaded = true,
+            recentMessagesNewestFirst = listOf(VoiceViewedMessage("assistant", "Read-only verified answer")))
+        assertTrue(h.attachment.viewedSessionChanged(view))
+        runCurrent()
+        assertTrue(pump.isActive)
+        assertTrue(h.errors.isEmpty())
+        assertEquals(2, h.sent.size)
+        assertTrue(h.sent[1]["content"]!!.jsonPrimitive.content.contains("Read-only verified answer"))
+        assertEquals(0, h.repository.admitted.size)
+        h.close()
+    }
+
     @Test fun retiredLazyLaunchCannotReadmitAfterLocationAbaButOrdinaryReasoningStaysLive() = runTest {
         val h = Harness(this, VoiceReasoningAgent {
             if (it.utterance == "Hello") VoiceReasoningDecision.Answer("Phone reasoning still works")

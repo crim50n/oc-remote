@@ -57,6 +57,9 @@ class VoiceAppTools @Inject constructor(
         return repository.select(serverId, connection, session.directory, sessionId)
     }
 
+    /** Metadata-only fallback when no verified history exists; no separate HTTP transport. */
+    internal suspend fun viewedContext(location: VoiceAppLocation) = reads.viewedContext(location)
+
     /** Only phone-hosted independent assistant sources may obtain app-global controls. */
     internal fun globalActions(currentCall: () -> Boolean) =
         globalFactory?.open(currentCall)

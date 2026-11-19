@@ -74,6 +74,36 @@ class VoiceAppReadTools @Inject constructor(
         } == 1
     }
 
+    /**
+     * Official OpenCode's voice context follows the viewed session and its recent messages.
+     * Read the same authenticated history endpoint as the chat screen. If the scope changes,
+     * becomes disconnected or times out, return metadata only (never fabricated history).
+     */
+    internal suspend fun viewedContext(location: VoiceAppLocation): VoiceAppLocation {
+        val viewed = location.visibleSession ?: location.lastViewedSession
+            ?.takeIf { location.page == VoiceAppPage.VOICE } ?: return location
+        val args = buildJsonObject {
+            put("server_id", viewed.serverId)
+            put("session_id", viewed.sessionId)
+        }
+        val scope = resolve(args, viewed.serverId, viewed.sessionId) ?: return location
+        if (viewed.directory.isNotBlank() && scope.session.directory != viewed.directory)
+            return location
+        val page = try {
+            withTimeoutOrNull(4_000L) {
+                api.listMessagesPage(scope.connection, scope.session.id, 3,
+                    directory = scope.session.directory)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return location
+        } ?: return location
+        if (!current(scope)) return location
+        return location.copy(recentMessagesNewestFirst = voiceRecentMessages(page, scope.session.id),
+            recentHistoryLoaded = true)
+    }
+
     /** A call owns its own queue-read grants and one-shot mutation ledger. */
     internal fun queueLease(serverId: String, originalSessionId: String,
         viewed: () -> VoiceViewedSession?, currentCall: () -> Boolean) =
@@ -142,6 +172,28 @@ class VoiceAppReadTools @Inject constructor(
         put("reason", reason)
         put("instruction", "The read did not complete. Do not claim the session is idle or has no requests.")
     }.toString()
+}
+
+/** Passive previews contain no reasoning, attachments, tool input or tool stdout. */
+internal fun voiceRecentMessages(page: MessagePage, sessionId: String): List<VoiceViewedMessage> {
+    require(page.messages.size <= 3)
+    return page.messages.asReversed().mapNotNull { message ->
+        require(message.info.sessionId == sessionId &&
+            message.parts.all { it.sessionId == sessionId && it.messageId == message.info.id })
+        val role = message.info.role.takeIf { it == "user" || it == "assistant" } ?: return@mapNotNull null
+        val text = message.parts.asSequence().filterIsInstance<Part.Text>()
+            .filter { it.ignored != true }.take(3)
+            .joinToString("\n") { it.text.take(1024) }
+            .replace(Regex("""(?i)\bBearer\s+[^\s"<>]+"""), "Bearer [redacted]")
+            .replace(Regex("""\bsk-[A-Za-z0-9_-]{8,}"""), "[redacted]")
+            .take(240)
+        val preview = text.ifBlank {
+            message.parts.filterIsInstance<Part.Tool>().take(2)
+                .joinToString(", ", prefix = "Tools: ") { it.tool.take(48) }
+                .takeIf { it != "Tools: " }.orEmpty()
+        }
+        preview.takeIf { it.isNotBlank() }?.let { VoiceViewedMessage(role, it) }
+    }
 }
 
 /** Projection excludes attachments, tool stdout, model hidden reasoning and large message payloads. */
