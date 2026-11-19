@@ -127,7 +127,16 @@ class VoiceAppReadTools @Inject constructor(
         VoiceSessionActions(OpenCodeVoiceSessionActionsGateway(api), { id ->
             resolve(buildJsonObject { put("server_id", serverId); put("session_id", id) },
                 serverId, originalId)
-        }, ::current, originalId, currentCall)
+        }, ::current, originalId, currentCall,
+            running = { scope ->
+                events.sessionStatuses.value[scope.serverId + ":" + scope.session.id] is
+                    dev.minios.ocremote.domain.model.SessionStatus.Busy
+            }, confirmInterrupt = { scope ->
+                approval.request(scope.serverId, scope.session.id, scope.session.id,
+                    "interrupt_session",
+                    "Stop the running task in this OpenCode session? Existing changes will not be undone.",
+                    currentCall)
+            })
 
     internal suspend fun execute(
         name: String, args: JsonObject, defaultServerId: String, defaultSessionId: String?,

@@ -16,6 +16,8 @@ class VoiceSessionActionsTest {
     private class Gateway : VoiceSessionActionsGateway {
         var creates = 0
         var switches = 0
+        var aborts = 0
+        var abortFailure = false
         var throwCreate = false
         var throwSwitch = false
         var v2 = true
@@ -38,9 +40,16 @@ class VoiceSessionActionsTest {
         }
         override suspend fun session(scope: VoiceAppReadTools.Scope): Session =
             returned ?: scope.session
+        override suspend fun abort(scope: VoiceAppReadTools.Scope): Boolean {
+            aborts++
+            if (abortFailure) throw IllegalStateException("Lost abort acknowledgement")
+            return true
+        }
     }
     private var alive = true
     private var current = true
+    private var busy = true
+    private var approval = true
     private val scopes = mutableListOf<String>()
     private fun fixture(api: Gateway) = VoiceSessionActions(api, { id ->
         scopes += id
@@ -52,7 +61,7 @@ class VoiceSessionActionsTest {
             VoiceAppReadTools.Scope("server-one", it, conn,
                 ServerConnectionSnapshot(true, true, 1L, 1L))
         }
-    }, { current }, "ses_original", { alive })
+    }, { current }, "ses_original", { alive }, { busy }, { approval })
     private fun args(vararg p: Pair<String, JsonElement>) = buildJsonObject { p.forEach { (k, v) -> put(k, v) } }
     private fun result(s: String) = Json.parseToJsonElement(s).jsonObject
     private fun reason(s: String) = result(s)["reason"]!!.jsonPrimitive.content
@@ -126,6 +135,41 @@ class VoiceSessionActionsTest {
         api.throwSwitch = false
         assertEquals("model_change_already_attempted", reason(actions.execute("switch_model", parameters)))
         assertEquals(1, api.switches)
+    }
+
+    @Test fun interruptRequiresActiveSessionVisibleConfirmationAndExactServer() = runBlocking {
+        val api = Gateway()
+        val tool = fixture(api)
+        val targetArgs = args("server_id" to JsonPrimitive("server-one"),
+            "session_id" to JsonPrimitive("ses_other"))
+        assertEquals("wrong_server", reason(tool.execute("interrupt_session", args(
+            "server_id" to JsonPrimitive("wrong"), "session_id" to JsonPrimitive("ses_other")))))
+        busy = false
+        assertEquals("session_not_running", reason(tool.execute("interrupt_session", targetArgs)))
+        busy = true; approval = false
+        assertEquals("confirmation_denied", reason(tool.execute("interrupt_session", targetArgs)))
+        assertEquals(0, api.aborts)
+        approval = true
+        val result = result(tool.execute("interrupt_session", targetArgs))
+        assertEquals("interrupt_requested", result["status"]!!.jsonPrimitive.content)
+        assertEquals(JsonPrimitive("ses_other"), result["session_id"])
+        assertEquals("interrupt_already_attempted", reason(tool.execute("interrupt_session", targetArgs)))
+        assertEquals(1, api.aborts)
+    }
+
+    @Test fun lostInterruptAckIsNeverRetriedAndDoesNotPretendCompletion() = runBlocking {
+        val api = Gateway().apply { abortFailure = true }
+        val tool = fixture(api)
+        val targetArgs = args("server_id" to JsonPrimitive("server-one"),
+            "session_id" to JsonPrimitive("ses_other"))
+        assertEquals("mutation_unconfirmed", reason(tool.execute("interrupt_session", targetArgs)))
+        api.abortFailure = false
+        assertEquals("interrupt_already_attempted", reason(tool.execute("interrupt_session", targetArgs)))
+        assertEquals(1, api.aborts)
+        current = false
+        assertEquals("stale_scope", reason(tool.execute("interrupt_session", args(
+            "server_id" to JsonPrimitive("server-one"), "session_id" to JsonPrimitive("ses_original")))))
+        current = true
     }
 
     @Test fun staleCallAndDisconnectedScopeCannotWrite() = runBlocking {

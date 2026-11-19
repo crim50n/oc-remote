@@ -18,17 +18,18 @@ import dev.minios.ocremote.data.voice.VoiceApprovalRequest
 /** Always visible and user-operated: no automatic acceptance from a model response. */
 @Composable
 internal fun VoiceApprovalDialog(request: VoiceApprovalRequest, onDecision: (Boolean) -> Unit) {
+    val interrupt = request.operation == "interrupt_session"
     AlertDialog(
         modifier = Modifier.testTag("voiceUserApprovalDialog"),
         onDismissRequest = { onDecision(false) },
-        title = { Text(stringResource(R.string.permission_title)) },
+        title = { Text(stringResource(if (interrupt) R.string.chat_abort else R.string.permission_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(request.operation, fontWeight = FontWeight.Bold)
-                Text(request.details)
+                if (!interrupt) Text(request.operation, fontWeight = FontWeight.Bold)
+                Text(if (interrupt) stringResource(R.string.voice_interrupt_warning) else request.details)
                 Text("Server: " + request.serverId.take(80))
                 Text("Session: " + request.sessionId.take(80))
-                Text("Request: " + request.requestId.take(80))
+                if (!interrupt) Text("Request: " + request.requestId.take(80))
                 if (request.operation == "always") {
                     Text(stringResource(R.string.permission_always_confirm_message))
                 }

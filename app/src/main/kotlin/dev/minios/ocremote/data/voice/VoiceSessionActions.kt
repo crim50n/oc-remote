@@ -15,6 +15,7 @@ internal interface VoiceSessionActionsGateway {
     suspend fun protocol(scope: VoiceAppReadTools.Scope): ServerProtocol
     suspend fun model(scope: VoiceAppReadTools.Scope, provider: String, id: String, variant: String?)
     suspend fun session(scope: VoiceAppReadTools.Scope): dev.minios.ocremote.domain.model.Session
+    suspend fun abort(scope: VoiceAppReadTools.Scope): Boolean
 }
 internal class OpenCodeVoiceSessionActionsGateway(private val api: OpenCodeApi) : VoiceSessionActionsGateway {
     override suspend fun create(scope: VoiceAppReadTools.Scope, title: String) =
@@ -26,6 +27,8 @@ internal class OpenCodeVoiceSessionActionsGateway(private val api: OpenCodeApi) 
         api.switchSessionModelV2(scope.connection, scope.session.id, ModelSelection(provider, id), variant)
     override suspend fun session(scope: VoiceAppReadTools.Scope) =
         api.getSession(scope.connection, scope.session.id, scope.session.directory)
+    override suspend fun abort(scope: VoiceAppReadTools.Scope): Boolean =
+        api.abortSession(scope.connection, scope.session.id, scope.session.directory)
 }
 
 /**
@@ -38,11 +41,14 @@ internal class VoiceSessionActions(
     private val current: suspend (VoiceAppReadTools.Scope) -> Boolean,
     private val original: String,
     private val alive: () -> Boolean,
+    private val running: (VoiceAppReadTools.Scope) -> Boolean = { false },
+    private val confirmInterrupt: suspend (VoiceAppReadTools.Scope) -> Boolean = { false },
 ) {
     private data class Draft(val id: String, val anchor: VoiceAppReadTools.Scope, val title: String, var attempted: Boolean = false)
     private val lock = Mutex()
     private val drafts = linkedMapOf<String, Draft>()
     private val modelAttempts = mutableSetOf<String>()
+    private val interruptAttempts = mutableSetOf<String>()
     @Volatile private var closed = false
     fun close() { closed = true }
 
@@ -52,18 +58,19 @@ internal class VoiceSessionActions(
         return lock.withLock {
             if (closed || !alive()) return@withLock failure("call_closed")
             try {
-                withTimeoutOrNull(20_000L) {
+                withTimeoutOrNull(if (name == "interrupt_session") 35_000L else 20_000L) {
                     when (name) {
                         "new_session_draft" -> draft(args)
                         "create_session" -> create(args)
                         "list_models" -> models(args)
                         "switch_model" -> switch(args)
+                        "interrupt_session" -> interrupt(args)
                         else -> failure("unsupported_tool")
                     }
                 } ?: failure("operation_timeout")
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                failure(if (name == "create_session" || name == "switch_model")
+                failure(if (name in setOf("create_session", "switch_model", "interrupt_session"))
                     "mutation_unconfirmed" else "read_unavailable")
             }
         }
@@ -156,6 +163,39 @@ internal class VoiceSessionActions(
             put("variant", variant?.let(::JsonPrimitive) ?: JsonNull)
         }.toString() else failure("model_change_unconfirmed")
     }
+    /**
+     * A running task can only be interrupted after verifying the exact same connected root
+     * session and a native, visible approval. Mark the attempt before issuing the existing
+     * abortSession request: lost acknowledgements must never cause an automatic second abort.
+     */
+    private suspend fun interrupt(args: JsonObject): String {
+        val serverId = args.getValue("server_id").jsonPrimitive.content
+        val sessionId = args.getValue("session_id").jsonPrimitive.content
+        val scope = resolve(sessionId) ?: return failure("unknown_or_disconnected_session")
+        if (scope.serverId != serverId) return failure("wrong_server")
+        val key = scope.serverId + ":" + scope.session.id
+        if (key in interruptAttempts) return failure("interrupt_already_attempted")
+        if (!current(scope)) return failure("stale_scope")
+        val observed = api.session(scope)
+        if (observed.id != sessionId || observed.directory != scope.session.directory ||
+            observed.projectId != scope.session.projectId ||
+            observed.time.created != scope.session.time.created || observed.isArchived ||
+            observed.parentId != null) return failure("session_identity_changed")
+        if (!running(scope)) return failure("session_not_running")
+        if (!confirmInterrupt(scope)) return failure("confirmation_denied")
+        if (closed || !alive() || !current(scope)) return failure("stale_scope")
+        if (!running(scope)) return failure("session_not_running")
+        interruptAttempts += key
+        val accepted = api.abort(scope)
+        if (!closed && alive() && current(scope) && accepted) return buildJsonObject {
+            put("status", "interrupt_requested")
+            put("server_id", scope.serverId)
+            put("session_id", sessionId)
+            put("instruction", "Abort request was sent. Verify the session status before claiming it stopped.")
+        }.toString()
+        return failure("interrupt_unconfirmed")
+    }
+
     private fun failure(reason: String) = buildJsonObject {
         put("status", "failed"); put("reason", reason)
         put("instruction", "Never automatically repeat a mutation with an uncertain result.")

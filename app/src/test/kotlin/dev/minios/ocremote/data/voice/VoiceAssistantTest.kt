@@ -70,6 +70,27 @@ class VoiceAssistantTest {
         }
     }
 
+    @Test fun interruptSessionIsExplicitlyScopedAndRequiresNativeConfirmation() {
+        val tools = VoiceAssistantProtocol.tools.associateBy { it["name"]!!.jsonPrimitive.content }
+        val interrupt = tools.getValue("interrupt_session")
+        assertTrue(interrupt["description"]!!.jsonPrimitive.content.contains("native app"))
+        VoiceAssistantProtocol.validate("interrupt_session", buildJsonObject {
+            put("server_id", "server_one"); put("session_id", "ses_target")
+        })
+        assertThrows(IllegalArgumentException::class.java) {
+            VoiceAssistantProtocol.validate("interrupt_session", buildJsonObject {
+                put("server_id", "server_one"); put("session_id", "ses_target")
+                put("confirmation", true)
+            })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            VoiceAssistantProtocol.validate("interrupt_session", buildJsonObject {
+                put("server_id", "server_one"); put("session_id", "ses_../other")
+                put("extra", "no")
+            })
+        }
+    }
+
     @Test fun otherSessionTargetGuardRecognizesExplicitRequestsWithoutAffectingOriginal() {
         assertTrue(VoiceAssistantProtocol.explicitlyOtherSession(
             "Find a different session named OC Remote and delegate a read-only task"))
@@ -300,7 +321,7 @@ class VoiceAssistantTest {
         rpc.reply(request(1, "initialize"))
         rpc.reply(buildJsonObject { put("jsonrpc", "2.0"); put("method", "notifications/initialized") })
         val tools = rpc.reply(request(2, "tools/list"))!!["result"]!!.jsonObject["tools"]!!.jsonArray
-        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "delegate"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
+        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "delegate"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
         fun call(owner: String) = request(3, "tools/call", buildJsonObject {
             put("name", "read_session"); putJsonObject("arguments") { put("cursor", JsonNull) }
             putJsonObject("_meta") { put("ai.opencode/sessionID", owner) }
@@ -315,9 +336,9 @@ class VoiceAssistantTest {
 
     @Test fun assistantPermissionsExposeOnlyKnownToolsNotShellOrOtherSessions() {
         val permissions = reasoningPermissions("voice_" + "a".repeat(24))
-        assertEquals(31, permissions.size)
+        assertEquals(32, permissions.size)
         assertEquals(JsonPrimitive("deny"), permissions.first().jsonObject["effect"])
-        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "delegate"), permissions.drop(1).map {
+        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "delegate"), permissions.drop(1).map {
             assertEquals(JsonPrimitive("allow"), it.jsonObject["effect"])
             it.jsonObject["action"]!!.jsonPrimitive.content.removePrefix("voice_" + "a".repeat(24) + "_")
         }.toSet())

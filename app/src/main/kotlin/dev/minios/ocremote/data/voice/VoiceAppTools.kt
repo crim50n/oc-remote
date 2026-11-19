@@ -28,6 +28,7 @@ class VoiceAppTools @Inject constructor(
             "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server",
             "reply_permission", "answer_question", "dismiss_question",
             "new_session_draft", "create_session", "list_models", "switch_model",
+            "interrupt_session",
             "read_session", "list_requests",
             "list_queued", "steer_queued", "cancel_queued",
             "list_servers", "list_sessions", "search_sessions", "list_projects",
@@ -95,7 +96,8 @@ class VoiceAppTools @Inject constructor(
             "reply_permission", "answer_question", "dismiss_question" -> {
                 (interactions ?: return failure("approval_tools_not_enabled")).execute(name, args)
             }
-            "new_session_draft", "create_session", "list_models", "switch_model" -> {
+            "new_session_draft", "create_session", "list_models", "switch_model",
+            "interrupt_session" -> {
                 (sessionActions ?: return failure("session_actions_not_enabled")).execute(name, args)
             }
             "list_queued", "steer_queued", "cancel_queued" -> {

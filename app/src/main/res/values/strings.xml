@@ -2107,4 +2107,5 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_background_commands_compact">Commands · %1$d</string>
     <string name="voice_open_conversation">Show conversation</string>
     <string name="voice_close_conversation">Hide conversation</string>
+    <string name="voice_interrupt_warning">Interrupt the running OpenCode task in this session? Existing changes will not be reverted. This does not clear queued requests.</string>
 </resources>
