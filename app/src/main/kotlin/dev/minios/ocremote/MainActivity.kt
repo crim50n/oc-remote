@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var voiceOwners: dev.minios.ocremote.ui.screens.server.VoiceSessionOwners
     @Inject lateinit var voiceAppLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub
     @Inject lateinit var voiceAppNavigation: dev.minios.ocremote.data.voice.VoiceAppNavigation
+    @Inject lateinit var voiceUserApproval: dev.minios.ocremote.data.voice.VoiceUserApproval
 
     /**
      * Shared flow for attachments received via ACTION_SEND / ACTION_SEND_MULTIPLE.
@@ -260,6 +261,7 @@ class MainActivity : ComponentActivity() {
                             voiceOwners = voiceOwners,
                             voiceAppLocation = voiceAppLocation,
                             voiceAppNavigation = voiceAppNavigation,
+                            voiceUserApproval = voiceUserApproval,
                         )
                         }
                     }
@@ -270,6 +272,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        voiceUserApproval.setForeground(true)
         fileTransfers.setAppForeground(true)
         clientMcp.setForeground(clientMcpOwner, true)
         if (updateCheckJob?.isActive != true) {
@@ -287,6 +290,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        voiceUserApproval.setForeground(false)
         fileTransfers.setAppForeground(false)
         clientMcp.setForeground(clientMcpOwner, false)
         super.onStop()

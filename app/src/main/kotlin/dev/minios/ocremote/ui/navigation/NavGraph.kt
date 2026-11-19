@@ -203,6 +203,7 @@ fun NavGraph(
     voiceOwners: dev.minios.ocremote.ui.screens.server.VoiceSessionOwners? = null,
     voiceAppLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub? = null,
     voiceAppNavigation: dev.minios.ocremote.data.voice.VoiceAppNavigation? = null,
+    voiceUserApproval: dev.minios.ocremote.data.voice.VoiceUserApproval? = null,
 ) {
     val navController = rememberNavController()
     val sessionFeatures = dev.minios.ocremote.ui.components.LocalSessionFeatures.current
@@ -1358,6 +1359,15 @@ fun NavGraph(
             },
             currentSessionTitle = currentTitle,
         )
+    }
+    // Permission/form replies requested by a voice model are gated by a real visible
+    // app confirmation. The model has no path to complete this approval without UI input.
+    val approval by voiceUserApproval?.pending?.collectAsState()
+        ?: remember { mutableStateOf(null) }
+    approval?.let { request ->
+        dev.minios.ocremote.ui.screens.server.VoiceApprovalDialog(request) { allowed ->
+            voiceUserApproval?.complete(request.id, allowed)
+        }
     }
     if (showClosedTabs) ClosedTabsDialog(if (desktopTabs) workspace.closed else workspace.closed.filter { it.tab is SessionTab }, sharePickerServers,
         onRestore = { showClosedTabs = false; restoreClosedTab(it) }, onDismiss = { showClosedTabs = false })

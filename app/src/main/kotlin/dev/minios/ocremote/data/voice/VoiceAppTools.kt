@@ -23,7 +23,8 @@ class VoiceAppTools @Inject constructor(
     private val reads: VoiceAppReadTools,
 ) {
     internal companion object {
-        val NAMES = setOf("new_session_draft", "create_session", "list_models", "switch_model",
+        val NAMES = setOf("reply_permission", "answer_question", "dismiss_question",
+            "new_session_draft", "create_session", "list_models", "switch_model",
             "read_session", "list_requests",
             "list_queued", "steer_queued", "cancel_queued",
             "list_servers", "list_sessions", "search_sessions", "list_projects",
@@ -59,12 +60,16 @@ class VoiceAppTools @Inject constructor(
         reads.queueLease(serverId, originalSessionId,
             { location.state.value.visibleSession }, currentCall)
 
+    internal fun interactionActions(serverId: String, originalId: String, currentCall: () -> Boolean) =
+        reads.interactionActions(serverId, originalId, currentCall)
+
     internal fun sessionActions(serverId: String, originalId: String, currentCall: () -> Boolean) =
         reads.sessionActions(serverId, originalId, currentCall)
 
     internal suspend fun execute(name: String, args: JsonObject, defaultServerId: String,
         scopedTasks: VoiceScopedTasks? = null, originalSessionId: String? = null,
-        queueLease: VoiceQueueCallLease? = null, sessionActions: VoiceSessionActions? = null): String {
+        queueLease: VoiceQueueCallLease? = null, sessionActions: VoiceSessionActions? = null,
+        interactions: VoiceInteractionActions? = null): String {
         VoiceAssistantProtocol.validate(name, args)
         val savedServers = servers.servers.first()
         val serverId = args["server_id"]?.let {
@@ -73,6 +78,9 @@ class VoiceAppTools @Inject constructor(
         val found = savedServers.firstOrNull { it.id == serverId }
         val view = location.state.value.visibleSession
         return when (name) {
+            "reply_permission", "answer_question", "dismiss_question" -> {
+                (interactions ?: return failure("approval_tools_not_enabled")).execute(name, args)
+            }
             "new_session_draft", "create_session", "list_models", "switch_model" -> {
                 (sessionActions ?: return failure("session_actions_not_enabled")).execute(name, args)
             }
@@ -80,8 +88,11 @@ class VoiceAppTools @Inject constructor(
                 val lease = queueLease ?: return failure("queue_tools_not_enabled")
                 lease.execute(name, args)
             }
-            "read_session", "list_requests" ->
-                reads.execute(name, args, defaultServerId, originalSessionId)
+            "read_session", "list_requests" -> {
+                val answer = reads.execute(name, args, defaultServerId, originalSessionId)
+                if (name == "list_requests") interactions?.observeListRequests(answer)
+                answer
+            }
             "list_servers" -> buildJsonObject {
                 put("status", "ok")
                 putJsonArray("servers") {

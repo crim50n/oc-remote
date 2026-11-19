@@ -29,6 +29,7 @@ class VoiceAppReadTools @Inject constructor(
     private val servers: ServerRepository,
     private val events: ServerEventStore,
     private val connections: ServerConnectionStateRepository,
+    private val approval: VoiceUserApproval = VoiceUserApproval(),
 ) {
     internal data class Scope(
         val serverId: String,
@@ -80,6 +81,17 @@ class VoiceAppReadTools @Inject constructor(
             resolve(buildJsonObject { put("server_id", serverId); put("session_id", sessionId) },
                 serverId, originalSessionId)
         }, ::current, viewed, serverId, originalSessionId, currentCall)
+
+    internal fun interactionActions(serverId: String, originalId: String,
+        currentCall: () -> Boolean) = VoiceInteractionActions(
+        OpenCodeVoiceInteractionGateway(api),
+        { scope, id, operation, details ->
+            approval.request(scope.serverId, scope.session.id, id, operation, details, currentCall)
+        },
+        { id ->
+            resolve(buildJsonObject { put("server_id", serverId); put("session_id", id) },
+                serverId, originalId)
+        }, ::current, currentCall, serverId)
 
     internal fun sessionActions(serverId: String, originalId: String, currentCall: () -> Boolean) =
         VoiceSessionActions(OpenCodeVoiceSessionActionsGateway(api), { id ->
