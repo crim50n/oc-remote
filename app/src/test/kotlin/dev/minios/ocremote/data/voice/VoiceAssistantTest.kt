@@ -20,6 +20,79 @@ class VoiceAssistantTest {
         put("name", name); put("arguments", arguments.toString())
     }
 
+    @Test fun otherSessionTargetGuardRecognizesExplicitRequestsWithoutAffectingOriginal() {
+        assertTrue(VoiceAssistantProtocol.explicitlyOtherSession(
+            "Find a different session named OC Remote and delegate a read-only task"))
+        assertTrue(VoiceAssistantProtocol.explicitlyOtherSession(
+            "Please analyze this in another coding session"))
+        assertTrue(VoiceAssistantProtocol.explicitlyOtherSession(
+            "Отправь задание в другую сессию и не меняй файлы"))
+        assertTrue(VoiceAssistantProtocol.explicitlyOtherSession(
+            "Проверь результаты в другой сессии"))
+        assertTrue(VoiceAssistantProtocol.explicitlyOtherSession(
+            "Работай в другом чате"))
+        assertFalse(VoiceAssistantProtocol.explicitlyOtherSession(
+            "Inspect files in this session"))
+        assertFalse(VoiceAssistantProtocol.explicitlyOtherSession(
+            "How many sessions exist?"))
+        assertFalse(VoiceAssistantProtocol.explicitlyOtherSession(
+            "What did the assistant say earlier?"))
+    }
+
+    @Test fun explicitOtherSessionMustNotUseOriginalDelegateByContract() = runBlocking {
+        val policy = VoiceAssistantProtocol.POLICY
+        assertTrue(policy.contains("TARGET SELECTION IS THE FIRST STEP"))
+        assertTrue(policy.contains("NEVER call delegate for this request"))
+        assertTrue(policy.contains("use send_message with those IDs"))
+        val tools = VoiceAssistantProtocol.tools.associateBy {
+            it.jsonObject["name"]!!.jsonPrimitive.content
+        }
+        val send = tools.getValue("send_message")["description"]!!.jsonPrimitive.content
+        val original = tools.getValue("delegate")["description"]!!.jsonPrimitive.content
+        assertTrue(send.contains("REQUIRED when a user targets another"))
+        assertTrue(original.contains("ONLY for the exact ORIGINAL coding session"))
+        val destinationServer = "server_known"
+        val destinationSession = "ses_elsewhere"
+        val sent = mutableListOf<String>()
+        VoiceAssistantWorker(VoiceAssistantBackend { _, execute ->
+            val refused = execute("delegate", buildJsonObject {
+                put("text", "Inspect the other session")
+            })
+            assertTrue("Wrong-target delegation must be rejected before admission",
+                refused.contains("other_session_requires_send_message"))
+            val found = execute("search_sessions", buildJsonObject {
+                put("server_id", destinationServer); put("query", "OC Remote"); put("limit", 5)
+            })
+            assertTrue(found.contains(destinationSession))
+            val reply = execute("send_message", buildJsonObject {
+                put("server_id", destinationServer)
+                put("session_id", destinationSession)
+                put("text", "Read and analyze only; do not change files")
+                put("delivery", "steer")
+            })
+            assertTrue(reply.contains("task_test"))
+            "Read-only task submitted to the other session."
+        }, { name, args ->
+            sent += name
+            when (name) {
+                "search_sessions" -> "{\"status\":\"ok\",\"sessions\":[{\"session_id\":\"ses_elsewhere\"}]}"
+                "send_message" -> {
+                    assertEquals(destinationServer, args["server_id"]!!.jsonPrimitive.content)
+                    assertEquals(destinationSession, args["session_id"]!!.jsonPrimitive.content)
+                    "{\"status\":\"accepted\",\"task_id\":\"task_test\"}"
+                }
+                "delegate" -> error("Original session must never be targeted")
+                else -> error("Unexpected tool $name")
+            }
+        }, { true }).use { worker ->
+            val result = withTimeout(5000) { worker.agent.decide(
+                input("Send a read-only task to a different session named OC Remote")
+            ) }
+            assertTrue(result is VoiceReasoningDecision.Answer)
+            assertEquals(listOf("search_sessions", "send_message"), sent)
+        }
+    }
+
     @Test fun readOnlyRequestRetainsItsRestrictionsAndNeedsNoCodingSubmission() = runBlocking {
         var reads = 0
         val backend = VoiceAssistantBackend { request, execute ->
