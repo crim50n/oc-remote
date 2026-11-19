@@ -56,6 +56,12 @@ admission and completion are NOT confirmed. Use wait_for_session with that exact
 never resend an uncertain operation. Neither a screen switch nor another voice request
 cancels an admitted coding task. Never invent navigation success or completion.
 Pin and unpin a session only on explicit user request, using existing app favorites.
+The independent phone assistant can request global actions over saved server connections
+and the device's installed local runtime. Connection actions use the native service and
+may be unconfirmed; disconnect, reconnect and every local runtime mutation require a
+visible user confirmation. Stop/restart can interrupt running coding sessions. Never
+interpret connection teardown as cancellation of previously admitted coding work.
+Do not retry an uncertain global operation or claim success until observation confirms it.
 For new sessions, prepare a draft first; this does NOT write to OpenCode. Creating a
 session is a single mutation per draft, only on explicit user request. Never retry
 create_session after an uncertain reply, even if no new session is visible.
@@ -105,6 +111,30 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("limit") { put("type", "integer") }
             }, listOf("query", "server_id", "limit")),
+        function("connect_server", "Request connection to a configured saved OpenCode server " +
+            "using the app's existing foreground service. No credentials are returned.",
+            buildJsonObject { putJsonObject("server_id") { put("type","string") } },
+            listOf("server_id")),
+        function("disconnect_server", "Request user confirmation before disconnecting the app's " +
+            "connection to a saved server. Does not terminate OpenCode work.",
+            buildJsonObject { putJsonObject("server_id") { put("type","string") } },
+            listOf("server_id")),
+        function("reconnect_server", "Request confirmation to disconnect and then reconnect " +
+            "a saved server only after confirmed disconnection.",
+            buildJsonObject { putJsonObject("server_id") { put("type","string") } },
+            listOf("server_id")),
+        function("local_runtime_status", "Inspect locally installed OpenCode runtime status. " +
+            "Play edition does not support local runtime management.",
+            buildJsonObject {}, emptyList()),
+        function("start_local_server", "Request visible confirmation to start the already installed " +
+            "local OpenCode runtime. Never install, update or change settings.",
+            buildJsonObject {}, emptyList()),
+        function("stop_local_server", "Request visible confirmation to stop the locally owned " +
+            "OpenCode process. May interrupt running coding work.",
+            buildJsonObject {}, emptyList()),
+        function("restart_local_server", "Request visible confirmation to stop then start a " +
+            "local owned runtime, only if stopping was verified. May interrupt coding work.",
+            buildJsonObject {}, emptyList()),
         function("reply_permission", "Request app UI confirmation to answer a previously " +
             "listed pending permission. Approval is NEVER automatic. 'always' affects future operations.",
             buildJsonObject {
@@ -275,7 +305,13 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                     }
                 }
             }
-            "session_status", "list_servers" -> require(arguments.isEmpty())
+            "session_status", "list_servers", "local_runtime_status", "start_local_server",
+            "stop_local_server", "restart_local_server" -> require(arguments.isEmpty())
+            "connect_server", "disconnect_server", "reconnect_server" -> {
+                require(arguments.keys == setOf("server_id"))
+                val id = (arguments["server_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                require(id != null && id.length in 1..256 && id.none(Char::isISOControl))
+            }
             "reply_permission", "answer_question", "dismiss_question" -> {
                 val expected = when (name) {
                     "reply_permission" -> setOf("session_id", "request_id", "decision", "note")

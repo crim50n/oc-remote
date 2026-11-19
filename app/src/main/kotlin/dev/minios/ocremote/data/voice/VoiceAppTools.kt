@@ -21,9 +21,12 @@ class VoiceAppTools @Inject constructor(
     private val location: VoiceAppLocationHub,
     private val navigation: VoiceAppNavigation,
     private val reads: VoiceAppReadTools,
+    private val globalFactory: VoiceGlobalActionsFactory? = null,
 ) {
     internal companion object {
-        val NAMES = setOf("reply_permission", "answer_question", "dismiss_question",
+        val NAMES = setOf("connect_server", "disconnect_server", "reconnect_server",
+            "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server",
+            "reply_permission", "answer_question", "dismiss_question",
             "new_session_draft", "create_session", "list_models", "switch_model",
             "read_session", "list_requests",
             "list_queued", "steer_queued", "cancel_queued",
@@ -54,6 +57,10 @@ class VoiceAppTools @Inject constructor(
         return repository.select(serverId, connection, session.directory, sessionId)
     }
 
+    /** Only phone-hosted independent assistant sources may obtain app-global controls. */
+    internal fun globalActions(currentCall: () -> Boolean) =
+        globalFactory?.open(currentCall)
+
     /** A new voice call gets its own scoped, one-shot inbox mutation ledger. */
     internal fun queueLease(serverId: String, originalSessionId: String,
         currentCall: () -> Boolean) =
@@ -69,7 +76,8 @@ class VoiceAppTools @Inject constructor(
     internal suspend fun execute(name: String, args: JsonObject, defaultServerId: String,
         scopedTasks: VoiceScopedTasks? = null, originalSessionId: String? = null,
         queueLease: VoiceQueueCallLease? = null, sessionActions: VoiceSessionActions? = null,
-        interactions: VoiceInteractionActions? = null): String {
+        interactions: VoiceInteractionActions? = null,
+        global: VoiceGlobalActions? = null): String {
         VoiceAssistantProtocol.validate(name, args)
         val savedServers = servers.servers.first()
         val serverId = args["server_id"]?.let {
@@ -78,6 +86,9 @@ class VoiceAppTools @Inject constructor(
         val found = savedServers.firstOrNull { it.id == serverId }
         val view = location.state.value.visibleSession
         return when (name) {
+            "connect_server", "disconnect_server", "reconnect_server",
+            "local_runtime_status", "start_local_server", "stop_local_server",
+            "restart_local_server" -> (global ?: return failure("global_scope_not_available")).execute(name, args)
             "reply_permission", "answer_question", "dismiss_question" -> {
                 (interactions ?: return failure("approval_tools_not_enabled")).execute(name, args)
             }

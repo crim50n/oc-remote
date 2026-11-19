@@ -99,6 +99,9 @@ internal class VoiceReasoningLease private constructor(
             val interactions = if (appTools != null && defaultServerId != null &&
                 originalSessionId != null)
                 appTools.interactionActions(defaultServerId, originalSessionId, current) else null
+            val globalActions = if (selection.source in setOf(
+                VoiceReasoningSource.PHONE_SUBSCRIPTION, VoiceReasoningSource.PHONE_RESPONSES))
+                appTools?.globalActions(current) else null
             val worker = VoiceAssistantWorker(backend, read = { name, args ->
                 // The old one-argument reader remains bound to its immutable original coding
                 // target. Extended reads use explicit app-session routing, never prompt admission.
@@ -108,7 +111,7 @@ internal class VoiceReasoningLease private constructor(
                     val currentServer = defaultServerId
                         ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
                     app.execute(name, args, currentServer, scopedTasks, originalSessionId,
-                        queueLease, sessionActions, interactions)
+                        queueLease, sessionActions, interactions, globalActions)
                 } else {
                 if (!codingCurrent()) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
                 val original = target ?: resolveTarget?.invoke()
@@ -147,6 +150,7 @@ internal class VoiceReasoningLease private constructor(
                 queueLease?.close()
                 sessionActions?.close()
                 interactions?.close()
+                globalActions?.close()
                 scopedTasks?.close()
                 taskScope.cancel()
                 server?.close()
