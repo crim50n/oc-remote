@@ -10,10 +10,14 @@ import java.nio.file.Files
  * candidates. Admission reserves space before writes; active files and sharing grace are protected. */
 internal class TransferFileCache(
     private val root: File,
-    private val maxBytes: Long = 256L * 1024 * 1024,
-    private val maxAgeMs: Long = 86_400_000,
+    // No app-defined aggregate size/count/age cap: Android owns cacheDir and may reclaim
+    // it at any time (including through the system Clear cache button).
+    // Explicit budgets remain injectable for tests and constrained deployments.
+    private val maxBytes: Long = Long.MAX_VALUE,
+    private val maxAgeMs: Long = Long.MAX_VALUE,
     private val sharingGraceMs: Long = 5 * 60_000,
-    private val maxFiles: Int = 128,
+    private val maxFiles: Int = Int.MAX_VALUE,
+    private val freeReserveBytes: Long = 256L * 1024 * 1024,
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val reportError: (Exception) -> Unit = {},
     private val onEvicted: () -> Unit = {},
@@ -22,7 +26,8 @@ internal class TransferFileCache(
     private val active = mutableMapOf<String, Reservation>()
     private val uuid = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
-    init { require(maxBytes > 0 && maxAgeMs >= sharingGraceMs && sharingGraceMs >= 0 && maxFiles > 0) }
+    init { require(maxBytes > 0 && maxAgeMs >= sharingGraceMs && sharingGraceMs >= 0 &&
+        maxFiles > 0 && freeReserveBytes >= 0) }
 
     fun file(id: String, name: String): File {
         require(uuid.matches(id))
@@ -101,7 +106,8 @@ internal class TransferFileCache(
         pruneFor(extra)
         val files = candidates()
         val used = files.sumOf { it.length() } + active.values.sumOf { it.bytes }
-        if (used > maxBytes - extra || files.size + active.size > maxFiles) throw TransferCacheLimit()
+        if (used > maxBytes - extra || files.size + active.size > maxFiles ||
+            !hasDiskReserve(extra)) throw TransferCacheLimit()
         reservation.bytes = bytes
     }
 
@@ -114,13 +120,24 @@ internal class TransferFileCache(
         for (file in files) {
             val age = (now - file.lastModified()).coerceAtLeast(0)
             if (age < sharingGraceMs) continue
-            if (age <= maxAgeMs && bytes <= maxBytes - extra && count <= maxFiles) continue
+            if (age <= maxAgeMs && bytes <= maxBytes - extra && count <= maxFiles &&
+                hasDiskReserve(extra)) continue
             val size = file.length()
             if (file.delete()) { bytes -= size; count--; file.parentFile?.delete(); evicted = true }
             else reportError(IOException("Cannot evict completed transfer cache file"))
         }
         // Observers schedule catalogue reconciliation; never do I/O or await under this cache lock.
         if (evicted) try { onEvicted() } catch (e: Exception) { reportError(e) }
+    }
+
+    /** Reserve real device free space for Android and other apps, not an app cache quota.
+     * Outstanding reservations are counted once even before a transfer writes its bytes. */
+    private fun hasDiskReserve(extra: Long): Boolean {
+        val volume = root.takeIf { it.exists() } ?: root.parentFile ?: return false
+        val free = volume.usableSpace - freeReserveBytes
+        if (free < extra) return false
+        val promised = active.values.sumOf { (it.bytes - it.file.length()).coerceAtLeast(0) }
+        return free - extra >= promised
     }
 
     private fun candidates(): List<File> {

@@ -23,7 +23,8 @@ internal data class GenerationAsset(val file: File, val mime: String, val name: 
     val bytes: Long get() = file.length()
 }
 
-/** Private bounded cache. Only opaque local filenames are used, never provider filenames or URLs. */
+/** Android-managed private cache. Individual assets are still bounded for safe decoding.
+ * Only opaque local filenames are used, never provider filenames or URLs. */
 @Singleton
 class GenerationFiles @Inject constructor(@ApplicationContext private val context: Context) {
     private val cache = GenerationCache(File(context.cacheDir, "workspace/generation"))

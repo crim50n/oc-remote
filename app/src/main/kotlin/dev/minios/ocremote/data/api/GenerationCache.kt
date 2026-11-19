@@ -6,11 +6,14 @@ import java.io.File
 /** Shared by cache root, including independently constructed GenerationFiles instances. */
 internal class GenerationCache(
     directory: File,
-    private val limit: Long = 128L * 1024 * 1024,
+    // Android cacheDir is the storage budget. An explicit limit is only for test fixtures.
+    private val limit: Long = Long.MAX_VALUE,
     private val slot: Long = GENERATION_FILE_LIMIT.toLong(),
     private val now: () -> Long = System::currentTimeMillis,
+    private val freeReserveBytes: Long = 256L * 1024 * 1024,
 ) {
     private val directory = directory.canonicalFile
+    init { require(limit > 0 && slot > 0 && freeReserveBytes >= 0) }
     private class State {
         val pins = mutableMapOf<File, Int>()
         val reservations = mutableMapOf<File, Long>()
@@ -87,12 +90,26 @@ internal class GenerationCache(
         var used = entries.sumOf { state.reservations[it] ?: it.length() }
         for (file in entries) {
             if (file in state.pins || file in state.sharedUntil) continue
-            if (file.lastModified() < time - RETENTION_MS || used + required > limit) {
-                val size = file.length()
+            // Do not expire completed cache copies after an arbitrary 24-hour age.
+            // Android's Clear cache and low-space reclamation own their lifecycle.
+            if (used > limit - required || !hasDiskReserve(required)) {
+                val size = state.reservations[file] ?: file.length()
                 if (file.delete()) used -= size
             }
         }
-        check(used + required <= limit) { "Generation cache is full of retained files" }
+        check(used <= limit - required && hasDiskReserve(required)) {
+            "Generation cache has insufficient device free space or all files are pinned"
+        }
+    }
+
+    /** Outstanding reservations for pinned/in-flight files must not overcommit device space. */
+    private fun hasDiskReserve(required: Long): Boolean {
+        val free = directory.usableSpace - freeReserveBytes
+        if (free < required) return false
+        val outstanding = state.reservations.entries.sumOf { (file, size) ->
+            (size - file.length()).coerceAtLeast(0)
+        }
+        return free - required >= outstanding
     }
 
     private companion object {

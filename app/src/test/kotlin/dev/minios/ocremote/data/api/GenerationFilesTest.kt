@@ -16,6 +16,22 @@ class GenerationFilesTest {
         owner.finish(it)
     }
 
+    @Test fun defaultGenerationCacheDoesNotCapAggregateStorageAt128MiBOrOneGiB() {
+        val root = temporary.newFolder("generation-cache")
+        val cache = GenerationCache(root, slot = 1024L * 1024 * 1024 + 1)
+        val owner = cache.owner()
+        val reservation = owner.create()
+        assertTrue(reservation.isFile)
+        owner.release(reservation)
+        owner.close()
+        val second = cache.owner()
+        assertTrue(second.create().isFile)
+        second.close()
+        // User-triggered Android Clear cache may remove this subtree without deleting app data.
+        assertTrue(root.deleteRecursively())
+        assertFalse(reservation.exists())
+    }
+
     @Test fun crossControllerCachePressureNeverEvictsLiveOrStalePinnedDrafts() {
         val root = temporary.newFolder()
         val a = GenerationCache(root, limit = 48, slot = 16).owner()

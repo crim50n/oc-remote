@@ -10,6 +10,35 @@ import java.util.UUID
 class TransferFileCacheTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun defaultAndroidCacheHasNoOneGiBCapNoAgeLimitAndCanBeCleared() {
+        val root = temporary.newFolder("android-cache")
+        var now = System.currentTimeMillis()
+        val cache = TransferFileCache(root, clockMs = { now })
+        // No actual 1-GiB allocation: admission only reserves the space and abort releases it.
+        val large = cache.acquire(UUID.randomUUID().toString(), "bigger-than-one-gib.bin",
+            1024L * 1024 * 1024 + 1)
+        assertTrue(large.abort())
+        val kept = complete(cache, 4)
+        now += 30L * 24 * 60 * 60 * 1000
+        cache.prune()
+        assertTrue("Default cache must not delete files just for being old", kept.exists())
+        repeat(140) { complete(cache, 0) }
+        assertEquals(141, root.walkTopDown().count { it.isFile })
+        // Android's standard Clear cache removes this whole cacheDir subtree externally.
+        assertTrue(root.deleteRecursively())
+        assertFalse(kept.exists())
+        assertTrue(complete(cache, 1).isFile)
+    }
+
+    @Test fun freeSpaceFloorIsNotSilentlyBypassedByUnlimitedCache() {
+        val root = temporary.newFolder("limited-disk")
+        val cache = TransferFileCache(root, freeReserveBytes = Long.MAX_VALUE)
+        try {
+            cache.acquire(UUID.randomUUID().toString(), "cannot-overcommit", 1)
+            fail("Device reserve must stop new writes")
+        } catch (_: TransferCacheLimit) { }
+    }
+
     @Test fun repeatedCompletionsStayWithinByteBudgetWithoutEvictingSharingGrace() {
         var now = 100_000L
         val root = temporary.newFolder()
