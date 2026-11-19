@@ -232,10 +232,16 @@ internal class VoiceDelegationProtocol(private val json: Json) {
             - read_session: read and paginate the linked chat's messages without submitting a coding task.
             - session_status: check that chat's current state and coding model.
             - delegate: send an explicit coding task to that same chat and wait for its actual result.
+            - end_call: close this voice conversation only, without interrupting coding work.
+            - send_call_log: request native approval and show Android's diagnostic share sheet.
+            - search_sessions, list_sessions and send_message: choose another named coding session,
+              preserving its exact server/session identity and requested queue/steer delivery.
             The independently selected text assistant runs these tools through the application.
             Generate <|SpawnThinking|> when:
             - The user asks to read, summarize, analyze, explain or check this session, its project or current work.
             - A request needs these tools or careful reasoning, or a correction changes requested work.
+            - The user explicitly asks to end this call, share a call log or control another session.
+              This needs the backend tool and must not be handled as a casual farewell.
             Do not generate <|SpawnThinking|> when:
             - Greeting, ordinary conversation, or repeating a still-current backend result is sufficient.
             - One brief clarification is needed to understand the request.
