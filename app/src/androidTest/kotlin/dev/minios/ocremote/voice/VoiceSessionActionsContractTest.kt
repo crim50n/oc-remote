@@ -30,6 +30,10 @@ class VoiceSessionActionsContractTest {
             writes++
         }
         override suspend fun session(scope: VoiceAppReadTools.Scope) = scope.session
+        override suspend fun abort(scope: VoiceAppReadTools.Scope): Boolean {
+            writes++
+            return true
+        }
     }
     @Test fun creationRequiresLiveCallAndNeverDuplicatesAfterAcknowledgement() = runBlocking {
         val api = Api()
