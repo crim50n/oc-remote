@@ -26,15 +26,21 @@ import kotlin.math.*
 internal fun VoiceCallOrb(phase: VoicePhase, muted: Boolean, modifier: Modifier = Modifier,
     levels: StateFlow<VoiceAudioLevels>? = null, working: Boolean = false,
     previewLevels: VoiceAudioLevels = VoiceAudioLevels(),
+    confirming: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
     val measured = levels?.collectAsState()?.value ?: previewLevels
     val active = phase == VoicePhase.ACTIVE
+    val mode = voiceOrbMode(phase, muted, measured, working, confirming)
+    // Animated envelopes ensure screen changes, interruptions, and muted transitions cannot
+    // reset the particle phase or cause a hard flash. The silhouette is audio-owned only.
+    val energyMode = animateFloatAsState(mode.energy, tween(280), label = "sphere state energy")
+    val tintMode = animateFloatAsState(mode.tint, tween(380), label = "sphere state tint")
     val userTarget = if (active && !muted) voiceOrbVisualLevel(measured.user) else 0f
     val agentTarget = if (active) voiceOrbVisualLevel(measured.assistant) else 0f
     val user = animateFloatAsState(userTarget, tween(if (userTarget > 0f) 45 else 220), label = "microphone outline")
     val agent = animateFloatAsState(agentTarget, tween(if (agentTarget > 0f) 55 else 260), label = "reply light")
-    val work = animateFloatAsState(if (active && working || phase == VoicePhase.CONNECTING) 1f else 0f,
+    val work = animateFloatAsState(if (active && working || phase == VoicePhase.CONNECTING) 1f else mode.activity,
         tween(360), label = "inner activity")
     // IDLE is deliberately animated too; no recorder, call or network operation is involved.
     val clock = rememberActivityPhase(visible, 9000)
@@ -80,12 +86,16 @@ internal fun VoiceCallOrb(phase: VoicePhase, muted: Boolean, modifier: Modifier 
             shader.setColorUniform("secondary", secondary.toArgb())
             shader.setColorUniform("background", background.toArgb())
             shader.setFloatUniform("dark", if (dark) 1f else 0f)
+            shader.setFloatUniform("modeEnergy", energyMode.value)
+            shader.setFloatUniform("modeTint", tintMode.value)
         }
         onDrawBehind {
             val t = clock.value
             val u = user.value.coerceIn(0f, 1f)
             val a = agent.value.coerceIn(0f, 1f)
             val w = work.value.coerceIn(0f, 1f)
+            val modeLight = energyMode.value.coerceIn(0f, 1f)
+            val modeHue = tintMode.value.coerceIn(0f, 1f)
             val userScale = voiceOrbRadius(u)
             if (shader != null && Build.VERSION.SDK_INT >= 33 && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
                 shader.setFloatUniform("phase", t)
@@ -97,7 +107,8 @@ internal fun VoiceCallOrb(phase: VoicePhase, muted: Boolean, modifier: Modifier 
                 // Scale an actual circle uniformly; no polygon or angular deformation remains.
                 outline.reset(); interior.reset()
                 outline.addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
-                val innerRadius = radius * 0.94f
+                // Match AGSL's 0.92 inner cutoff: the outer antialiased rim is immutable.
+                val innerRadius = radius * 0.92f
                 interior.addOval(Rect(center.x - innerRadius, center.y - innerRadius,
                     center.x + innerRadius, center.y + innerRadius))
                 scale(userScale, userScale, center) {
@@ -105,13 +116,16 @@ internal fun VoiceCallOrb(phase: VoicePhase, muted: Boolean, modifier: Modifier 
                         // Only the circular clip receives backing; transcript remains visible outside it.
                         drawRect(background)
                         drawRect(shell)
-                        val energy = voiceOrbLightEnergy(a, w)
+                        val energy = voiceOrbLightEnergy(a, w, modeLight)
                         clipPath(interior) { for (cell in cells) {
                             val depth = sqrt((1f - cell.x * cell.x - cell.y * cell.y).coerceAtLeast(0f))
-                            val light = voiceOrbPointLight(cell.x, cell.y, t, a, w)
+                            val light = (voiceOrbPointLight(cell.x, cell.y, t, a, w, modeLight) *
+                                (0.82f + 0.28f * modeLight)).coerceIn(0f, 1f)
                             val position = center + cell * radius
                             val dotRadius = pitch * (0.16f + 0.18f * light) * (0.80f + 0.20f * depth)
-                            val tint = lerp(accent, secondary, voiceOrbTintMix(cell.x, cell.y, t, a))
+                            val tint = lerp(accent, secondary,
+                                (voiceOrbTintMix(cell.x, cell.y, t, a) +
+                                    0.22f * modeHue).coerceIn(0f, 1f))
                             val color = if (dark) lerp(tint, Color(0xFFE5F5FF), light * 0.66f) else tint
                             val rim = ((1f - cell.getDistance()) / 0.12f).coerceIn(0f, 1f)
                             val shade = 0.45f + 0.55f * depth

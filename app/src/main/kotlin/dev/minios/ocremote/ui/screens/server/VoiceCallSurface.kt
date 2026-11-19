@@ -332,7 +332,9 @@ private fun VoiceCallSurfaceContent(
                             stateDescription = status
                         }) {
                         if (orbSize >= 24.dp) VoiceCallOrb(state.phase, state.muted,
-                            Modifier.fillMaxSize().testTag("voiceCallOrb"), audioLevels, state.assistantWorking || state.textSending)
+                            Modifier.fillMaxSize().testTag("voiceCallOrb"), audioLevels,
+                            state.assistantWorking || state.textSending,
+                            confirming = state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty())
                     }
                     if (!requiresAttention && (pendingStart || state.phase in setOf(VoicePhase.LOADING, VoicePhase.CONNECTING, VoicePhase.STOPPING))) Text(status,
                         Modifier.align(Alignment.BottomCenter).padding(bottom = footerHeight + 8.dp).testTag("voiceCallStatus")

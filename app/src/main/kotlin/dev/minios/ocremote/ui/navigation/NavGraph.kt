@@ -1344,6 +1344,8 @@ fun NavGraph(
     }
     TabsOverlay()
     // A microphone-FGS-owned call remains visible while browsing chats, files and settings.
+    val approval by voiceUserApproval?.pending?.collectAsState()
+        ?: remember { mutableStateOf(null) }
     // This surface has no media or tool ownership: opening it reattaches the existing call.
     val ongoingCall = voiceCallRuntime?.state?.collectAsState()?.value
     if (voiceOwners != null && currentEntry?.destination?.route != Screen.Voice.routePattern) {
@@ -1358,12 +1360,11 @@ fun NavGraph(
                 navController.navigate(Screen.Voice.createRoute(call.launch)) { launchSingleTop = true }
             },
             currentSessionTitle = currentTitle,
+            confirmationPending = approval != null,
         )
     }
     // Permission/form replies requested by a voice model are gated by a real visible
     // app confirmation. The model has no path to complete this approval without UI input.
-    val approval by voiceUserApproval?.pending?.collectAsState()
-        ?: remember { mutableStateOf(null) }
     approval?.let { request ->
         dev.minios.ocremote.ui.screens.server.VoiceApprovalDialog(request) { allowed ->
             voiceUserApproval?.complete(request.id, allowed)

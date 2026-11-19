@@ -56,6 +56,7 @@ internal fun VoiceInAppOverlay(
     owners: VoiceSessionOwners,
     onOpen: (VoiceCallSnapshot) -> Unit,
     currentSessionTitle: String? = null,
+    confirmationPending: Boolean = false,
 ) {
     val call = snapshot ?: return
     val presentation = owners.presentation(call) ?: return
@@ -73,8 +74,12 @@ internal fun VoiceInAppOverlay(
     val status = when {
         state.phase == VoicePhase.CONNECTING -> stringResource(R.string.voice_connecting)
         state.phase == VoicePhase.STOPPING -> stringResource(R.string.voice_call_ended)
-        state.muted -> stringResource(R.string.voice_muted)
+        confirmationPending || state.pendingPermissions.isNotEmpty() ||
+            state.pendingQuestions.isNotEmpty() ->
+            stringResource(R.string.voice_review_permissions)
         sound.assistant > 0.07f -> stringResource(R.string.voice_speaking_short)
+        state.assistantWorking || state.textSending -> stringResource(R.string.chat_thinking)
+        state.muted -> stringResource(R.string.voice_muted)
         else -> stringResource(R.string.voice_listening_short)
     }
     val elapsed by produceState(0L, call.id, call.startedMonotonicMs) {
@@ -95,7 +100,9 @@ internal fun VoiceInAppOverlay(
                     .testTag("voiceInAppOverlay"),
             ) {
                 VoiceCallOrb(state.phase, state.muted, Modifier.fillMaxSize(),
-                    presentation.audioLevels, state.assistantWorking || state.textSending)
+                    presentation.audioLevels, state.assistantWorking || state.textSending,
+                    confirming = confirmationPending ||
+                        state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty())
             }
         }
         AnimatedVisibility(
@@ -114,6 +121,7 @@ internal fun VoiceInAppOverlay(
                 onEnd = { owners.end(call) },
                 onOpen = { onOpen(call) },
                 onCollapse = { expanded = false },
+                confirmationPending = confirmationPending,
             )
         }
     }
@@ -132,6 +140,7 @@ internal fun VoiceCompactCallPanel(
     onEnd: () -> Unit,
     onOpen: () -> Unit,
     onCollapse: () -> Unit,
+    confirmationPending: Boolean = false,
 ) {
     val openLabel = stringResource(R.string.voice_open_conversation)
     val muteLabel = stringResource(if (state.muted) R.string.voice_unmute else R.string.voice_mute)
@@ -165,7 +174,9 @@ internal fun VoiceCompactCallPanel(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(62.dp).clip(CircleShape)) {
                     VoiceCallOrb(state.phase, state.muted, Modifier.fillMaxSize(),
-                        audioLevels, state.assistantWorking || state.textSending)
+                        audioLevels, state.assistantWorking || state.textSending,
+                        confirming = confirmationPending ||
+                        state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty())
                 }
                 Column(Modifier.weight(1f)) {
                     Text(status, style = MaterialTheme.typography.bodyMedium,

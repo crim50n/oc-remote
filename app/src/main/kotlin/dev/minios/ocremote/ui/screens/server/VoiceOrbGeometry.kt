@@ -22,16 +22,18 @@ internal fun voiceOrbBaseRadius(side: Float): Float {
 /** User input only scales a true circle. Neither phase, direction nor agent work can deform it. */
 internal fun voiceOrbRadius(user: Float): Float = 1f + 0.14f * boundedVoiceOrbLevel(user)
 
-internal fun voiceOrbLightEnergy(agent: Float, work: Float): Float =
-    (0.22f + 0.38f * boundedVoiceOrbLevel(work) + 0.62f * boundedVoiceOrbLevel(agent)).coerceIn(0f, 1f)
+internal fun voiceOrbLightEnergy(agent: Float, work: Float, modeEnergy: Float = 0f): Float =
+    (0.22f + 0.38f * boundedVoiceOrbLevel(work) + 0.62f * boundedVoiceOrbLevel(agent) +
+        0.16f * boundedVoiceOrbLevel(modeEnergy)).coerceIn(0f, 1f)
 
 /** All harmonics share one continuous periodic clock. Energy changes amplitudes, never phase. */
-internal fun voiceOrbPointLight(x: Float, y: Float, phase: Float, agent: Float, work: Float): Float {
+internal fun voiceOrbPointLight(x: Float, y: Float, phase: Float, agent: Float,
+    work: Float, modeEnergy: Float = 0f): Float {
     if (!x.isFinite() || !y.isFinite()) return 0f
     val t = phase.takeIf(Float::isFinite) ?: 0f
     val a = boundedVoiceOrbLevel(agent)
     val w = boundedVoiceOrbLevel(work)
-    val energy = voiceOrbLightEnergy(a, w)
+    val energy = voiceOrbLightEnergy(a, w, modeEnergy)
     val curve = 0.25f * sin(x * 3.3f - t) + 0.10f * sin(x * 7.5f + t * 2f) +
         0.11f * w * sin(x * 4.8f + t * 3f) + a * (0.28f * sin(x * 4.4f - t * 6f) + 0.12f * sin(t * 5f))
     val second = -0.30f * sin(x * 2.6f + t) + 0.08f * cos(x * 8f - t * 2f) +
