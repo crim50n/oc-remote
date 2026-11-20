@@ -654,7 +654,7 @@ internal class VoiceSessionOwner(
         val plan = voiceMediaPlan(selectedSource, model.model, transport)
         val privateEvidence = rejectionCapture.start()
         val route = voiceStage(VoiceStage.CREDENTIAL) { if (selectedSource == VoiceCredentialSource.PHONE_OPENAI_KEY) {
-            VoiceCredentialRoute.PhoneOpenAi(capturedAudioKey ?: phone.acquire(current))
+            VoiceCredentialRoute.PhoneOpenAi(capturedAudioKey ?: phone.acquireForMedia(current))
         } else VoiceCredentialRoute.ServerBroker(selectedBroker ?: throw VoiceFailure(VoiceFailure.Reason.UNAVAILABLE)) }
         var lease: VoiceAudioFocus? = null
         var mediaTicket: dev.minios.ocremote.data.voice.VoiceTicket? = null
@@ -841,7 +841,7 @@ internal class VoiceSessionOwner(
         try {
             // Snapshot the explicitly chosen keys before any network/model work. Saved keys are
             // copied into owned leases, so edits from another settings screen cannot retarget a call.
-            if (selectedSource == VoiceCredentialSource.PHONE_OPENAI_KEY) audioKey = phone.acquire(::currentCall)
+            if (selectedSource == VoiceCredentialSource.PHONE_OPENAI_KEY) audioKey = phone.acquireForMedia(::currentCall)
             if (engine == VoiceEngine.LIVE && reasoningChoice.source == VoiceReasoningSource.PHONE_RESPONSES)
                 reasoningKey = reasoningPhone.acquire(::currentCall)
             voiceStage(VoiceStage.DELEGATION_PREFLIGHT) { coding.preflight(call.target, requireIdle = false) }

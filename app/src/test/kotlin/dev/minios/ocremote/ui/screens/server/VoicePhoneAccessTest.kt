@@ -198,4 +198,40 @@ class VoicePhoneAccessTest {
         assertEquals(VoiceSavedKeyStatus.MISSING, access.state.value.saved)
         access.close()
     }
+    @Test fun mediaAndReasoningLeasesHaveSeparateOwnershipAcrossEndAndKeyRemoval() = runTest {
+        lateinit var media: VoicePhoneAccess
+        var deleted = false
+        media = VoicePhoneAccess(this, { PhoneVoiceKeyRead.Available(key()) }, {}, { deleted = true },
+            { media.endCall() })
+        val reasoning = VoicePhoneAccess(this, { PhoneVoiceKeyRead.Available(key()) }, {}, {}, {})
+        media.inspect(useSaved = true); reasoning.inspect(useSaved = true); runCurrent()
+        val audio = media.acquireForMedia { true }
+        val text = reasoning.acquire { true }
+        try {
+            media.endCall(); reasoning.endCall()
+            closed(text)
+            assertEquals("Bearer fixture-not-a-real-api-key", audio.authorization())
+            media.remove(); runCurrent()
+            assertTrue(deleted)
+            media.close()
+            assertEquals("Bearer fixture-not-a-real-api-key", audio.authorization())
+        } finally { audio.close(); media.close(); reasoning.close() }
+        closed(audio)
+    }
+
+    @Test fun staleMediaReadErasesTheUndeliveredLease() = runTest {
+        var current = true
+        var reads = 0
+        val stale = key()
+        val access = VoicePhoneAccess(this, {
+            if (++reads == 1) PhoneVoiceKeyRead.Available(key())
+            else { current = false; PhoneVoiceKeyRead.Available(stale) }
+        }, {}, {}, {})
+        access.inspect(useSaved = true); runCurrent()
+        try { access.acquireForMedia { current }; fail("Stale lease") }
+        catch (_: CancellationException) { }
+        closed(stale)
+        access.close()
+    }
+
 }

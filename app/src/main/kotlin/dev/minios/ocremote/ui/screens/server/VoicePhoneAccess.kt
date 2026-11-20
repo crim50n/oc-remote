@@ -74,7 +74,12 @@ internal class VoicePhoneAccess(
         }
     }
 
-    suspend fun acquire(current: () -> Boolean): PhoneVoiceKey {
+    suspend fun acquire(current: () -> Boolean): PhoneVoiceKey = acquire(current, retain = true)
+
+    /** Media owns this same key until ticket release finishes; End invalidates the call, not its cleanup credential. */
+    suspend fun acquireForMedia(current: () -> Boolean): PhoneVoiceKey = acquire(current, retain = false)
+
+    private suspend fun acquire(current: () -> Boolean, retain: Boolean): PhoneVoiceKey {
         if (!current()) throw CancellationException("Voice credential changed")
         val selected = if (_state.value.useSaved) {
             when (val result = read()) {
@@ -94,7 +99,7 @@ internal class VoicePhoneAccess(
             currentCoroutineContext().ensureActive()
             if (!current()) throw CancellationException("Voice credential changed")
             active?.close()
-            active = key
+            active = if (retain) key else null
             return key
         } catch (e: Exception) { key.close(); throw e }
     }

@@ -24,6 +24,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.IOException
@@ -45,10 +46,15 @@ class OpenAiPhoneVoiceApi internal constructor(
     private val json: Json,
     engineFactory: HttpClientEngineFactory<*> = OkHttp,
     private val now: () -> Long = System::currentTimeMillis,
+    private val reportLiveCleanup: (VoiceDiagnostic?) -> Unit = { failure ->
+        if (failure == null) dev.minios.ocremote.logging.AppLogger.d("Voice", "Direct Live session closure confirmed")
+        else dev.minios.ocremote.logging.AppLogger.e("Voice",
+            "Direct Live session closure unconfirmed " + failure.fields())
+    },
     network: VoiceProxyRepository? = null,
 ) : AutoCloseable {
     internal constructor(json: Json, engineFactory: HttpClientEngineFactory<*>, now: () -> Long) :
-        this(json, engineFactory, now, null)
+        this(json, engineFactory, now, network = null)
 
     private val clients = VoiceProviderClients(engineFactory, network)
 
@@ -194,19 +200,24 @@ class OpenAiPhoneVoiceApi internal constructor(
     }
 
     private suspend fun hangupLive(key: PhoneVoiceKey, id: String) = withContext(NonCancellable) {
-        try {
+        val failure = try {
             withTimeout(5000) {
                 clients.current().preparePost("$LIVE_SESSIONS/$id/hangup") {
                     header(HttpHeaders.Authorization, key.authorization())
                     header(HttpHeaders.CacheControl, "no-store")
                 }.execute { response ->
+                    // A previously closed owned session is an idempotent successful cleanup.
                     if (!response.status.isSuccess() && response.status.value != 404)
-                        throw VoiceFailure(VoiceFailure.Reason.CONNECTION)
+                        throw voiceHttpFailure(response, VoiceStage.CLEANUP, json)
                 }
             }
-        } catch (_: Exception) {
-            dev.minios.ocremote.logging.AppLogger.e("Voice", "Direct Live session closure unconfirmed")
+            null
+        } catch (error: Exception) {
+            // Reuse the closed diagnostic vocabulary; neither response bodies nor key values escape.
+            if (error is TimeoutCancellationException) VoiceDiagnostic(VoiceStage.CLEANUP, VoiceFault.TIMEOUT)
+            else voiceDiagnostic(error, VoiceStage.CLEANUP).copy(stage = VoiceStage.CLEANUP)
         }
+        reportLiveCleanup(failure)
     }
 
     private fun parseCredential(root: JsonObject, model: String): Credential {

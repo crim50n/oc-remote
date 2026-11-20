@@ -33,7 +33,7 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
         val gathered = CompletableDeferred<Unit>()
         val connected = CompletableDeferred<Unit>()
         val dataOpen = CompletableDeferred<Unit>()
-        val ended = CompletableDeferred<Unit>()
+        val closeHandshake = VoiceRtcCloseHandshake(json)
         val disposing = java.util.concurrent.atomic.AtomicBoolean()
         val meter = VoiceAudioMeter()
         var metering: Job? = null
@@ -96,8 +96,11 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
                     override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
                         when (state) {
                             PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> connected.complete(Unit)
-                            PeerConnection.IceConnectionState.DISCONNECTED, PeerConnection.IceConnectionState.FAILED,
-                            PeerConnection.IceConnectionState.CLOSED -> fail()
+                            PeerConnection.IceConnectionState.FAILED, PeerConnection.IceConnectionState.CLOSED -> {
+                                closeHandshake.transportClosed()
+                                fail()
+                            }
+                            PeerConnection.IceConnectionState.DISCONNECTED -> fail()
                             else -> Unit
                         }
                     }
@@ -134,22 +137,26 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
                     created.registerObserver(object : DataChannel.Observer {
                         override fun onBufferedAmountChange(previousAmount: Long) = Unit
                         override fun onStateChange() {
-                            if (disposing.get()) return
-                            if (created.state() == DataChannel.State.OPEN) dataOpen.complete(Unit)
-                            if (created.state() in listOf(DataChannel.State.CLOSED, DataChannel.State.CLOSING))
-                                fail(stage = VoiceStage.RTC_RECEIVE)
+                            val state = created.state()
+                            if (state in listOf(DataChannel.State.CLOSED, DataChannel.State.CLOSING)) {
+                                closeHandshake.transportClosed()
+                                if (!disposing.get()) fail(stage = VoiceStage.RTC_RECEIVE)
+                            } else if (!disposing.get() && state == DataChannel.State.OPEN) dataOpen.complete(Unit)
                         }
                         override fun onMessage(buffer: DataChannel.Buffer) {
-                            if (disposing.get() || !live()) return
                             try {
                                 require(!buffer.binary && buffer.data.remaining() <= 512 * 1024)
                                 val bytes = ByteArray(buffer.data.remaining()); buffer.data.get(bytes)
                                 val raw = bytes.toString(Charsets.UTF_8)
-                                if (voiceEnvelope(json, raw)["type"]?.jsonPrimitive?.content == "session.closed") {
-                                    ended.complete(Unit)
-                                    if (!disposing.get()) fail(stage = VoiceStage.RTC_RECEIVE)
-                                } else if (!events.trySend(raw).isSuccess && !disposing.get())
-                                    fail(VoiceFailure.Reason.PROTOCOL, VoiceStage.RTC_RECEIVE)
+                                // End invalidates ordinary events, not the awaited session.closed acknowledgement.
+                                when (closeHandshake.receive(raw, active = !disposing.get() && live())) {
+                                    VoiceRtcCloseHandshake.Message.CLOSED ->
+                                        if (!disposing.get() && live()) fail(stage = VoiceStage.RTC_RECEIVE)
+                                    VoiceRtcCloseHandshake.Message.FORWARD ->
+                                        if (!events.trySend(raw).isSuccess && !disposing.get())
+                                            fail(VoiceFailure.Reason.PROTOCOL, VoiceStage.RTC_RECEIVE)
+                                    VoiceRtcCloseHandshake.Message.IGNORED -> Unit
+                                }
                             } catch (_: Exception) { fail(VoiceFailure.Reason.PROTOCOL, VoiceStage.RTC_RECEIVE) }
                         }
                     })
@@ -231,9 +238,12 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
             voiceRelease { mediaGate.get()?.close() }
             voiceRelease { track?.setEnabled(false) }
             remoteTracks.forEach { voiceRelease { it.setEnabled(false) } }
-            if (engine == VoiceEngine.LIVE && channel?.state() == DataChannel.State.OPEN) {
-                voiceRelease { channel.send(DataChannel.Buffer(ByteBuffer.wrap("{\"type\":\"session.close\"}".toByteArray()), false)) }
-                withContext(NonCancellable) { withTimeoutOrNull(1000) { ended.await() } }
+            closeHandshake.close(engine == VoiceEngine.LIVE, channel?.state() == DataChannel.State.OPEN) {
+                val event = buildJsonObject {
+                    put("type", "session.close")
+                    put("event_id", java.util.UUID.randomUUID().toString())
+                }
+                channel?.send(DataChannel.Buffer(ByteBuffer.wrap(event.toString().toByteArray()), false)) == true
             }
             voiceRelease { channel?.unregisterObserver() }
             voiceRelease { channel?.close() }; voiceRelease { channel?.dispose() }
