@@ -42,6 +42,7 @@ internal object VoiceRouteTrace {
         tool: String? = null,
         source: VoiceReasoningSource? = null,
         reason: VoiceDelegationFailure.Reason? = null,
+        argumentReason: VoiceToolArgumentReason? = null,
     ): DiagnosticLogEntry {
         val fields = linkedMapOf<String, String>()
         if (request != null) fields["request"] = fingerprint(request)
@@ -51,11 +52,12 @@ internal object VoiceRouteTrace {
         if (session != null) fields["session"] = fingerprint(session)
         if (model != null) fields["model"] = fingerprint(model)
         if (tool != null) fields["tool"] = when (tool) {
-            "delegate", "read_session", "session_status" -> tool
+            "delegate", "read_session", "session_status", "list_sessions", "search_sessions" -> tool
             else -> "other"
         }
         if (source != null) fields["source"] = source.name
         if (reason != null) fields["reason"] = reason.name
+        if (argumentReason != null) fields["reason"] = "ARG_" + argumentReason.name
         return DiagnosticLogEntry(
             timestamp = System.currentTimeMillis(),
             level = "DEBUG",
@@ -77,7 +79,9 @@ internal object VoiceRouteTrace {
         tool: String? = null,
         source: VoiceReasoningSource? = null,
         reason: VoiceDelegationFailure.Reason? = null,
-    ) = AppLogger.voiceRoute(entry(stage, outcome, request, call, prompt, server, session, model, tool, source, reason))
+        argumentReason: VoiceToolArgumentReason? = null,
+    ) = AppLogger.voiceRoute(entry(stage, outcome, request, call, prompt, server, session, model, tool,
+        source, reason, argumentReason))
 }
 
 /** Existing suspension points inherit the same opaque turn identifier, even after resumption. */

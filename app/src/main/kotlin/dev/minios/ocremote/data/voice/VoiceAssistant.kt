@@ -11,9 +11,29 @@ internal fun interface VoiceAssistantBackend {
     suspend fun run(input: VoiceReasoningInput, execute: suspend (String, JsonObject) -> String): String
 }
 
+/** Fixed diagnostic codes and corrections only; never retain a rejected argument value. */
+internal enum class VoiceToolArgumentReason(val hint: String) {
+    ARGUMENT_KEYS("Use only the parameters declared by this tool."),
+    SERVER_ID("server_id must be null or an exact nonempty saved server ID, not its name or URL."),
+    SESSION_ID("session_id must be null or an exact ses_ ID from applicationView or session discovery."),
+    CURSOR("cursor must be null for the first page or the exact nonempty continuation returned by this tool."),
+    READ_LIMIT("limit must be an integer from 1 to 8; use 1 for the latest message."),
+    MESSAGE_ID("message_id must be null for history or an exact msg_ ID returned by read_session."),
+    OFFSET("offset must be a nonnegative integer; use 0 for ordinary history."),
+    OFFSET_WITHOUT_MESSAGE("offset must be 0 when message_id is null."),
+    MESSAGE_CURSOR_CONFLICT("cursor must be null when message_id is supplied."),
+    SESSION_LIMIT("limit must be an integer from 1 to 50."),
+    SESSION_FILTER("filter must be null, running, needs_input, pinned or unread; use search_sessions for a title."),
+    SESSION_QUERY("query must be nonempty text of at most 160 characters without control characters."),
+}
+
+internal class VoiceToolArgumentFailure(val reason: VoiceToolArgumentReason) : IllegalArgumentException(reason.name)
+
 internal object VoiceAssistantProtocol {
     const val MAX_RESULT = 48 * 1024
     const val MAX_ANSWER = 16 * 1024
+    private const val MAX_READ_LIMIT = 8
+    private const val MAX_SESSION_LIMIT = 50
     const val MAX_ROUNDS = 12
     const val POLICY = """You are the independently selected text assistant of a live voice conversation.
 The voice model handles speaking; you handle reasoning and tools. Answer in the user's language.
@@ -153,12 +173,34 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             "Use nextCursor for older history. For a truncated message pass its message_id and " +
             "next_offset as offset to read the remaining text; cursor must then be null.",
             buildJsonObject {
-                putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
-                putJsonObject("session_id") { putJsonArray("type") { add("string"); add("null") } }
-                putJsonObject("cursor") { putJsonArray("type") { add("string"); add("null") } }
-                putJsonObject("limit") { put("type", "integer") }
-                putJsonObject("message_id") { putJsonArray("type") { add("string"); add("null") } }
-                putJsonObject("offset") { put("type", "integer") }
+                putJsonObject("server_id") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("description", "Exact saved server ID from applicationView or list_servers, never a name or URL. " +
+                        "Null uses only the original linked server; never use an empty string.")
+                }
+                putJsonObject("session_id") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("description", "Exact ses_ ID from applicationView or session discovery. " +
+                        "Null uses only the original linked session; never use a title or empty string.")
+                }
+                putJsonObject("cursor") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("description", "Null for the first page; otherwise the exact nonempty nextCursor from read_session. " +
+                        "Must be null when message_id is supplied.")
+                }
+                putJsonObject("limit") {
+                    put("type", "integer"); put("minimum", 1); put("maximum", MAX_READ_LIMIT)
+                    put("description", "Number of messages, 1 to 8; use 1 for the latest message.")
+                }
+                putJsonObject("message_id") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("description", "Null for history; otherwise an exact msg_ ID returned by read_session. Never empty.")
+                }
+                putJsonObject("offset") {
+                    put("type", "integer"); put("minimum", 0); put("maximum", Int.MAX_VALUE)
+                    put("description", "Use 0 for ordinary history (message_id null); otherwise use the nonnegative " +
+                        "next_offset returned for that same message_id.")
+                }
             }, listOf("server_id", "session_id", "cursor", "limit", "message_id", "offset")),
         function("list_requests", "Read pending permissions and question forms for an existing " +
             "session. This is READ-ONLY: do not infer approval or answer any request.",
@@ -175,20 +217,47 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             "V1 has no cursor. Cached fallback is explicitly partial. Use null server_id for the " +
             "call's original server; running status may be unknown.",
             buildJsonObject {
-                putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
-                putJsonObject("filter") { putJsonArray("type") { add("string"); add("null") } }
-                putJsonObject("limit") { put("type", "integer") }
-                putJsonObject("cursor") { putJsonArray("type") { add("string"); add("null") } }
+                putJsonObject("server_id") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("description", "Exact saved server ID from applicationView or list_servers, never a name or URL. " +
+                        "Null uses only the original linked server; never use an empty string.")
+                }
+                putJsonObject("filter") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("enum", JsonArray(listOf(JsonNull, JsonPrimitive("running"), JsonPrimitive("needs_input"),
+                        JsonPrimitive("pinned"), JsonPrimitive("unread"))))
+                    put("description", "Null lists all sessions. Use search_sessions for title or project text.")
+                }
+                putJsonObject("limit") {
+                    put("type", "integer"); put("minimum", 1); put("maximum", MAX_SESSION_LIMIT)
+                    put("description", "Maximum number of sessions on this page, 1 to 50.")
+                }
+                putJsonObject("cursor") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("description", "Null for the first page or V1; otherwise the exact nonempty next_cursor returned here.")
+                }
             }, listOf("server_id", "filter", "limit", "cursor")),
         function("search_sessions", "Search root sessions by title/project words. On V2, " +
             "a search without matches may need older pages: use next_cursor as cursor and " +
             "continue until complete. Never claim absence while incomplete. " +
             "On read failure cached results are explicitly partial; V1 has no cursor.",
             buildJsonObject {
-                putJsonObject("query") { put("type", "string") }
-                putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
-                putJsonObject("limit") { put("type", "integer") }
-                putJsonObject("cursor") { putJsonArray("type") { add("string"); add("null") } }
+                putJsonObject("query") {
+                    put("type", "string")
+                    put("description", "Nonempty title or project words, at most 160 characters without control characters.")
+                }
+                putJsonObject("server_id") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("description", "Exact saved server ID, never a name or URL. Null uses only the original linked server.")
+                }
+                putJsonObject("limit") {
+                    put("type", "integer"); put("minimum", 1); put("maximum", MAX_SESSION_LIMIT)
+                    put("description", "Maximum number of sessions on this page, 1 to 50.")
+                }
+                putJsonObject("cursor") {
+                    putJsonArray("type") { add("string"); add("null") }
+                    put("description", "Null for the first page or V1; otherwise the exact nonempty next_cursor returned here.")
+                }
             }, listOf("query", "server_id", "limit", "cursor")),
         function("connect_server", "Request connection to a configured saved OpenCode server " +
             "using the app's existing foreground service. No credentials are returned.",
@@ -442,7 +511,7 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
         return buildJsonObject {
             fields.forEach { field ->
                 put(field, args[field] ?: when (field) {
-                    "limit" -> JsonPrimitive(if (name == "read_session") 8 else 20)
+                    "limit" -> JsonPrimitive(if (name == "read_session") MAX_READ_LIMIT else 20)
                     "offset" -> JsonPrimitive(0)
                     "timeout_ms" -> JsonPrimitive(10_000)
                     else -> JsonNull
@@ -451,11 +520,16 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
         }
     }
 
+    private fun argument(condition: Boolean, reason: VoiceToolArgumentReason) {
+        if (!condition) throw VoiceToolArgumentFailure(reason)
+    }
+
     fun validate(name: String, arguments: JsonObject) {
         if (name in serverAddressedTools && "server_id" in arguments) {
             val server = arguments.getValue("server_id")
-            require(server == JsonNull || server is JsonPrimitive && server.isString &&
-                server.content.length in 1..256 && server.content.none(Char::isISOControl))
+            argument(server == JsonNull || server is JsonPrimitive && server.isString &&
+                server.content.length in 1..256 && server.content.none(Char::isISOControl),
+                VoiceToolArgumentReason.SERVER_ID)
             validate(name, JsonObject(arguments - "server_id"))
             return
         }
@@ -468,31 +542,38 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                     val required = if (name == "read_session") setOf("server_id", "session_id", "cursor", "limit")
                         else setOf("server_id", "session_id")
                     val allowed = if (name == "read_session") required + setOf("message_id", "offset") else required
-                    require(arguments.keys.containsAll(required) && allowed.containsAll(arguments.keys))
+                    argument(arguments.keys.containsAll(required) && allowed.containsAll(arguments.keys),
+                        VoiceToolArgumentReason.ARGUMENT_KEYS)
                 }
                 for (key in listOf("server_id", "session_id")) if (!legacy) {
                     val value = arguments[key]
-                    require(value == JsonNull || value is JsonPrimitive && value.isString &&
-                        value.content.length in 1..256 && value.content.none(Char::isISOControl))
+                    val reason = if (key == "server_id") VoiceToolArgumentReason.SERVER_ID
+                        else VoiceToolArgumentReason.SESSION_ID
+                    argument(value == JsonNull || value is JsonPrimitive && value.isString &&
+                        value.content.length in 1..256 && value.content.none(Char::isISOControl), reason)
                     if (key == "session_id" && value != JsonNull)
-                        require((value as JsonPrimitive).content.startsWith("ses_"))
+                        argument((value as JsonPrimitive).content.startsWith("ses_"), reason)
                 }
                 if (name == "read_session") {
                     val cursor = arguments["cursor"]
-                    require(cursor == JsonNull || cursor is JsonPrimitive && cursor.isString &&
-                        cursor.content.length in 1..2048 && cursor.content.none(Char::isISOControl))
+                    argument(cursor == JsonNull || cursor is JsonPrimitive && cursor.isString &&
+                        cursor.content.length in 1..2048 && cursor.content.none(Char::isISOControl),
+                        VoiceToolArgumentReason.CURSOR)
                     if (!legacy) {
                         val limit = (arguments["limit"] as? JsonPrimitive)
                             ?.takeUnless { it.isString }?.intOrNull
-                        require(limit != null && limit in 1..8)
+                        argument(limit != null && limit in 1..MAX_READ_LIMIT, VoiceToolArgumentReason.READ_LIMIT)
                         val message = arguments["message_id"] ?: JsonNull
-                        require(message == JsonNull || message is JsonPrimitive && message.isString &&
+                        argument(message == JsonNull || message is JsonPrimitive && message.isString &&
                             message.content.startsWith("msg_") && message.content.length <= 256 &&
-                            message.content.none(Char::isISOControl))
+                            message.content.none(Char::isISOControl), VoiceToolArgumentReason.MESSAGE_ID)
                         val offset = (arguments["offset"] ?: JsonPrimitive(0)) as? JsonPrimitive
-                        require(offset != null && !offset.isString && offset.intOrNull != null && offset.int >= 0)
-                        require(message != JsonNull || offset.int == 0)
-                        require(message == JsonNull || cursor == JsonNull)
+                        val offsetValue = offset?.takeUnless { it.isString }?.intOrNull
+                        argument(offsetValue != null && offsetValue >= 0, VoiceToolArgumentReason.OFFSET)
+                        argument(message != JsonNull || offsetValue == 0,
+                            VoiceToolArgumentReason.OFFSET_WITHOUT_MESSAGE)
+                        argument(message == JsonNull || cursor == JsonNull,
+                            VoiceToolArgumentReason.MESSAGE_CURSOR_CONFLICT)
                     }
                 }
             }
@@ -615,28 +696,31 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 }
                 val legacyNoCursor = name in setOf("list_sessions", "search_sessions") &&
                     arguments.keys == expected - "cursor"
-                require(arguments.keys == expected || legacyNoCursor)
+                argument(arguments.keys == expected || legacyNoCursor, VoiceToolArgumentReason.ARGUMENT_KEYS)
                 if (name in setOf("list_sessions", "search_sessions")) {
                     val cursor = arguments["cursor"] ?: JsonNull
-                    require(cursor == JsonNull || cursor is JsonPrimitive && cursor.isString &&
-                        cursor.content.length in 1..2048 && cursor.content.none(Char::isISOControl))
+                    argument(cursor == JsonNull || cursor is JsonPrimitive && cursor.isString &&
+                        cursor.content.length in 1..2048 && cursor.content.none(Char::isISOControl),
+                        VoiceToolArgumentReason.CURSOR)
                 }
                 arguments["server_id"]?.let { value ->
-                    require(value == JsonNull || value is JsonPrimitive && value.isString &&
-                        value.content.length in 1..256 && value.content.none(Char::isISOControl))
+                    argument(value == JsonNull || value is JsonPrimitive && value.isString &&
+                        value.content.length in 1..256 && value.content.none(Char::isISOControl),
+                        VoiceToolArgumentReason.SERVER_ID)
                 }
                 if (name == "list_sessions" || name == "search_sessions") {
                     val limit = (arguments["limit"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-                    require(limit != null && limit in 1..50)
+                    argument(limit != null && limit in 1..MAX_SESSION_LIMIT, VoiceToolArgumentReason.SESSION_LIMIT)
                 }
                 if (name == "list_sessions") {
-                    require(arguments["filter"] in listOf(JsonNull,
-                        JsonPrimitive("running"), JsonPrimitive("needs_input"), JsonPrimitive("pinned"), JsonPrimitive("unread")))
+                    argument(arguments["filter"] in listOf(JsonNull,
+                        JsonPrimitive("running"), JsonPrimitive("needs_input"), JsonPrimitive("pinned"), JsonPrimitive("unread")),
+                        VoiceToolArgumentReason.SESSION_FILTER)
                 }
                 if (name == "search_sessions") {
                     val query = (arguments["query"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    require(query != null && query.trim().length in 1..160 &&
-                        query.none(Char::isISOControl))
+                    argument(query != null && query.trim().length in 1..160 &&
+                        query.none(Char::isISOControl), VoiceToolArgumentReason.SESSION_QUERY)
                 }
                 if (name in setOf("open_session", "send_message", "wait_for_session")) {
                     val session = (arguments["session_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -688,6 +772,14 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
         }
     }
 
+    fun argumentError(reason: VoiceToolArgumentReason?) = buildJsonObject {
+        put("status", "failed"); put("reason", "invalid_tool_arguments")
+        reason?.let { put("argument_reason", it.name.lowercase()) }
+        put("instruction", "No tool action was performed. " +
+            (reason?.hint ?: "Use the parameters declared by this tool.") +
+            " Correct the arguments before calling this tool again.")
+    }.toString()
+
     fun error(reason: String) = buildJsonObject {
         put("status", "failed"); put("reason", reason)
         put("instruction", "Do not claim success or repeat an uncertain action.")
@@ -737,21 +829,23 @@ internal class VoiceAssistantWorker(
                                         checkCurrent()
                                         VoiceRouteTrace.record(VoiceRouteStage.MODEL_TOOL_SELECTED, VoiceRouteOutcome.ACCEPTED,
                                             request = request, tool = name)
+                                        var argumentReason: VoiceToolArgumentReason? = null
                                         val safeArguments = try {
                                             VoiceAssistantProtocol.normalizedReadOnlyArguments(name, arguments).also {
                                                 VoiceAssistantProtocol.validate(name, it)
                                             }
                                         } catch (e: CancellationException) {
                                             throw e
-                                        } catch (_: Exception) {
+                                        } catch (e: Exception) {
                                             // A malformed model tool call is not a media protocol failure.
-                                            // Return an explicit tool result so the model can correct it.
+                                            // Keep only a fixed code; argument values and exception messages are private.
+                                            argumentReason = (e as? VoiceToolArgumentFailure)?.reason
                                             VoiceRouteTrace.record(VoiceRouteStage.TOOL_REJECTED, VoiceRouteOutcome.REJECTED,
-                                                request = request, tool = name)
+                                                request = request, tool = name, argumentReason = argumentReason)
                                             null
                                         }
                                         if (++toolCount > 32) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.CAPACITY)
-                                        if (safeArguments == null) VoiceAssistantProtocol.error("invalid_tool_arguments")
+                                        if (safeArguments == null) VoiceAssistantProtocol.argumentError(argumentReason)
                                         else if (name !in readOnlyTools && !input.admissionCurrent())
                                             VoiceAssistantProtocol.error("new_input_before_admission")
                                         else if (name == "end_call" && !VoiceAssistantProtocol.explicitlyEndsCall(input.utterance))
