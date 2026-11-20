@@ -35,6 +35,14 @@ class VoiceSubscriptionSessionReadTest {
     }
 
     @Test fun subscriptionLeaseLazilyReadsStatusAndHistoryFromTheOriginalServerAndSession() = runBlocking {
+        exerciseLazyOriginal(checkRecreated = false)
+    }
+
+    @Test fun lazyOriginalWithoutEagerAddressPinsFirstIdentityAndRejectsRecreatedSession() = runBlocking {
+        exerciseLazyOriginal(checkRecreated = true)
+    }
+
+    private suspend fun exerciseLazyOriginal(checkRecreated: Boolean) {
         val now = 1_800_000_000_000L
         val serverId = "original-server"
         val sessionId = "ses_original"
@@ -44,7 +52,7 @@ class VoiceSubscriptionSessionReadTest {
         val input = "Что подключено в чате? Прочитай статус и последнюю реплику."
         val historyText = "История исходной сессии: проверка связи завершена."
         val answer = "Подключена исходная сессия. В последней реплике проверка связи завершена."
-        val session = """{"id":"ses_original","title":"Original chat","projectID":"prj_original","agent":"build","model":{"id":"original-code-model","providerID":"original-provider"},"location":{"directory":"/original/project"},"time":{"created":11,"busy":12,"idle":13}}"""
+        var session = """{"id":"ses_original","title":"Original chat","projectID":"prj_original","agent":"build","model":{"id":"original-code-model","providerID":"original-provider"},"location":{"directory":"/original/project"},"time":{"created":11,"busy":12,"idle":13}}"""
         val resolutions = AtomicInteger()
         val subscriptionRequests = AtomicInteger()
         val codingEngine = FixtureEngine { request ->
@@ -138,6 +146,26 @@ class VoiceSubscriptionSessionReadTest {
                         }) }
                     })
                 }
+                4 -> {
+                    assertTrue(checkRecreated)
+                    completed(tool("session_status", "changed_status_call", buildJsonObject {}))
+                }
+                5 -> {
+                    assertTrue(checkRecreated)
+                    val output = outputs.last()
+                    assertEquals(JsonPrimitive("changed_status_call"), output["call_id"])
+                    val failure = json.parseToJsonElement(output.getValue("output").jsonPrimitive.content).jsonObject
+                    assertEquals(JsonPrimitive("failed"), failure["status"])
+                    assertEquals(JsonPrimitive("target_changed"), failure["reason"])
+                    assertNull(failure["session"])
+                    assertEquals(3, resolutions.get())
+                    completed(buildJsonObject {
+                        put("type", "message"); put("role", "assistant"); put("status", "completed")
+                        putJsonArray("content") { add(buildJsonObject {
+                            put("type", "output_text"); put("text", "Original session identity changed.")
+                        }) }
+                    })
+                }
                 else -> error("Unexpected retry or assistant round")
             }
         }
@@ -185,13 +213,23 @@ class VoiceSubscriptionSessionReadTest {
                             } as VoiceReasoningDecision.Answer
                             assertEquals(answer, result.text)
                             assertTrue("Answer must be marked as backed by an actual session read", result.sessionBound)
+                            if (checkRecreated) {
+                                // No eager server/session IDs were supplied. The first explicit resolver
+                                // result is still immutable authority for all subsequent original reads.
+                                session = session.replace("\"created\":11", "\"created\":99")
+                                val refused = withTimeout(15_000) {
+                                    lease.agent.decide(VoiceReasoningInput("Read status again", emptyList(), typed = true))
+                                } as VoiceReasoningDecision.Answer
+                                assertEquals("Original session identity changed.", refused.text)
+                                assertFalse("A refused read must not claim a session-backed result", refused.sessionBound)
+                            }
                         } finally { lease.close() }
                     }
                 }
             }
         } finally { ServerProtocolRegistry.clear() }
-        assertEquals(3, subscriptionRequests.get())
-        assertEquals(2, resolutions.get())
+        assertEquals(if (checkRecreated) 5 else 3, subscriptionRequests.get())
+        assertEquals(if (checkRecreated) 3 else 2, resolutions.get())
         assertEquals(1, codingEngine.requests.count { it.url.encodedPath == "/api/session/ses_original/message" })
         assertTrue(codingEngine.requests.all { it.method == HttpMethod.Get })
         assertTrue(unusedApiEngine.requests.isEmpty())

@@ -64,6 +64,7 @@ internal class VoiceDelegationBridge(
 ) {
     private class Entry(
         val binding: VoiceDelegationBinding,
+        val target: VoiceCodingTarget,
         val tool: VoiceDelegationToolCall,
         val text: String,
         val deadline: Long,
@@ -125,29 +126,35 @@ internal class VoiceDelegationBridge(
         cancel.forEach { it.cancel(CancellationException("Voice delegation delivery invalidated")) }
     }
 
-    fun dispatch(owner: VoiceDelegationBinding, tool: VoiceDelegationToolCall): VoiceDelegationDispatch {
-        if (tool.delivery !in setOf("steer", "queue"))
+    fun dispatch(owner: VoiceDelegationBinding, tool: VoiceDelegationToolCall,
+        target: VoiceCodingTarget = owner.target): VoiceDelegationDispatch {
+        if (tool.delivery !in setOf("steer", "queue") || !validVoiceAttachments(tool.attachments))
             return VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.INVALID_ARGUMENTS)
         val text = try { protocol.text(tool) }
         catch (e: VoiceDelegationFailure) {
             VoiceRouteTrace.record(VoiceRouteStage.TOOL_REJECTED, VoiceRouteOutcome.REJECTED,
-                request = tool.id, call = owner.call.id, server = owner.target.serverId,
-                session = owner.target.sessionId, tool = tool.name, reason = e.reason)
+                request = tool.id, call = owner.call.id, server = target.serverId,
+                session = target.sessionId, tool = tool.name, reason = e.reason)
             return VoiceDelegationDispatch.Rejected(e.reason)
         }
         val result = synchronized(lock) {
-            if (!current(owner)) return@synchronized VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.STALE_SCOPE)
+            if (!current(owner) || !repository.isCurrent(target))
+                return@synchronized VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.STALE_SCOPE)
+            if (!sameVoiceCodingScope(owner.target, target))
+                return@synchronized VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.TARGET_CHANGED)
             if (!matches(owner.engine, tool.dialect))
                 return@synchronized VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.UNSUPPORTED)
             ledger[owner.call to tool.id]?.let { previous ->
-                return@synchronized if (previous.text == text && sameTarget(previous.binding.target, owner.target) &&
+                return@synchronized if (previous.text == text && sameTarget(previous.target, target) &&
                     previous.tool.dialect == tool.dialect && previous.tool.delegationId == tool.delegationId &&
                     previous.tool.responseId == tool.responseId &&
-                    previous.tool.delivery == tool.delivery)
+                    previous.tool.delivery == tool.delivery && previous.tool.attachments == tool.attachments)
                     VoiceDelegationDispatch.Duplicate(previous.state.promptId)
                 else VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.DUPLICATE_MISMATCH)
             }
-            quarantineReason(owner.target)?.let { return@synchronized VoiceDelegationDispatch.Rejected(it) }
+            if (!tool.admissionCurrent())
+                return@synchronized VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.NEW_INPUT_BEFORE_ADMISSION)
+            quarantineReason(target)?.let { return@synchronized VoiceDelegationDispatch.Rejected(it) }
             val canStartAdmission = running == null && awaitingCount() < maxAwaiting
             if (ledger.size >= maxRequests || queue.size >= maxQueued + (if (canStartAdmission) 1 else 0))
                 return@synchronized VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.CAPACITY)
@@ -156,9 +163,9 @@ internal class VoiceDelegationBridge(
             // A faulty injected generator must never cause "first admission wins" to run the wrong text.
             if (ledger.values.any { it.state.promptId == id })
                 return@synchronized VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.CAPACITY)
-            val state = VoiceDelegationRequestState(owner.call, tool.id, owner.target.serverId,
-                owner.target.sessionId, id, VoiceDelegationPhase.QUEUED)
-            val entry = Entry(owner, tool, text, now() + timeoutMs, state)
+            val state = VoiceDelegationRequestState(owner.call, tool.id, target.serverId,
+                target.sessionId, id, VoiceDelegationPhase.QUEUED)
+            val entry = Entry(owner, target, tool, text, now() + timeoutMs, state)
             ledger[owner.call to tool.id] = entry
             queue.addLast(entry)
             publish()
@@ -168,17 +175,17 @@ internal class VoiceDelegationBridge(
             is VoiceDelegationDispatch.Accepted -> {
                 VoiceRouteTrace.record(VoiceRouteStage.CODING_QUEUED, VoiceRouteOutcome.ACCEPTED,
                     request = tool.id, call = owner.call.id, prompt = result.promptId,
-                    server = owner.target.serverId, session = owner.target.sessionId, tool = tool.name)
+                    server = target.serverId, session = target.sessionId, tool = tool.name)
                 watchQueueDeadline(requireNotNull(synchronized(lock) { ledger[owner.call to tool.id] }))
             }
             is VoiceDelegationDispatch.Duplicate ->
                 VoiceRouteTrace.record(VoiceRouteStage.CODING_QUEUED, VoiceRouteOutcome.WAITING,
                     request = tool.id, call = owner.call.id,
-                    server = owner.target.serverId, session = owner.target.sessionId, tool = tool.name)
+                    server = target.serverId, session = target.sessionId, tool = tool.name)
             is VoiceDelegationDispatch.Rejected ->
                 VoiceRouteTrace.record(VoiceRouteStage.CODING_QUEUED, VoiceRouteOutcome.REJECTED,
                     request = tool.id, call = owner.call.id,
-                    server = owner.target.serverId, session = owner.target.sessionId,
+                    server = target.serverId, session = target.sessionId,
                     tool = tool.name, reason = result.reason)
         }
         startNext()
@@ -280,7 +287,7 @@ internal class VoiceDelegationBridge(
                     VoiceRouteTrace.record(VoiceRouteStage.CODING_RESULT_DELIVERY,
                         if (sent) VoiceRouteOutcome.COMPLETED else VoiceRouteOutcome.FAILED,
                         request = entry.tool.id, call = entry.binding.call.id, prompt = entry.state.promptId,
-                        server = entry.binding.target.serverId, session = entry.binding.target.sessionId,
+                        server = entry.target.serverId, session = entry.target.sessionId,
                         reason = (outcome as? VoiceDelegationOutcome.Failed)?.reason)
                     entry.state = entry.state.copy(
                         phase = if (sent) VoiceDelegationPhase.DELIVERED else VoiceDelegationPhase.FAILED,
@@ -297,7 +304,7 @@ internal class VoiceDelegationBridge(
                     }?.let { other ->
                         try {
                             inputChanged(VoiceDelegationInputEvent(other.binding.call, other.tool.id,
-                                other.binding.target.serverId, other.binding.target.sessionId,
+                                other.target.serverId, other.target.sessionId,
                                 other.state.promptId, requireNotNull(other.state.pendingInput)))
                         } catch (e: Exception) {
                             logFailure(other, e, VoiceDelegationFailure.Reason.DELIVERY, VoiceStage.DELEGATION_DELIVERY)
@@ -331,8 +338,10 @@ internal class VoiceDelegationBridge(
 
     /** Null means the exact prompt was acknowledged and can be observed outside the admission timeout. */
     private suspend fun admit(entry: Entry): VoiceDelegationOutcome? {
-        val target = entry.binding.target
+        val target = entry.target
         checkActive(entry)
+        if (!entry.tool.admissionCurrent())
+            throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.NEW_INPUT_BEFORE_ADMISSION)
         synchronized(lock) {
             quarantineReason(target)?.let { throw VoiceDelegationFailure(it) }
         }
@@ -351,6 +360,10 @@ internal class VoiceDelegationBridge(
         synchronized(lock) {
             if (!current(entry.binding) || entry.state.phase == VoiceDelegationPhase.CANCELLED)
                 throw CancellationException("Voice delegation scope invalidated")
+            // The input may have changed during target/permission reads or while queued.
+            // Refuse before recording a POST attempt; existing admitted observers ignore this gate.
+            if (!entry.tool.admissionCurrent())
+                throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.NEW_INPUT_BEFORE_ADMISSION)
             // Another observer can latch ambiguity while this entry suspends in its reads.
             // Revalidate at the admission linearization point, before recording any write attempt.
             quarantineReason(target)?.let { throw VoiceDelegationFailure(it) }
@@ -360,7 +373,7 @@ internal class VoiceDelegationBridge(
         VoiceRouteTrace.record(VoiceRouteStage.CODING_ADMIT, VoiceRouteOutcome.STARTED,
             request = entry.tool.id, call = entry.binding.call.id, prompt = entry.state.promptId,
             server = target.serverId, session = target.sessionId)
-        val ack = repository.admit(target, entry.state.promptId, entry.text, entry.tool.delivery) // NEVER retried
+        val ack = repository.admit(target, entry.state.promptId, entry.text, entry.tool.delivery, entry.tool.attachments) // NEVER retried
         if (ack.promptId != entry.state.promptId || ack.sessionId != target.sessionId)
             throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION)
         synchronized(lock) {
@@ -375,7 +388,7 @@ internal class VoiceDelegationBridge(
     }
 
     private suspend fun observeReply(entry: Entry): VoiceDelegationOutcome {
-        val target = entry.binding.target
+        val target = entry.target
         checkActive(entry)
         update(entry) { it.copy(phase = VoiceDelegationPhase.WAITING, admitted = true) }
         VoiceRouteTrace.record(VoiceRouteStage.CODING_WAIT, VoiceRouteOutcome.WAITING,
@@ -387,13 +400,13 @@ internal class VoiceDelegationBridge(
         startNext()
         while (true) {
             checkActive(entry)
-            observeRead(entry) { repository.preflight(target, requireIdle = false) }
+            observeRead(entry) { repository.preflightObservation(target) }
             // Settle our exact prompt first. Later session-wide requests must not mask its final.
             when (val reply = observeRead(entry) { repository.reply(target, entry.state.promptId) }) {
                 is VoiceCodingReply.Final -> {
                     if (reply.text.isBlank() || reply.text.length > VoiceDelegationProtocol.MAX_TEXT)
                         throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.PROTOCOL)
-                    observeRead(entry) { repository.preflight(target, requireIdle = false) }
+                    observeRead(entry) { repository.preflightObservation(target) }
                     checkActive(entry)
                     VoiceRouteTrace.record(VoiceRouteStage.CODING_FINISHED, VoiceRouteOutcome.COMPLETED,
                         request = entry.tool.id, call = entry.binding.call.id, prompt = entry.state.promptId,
@@ -426,7 +439,7 @@ internal class VoiceDelegationBridge(
             if (changed) {
                 try {
                     inputChanged(VoiceDelegationInputEvent(entry.binding.call, entry.tool.id,
-                        entry.binding.target.serverId, entry.binding.target.sessionId, entry.state.promptId, requests))
+                        entry.target.serverId, entry.target.sessionId, entry.state.promptId, requests))
                 } catch (e: Exception) {
                     logFailure(entry, e, VoiceDelegationFailure.Reason.DELIVERY, VoiceStage.DELEGATION_DELIVERY)
                 }
@@ -435,7 +448,7 @@ internal class VoiceDelegationBridge(
     }
 
     private suspend fun needsInput(entry: Entry, requests: VoicePendingRequests): VoiceDelegationOutcome {
-        read { repository.preflight(entry.binding.target, requireIdle = false) }
+        read { repository.preflight(entry.target, requireIdle = false) }
         checkActive(entry)
         return VoiceDelegationOutcome.NeedsInput(requests)
     }
@@ -504,7 +517,7 @@ internal class VoiceDelegationBridge(
 
     /** An uncertain write is never freed by a clock/voice restart. A later slice may reconcile its exact ID. */
     private fun quarantineReason(target: VoiceCodingTarget): VoiceDelegationFailure.Reason? {
-        val entries = ledger.values.filter { it.binding.target.key == target.key }
+        val entries = ledger.values.filter { it.target.key == target.key }
         if (entries.any { it.state.replyUncertain }) return VoiceDelegationFailure.Reason.AMBIGUOUS_REPLY
         if (entries.any { it.state.admissionAttempted && !it.state.admitted &&
                 (it.state.phase == VoiceDelegationPhase.CANCELLED || it.state.admissionUncertain) })

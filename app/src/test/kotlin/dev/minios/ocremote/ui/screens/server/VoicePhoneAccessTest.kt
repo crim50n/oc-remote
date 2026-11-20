@@ -159,7 +159,7 @@ class VoicePhoneAccessTest {
         assertTrue(access.state.value.ready)
         access.close()
         assertFalse(access.state.value.ready)
-        restoreVoiceReasoningAccess(dev.minios.ocremote.data.voice.VoiceReasoningSource.SESSION_MODEL, access); runCurrent()
+        restoreVoiceReasoningAccess(dev.minios.ocremote.data.voice.VoiceReasoningSource.UNSELECTED, access); runCurrent()
         assertEquals(1, reads); assertFalse(access.state.value.ready)
         restoreVoiceReasoningAccess(source, access); runCurrent()
         assertEquals(2, reads); assertTrue(access.state.value.ready)

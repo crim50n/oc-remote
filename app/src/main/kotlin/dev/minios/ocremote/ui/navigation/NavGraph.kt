@@ -208,6 +208,20 @@ fun NavGraph(
     val navController = rememberNavController()
     val sessionFeatures = dev.minios.ocremote.ui.components.LocalSessionFeatures.current
     val context = LocalContext.current
+    val navigationLifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var navigationForeground by remember(navigationLifecycleOwner) {
+        mutableStateOf(navigationLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(navigationLifecycleOwner, voiceAppNavigation) {
+        val lifecycle = navigationLifecycleOwner.lifecycle
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+            navigationForeground = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            voiceAppNavigation?.setForeground(navigationForeground)
+        }
+        lifecycle.addObserver(observer)
+        voiceAppNavigation?.setForeground(navigationForeground)
+        onDispose { lifecycle.removeObserver(observer); voiceAppNavigation?.setForeground(false) }
+    }
     val workspace by sessionWorkspace.state.collectAsState()
     val openTabs = workspace.tabs
     val currentEntry by navController.currentBackStackEntryAsState()
@@ -713,8 +727,14 @@ fun NavGraph(
     LaunchedEffect(voiceCallFlow) {
         voiceCallFlow?.collect { id ->
             voiceCallFlow.resetReplayCache()
-            val launch = resolveVoiceCall(id) ?: return@collect
-            navController.navigate(Screen.Voice.createRoute(launch)) { launchSingleTop = true }
+            val active = voiceCallRuntime?.state?.value?.takeIf {
+                it.id == id && voiceCallRuntime.isCurrent(id)
+            }
+            // A valid application/server call has no original session. A stale ID has no snapshot.
+            val route = if (active != null) Screen.Voice.createRoute(active.launch)
+                else if (voiceCallRuntime == null) resolveVoiceCall(id)?.let(Screen.Voice::createRoute)
+                else null
+            route?.let { navController.navigate(it) { launchSingleTop = true } }
         }
     }
     // A voice navigation action is a request to the existing UI, never a coding prompt.
@@ -1204,7 +1224,29 @@ fun NavGraph(
                 emptyList()
             }
             
+            val chatViewModel: dev.minios.ocremote.ui.screens.chat.ChatViewModel =
+                androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
+            val readUiState by chatViewModel.uiState.collectAsState()
+            val readHistoryLoaded by chatViewModel.historyLoaded.collectAsState()
+            val readSession = sharePickerSessions.singleOrNull {
+                it.serverId == serverId && it.id == sessionId && it.parentId == null &&
+                    !it.isArchived && !it.isVoiceReasoning
+            }
+            LaunchedEffect(navigationForeground, currentEntry?.id, readHistoryLoaded,
+                readUiState.sessionLoaded, readUiState.isLoading, readUiState.error, readSession?.time,
+                serverId in connectedServerIds) {
+                if (navigationForeground && navController.currentBackStackEntry?.id == backStackEntry.id &&
+                    serverId in connectedServerIds && readHistoryLoaded && readUiState.sessionLoaded &&
+                    !readUiState.isLoading && readUiState.error == null && readSession != null) {
+                    withFrameNanos { }
+                    if (navigationForeground && navController.currentBackStackEntry?.id == backStackEntry.id)
+                        settingsRepository.markSessionRead(serverId, sessionId,
+                            readSession.time.created, readSession.time.updated)
+                }
+            }
+
             ChatScreen(
+                viewModel = chatViewModel,
                 requestedTabAction = pendingTabAction?.takeIf { it.first == "$serverId:$sessionId" }?.second,
                 onTabActionHandled = { if (pendingTabAction?.first == "$serverId:$sessionId") pendingTabAction = null },
                 onOpenAppSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } },
@@ -1364,6 +1406,29 @@ fun NavGraph(
             currentSessionTitle = currentTitle,
             confirmationPending = approval != null,
         )
+    }
+    val createdMessageNotice = voiceAppNavigation?.createdMessageNotice?.collectAsState()?.value
+    LaunchedEffect(createdMessageNotice?.id, navigationForeground) {
+        val notice = createdMessageNotice ?: return@LaunchedEffect
+        if (!navigationForeground) return@LaunchedEffect
+        val message = if (notice.recovery == dev.minios.ocremote.data.voice.VoiceCreatedMessageRecovery.NOT_SUBMITTED)
+            R.string.voice_created_message_not_submitted else R.string.voice_created_message_unconfirmed
+        val selected = desktopSnackbar.showSnackbar(context.getString(message), context.getString(R.string.open),
+            duration = SnackbarDuration.Long)
+        voiceAppNavigation?.acknowledgeCreatedMessageNotice(notice.id)
+        if (selected == SnackbarResult.ActionPerformed)
+            voiceAppNavigation?.open(notice.serverId, notice.sessionId, verifiedRemoteRoot = true)
+    }
+    val sessionDraft = voiceAppNavigation?.draft?.collectAsState()?.value
+    sessionDraft?.let { draft ->
+        dev.minios.ocremote.ui.screens.server.VoiceSessionDraftDialog(
+            draft = draft,
+            serverName = sharePickerServers.singleOrNull { it.id == draft.serverId }?.displayName ?: draft.serverId,
+            onShown = { voiceAppNavigation?.draftShown(draft.id) },
+            onDismiss = { voiceAppNavigation?.dismissDraft(draft.id) },
+            onSubmit = { title, text ->
+                navigationScope.launch { voiceAppNavigation?.submitDraft(draft.id, title, text) }
+            })
     }
     // Permission/form replies requested by a voice model are gated by a real visible
     // app confirmation. The model has no path to complete this approval without UI input.

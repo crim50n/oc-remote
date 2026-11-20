@@ -69,6 +69,8 @@ internal class VoiceQueueCallLease(
     suspend fun execute(name: String, arguments: JsonObject): String {
         VoiceAssistantProtocol.validate(name, arguments)
         if (closed || !callCurrent()) return failure("call_closed")
+        val requestedServer = arguments["server_id"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content
+        if (requestedServer != null && requestedServer != callServer) return failure("scope_denied")
         val session = arguments["session_id"]?.takeUnless { it == JsonNull }
             ?.jsonPrimitive?.content
             ?: viewed()?.takeIf { it.serverId == callServer }?.sessionId
@@ -77,6 +79,7 @@ internal class VoiceQueueCallLease(
         return mutex.withLock {
             if (closed || !callCurrent()) return@withLock failure("call_closed")
             val scope = resolve(session) ?: return@withLock failure("unknown_or_disconnected_session")
+            if (scope.serverId != callServer || scope.session.id != session) return@withLock failure("scope_denied")
             try {
                 withTimeoutOrNull(20_000L) {
                     if (!stillCurrent(scope)) return@withTimeoutOrNull failure("stale_scope")

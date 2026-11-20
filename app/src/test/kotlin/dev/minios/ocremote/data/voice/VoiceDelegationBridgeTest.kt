@@ -3,6 +3,7 @@ package dev.minios.ocremote.data.voice
 import dev.minios.ocremote.data.api.PermissionRequest
 import dev.minios.ocremote.data.api.QuestionRequest
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.PromptPart
 import dev.minios.ocremote.data.repository.ServerConnectionSnapshot
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
@@ -27,6 +28,7 @@ class VoiceDelegationBridgeTest {
         var ackSession: String? = null
         var ackPrompt: String? = null
         val admitted = mutableListOf<Triple<VoiceCodingTarget, String, String>>()
+        val attachmentBatches = mutableListOf<List<PromptPart>>()
         var replyReads = 0
         val replyPromptIds = mutableListOf<String>()
         val preflightModes = mutableListOf<Boolean>()
@@ -47,6 +49,11 @@ class VoiceDelegationBridgeTest {
             beforeAdmit()
             admitFailure?.let { throw VoiceDelegationFailure(it) }
             return VoicePromptAdmission(ackSession ?: target.sessionId, ackPrompt ?: promptId)
+        }
+        override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String,
+            delivery: String, attachments: List<PromptPart>): VoicePromptAdmission {
+            attachmentBatches += attachments.toList()
+            return admit(target, promptId, text, delivery)
         }
         override suspend fun reply(target: VoiceCodingTarget, promptId: String): VoiceCodingReply {
             replyReads++
@@ -783,6 +790,72 @@ class VoiceDelegationBridgeTest {
         assertFalse(h.state().toString().contains("done"))
         assertTrue(h.bridge.dispatch(h.owner, h.tool()) is VoiceDelegationDispatch.Duplicate)
         assertEquals(1, h.sent.size)
+        h.close()
+    }
+
+    @Test fun screenshotAttachmentIsCopiedAndParticipatesInDuplicateIdentity() = runTest {
+        val h = Harness(this)
+        val png = PromptPart(type = "file", mime = "image/png", filename = "app.png",
+            url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB")
+        val original = mutableListOf(png)
+        fun tool(parts: List<PromptPart>) = VoiceDelegationToolCall("screen", "delegate",
+            """{"text":"inspect the app screenshot"}""", VoiceDelegationDialect.REALTIME_FUNCTION, attachments = parts)
+        val captured = tool(original)
+        original.clear()
+        h.bridge.dispatch(h.owner, captured)
+        runCurrent()
+        assertEquals(listOf(listOf(png)), h.repository.attachmentBatches)
+        assertEquals(1, h.repository.admitted.size)
+        assertTrue(h.bridge.dispatch(h.owner, tool(listOf(png))) is VoiceDelegationDispatch.Duplicate)
+        assertEquals(VoiceDelegationFailure.Reason.DUPLICATE_MISMATCH,
+            (h.bridge.dispatch(h.owner, tool(listOf(png.copy(filename = "other.png"))))
+                as VoiceDelegationDispatch.Rejected).reason)
+        assertEquals(1, h.repository.admitted.size)
+        assertFalse(captured.toString().contains(png.url!!))
+        h.close()
+    }
+
+    @Test fun arbitraryFilesUrlsAndOversizedAttachmentsCannotReachAdmission() = runTest {
+        val h = Harness(this)
+        val png = PromptPart(type = "file", mime = "image/png", filename = "app.png",
+            url = "data:image/png;base64,iVBORw0KGgo=")
+        for (parts in listOf(
+            listOf(png.copy(url = "file:///private/key")),
+            listOf(png.copy(url = "https://other.example/image.png")),
+            listOf(png.copy(mime = "text/plain")),
+            listOf(png.copy(filename = "../app.png")),
+            listOf(png.copy(path = "/private/key")),
+            listOf(png, png),
+            listOf(png.copy(url = "data:image/png;base64," + "A".repeat(4 * 1024 * 1024))),
+        )) {
+            val tool = VoiceDelegationToolCall("screen", "delegate", """{"text":"inspect"}""",
+                VoiceDelegationDialect.REALTIME_FUNCTION, attachments = parts)
+            assertEquals(VoiceDelegationFailure.Reason.INVALID_ARGUMENTS,
+                (h.bridge.dispatch(h.owner, tool) as VoiceDelegationDispatch.Rejected).reason)
+        }
+        runCurrent()
+        assertTrue(h.repository.admitted.isEmpty())
+        assertTrue(h.repository.attachmentBatches.isEmpty())
+        h.close()
+    }
+
+    @Test fun uncertainScreenshotAdmissionNeverRetriesOrFallsBackToTextOnly() = runTest {
+        val h = Harness(this)
+        h.repository.admitFailure = VoiceDelegationFailure.Reason.NETWORK
+        val png = PromptPart(type = "file", mime = "image/png", filename = "app.png",
+            url = "data:image/png;base64,iVBORw0KGgo=")
+        val tool = VoiceDelegationToolCall("screen", "delegate", """{"text":"inspect"}""",
+            VoiceDelegationDialect.REALTIME_FUNCTION, attachments = listOf(png))
+        h.bridge.dispatch(h.owner, tool)
+        runCurrent()
+        advanceTimeBy(2000); runCurrent()
+        assertTrue(h.state().admissionUncertain)
+        assertEquals(1, h.repository.admitted.size)
+        assertEquals(listOf(listOf(png)), h.repository.attachmentBatches)
+        assertTrue(h.bridge.dispatch(h.owner, tool) is VoiceDelegationDispatch.Duplicate)
+        assertEquals(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION,
+            (h.bridge.dispatch(h.owner, h.tool("text-fallback")) as VoiceDelegationDispatch.Rejected).reason)
+        assertEquals(1, h.repository.admitted.size)
         h.close()
     }
 

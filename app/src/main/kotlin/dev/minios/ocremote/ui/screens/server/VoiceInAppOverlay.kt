@@ -69,7 +69,7 @@ internal fun VoiceInAppOverlay(
     val callLabel = stringResource(R.string.voice_control)
     val title = currentSessionTitle?.trim()?.takeIf(String::isNotBlank)
         ?: state.codingTitle?.trim()?.takeIf(String::isNotBlank)
-        ?: call.launch.sessionId
+        ?: call.launch?.sessionId ?: stringResource(R.string.voice_scope_global_title)
     val sound by presentation.audioLevels.collectAsState()
     val status = when {
         state.phase == VoicePhase.CONNECTING -> stringResource(R.string.voice_connecting)

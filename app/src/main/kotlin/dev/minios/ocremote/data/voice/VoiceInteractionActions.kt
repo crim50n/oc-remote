@@ -71,6 +71,8 @@ internal class VoiceInteractionActions(
     suspend fun execute(name: String, args: JsonObject): String {
         VoiceAssistantProtocol.validate(name, args)
         if (closed || !alive()) return failure("call_closed")
+        val requestedServer = args["server_id"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content
+        if (requestedServer != null && requestedServer != server) return failure("scope_denied")
         return lock.withLock {
             if (closed || !alive()) return@withLock failure("call_closed")
             val sessionId = args["session_id"]?.jsonPrimitive?.content ?: return@withLock failure("missing_session")
@@ -81,6 +83,7 @@ internal class VoiceInteractionActions(
             if (key !in observed) return@withLock failure("list_requests_required")
             if (key in attempted) return@withLock failure("reply_already_attempted")
             val scope = resolve(sessionId) ?: return@withLock failure("unknown_or_disconnected_session")
+            if (scope.serverId != server || scope.session.id != sessionId) return@withLock failure("scope_denied")
             try {
                 withTimeoutOrNull(30_000L) { dispatch(name, args, scope, key) }
                     ?: failure("approval_or_action_timeout")

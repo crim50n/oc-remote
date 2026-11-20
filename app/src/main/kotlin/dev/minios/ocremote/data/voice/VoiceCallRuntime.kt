@@ -36,10 +36,12 @@ data class VoiceCallStatus(
 
 data class VoiceCallSnapshot(
     val id: String,
-    val launch: VoiceSessionLaunch,
+    val launch: VoiceSessionLaunch?,
     val status: VoiceCallStatus = VoiceCallStatus(),
     /** Monotonic process-local call start; preserved by status.copy and UI detachment. */
     val startedMonotonicMs: Long = 0L,
+    /** Controller identity, so two owners with no session cannot borrow one another\'s call. */
+    val ownerCallId: String? = null,
 )
 
 /** The service must acknowledge successful microphone-type promotion before any media may run. */
@@ -97,17 +99,18 @@ class VoiceCallRuntime internal constructor(
      * [onEnd] invalidates delegation observation, not already admitted server-side coding work.
      */
     suspend fun run(
-        launch: VoiceSessionLaunch,
+        launch: VoiceSessionLaunch?,
         status: Flow<VoiceCallStatus>,
         onEnd: () -> Unit,
         onMute: (Boolean) -> Boolean,
+        ownerCallId: String? = null,
         operation: suspend (current: () -> Boolean) -> Unit,
     ) {
         if (active != null) throw VoiceCallStartFailure(VoiceCallStartFailure.Reason.ALREADY_ACTIVE)
         currentCoroutineContext().ensureActive()
         val call = Active(
             VoiceCallSnapshot(newId(), launch,
-                startedMonotonicMs = System.nanoTime() / 1_000_000),
+                startedMonotonicMs = System.nanoTime() / 1_000_000, ownerCallId = ownerCallId),
             onEnd, onMute,
         )
         active = call

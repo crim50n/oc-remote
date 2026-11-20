@@ -46,6 +46,27 @@ class VoicePreferencesTest {
         }
     }
 
+    @Test fun missingAndLegacySessionSourcesRequireAnExplicitChoice(): Unit = runBlocking {
+        val owner = SupervisorJob()
+        val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
+            temporary.root.resolve("legacy-reasoning.preferences_pb")
+        }
+        try {
+            val preferences = VoicePreferences(store)
+            assertEquals(VoiceReasoningSource.UNSELECTED, preferences.reasoning().source)
+            store.edit {
+                it[stringPreferencesKey("reasoning_source")] = "SESSION_MODEL"
+                it[stringPreferencesKey("reasoning_server_model")] = "old-session-model"
+            }
+            val migrated = preferences.reasoning()
+            assertEquals(VoiceReasoningSource.UNSELECTED, migrated.source)
+            assertFalse(dev.minios.ocremote.ui.screens.server.voiceReasoningSelectionReady(migrated,
+                dev.minios.ocremote.ui.screens.server.VoiceReasoningModels(loaded = true),
+                dev.minios.ocremote.ui.screens.server.VoicePhoneAccessState()))
+            assertTrue(store.data.first().asMap().keys.none { it.name.contains("key") || it.name.contains("token") })
+        } finally { owner.cancelAndJoin() }
+    }
+
     @Test fun futureSourceDoesNotSilentlyActivatePhoneCredentials(): Unit = runBlocking {
         val owner = SupervisorJob()
         val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {

@@ -109,7 +109,7 @@ class VoiceDialogStyleTest {
         val server = label(R.string.voice_reasoning_server)
         compose.setContent { Frame(mode.intValue, 1.3f) { Column(Modifier.padding(16.dp)) {
             VoiceSourceChoice(label(R.string.voice_reasoning_source_label), selected.value,
-                listOf("session" to label(R.string.voice_reasoning_session), "server" to server,
+                listOf("server" to server,
                     "api" to label(R.string.voice_reasoning_phone), "chatgpt" to source), true,
                 { selected.value = it; changes++ })
         } } }
@@ -183,7 +183,10 @@ class VoiceDialogStyleTest {
         compose.setContent { Frame(1) { Column(Modifier.padding(16.dp)) { VoiceModelPicker(state, { selected = it }) } } }
         compose.onNodeWithText("gpt-live-1").performClick()
         inDialog("gpt-live-1").assertIsSelected().assertIsNotEnabled()
-        inDialog("gpt-realtime-2.1").assertIsEnabled()
+        // The picker starts with primary routes; other catalog entries are an explicit choice.
+        inDialog(label(R.string.voice_model_other_candidates)).performScrollTo().performClick()
+        inDialog("gpt-live-1").assertIsSelected().assertIsNotEnabled()
+        inDialog("gpt-realtime-2.1").performScrollTo().assertIsEnabled()
         capture("models-dark.png")
         inDialog("gpt-realtime-2.1").performClick()
         compose.runOnIdle { assertEquals("gpt-realtime-2.1", selected) }

@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dev.minios.ocremote.data.sync.SyncSettings
 import dev.minios.ocremote.domain.model.FavoriteSessionSnapshot
 import dev.minios.ocremote.domain.model.SessionCategory
+import dev.minios.ocremote.domain.model.SessionReadMarker
 import dev.minios.ocremote.domain.model.WebOpeningPreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -109,6 +110,7 @@ class SettingsRepository @Inject constructor(
         private const val SERVER_PINNED_SESSIONS_PREFIX = "server_pinned_sessions_"
         private const val SERVER_FAVORITE_SESSIONS_PREFIX = "server_favorite_sessions_"
         private const val SERVER_SESSION_CATEGORY_PREFIX = "server_session_category_"
+        private const val SERVER_SESSION_READ_PREFIX = "server_session_read_"
 
         internal fun dynamicColorEnabled(preferences: Preferences): Boolean =
             preferences[DYNAMIC_COLOR_KEY] ?: DEFAULT_DYNAMIC_COLOR
@@ -137,6 +139,35 @@ class SettingsRepository @Inject constructor(
 
     private fun serverSessionCategoryKey(serverId: String) =
         stringPreferencesKey(SERVER_SESSION_CATEGORY_PREFIX + serverId)
+
+    private fun serverSessionReadKey(serverId: String) =
+        stringPreferencesKey(SERVER_SESSION_READ_PREFIX + serverId)
+
+    /** Missing markers mean unknown, not unread. They remain local to this device. */
+    fun sessionReadMarkers(serverId: String): Flow<Map<String, SessionReadMarker>> =
+        dataStore.data.map { preferences ->
+            preferences[serverSessionReadKey(serverId)]?.let { encoded ->
+                runCatching { json.decodeFromString<Map<String, SessionReadMarker>>(encoded) }
+                    .getOrDefault(emptyMap())
+            }.orEmpty()
+        }
+
+    /** Advance only to the visible, loaded server snapshot; stale UI collectors cannot go backwards. */
+    suspend fun markSessionRead(serverId: String, sessionId: String, createdAt: Long, updatedAt: Long) {
+        require(serverId.isNotBlank() && serverId.length <= 256 && serverId.none(Char::isISOControl))
+        require(sessionId.startsWith("ses_") && sessionId.length <= 256 && sessionId.none(Char::isISOControl))
+        if (createdAt < 0 || updatedAt < createdAt) return
+        dataStore.edit { preferences ->
+            val key = serverSessionReadKey(serverId)
+            val stored = preferences[key]?.let { encoded ->
+                runCatching { json.decodeFromString<Map<String, SessionReadMarker>>(encoded) }
+                    .getOrDefault(emptyMap())
+            }.orEmpty()
+            val previous = stored[sessionId]
+            if (previous?.createdAt == createdAt && previous.readThroughUpdatedAt >= updatedAt) return@edit
+            preferences[key] = json.encodeToString(stored + (sessionId to SessionReadMarker(createdAt, updatedAt)))
+        }
+    }
 
     val sessionCategories: Flow<List<SessionCategory>> = dataStore.data.map { preferences ->
         preferences[SESSION_CATEGORIES_KEY]?.let { encoded ->

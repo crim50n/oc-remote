@@ -94,7 +94,7 @@ class VoiceAssistantTest {
         }, { true }).use { worker ->
             val answer = withTimeout(5000) { worker.agent.decide(input()) } as VoiceReasoningDecision.Answer
             assertEquals(2, requests)
-            assertTrue(answer.sessionBound)
+            assertFalse(answer.sessionBound)
             assertTrue(answer.text.contains("retrieved"))
         }
     }
@@ -358,7 +358,7 @@ class VoiceAssistantTest {
         }, { true }).use { worker ->
             val answer = withTimeout(5000) { worker.agent.decide(input()) } as VoiceReasoningDecision.Answer
             assertEquals(1, calls)
-            assertTrue(answer.sessionBound)
+            assertFalse(answer.sessionBound)
             assertEquals("Verified history from selected session", answer.text)
         }
     }
@@ -401,7 +401,7 @@ class VoiceAssistantTest {
         rpc.reply(request(1, "initialize"))
         rpc.reply(buildJsonObject { put("jsonrpc", "2.0"); put("method", "notifications/initialized") })
         val tools = rpc.reply(request(2, "tools/list"))!!["result"]!!.jsonObject["tools"]!!.jsonArray
-        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "send_call_log", "end_call", "delegate"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
+        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "capture_app_screenshot", "send_call_log", "end_call", "delegate"), tools.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
         fun call(owner: String) = request(3, "tools/call", buildJsonObject {
             put("name", "read_session"); putJsonObject("arguments") { put("cursor", JsonNull) }
             putJsonObject("_meta") { put("ai.opencode/sessionID", owner) }
@@ -416,9 +416,9 @@ class VoiceAssistantTest {
 
     @Test fun assistantPermissionsExposeOnlyKnownToolsNotShellOrOtherSessions() {
         val permissions = reasoningPermissions("voice_" + "a".repeat(24))
-        assertEquals(34, permissions.size)
+        assertEquals(35, permissions.size)
         assertEquals(JsonPrimitive("deny"), permissions.first().jsonObject["effect"])
-        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "send_call_log", "end_call", "delegate"), permissions.drop(1).map {
+        assertEquals(setOf("connect_server", "disconnect_server", "reconnect_server", "local_runtime_status", "start_local_server", "stop_local_server", "restart_local_server", "reply_permission", "answer_question", "dismiss_question", "new_session_draft", "create_session", "list_models", "switch_model", "read_session", "list_requests", "session_status", "list_servers", "list_sessions", "search_sessions", "list_projects", "pin_session", "unpin_session", "open_session", "list_queued", "steer_queued", "cancel_queued", "send_message", "wait_for_session", "interrupt_session", "capture_app_screenshot", "send_call_log", "end_call", "delegate"), permissions.drop(1).map {
             assertEquals(JsonPrimitive("allow"), it.jsonObject["effect"])
             it.jsonObject["action"]!!.jsonPrimitive.content.removePrefix("voice_" + "a".repeat(24) + "_")
         }.toSet())

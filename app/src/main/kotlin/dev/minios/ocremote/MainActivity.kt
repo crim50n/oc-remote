@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var voiceAppLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub
     @Inject lateinit var voiceAppNavigation: dev.minios.ocremote.data.voice.VoiceAppNavigation
     @Inject lateinit var voiceUserApproval: dev.minios.ocremote.data.voice.VoiceUserApproval
+    @Inject lateinit var voiceScreenshots: dev.minios.ocremote.data.voice.VoiceAppScreenshotHub
 
     /**
      * Shared flow for attachments received via ACTION_SEND / ACTION_SEND_MULTIPLE.
@@ -232,6 +233,7 @@ class MainActivity : ComponentActivity() {
                     insetsController.isAppearanceLightNavigationBars = !darkTheme
                 }
                 
+                dev.minios.ocremote.ui.screens.server.VoiceScreenshotHost(voiceScreenshots, this@MainActivity)
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -321,7 +323,7 @@ class MainActivity : ComponentActivity() {
     private fun handleVoiceCallIntent(intent: Intent?) {
         if (intent?.action != dev.minios.ocremote.service.VoiceCallNotifications.ACTION_OPEN) return
         val id = intent.getStringExtra(dev.minios.ocremote.service.VoiceCallNotifications.EXTRA_CALL_ID) ?: return
-        if (voiceCalls.launch(id) != null) _voiceCallFlow.tryEmit(id)
+        if (voiceCalls.isCurrent(id)) _voiceCallFlow.tryEmit(id)
     }
 
     private fun handleSessionIntent(intent: Intent?) {

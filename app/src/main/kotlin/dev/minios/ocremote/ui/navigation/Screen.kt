@@ -17,7 +17,8 @@ sealed class Screen(val route: String) {
         const val routePattern = "voice?serverId={serverId}&sessionId={sessionId}&directory={directory}&workspaceId={workspaceId}&configurationRevision={configurationRevision}&locationRevision={locationRevision}&launchProcess={launchProcess}&sessionCreatedAt={sessionCreatedAt}&sessionProjectId={sessionProjectId}"
         /** No connection credentials or display labels enter this route. Settings has no call target. */
         fun createRoute() = "voice"
-        fun createRoute(target: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch): String =
+        fun createRoute(target: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch?): String =
+            if (target == null) createRoute() else
             "voice?serverId=${encodeNavigationArgument(target.serverId)}" +
                 "&sessionId=${encodeNavigationArgument(target.sessionId)}" +
                 "&directory=${encodeNavigationArgument(target.directory)}" +

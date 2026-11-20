@@ -67,7 +67,7 @@ internal fun VoiceCallSurface(
     audioLevels: StateFlow<VoiceAudioLevels>? = null,
 ) {
     // A new linked session or call cannot inherit another conversation's presentation.
-    key(setup.launch, state.callGeneration) {
+    key(setup.launch, setup.scope, setup.scopeServerId, state.callGeneration) {
         VoiceCallSurfaceContent(state, setup, pendingStart, attempted, canStart, onClose, onSetup,
             onMute, onEnd, onStart, onOpenSession, onSpeaker, onOpenCoding, onTextChanged, onSendText,
             readingAutoHide, readingHideStatus, readingHideNavigation, fontSize, compactMessages, audioLevels)
@@ -208,7 +208,14 @@ private fun VoiceCallSurfaceContent(
                             Icon(Lucide.ArrowLeft, stringResource(R.string.back))
                         }
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(setup.sessionTitle?.ifBlank { null } ?: setup.launch?.sessionId.orEmpty(),
+                            Text(when (setup.scope) {
+                                dev.minios.ocremote.data.voice.VoiceAssistantScope.APPLICATION ->
+                                    stringResource(R.string.voice_scope_global_title)
+                                dev.minios.ocremote.data.voice.VoiceAssistantScope.SERVER ->
+                                    setup.mediaServerName ?: stringResource(R.string.voice_scope_server)
+                                dev.minios.ocremote.data.voice.VoiceAssistantScope.SESSION ->
+                                    setup.sessionTitle?.ifBlank { null } ?: setup.launch?.sessionId.orEmpty()
+                            },
                                 style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${setup.preferredModel ?: state.selected ?: stringResource(R.string.voice_select_model)} · " +
                                 stringResource(if (state.credentialSource == VoiceCredentialSource.PHONE_OPENAI_KEY)

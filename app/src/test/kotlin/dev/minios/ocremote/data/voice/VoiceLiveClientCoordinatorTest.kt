@@ -38,12 +38,14 @@ class VoiceLiveClientCoordinatorTest {
         var final: VoiceCodingReply = VoiceCodingReply.Waiting
         var admissionFailure: VoiceDelegationFailure.Reason? = null
         var beforeAck: suspend () -> Unit = {}
+        var beforePreflight: suspend () -> Unit = {}
         val admissions = mutableListOf<Triple<VoiceCodingTarget, String, String>>()
         val requireIdleValues = mutableListOf<Boolean>()
         val replies = mutableMapOf<String, VoiceCodingReply>()
         override fun isCurrent(target: VoiceCodingTarget) = valid
         override suspend fun preflight(target: VoiceCodingTarget, requireIdle: Boolean) {
             requireIdleValues += requireIdle
+            beforePreflight()
         }
         override suspend fun pending(target: VoiceCodingTarget) = pending
         override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String): VoicePromptAdmission {
@@ -574,4 +576,26 @@ class VoiceLiveClientCoordinatorTest {
         try { block(); fail("Expected fixed-code failure") }
         catch (failure: VoiceDelegationFailure) { assertEquals(reason, failure.reason) }
     }
+    @Test fun directLiveDelegationAlsoRejectsSpeechCorrectionDuringAsyncPreflightBeforeAnyPost() = runTest {
+        val h = Harness(this)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        h.repository.beforePreflight = { entered.complete(Unit); release.await() }
+        try {
+            h.receive(transcript(text = "Change the project"))
+            h.receive(delegation())
+            advanceTimeBy(500); h.client.tick(); runCurrent()
+            assertTrue(entered.isCompleted)
+            h.receive(transcript("correction", "No changes, explain only", 400, 500))
+            release.complete(Unit); runCurrent(); h.flush()
+            assertTrue(h.repository.admissions.isEmpty())
+            val refused = h.bridge.state.value.requests.single()
+            assertFalse(refused.admissionAttempted)
+            assertFalse(refused.admitted)
+            assertEquals(VoiceDelegationFailure.Reason.NEW_INPUT_BEFORE_ADMISSION,
+                (refused.outcome as VoiceDelegationOutcome.Failed).reason)
+            assertTrue(h.content().contains("new_input_before_admission"))
+        } finally { h.close() }
+    }
+
 }

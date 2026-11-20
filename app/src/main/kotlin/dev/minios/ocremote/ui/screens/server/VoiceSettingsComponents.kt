@@ -42,10 +42,10 @@ internal fun VoiceSettingField(label: String, value: String, enabled: Boolean, o
 
 @Composable
 internal fun <T> VoiceSourceChoice(label: String, selected: T, choices: List<Pair<T, String>>,
-    enabled: Boolean, choose: (T) -> Unit) {
+    enabled: Boolean, choose: (T) -> Unit, placeholder: String = "") {
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(enabled, selected) { expanded = false }
-    VoiceSettingField(label, choices.single { it.first == selected }.second, enabled, { expanded = true })
+    VoiceSettingField(label, choices.singleOrNull { it.first == selected }?.second ?: placeholder, enabled, { expanded = true })
     if (expanded && enabled) VoiceChoiceDialog(label, { expanded = false },
         selectedIndex = choices.indexOfFirst { it.first == selected }) {
         choices.forEach { (id, title) ->

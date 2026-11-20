@@ -104,7 +104,7 @@ class VoiceSetupSelectionTest {
     }
 
     @Test fun restoredPhoneSourceAutoReadyEnablesDoneButNeverStartsOrChangesTarget() = runTest {
-        val launch = VoiceSessionLaunch("server", "session", "/repo", null, 1, 1,
+        val launch = VoiceSessionLaunch("server", "ses_session", "/repo", null, 1, 1,
             sessionCreatedAt = 1, sessionProjectId = "project")
         val setup = VoiceSetupState(launch = launch, preferencesLoaded = true, preferredModel = "gpt-realtime-mini")
         var calls = 0
@@ -125,14 +125,15 @@ class VoiceSetupSelectionTest {
         assertFalse(voiceShowsSetup(setup, controller.state.value, false))
         assertEquals("gpt-realtime-mini", controller.state.value.selected)
         assertEquals("server", setup.launch?.serverId)
-        assertEquals("session", setup.launch?.sessionId)
+        assertEquals("ses_session", setup.launch?.sessionId)
         assertEquals(0, calls)
         phone.close(); controller.close(); observing.cancel()
     }
 
-    @Test fun doneRequiresLoadedMatchingModelAndReadableKeyWithoutFallbackButSettingsBrokerMaySave() {
+    @Test fun doneRequiresLoadedMatchingModelAndReadableKeyWithoutFallback() {
         val model = phoneModels().models.first { it.model == "gpt-realtime-mini" }
-        val setup = VoiceSetupState(preferencesLoaded = true, preferredModel = model.model)
+        val setup = VoiceSetupState(launch = VoiceSessionLaunch("server", "ses_session", "/repo", null, 1, 1),
+            preferencesLoaded = true, preferredModel = model.model)
         val state = VoiceUiState(loaded = true, selected = model.model, models = listOf(model),
             transport = "webrtc", credentialSource = VoiceCredentialSource.PHONE_OPENAI_KEY,
             credentialReady = true)
@@ -144,6 +145,6 @@ class VoiceSetupSelectionTest {
         assertFalse(voiceCanFinishSetup(setup, state.copy(loaded = false), ready))
         assertFalse(voiceCanFinishSetup(setup, state.copy(selected = "gpt-realtime-2.1"), ready))
         assertFalse(voiceCanFinishSetup(setup, state.copy(credentialReady = false), ready))
-        assertTrue(voiceCanFinishSetup(VoiceSetupState(preferencesLoaded = true), VoiceUiState(), VoicePhoneAccessState()))
+        assertFalse(voiceCanFinishSetup(VoiceSetupState(preferencesLoaded = true), VoiceUiState(), VoicePhoneAccessState()))
     }
 }

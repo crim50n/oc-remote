@@ -206,4 +206,49 @@ class VoiceCallRuntimeTest {
         advanceTimeBy(60_000); runCurrent()
         assertEquals(listOf("start:call", "finish:call"), foreground.events)
     }
+
+    @Test fun globalCallOwnsForegroundLeaseWithoutSessionAndStaleNotificationsCannotControlItsSuccessor() = runTest {
+        val foreground = Foreground()
+        var generation = 0
+        val runtime = VoiceCallRuntime(foreground, backgroundScope, { "global-" + (++generation) })
+        val status = MutableStateFlow(VoiceCallStatus())
+        var media = 0
+        val first = async {
+            runtime.run(null, status, {}, { it }, ownerCallId = "controller-first") {
+                media++
+                awaitCancellation()
+            }
+        }
+        runCurrent()
+        assertTrue(runtime.isCurrent("global-1"))
+        assertFalse(runtime.isAdmitted("global-1"))
+        assertNull(runtime.state.value?.launch)
+        assertEquals("controller-first", runtime.state.value?.ownerCallId)
+        assertEquals(0, media)
+        foreground.gate.complete(Unit); runCurrent()
+        assertEquals(1, media)
+        assertTrue(runtime.isAdmitted("global-1"))
+        assertTrue(runtime.end("global-1")); runCurrent()
+        assertTrue(first.isCancelled)
+
+        var ended = 0
+        val second = async {
+            runtime.run(null, status, { ended++ }, { it }, ownerCallId = "controller-second") {
+                media++
+                awaitCancellation()
+            }
+        }
+        runCurrent()
+        assertTrue(runtime.isAdmitted("global-2"))
+        assertEquals("controller-second", runtime.state.value?.ownerCallId)
+        assertFalse(runtime.end("global-1"))
+        assertFalse(runtime.toggleMute("global-1"))
+        assertTrue(runtime.isCurrent("global-2"))
+        assertEquals(0, ended)
+        assertEquals(2, media)
+        assertTrue(runtime.end("global-2")); runCurrent()
+        assertTrue(second.isCancelled)
+        assertEquals(1, ended)
+        assertNull(runtime.state.value)
+    }
 }

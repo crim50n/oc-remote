@@ -43,7 +43,7 @@ import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.readableContentWidth
 
-/** Settings is configuration-only. Only a session-menu route carries authorization to start audio/coding. */
+/** Explicit Start captures the chosen application, server or session scope after setup. */
 @Composable
 fun VoiceScreen(
     onNavigateBack: () -> Unit,
@@ -101,6 +101,8 @@ fun VoiceScreen(
         VoiceSetupSurface(state, setup, phone, connected,
             onClose = ::close, onSource = viewModel::source, onModel = viewModel::selectModel,
             onRefresh = viewModel.controller::refresh,
+            onScope = viewModel::scope, onScopeServer = viewModel::scopeServer,
+            onScopeDirectory = viewModel::scopeDirectory, onRefreshProjects = viewModel::refreshProjects,
             onKey = viewModel::useKey, onDeleteKey = viewModel::deleteKey,
             reasoningPhone = reasoningPhone, onReasoning = viewModel::reasoning,
             onReasoningKey = viewModel::useReasoningKey, onDeleteReasoningKey = viewModel::deleteReasoningKey,
@@ -111,17 +113,11 @@ fun VoiceScreen(
             onSubscriptionWelcome = viewModel::subscriptionWelcomeDismissed,
             loadProxy = viewModel::loadProxy, saveProxy = viewModel::saveProxy,
             onDone = {
-                viewModel.finishSetup { if (setup.launch == null) close() }
+                viewModel.finishSetup()
             })
     } else {
         VoiceCallSurface(state, setup, permissionToken != null || setup.targetLoading, attempted,
-            canStart = connected && viewModel.modelReady() &&
-                (setup.reasoning.source in setOf(dev.minios.ocremote.data.voice.VoiceReasoningSource.PHONE_SUBSCRIPTION,
-                        dev.minios.ocremote.data.voice.VoiceReasoningSource.PHONE_RESPONSES) &&
-                    VoiceEngine.of(state.selected.orEmpty()) == VoiceEngine.LIVE ||
-                    setup.targetProblem !in setOf(VoiceCodingProblem.CHANGED, VoiceCodingProblem.DELETED)) &&
-                state.capabilities.delegation && state.copy(executionRequested = false).canStart &&
-                !setup.targetLoading && permissionToken == null,
+            canStart = viewModel.canStart() && !setup.targetLoading && permissionToken == null,
             readingAutoHide = readingAutoHide, readingHideStatus = readingHideStatus,
             readingHideNavigation = readingHideNavigation, fontSize = chatFontSize, compactMessages = compactMessages,
             audioLevels = viewModel.controller.audioLevels,
@@ -158,7 +154,7 @@ fun VoiceScreen(
 
 internal fun voiceShowsSetup(setup: VoiceSetupState, state: VoiceUiState, attempted: Boolean): Boolean =
     state.phase !in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING) &&
-    (setup.launch == null || setup.editing || !attempted && (
+    (voiceSetupGrant(setup) == null || setup.editing || !attempted && (
         !setup.preferencesLoaded || setup.preferredModel == null || !state.credentialReady ||
             state.loaded && state.models.none {
                 it.model == setup.preferredModel && it.available && VoiceEngine.of(it.model) != null

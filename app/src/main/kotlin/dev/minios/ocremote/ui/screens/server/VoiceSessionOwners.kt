@@ -20,7 +20,8 @@ import javax.inject.Singleton
 internal fun sameActiveVoiceCall(
     expected: dev.minios.ocremote.data.voice.VoiceCallSnapshot,
     actual: dev.minios.ocremote.data.voice.VoiceCallSnapshot?,
-): Boolean = actual?.id == expected.id && actual.launch == expected.launch
+): Boolean = actual?.id == expected.id && actual.launch == expected.launch &&
+    actual.ownerCallId == expected.ownerCallId
 
 /** Read-only projection for an in-app call overlay. The owner still controls audio and credentials. */
 internal data class VoiceInAppPresentation(
@@ -54,7 +55,7 @@ class VoiceSessionOwners @Inject constructor(
     internal fun presentation(snapshot: dev.minios.ocremote.data.voice.VoiceCallSnapshot): VoiceInAppPresentation? {
         if (!sameActiveVoiceCall(snapshot, runtime.state.value)) return null
         return entries.values.firstOrNull { entry ->
-            entry.owner.setup.value.launch == snapshot.launch && entry.owner.retainingCall
+            entry.owner.ownsCall(snapshot) && entry.owner.retainingCall
         }?.owner?.controller?.let { VoiceInAppPresentation(it.state, it.audioLevels) }
     }
 

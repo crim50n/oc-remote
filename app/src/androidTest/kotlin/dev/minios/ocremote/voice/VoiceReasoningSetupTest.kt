@@ -51,14 +51,14 @@ class VoiceReasoningSetupTest {
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
     }
 
-    @Test fun sessionModeShowsCurrentFriendlyModelReadOnly() {
+    @Test fun missingChoiceNeverInheritsTheSessionModel() {
         compose.setContent { MaterialTheme {
             VoiceReasoningSetup(VoiceReasoningSelection(), VoicePhoneAccessState(), models, true,
                 {}, { input -> input.fill('\u0000') }, {}, {})
         } }
-        compose.onNodeWithText("Friendly Luna").assertIsDisplayed()
-        compose.onNodeWithText("Personal provider · high").assertIsDisplayed()
-        compose.onNodeWithText(label(R.string.voice_reasoning_current)).assertIsDisplayed()
+        compose.onNodeWithText("Friendly Luna").assertDoesNotExist()
+        compose.onNodeWithText("Personal provider · high").assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_reasoning_choose_source)).assertIsDisplayed()
         compose.onNodeWithText(label(R.string.voice_reasoning_choose_model)).assertDoesNotExist()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
     }

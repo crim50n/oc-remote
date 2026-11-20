@@ -207,7 +207,7 @@ class VoiceQueueCallLeaseTest {
             reason(lease.execute("list_queued", args("ses_unknown"))))
         lease.execute("list_queued", args("ses_a"))
         targetServer = "other-server"
-        assertEquals("stale_scope", reason(lease.execute("cancel_queued", args("ses_a", "msg_a"))))
+        assertEquals("scope_denied", reason(lease.execute("cancel_queued", args("ses_a", "msg_a"))))
         assertEquals(0, remote.cancelWrites)
     }
 
@@ -226,10 +226,34 @@ class VoiceQueueCallLeaseTest {
             }
         }
         VoiceAssistantProtocol.validate("list_queued", args())
-        assertThrows(IllegalArgumentException::class.java) {
-            VoiceAssistantProtocol.validate("list_queued", buildJsonObject {
-                put("session_id", JsonNull); put("server_id", "someone_else")
-            })
-        }
+        VoiceAssistantProtocol.validate("list_queued", buildJsonObject {
+            put("session_id", JsonNull); put("server_id", "someone_else")
+        }) // The schema routes an explicit server; each bound handler still enforces its own server.
     }
+    @Test fun explicitForeignServerIsRejectedBeforeResolutionReadOrMutation() = runBlocking {
+        val remote = FakeInbox()
+        val lease = fixture(remote)
+        for (name in listOf("list_queued", "steer_queued", "cancel_queued")) {
+            val params = buildJsonObject {
+                put("server_id", "someone_else"); put("session_id", "ses_a")
+                if (name != "list_queued") put("message_id", "msg_a")
+            }
+            assertEquals("scope_denied", reason(lease.execute(name, params)))
+        }
+        assertTrue(resolved.isEmpty())
+        assertEquals(0, remote.reads + remote.steerWrites + remote.cancelWrites)
+        assertEquals("ok", status(lease.execute("list_queued", buildJsonObject {
+            put("server_id", "server-one"); put("session_id", "ses_a")
+        })))
+    }
+
+    @Test fun resolverCannotSubstituteAnotherServerEvenWhenItsCurrentCheckPasses() = runBlocking {
+        val remote = FakeInbox()
+        val lease = VoiceQueueCallLease(remote, {
+            VoiceAppReadTools.Scope("other", sessionA, conn, ServerConnectionSnapshot(true, true, 1, 3))
+        }, { true }, { null }, "server-one", "ses_a", { true })
+        assertEquals("scope_denied", reason(lease.execute("list_queued", args("ses_a"))))
+        assertEquals(0, remote.reads + remote.steerWrites + remote.cancelWrites)
+    }
+
 }

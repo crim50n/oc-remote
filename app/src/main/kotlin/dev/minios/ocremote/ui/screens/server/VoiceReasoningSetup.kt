@@ -29,6 +29,7 @@ internal fun VoiceReasoningSetup(
     onWelcomeDismissed: (String) -> Unit = {},
     hasSession: Boolean = true,
     showSessionHint: Boolean = true,
+    allowServerSource: Boolean = true,
 ) {
     var picking by remember { mutableStateOf(false) }
     var editEndpoint by remember { mutableStateOf(false) }
@@ -46,12 +47,15 @@ internal fun VoiceReasoningSetup(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.voice_reasoning_hint), style = MaterialTheme.typography.bodySmall)
         VoiceSourceChoice(stringResource(R.string.voice_reasoning_source_label), selection.source,
-            VoiceReasoningSource.entries.map { source -> source to stringResource(when (source) {
-                VoiceReasoningSource.SESSION_MODEL -> R.string.voice_reasoning_session
+            VoiceReasoningSource.entries.filter { it != VoiceReasoningSource.UNSELECTED &&
+                (allowServerSource || it != VoiceReasoningSource.SERVER_MODEL) }.map { source -> source to stringResource(when (source) {
+                VoiceReasoningSource.UNSELECTED -> R.string.voice_reasoning_choose_source
                 VoiceReasoningSource.SERVER_MODEL -> R.string.voice_reasoning_server
                 VoiceReasoningSource.PHONE_RESPONSES -> R.string.voice_reasoning_phone
                 VoiceReasoningSource.PHONE_SUBSCRIPTION -> R.string.voice_subscription_source
-            }) }, enabled, { choose(selection.copy(source = it)) })
+            }) }, enabled, { choose(selection.copy(source = it)) },
+            placeholder = stringResource(R.string.voice_reasoning_choose_source))
+        if (selection.source == VoiceReasoningSource.UNSELECTED) return@Column
         if (selection.source == VoiceReasoningSource.PHONE_SUBSCRIPTION) {
             VoiceSubscriptionSetup(selection, subscription, enabled, choose, onSignIn, onCancelSignIn,
                 onSignOut, onRefresh, onWelcomeDismissed)
@@ -64,20 +68,11 @@ internal fun VoiceReasoningSetup(
                     endpointDraft = selection.phoneEndpoint; protocolDraft = selection.phoneProtocol; editEndpoint = true
                 })
         }
-        if (!phoneMode && !hasSession) {
+        if (!phoneMode && (!hasSession || !allowServerSource)) {
             if (showSessionHint) Text(stringResource(R.string.voice_session_setup_hint), style = MaterialTheme.typography.bodySmall)
             return@Column
         }
-        if (selection.source == VoiceReasoningSource.SESSION_MODEL) {
-            models.sessionModel?.takeUnless { models.loading }?.let { model ->
-                Text(model.modelName, style = MaterialTheme.typography.titleSmall)
-                Text(listOfNotNull(model.providerName, model.variant).joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium)
-                Text(stringResource(R.string.voice_reasoning_current), style = MaterialTheme.typography.bodySmall)
-            }
-            if (models.loaded && !models.loading && models.sessionModel == null)
-                Text(stringResource(R.string.voice_reasoning_session_missing), color = MaterialTheme.colorScheme.error)
-        } else {
+        run {
             VoiceSettingField(stringResource(R.string.voice_text_model),
                 selected?.modelName ?: stringResource(R.string.voice_reasoning_choose_model),
                 enabled && models.loaded && !models.loading && (!phoneMode || phone.ready) &&

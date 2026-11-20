@@ -13,6 +13,8 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoiceEngine
+import dev.minios.ocremote.data.voice.VoiceAssistantScope
+import dev.minios.ocremote.data.voice.VoiceReasoningSource
 import dev.minios.ocremote.ui.components.readableContentWidth
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -33,6 +35,10 @@ internal fun VoiceSetupSurface(
     onSubscriptionWelcome: (String) -> Unit = {},
     loadProxy: suspend () -> dev.minios.ocremote.data.voice.VoiceProxyConfiguration = { dev.minios.ocremote.data.voice.VoiceProxyConfiguration() },
     saveProxy: suspend (dev.minios.ocremote.data.voice.VoiceProxyConfiguration) -> Boolean = { false },
+    onScope: (VoiceAssistantScope) -> Unit = {},
+    onScopeServer: (String) -> Unit = {},
+    onScopeDirectory: (String) -> Unit = {},
+    onRefreshProjects: () -> Unit = {},
 ) {
     val phoneMode = state.credentialSource == VoiceCredentialSource.PHONE_OPENAI_KEY
     val editable = setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE && !setup.subscription.busy
@@ -54,21 +60,43 @@ internal fun VoiceSetupSurface(
                 style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(stringResource(R.string.voice_data_flow_hint), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (setup.launch == null) Text(stringResource(R.string.voice_session_setup_hint),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            VoiceSettingSection(stringResource(R.string.voice_scope_label), Lucide.Globe) {
+                VoiceSourceChoice(stringResource(R.string.voice_scope_label), setup.scope,
+                    VoiceAssistantScope.entries.filter { it != VoiceAssistantScope.SESSION || setup.launch != null }
+                        .map { scope -> scope to stringResource(when (scope) {
+                            VoiceAssistantScope.APPLICATION -> R.string.voice_scope_application
+                            VoiceAssistantScope.SERVER -> R.string.voice_scope_server
+                            VoiceAssistantScope.SESSION -> R.string.voice_scope_session
+                        }) }, editable, onScope)
+                Text(stringResource(when (setup.scope) {
+                    VoiceAssistantScope.APPLICATION -> R.string.voice_scope_application_hint
+                    VoiceAssistantScope.SERVER -> R.string.voice_scope_server_hint
+                    VoiceAssistantScope.SESSION -> R.string.voice_scope_session_hint
+                }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (setup.scope != VoiceAssistantScope.SESSION &&
+                    (setup.scope == VoiceAssistantScope.SERVER || !phoneMode)) {
+                    VoiceSourceChoice(stringResource(R.string.voice_scope_server_label), setup.scopeServerId.orEmpty(),
+                        setup.availableServers.map { it.id to it.name }, editable, onScopeServer,
+                        placeholder = stringResource(R.string.voice_scope_server_select))
+                }
+                if (setup.scope != VoiceAssistantScope.SESSION &&
+                    VoiceEngine.of(state.selected.orEmpty()) != VoiceEngine.LIVE) {
+                    Text(stringResource(R.string.voice_scope_live_required), style = MaterialTheme.typography.bodySmall)
+                }
+            }
             VoiceSettingSection(stringResource(R.string.voice_voice_section), Lucide.Mic) {
                 VoiceSourceChoice(stringResource(R.string.voice_access), state.credentialSource,
                     VoiceCredentialSource.entries.map { it to stringResource(if (it == VoiceCredentialSource.PHONE_OPENAI_KEY)
                         R.string.voice_source_phone else R.string.voice_source_server) }, editable, onSource)
                 if (!phoneMode) {
-                    if (setup.launch != null) Text(setup.mediaServerName ?: stringResource(R.string.voice_target_unavailable),
+                    if (setup.scopeServerId != null) Text(setup.mediaServerName ?: stringResource(R.string.voice_target_unavailable),
                         style = MaterialTheme.typography.bodySmall)
-                    if (setup.launch != null && !connected)
+                    if (setup.scopeServerId != null && !connected)
                         Text(stringResource(R.string.voice_server_offline), color = MaterialTheme.colorScheme.error)
                 } else key(state.credentialSource) {
                     VoiceKeySettings(phone, editable, stringResource(R.string.voice_delete_key_confirm), onKey, onDeleteKey)
                 }
-                if (phoneMode || setup.launch != null) {
+                if (phoneMode || setup.scopeServerId != null) {
                     VoiceModelPicker(state, onModel, setup.preferredModel, enabled = editable)
                     if (state.phase == VoicePhase.LOADING) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
                     // A phone-owned route does not require the unrelated OpenCode connection.
@@ -78,13 +106,35 @@ internal fun VoiceSetupSurface(
                 if (phoneMode) Text(stringResource(R.string.voice_phone_catalog_hint), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (VoiceEngine.of(state.selected.orEmpty()) == VoiceEngine.LIVE || setup.launch == null) {
+            if (VoiceEngine.of(state.selected.orEmpty()) == VoiceEngine.LIVE || setup.scope != VoiceAssistantScope.SESSION) {
                 VoiceSettingSection(stringResource(R.string.voice_reasoning_title), Lucide.Brain) {
+                    if (setup.scope == VoiceAssistantScope.APPLICATION &&
+                        setup.reasoning.source == VoiceReasoningSource.SERVER_MODEL) {
+                        Text(stringResource(R.string.voice_scope_phone_required), color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (setup.scope == VoiceAssistantScope.SERVER &&
+                        setup.reasoning.source == VoiceReasoningSource.SERVER_MODEL) {
+                        VoiceSourceChoice(stringResource(R.string.voice_scope_project_label), setup.scopeDirectory.orEmpty(),
+                            setup.availableProjects.map { it.directory to it.name }, editable && !setup.projectsLoading,
+                            onScopeDirectory, placeholder = stringResource(R.string.voice_scope_project_select))
+                        Text(stringResource(R.string.voice_scope_project_hint), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (setup.projectsLoading) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
+                        if (setup.projectsFailed) Text(stringResource(R.string.voice_scope_projects_failed),
+                            color = MaterialTheme.colorScheme.error)
+                        VoiceSettingsAction(stringResource(R.string.voice_scope_refresh_projects), onRefreshProjects,
+                            enabled = editable && !setup.projectsLoading &&
+                                setup.availableServers.any { it.id == setup.scopeServerId && it.connected })
+                    }
                     VoiceReasoningSetup(setup.reasoning, reasoningPhone, setup.reasoningModels, editable,
                         onReasoning, onReasoningKey, onDeleteReasoningKey, onRefreshReasoning,
                         subscription = setup.subscription, onSignIn = onSubscriptionSignIn,
                         onCancelSignIn = onSubscriptionCancel, onSignOut = onSubscriptionSignOut,
-                        onWelcomeDismissed = onSubscriptionWelcome, hasSession = setup.launch != null, showSessionHint = false)
+                        onWelcomeDismissed = onSubscriptionWelcome,
+                        hasSession = setup.scope == VoiceAssistantScope.SESSION && setup.launch != null ||
+                            setup.scope == VoiceAssistantScope.SERVER && !setup.scopeDirectory.isNullOrBlank(),
+                        showSessionHint = false, allowServerSource = setup.scope != VoiceAssistantScope.APPLICATION)
                 }
             }
             VoiceSettingSection(stringResource(R.string.voice_network_section), Lucide.Globe) {

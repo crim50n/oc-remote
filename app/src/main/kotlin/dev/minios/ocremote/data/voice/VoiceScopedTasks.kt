@@ -1,5 +1,6 @@
 package dev.minios.ocremote.data.voice
 
+import dev.minios.ocremote.data.api.PromptPart
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.channels.Channel
@@ -12,8 +13,8 @@ import java.util.UUID
  * VoiceDelegationBridge: admission is one-shot, and each late reply is correlated to its
  * immutable prompt ID and selected server/session. Navigation never changes these targets.
  *
- * This is separate from the legacy delegate binding, which remains exclusively on its original
- * session. It is call-scoped; ending a call stops local observers but never aborts server work.
+ * LIVE original-session delegate and explicit send_message use this same registry. Other media
+ * engines retain their original binding. Ending a call stops observers, never server work.
  */
 /** Correlated notification from an existing coding task, not a new model tool invocation. */
 internal data class VoiceBackgroundTaskNotice(
@@ -33,6 +34,7 @@ internal class VoiceScopedTasks(
     private val json: Json = Json,
     private val maxTasks: Int = 48,
     private val maxTargets: Int = 8,
+    private val maxAttachmentChars: Int = 12 * 1024 * 1024,
 ) : AutoCloseable {
     private class TargetBridge(
         val target: VoiceCodingTarget,
@@ -48,6 +50,9 @@ internal class VoiceScopedTasks(
     private val lock = Any()
     private val contexts = linkedMapOf<Pair<String, String>, TargetBridge>()
     private val tasks = linkedMapOf<String, Task>()
+    // Accepted bridge entries retain their tool payload until this call closes, including finals.
+    private var retainedAttachmentChars = 0
+    init { require(maxAttachmentChars >= 0) }
     private val ownedScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     @Volatile private var ended = false
     // One non-replaying process-local queue per call; a slow/closed voice client never retries
@@ -55,20 +60,29 @@ internal class VoiceScopedTasks(
     private val noticeQueue = Channel<VoiceBackgroundTaskNotice>(64)
     val notices = noticeQueue.receiveAsFlow()
 
-    suspend fun send(serverId: String, sessionId: String, text: String, delivery: String = "steer"): String {
+    suspend fun send(serverId: String, sessionId: String, text: String, delivery: String = "steer",
+        attachments: List<PromptPart> = emptyList()): String {
+        val admissionCurrent = voiceAdmissionCurrent()
+        if (!admissionCurrent()) return error("new_input_before_admission")
+        val attachmentSnapshot = attachments.toList()
+        val attachmentChars = attachmentSnapshot.sumOf { it.url?.length ?: 0 }
         if (delivery !in setOf("steer", "queue")) return error("invalid_delivery")
-        if (text.isBlank() || text.length > VoiceDelegationProtocol.MAX_TEXT)
+        if (text.isBlank() || text.length > VoiceDelegationProtocol.MAX_TEXT || !validVoiceAttachments(attachmentSnapshot))
             return error("invalid_arguments")
         if (!current()) return error("call_closed")
         val key = serverId to sessionId
-        // Resolve and preflight the saved session without mutating the original call target.
-        // Re-selecting an existing context MUST NOT change the immutable target of its tasks.
-        val prior = synchronized(lock) { contexts[key] }
-        val target = if (prior == null) resolve(serverId, sessionId) else prior.target
+        // Snapshot the current route for this new request. Older prompts keep their own snapshot;
+        // the same server/session retains one admission ledger and its uncertainty quarantine.
+        val target = resolve(serverId, sessionId)
+        if (target.key != key) return error("target_changed")
+        if (!admissionCurrent()) return error("new_input_before_admission")
         if (!current() || !repository.isCurrent(target)) return error("stale_scope")
         val context = synchronized(lock) {
+            if (!admissionCurrent()) return error("new_input_before_admission")
             if (ended || !current() || tasks.size >= maxTasks) return error("capacity")
-            contexts[key] ?: run {
+            contexts[key]?.also {
+                if (!sameVoiceCodingScope(it.target, target)) return error("target_changed")
+            } ?: run {
                 if (contexts.size >= maxTargets) return error("capacity")
                 val bridge = VoiceDelegationBridge(ownedScope, repository, VoiceDelegationProtocol(json),
                     deliver = delivery@{ sentCall, events ->
@@ -93,15 +107,19 @@ internal class VoiceScopedTasks(
         val id = "app_" + UUID.randomUUID().toString().replace("-", "")
         val tool = VoiceDelegationToolCall(id, "delegate",
             buildJsonObject { put("text", text) }.toString(),
-            VoiceDelegationDialect.LIVE_CLIENT_APPEND, delegationId = id, delivery = delivery)
+            VoiceDelegationDialect.LIVE_CLIENT_APPEND, delegationId = id, delivery = delivery, attachments = attachmentSnapshot,
+            admissionCurrent = admissionCurrent)
         val task = Task(id, serverId, sessionId, "", context)
         synchronized(lock) {
+            if (!admissionCurrent()) return error("new_input_before_admission")
             if (ended || !current() || tasks.size >= maxTasks) return error("capacity")
+            if (attachmentChars > maxAttachmentChars - retainedAttachmentChars) return error("attachment_capacity")
+            retainedAttachmentChars += attachmentChars
             tasks[id] = task
         }
         // Never hold the task-registry mutex across bridge dispatch: completion callbacks acquire
         // it after acquiring the bridge mutex. The record exists before any response arrives.
-        val dispatch = try { context.bridge.dispatch(context.binding, tool) }
+        val dispatch = try { context.bridge.dispatch(context.binding, tool, target) }
         catch (cancel: CancellationException) {
             synchronized(lock) { tasks.remove(id) }; throw cancel
         } catch (error: Exception) {
@@ -151,11 +169,17 @@ internal class VoiceScopedTasks(
                 }.toString()
             }
             is VoiceDelegationDispatch.Rejected -> {
-                synchronized(lock) { tasks.remove(id) }
+                synchronized(lock) {
+                    tasks.remove(id)
+                    retainedAttachmentChars -= attachmentChars
+                }
                 error(dispatch.reason.name.lowercase())
             }
             is VoiceDelegationDispatch.Duplicate -> {
-                synchronized(lock) { tasks.remove(id) }
+                synchronized(lock) {
+                    tasks.remove(id)
+                    retainedAttachmentChars -= attachmentChars
+                }
                 error("duplicate")
             }
         }
@@ -175,6 +199,22 @@ internal class VoiceScopedTasks(
         // to the voice model and only for a verified, completed, owned prompt.
         val excerpt = if (status == "completed") task.final else null
         return VoiceBackgroundTaskNotice(task.id, task.server, task.session, status, excerpt)
+    }
+
+    /** Native draft recovery waits briefly for the same POST's ACK; never admits or retries work. */
+    suspend fun waitForAdmission(taskId: String, serverId: String, sessionId: String, waitMs: Long = 1500): String {
+        require(waitMs in 0..1500)
+        if (!current()) return error("call_closed")
+        val task = synchronized(lock) { tasks[taskId] }
+            ?.takeIf { it.server == serverId && it.session == sessionId } ?: return error("unknown_task")
+        if (waitMs > 0) withTimeoutOrNull(waitMs) {
+            task.target.bridge.state.first { snapshot ->
+                val entry = snapshot.requests.firstOrNull { it.toolCallId == taskId }
+                entry == null || entry.admitted || entry.phase in setOf(VoiceDelegationPhase.DELIVERED,
+                    VoiceDelegationPhase.FAILED, VoiceDelegationPhase.CANCELLED, VoiceDelegationPhase.WAITING_FOR_INPUT)
+            }
+        }
+        return waitFor(taskId, serverId, sessionId, 0)
     }
 
     /** Bounded observation of an exact previously submitted task, not an invitation to re-send. */
@@ -199,6 +239,8 @@ internal class VoiceScopedTasks(
             put("server_id", task.server)
             put("session_id", task.session)
             put("prompt_id", task.prompt)
+            put("admission_confirmed", state.admitted)
+            put("admission_attempted", state.admissionAttempted)
             when {
                 state.admissionUncertain -> { put("status", "uncertain"); put("reason", "uncertain_admission") }
                 state.replyUncertain -> { put("status", "uncertain"); put("reason", "ambiguous_reply") }
@@ -206,6 +248,13 @@ internal class VoiceScopedTasks(
                     state.phase == VoiceDelegationPhase.WAITING_FOR_INPUT -> {
                     put("status", "needs_input")
                     put("instruction", "Open the session and answer its permission/form request in the app.")
+                }
+                state.observedResult != null -> {
+                    put("status", "completed")
+                    put("text", state.observedResult.text.take(16 * 1024))
+                    put("delivery_confirmed", state.phase == VoiceDelegationPhase.DELIVERED)
+                    if (state.phase != VoiceDelegationPhase.DELIVERED)
+                        put("instruction", "Verified coding result recovered by reading; audio delivery was not confirmed.")
                 }
                 state.outcome is VoiceDelegationOutcome.Failed -> {
                     put("status", "failed")

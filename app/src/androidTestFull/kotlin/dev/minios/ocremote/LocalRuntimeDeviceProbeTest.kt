@@ -118,46 +118,8 @@ class LocalRuntimeDeviceProbeTest {
         })
     }
 
-    @Test fun verifyLegacyUpdateWithoutChangingInstallation(): Unit = runBlocking {
-        val arguments = InstrumentationRegistry.getArguments()
-        assumeTrue(arguments.getString("localRuntimeUpdatePreview") == "true")
-        val upgradeToV2 = arguments.getString("localRuntimeV2Preview") == "true"
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val json = NetworkModule.provideJson()
-        val manager = LocalServerManager(context, json)
-        val before = manager.inspectInstallation().getOrThrow()
-        assertFalse("This check exercises the legacy path with no controller", before.controllerReady)
-        if (upgradeToV2) assertEquals(dev.minios.ocremote.domain.model.LocalServerChannel.V1, before.channel)
-        val filesBefore = legacyFilesFingerprint()
-        val binaryBefore = binaryFingerprint()
-        val processBefore = manager.legacyProcessState().getOrThrow()
-        val response = runCatching { termuxCommand(
-            dev.minios.ocremote.data.repository.LocalRuntimeLegacyUpdate.command(
-                checkNotNull(before.channel), checkNotNull(before.version), verifyOnly = true,
-                upgradeToV2 = upgradeToV2), 360_000) }
-        val after = manager.inspectInstallation().getOrThrow()
-        val processAfter = manager.legacyProcessState().getOrThrow()
-        val filesUnchanged = filesBefore == legacyFilesFingerprint()
-        val binaryUnchanged = binaryBefore == binaryFingerprint()
-        val result = response.getOrNull()?.let { json.parseToJsonElement(it) as kotlinx.serialization.json.JsonObject }
-        val outcome = (result?.get("result") as? kotlinx.serialization.json.JsonPrimitive)?.content
-        val version = (result?.get("version") as? kotlinx.serialization.json.JsonPrimitive)?.content
-        val reason = (result?.get("reason") as? kotlinx.serialization.json.JsonPrimitive)?.content
-        InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
-            putString("stream", "PHYSICAL TERMUX update preview: upgradeToV2=$upgradeToV2; result=$outcome; candidate=$version; reason=$reason; " +
-                "installed=${after.version}; process=$processAfter; binaryUnchanged=$binaryUnchanged; launchFilesUnchanged=$filesUnchanged\n")
-        })
-        assertEquals(before.version, after.version)
-        assertFalse(after.controllerReady)
-        assertEquals(processBefore, processAfter)
-        assertTrue("Verification must not replace the installed executable", binaryUnchanged)
-        assertTrue("Verification must not install or replace launch scripts/env", filesUnchanged)
-        assertTrue("Real registry download and isolated guest version check must succeed: $outcome/$reason/" +
-            response.exceptionOrNull()?.javaClass?.simpleName, outcome in listOf("ready", "unchanged"))
-        val expectedChannel = if (upgradeToV2) dev.minios.ocremote.domain.model.LocalServerChannel.V2 else before.channel
-        assertEquals(expectedChannel, dev.minios.ocremote.domain.model.LocalServerChannel.fromVersion(version))
-    }
-
+    // Official installers have no staging/preview mode. Offline updater fixtures verify the
+    // command contract; a physical update must never be hidden behind a read-only probe flag.
 
     @Test fun explicitHomeStopClosesRealSseBeforeTerminatingServer() = verifySseStop(unexpectedExit = false)
 

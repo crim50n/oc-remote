@@ -5,6 +5,9 @@ import dev.minios.ocremote.data.voice.VoiceCodingTarget
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoiceEngine
 import dev.minios.ocremote.data.voice.VoiceReasoningSelection
+import dev.minios.ocremote.data.voice.VoiceReasoningSource
+import dev.minios.ocremote.data.voice.VoiceAssistantScope
+import dev.minios.ocremote.data.voice.VoiceAssistantGrant
 
 /** Immutable authorization from the session menu, not a saved/global "last target". No credentials. */
 data class VoiceSessionLaunch(
@@ -24,9 +27,19 @@ internal object VoiceLaunchProcess {
     val identity: String = java.util.UUID.randomUUID().toString()
 }
 
+data class VoiceScopeServer(val id: String, val name: String, val connected: Boolean)
+data class VoiceScopeProject(val directory: String, val name: String)
+
 data class VoiceSetupState(
     val mediaServerName: String? = null,
     val launch: VoiceSessionLaunch? = null,
+    val scope: VoiceAssistantScope = if (launch == null) VoiceAssistantScope.APPLICATION else VoiceAssistantScope.SESSION,
+    val scopeServerId: String? = launch?.serverId,
+    val scopeDirectory: String? = launch?.directory,
+    val availableServers: List<VoiceScopeServer> = emptyList(),
+    val availableProjects: List<VoiceScopeProject> = emptyList(),
+    val projectsLoading: Boolean = false,
+    val projectsFailed: Boolean = false,
     val sessionTitle: String? = null,
     val targetLoading: Boolean = false,
     val targetProblem: VoiceCodingProblem? = null,
@@ -42,7 +55,29 @@ data class VoiceSetupState(
     val subscription: dev.minios.ocremote.data.voice.PhoneSubscriptionState = dev.minios.ocremote.data.voice.PhoneSubscriptionState(),
 )
 
-/** Settings without a session may save broker preferences without loading a remote catalog. */
+/** The entry route only supplies a session option; scope is an explicit, immutable Start choice. */
+internal fun voiceSetupGrant(setup: VoiceSetupState): VoiceAssistantGrant? = runCatching { when (setup.scope) {
+    VoiceAssistantScope.APPLICATION -> VoiceAssistantGrant(VoiceAssistantScope.APPLICATION)
+    VoiceAssistantScope.SERVER -> setup.scopeServerId?.takeIf { id ->
+        setup.availableServers.any { it.id == id }
+    }?.let { VoiceAssistantGrant(VoiceAssistantScope.SERVER, it) }
+    VoiceAssistantScope.SESSION -> setup.launch?.let {
+        VoiceAssistantGrant(VoiceAssistantScope.SESSION, it.serverId, it.sessionId)
+    }
+} }.getOrNull()
+
+internal fun voiceScopeReasoningReady(setup: VoiceSetupState): Boolean {
+    if (voiceSetupGrant(setup) == null) return false
+    if (setup.scope == VoiceAssistantScope.APPLICATION &&
+        setup.reasoning.source == VoiceReasoningSource.SERVER_MODEL) return false
+    if (setup.reasoning.source == VoiceReasoningSource.SERVER_MODEL && setup.scope != VoiceAssistantScope.SESSION) {
+        if (setup.scopeDirectory.isNullOrBlank() ||
+            setup.availableProjects.none { it.directory == setup.scopeDirectory }) return false
+    }
+    return true
+}
+
+/** A completed setup can start its explicitly chosen scope without borrowing another session. */
 internal fun voiceCanFinishSetup(
     setup: VoiceSetupState,
     state: VoiceUiState,
@@ -50,7 +85,11 @@ internal fun voiceCanFinishSetup(
     reasoningPhone: VoicePhoneAccessState = VoicePhoneAccessState(),
 ): Boolean {
     if (!setup.preferencesLoaded || setup.targetLoading || setup.subscription.busy || state.phase != VoicePhase.IDLE) return false
-    if (state.credentialSource == VoiceCredentialSource.SERVER_BROKER && setup.launch == null) return true
+    if (!voiceScopeReasoningReady(setup)) return false
+    if (state.credentialSource == VoiceCredentialSource.SERVER_BROKER &&
+        setup.scope != VoiceAssistantScope.SESSION &&
+        setup.availableServers.none { it.id == setup.scopeServerId }) return false
+    if (setup.scope != VoiceAssistantScope.SESSION && VoiceEngine.of(state.selected.orEmpty()) != VoiceEngine.LIVE) return false
     if (!state.loaded || state.selected == null || state.transport !in state.transports ||
         setup.preferredModel != null && setup.preferredModel != state.selected) return false
     if (state.models.none { it.model == state.selected && it.available && VoiceEngine.of(it.model) != null }) return false

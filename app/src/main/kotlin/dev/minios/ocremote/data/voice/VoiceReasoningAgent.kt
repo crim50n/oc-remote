@@ -23,13 +23,16 @@ internal class VoiceReasoningInput(
     val typed: Boolean = false,
     val requestId: String? = null,
     val appLocation: VoiceAppLocation? = null,
+    val grant: VoiceAssistantGrant? = null,
+    /** Process-local action gate; ordinary read-only answers may outlive newer user input. */
+    val admissionCurrent: () -> Boolean = { true },
 )
 
-enum class VoiceReasoningSource { SESSION_MODEL, SERVER_MODEL, PHONE_RESPONSES, PHONE_SUBSCRIPTION }
+enum class VoiceReasoningSource { UNSELECTED, SERVER_MODEL, PHONE_RESPONSES, PHONE_SUBSCRIPTION }
 
 /** Nonsecret choices; provider/model reuse does not imply a particular account is pinned. */
 data class VoiceReasoningSelection(
-    val source: VoiceReasoningSource = VoiceReasoningSource.SESSION_MODEL,
+    val source: VoiceReasoningSource = VoiceReasoningSource.UNSELECTED,
     val serverModel: String = "",
     val phoneModel: String = "",
     val serverProvider: String = "",

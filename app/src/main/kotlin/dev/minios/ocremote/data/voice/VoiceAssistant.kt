@@ -17,18 +17,23 @@ internal object VoiceAssistantProtocol {
     const val MAX_ROUNDS = 12
     const val POLICY = """You are the independently selected text assistant of a live voice conversation.
 The voice model handles speaking; you handle reasoning and tools. Answer in the user's language.
+accessScope is the user's fixed authority for this call. Application permits explicitly addressed
+saved servers, server permits only that server, and session permits only that exact session.
+Navigation changes context, never authority. An application/server call may have no original
+session: discover and address exact IDs rather than inventing a delegate target.
+Global connection/runtime controls require application scope and an independent phone assistant.
 TARGET SELECTION IS THE FIRST STEP BEFORE ANY CODING TOOL:
 - If the user names another, different, or non-original session (even if the user says
   "delegate"), search_sessions/list_sessions to obtain its exact server_id and session_id,
   then use send_message with those IDs. NEVER call delegate for this request.
 - delegate is ONLY for the immutable original linked coding session from the start of
   this call. It cannot choose, switch to, or inspect a different named session.
-- If the named target is missing, ambiguous, on a different server, or unavailable,
+- If the named target is missing, ambiguous, outside accessScope, or unavailable,
   ask or explain instead of silently falling back to delegate or the currently visible chat.
 - Reading existing conversation history uses read_session; inspecting files in another
   coding session is a coding task sent by send_message, never a read_session shortcut.
 - send_message supports explicitly requested delivery: steer joins at the next safe step,
-  queue waits for the current work. Do not substitute one policy for the other.
+  queue waits for the current work, including in the original session. Do not substitute one policy for the other.
 - send_message returns an admission/task ID, not the finished analysis; monitor with
   wait_for_session, and keep the same voice call alive. Never auto-retry an uncertain send.
 Typed user messages are part of this same conversation, not messages sent directly to the coding
@@ -48,7 +53,7 @@ If the user refers to the CURRENTLY VIEWED session, use applicationView.onScreen
 identifiers reads the ORIGINAL session at call start, not a different viewed session.
 Read the original session only when the user requests it or it remains the current view.
 The recent-message view preview is PARTIAL context, not proof of full history.
-Reading MUST NOT send a coding task. Use the returned cursor for older messages;
+Reading MUST NOT send a coding task. Use the cursor for older messages and message_id/next_offset for the rest of a truncated message;
 be explicit when your view is partial or the read failed.
 A permission or form requires a visible, explicit approval tap in the native app for
 each response. A speech command or a model tool call can only *request* approval.
@@ -137,17 +142,24 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
         return log.containsMatchIn(text) && action.containsMatchIn(text)
     }
 
+    private val serverAddressedTools = setOf("reply_permission", "answer_question", "dismiss_question",
+        "list_models", "switch_model", "list_queued", "steer_queued", "cancel_queued",
+        "pin_session", "unpin_session")
+
     val tools: List<JsonObject> = listOf(
         function("read_session", "Read an existing session's recent history without sending a " +
             "coding task. For the currently viewed session use the exact server_id/session_id " +
             "from applicationView. Null identifiers mean the ORIGINAL linked session only. " +
-            "Use null cursor initially and returned nextCursor for older history.",
+            "Use nextCursor for older history. For a truncated message pass its message_id and " +
+            "next_offset as offset to read the remaining text; cursor must then be null.",
             buildJsonObject {
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("session_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("cursor") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("limit") { put("type", "integer") }
-            }, listOf("server_id", "session_id", "cursor", "limit")),
+                putJsonObject("message_id") { putJsonArray("type") { add("string"); add("null") } }
+                putJsonObject("offset") { put("type", "integer") }
+            }, listOf("server_id", "session_id", "cursor", "limit", "message_id", "offset")),
         function("list_requests", "Read pending permissions and question forms for an existing " +
             "session. This is READ-ONLY: do not infer approval or answer any request.",
             buildJsonObject {
@@ -228,17 +240,28 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("session_id") { put("type", "string") }
                 putJsonObject("form_id") { put("type", "string") }
             }, listOf("session_id", "form_id")),
-        function("new_session_draft", "Prepare a title for one new root session in this call's original project. " +
-            "Does not create anything on the server. Must precede create_session.",
-            buildJsonObject { putJsonObject("title") { put("type", "string") } }, listOf("title")),
-        function("create_session", "Create one session from its previously prepared draft ID. " +
-            "Only when the user explicitly requests creation. A lost response must never be retried.",
-            buildJsonObject { putJsonObject("draft_id") { put("type", "string") } }, listOf("draft_id")),
-        function("list_models", "List connected coding models available for the specified root session; " +
-            "null selects the call's original session. Does not change any model.",
-            buildJsonObject { putJsonObject("session_id") {
-                putJsonArray("type") { add("string"); add("null") }
-            } }, listOf("session_id")),
+        function("new_session_draft", "Show an empty new-session draft in a verified project. " +
+            "No session or coding task is created. Choose directory from list_projects.",
+            buildJsonObject {
+                for (field in listOf("server_id", "directory", "title"))
+                    putJsonObject(field) { putJsonArray("type") { add("string"); add("null") } }
+            }, listOf("server_id", "directory", "title")),
+        function("create_session", "Create and open one session in a verified project, optionally " +
+            "sending its first text through the normal task path. Use a prepared draft_id, or an " +
+            "explicit directory from list_projects. Never retry an unconfirmed creation.",
+            buildJsonObject {
+                for (field in listOf("draft_id", "server_id", "directory", "title", "text"))
+                    putJsonObject(field) { putJsonArray("type") { add("string"); add("null") } }
+            }, listOf("draft_id", "server_id", "directory", "title", "text")),
+        function("list_models", "Search connected coding models by provider, ID or name. " +
+            "Follow next_cursor to see all models and reasoning variants. Current/favorite " +
+            "fields reflect verified state; null favorite means the app does not know. " +
+            "Without a session, choose an explicit directory from list_projects.",
+            buildJsonObject {
+                for (field in listOf("session_id", "directory", "query", "cursor"))
+                    putJsonObject(field) { putJsonArray("type") { add("string"); add("null") } }
+                putJsonObject("limit") { put("type", "integer") }
+            }, listOf("session_id", "directory", "query", "cursor", "limit")),
         function("switch_model", "Change the coding model of exactly the requested session, never " +
             "the voice or text assistant. Use a model ID from list_models. Explicit user request required.",
             buildJsonObject {
@@ -289,7 +312,7 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("session_id") { put("type", "string") }
             }, listOf("server_id", "session_id")),
         function("send_message", "REQUIRED when a user targets another/different/named session " +
-            "on the original server, even if they say 'delegate'. Locate its exact IDs via search_sessions. " +
+            "within the selected access scope, even if they say 'delegate'. Locate its exact IDs via search_sessions. " +
             "Never fall back to delegate, which can ONLY address the original linked session. " +
             "Send exactly one task without switching screens or changing models. " +
             "delivery=queue waits its turn, delivery=steer runs at the next safe step. Returns a task_id " +
@@ -300,12 +323,14 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("text") { put("type", "string") }
                 putJsonObject("delivery") { put("type", "string"); put("enum", JsonArray(listOf(JsonPrimitive("steer"), JsonPrimitive("queue")))) }
             }, listOf("server_id", "session_id", "text", "delivery")),
-        function("wait_for_session", "Check an exact previously queued voice task without re-sending it. " +
-            "Return queued/running/needs_input/completed/failed/uncertain and a bounded final answer.",
+        function("wait_for_session", "Observe existing session work without sending a prompt. " +
+            "With task_id, check that exact task submitted by this call. With null task_id, " +
+            "wait for the session's current work, including work started before this call. " +
+            "A session observation is not proof that a particular prompt completed.",
             buildJsonObject {
                 putJsonObject("server_id") { put("type", "string") }
                 putJsonObject("session_id") { put("type", "string") }
-                putJsonObject("task_id") { put("type", "string") }
+                putJsonObject("task_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("timeout_ms") { put("type", "integer") }
             }, listOf("server_id", "session_id", "task_id", "timeout_ms")),
         function("interrupt_session", "Request interruption of a running coding session without " +
@@ -316,6 +341,18 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("server_id") { put("type", "string") }
                 putJsonObject("session_id") { put("type", "string") }
             }, listOf("server_id", "session_id")),
+        function("capture_app_screenshot", "Optional developer tool. Request native consent to capture " +
+            "only this app's current chat, then preview and attach the image plus the user's feedback " +
+            "to an exact coding session through the normal task queue. Never capture other apps, " +
+            "settings or credentials. A denied or cancelled preview sends nothing.",
+            buildJsonObject {
+                for (field in listOf("server_id", "session_id", "feedback"))
+                    putJsonObject(field) { put("type", "string") }
+                putJsonObject("delivery") {
+                    put("type", "string")
+                    put("enum", JsonArray(listOf("steer", "queue").map(::JsonPrimitive)))
+                }
+            }, listOf("server_id", "session_id", "feedback", "delivery")),
         function("send_call_log", "Ask the user to approve sharing a sanitized voice diagnostic report " +
             "through the native Android chooser. Never automatically send it anywhere and never " +
             "include transcripts, credentials, prompts or tool output. The result only confirms " +
@@ -330,7 +367,17 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             "Supports normal coding work on the original session; include user restrictions. " +
             "Not for reading existing chat history.",
             buildJsonObject { putJsonObject("text") { put("type", "string") } }, listOf("text")),
-    )
+    ).map { tool ->
+        if (tool["name"]?.jsonPrimitive?.content !in serverAddressedTools) tool else {
+            val parameters = tool.getValue("parameters").jsonObject
+            val properties = parameters.getValue("properties").jsonObject + ("server_id" to buildJsonObject {
+                putJsonArray("type") { add("string"); add("null") }
+            })
+            JsonObject(tool + ("parameters" to JsonObject(parameters +
+                ("properties" to JsonObject(properties)) +
+                ("required" to JsonArray(parameters.getValue("required").jsonArray + JsonPrimitive("server_id"))))))
+        }
+    }
 
     private fun function(name: String, description: String, properties: JsonObject, required: List<String>) =
         buildJsonObject {
@@ -355,6 +402,13 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             }
             put("latestUserUtterance", input.utterance)
             input.appLocation?.let { put("applicationView", voiceAppLocationContext(it)) }
+            input.grant?.let { grant ->
+                putJsonObject("accessScope") {
+                    put("scope", grant.scope.name.lowercase())
+                    put("server_id", grant.serverId?.let(::JsonPrimitive) ?: JsonNull)
+                    put("session_id", grant.sessionId?.let(::JsonPrimitive) ?: JsonNull)
+                }
+            }
             if (input.typed) put("inputMode", "typed_user_message")
             putJsonArray("voiceConversationReferences") {
                 input.references.forEach { reference -> add(buildJsonObject {
@@ -372,12 +426,14 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
      */
     fun normalizedReadOnlyArguments(name: String, args: JsonObject): JsonObject {
         val fields = when (name) {
-            "read_session" -> setOf("server_id", "session_id", "cursor", "limit")
+            "read_session" -> setOf("server_id", "session_id", "cursor", "limit", "message_id", "offset")
+            "wait_for_session" -> setOf("server_id", "session_id", "task_id", "timeout_ms")
             "list_requests" -> setOf("server_id", "session_id")
             "list_sessions" -> setOf("server_id", "filter", "limit", "cursor")
             "search_sessions" -> setOf("server_id", "query", "limit", "cursor")
             "list_projects" -> setOf("server_id")
-            "list_models", "list_queued" -> setOf("session_id")
+            "list_models" -> setOf("server_id", "session_id", "directory", "query", "cursor", "limit")
+            "list_queued" -> setOf("server_id", "session_id")
             else -> return args
         }
         if (!fields.containsAll(args.keys)) return args // Reject unknown fields in validate.
@@ -387,6 +443,8 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             fields.forEach { field ->
                 put(field, args[field] ?: when (field) {
                     "limit" -> JsonPrimitive(if (name == "read_session") 8 else 20)
+                    "offset" -> JsonPrimitive(0)
+                    "timeout_ms" -> JsonPrimitive(10_000)
                     else -> JsonNull
                 })
             }
@@ -394,14 +452,24 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
     }
 
     fun validate(name: String, arguments: JsonObject) {
+        if (name in serverAddressedTools && "server_id" in arguments) {
+            val server = arguments.getValue("server_id")
+            require(server == JsonNull || server is JsonPrimitive && server.isString &&
+                server.content.length in 1..256 && server.content.none(Char::isISOControl))
+            validate(name, JsonObject(arguments - "server_id"))
+            return
+        }
         when (name) {
             "read_session", "list_requests" -> {
                 // Historical one-argument read_session calls remain valid for already-running
                 // assistant sessions. Newly advertised tools use explicit nullable scope fields.
                 val legacy = name == "read_session" && arguments.keys == setOf("cursor")
-                if (!legacy) require(arguments.keys == if (name == "read_session")
-                    setOf("server_id", "session_id", "cursor", "limit")
-                else setOf("server_id", "session_id"))
+                if (!legacy) {
+                    val required = if (name == "read_session") setOf("server_id", "session_id", "cursor", "limit")
+                        else setOf("server_id", "session_id")
+                    val allowed = if (name == "read_session") required + setOf("message_id", "offset") else required
+                    require(arguments.keys.containsAll(required) && allowed.containsAll(arguments.keys))
+                }
                 for (key in listOf("server_id", "session_id")) if (!legacy) {
                     val value = arguments[key]
                     require(value == JsonNull || value is JsonPrimitive && value.isString &&
@@ -417,6 +485,14 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                         val limit = (arguments["limit"] as? JsonPrimitive)
                             ?.takeUnless { it.isString }?.intOrNull
                         require(limit != null && limit in 1..8)
+                        val message = arguments["message_id"] ?: JsonNull
+                        require(message == JsonNull || message is JsonPrimitive && message.isString &&
+                            message.content.startsWith("msg_") && message.content.length <= 256 &&
+                            message.content.none(Char::isISOControl))
+                        val offset = (arguments["offset"] ?: JsonPrimitive(0)) as? JsonPrimitive
+                        require(offset != null && !offset.isString && offset.intOrNull != null && offset.int >= 0)
+                        require(message != JsonNull || offset.int == 0)
+                        require(message == JsonNull || cursor == JsonNull)
                     }
                 }
             }
@@ -455,20 +531,41 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                             it.content.length <= 250 && it.content.none(Char::isISOControl) } })
                 }
             }
-            "new_session_draft" -> {
-                require(arguments.keys == setOf("title"))
-                val title = (arguments["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                require(title != null && title.trim().length in 1..160 &&
-                    title.none(Char::isISOControl))
-            }
-            "create_session" -> {
-                require(arguments.keys == setOf("draft_id"))
-                val id = (arguments["draft_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                require(id != null && id.matches(Regex("draft_[a-f0-9]{32}")))
+            "new_session_draft", "create_session" -> {
+                val allowed = if (name == "new_session_draft") setOf("server_id", "directory", "title")
+                    else setOf("draft_id", "server_id", "directory", "title", "text")
+                require(allowed.containsAll(arguments.keys))
+                for (field in allowed) {
+                    val raw = arguments[field] ?: JsonNull
+                    require(raw == JsonNull || raw is JsonPrimitive && raw.isString)
+                    if (raw == JsonNull) continue
+                    val value = raw.jsonPrimitive.content
+                    when (field) {
+                        "draft_id" -> require(value.matches(Regex("draft_[a-f0-9]{32}")))
+                        "server_id" -> require(value.length in 1..256 && value.none(Char::isISOControl))
+                        "directory" -> require(value.startsWith("/") && value.length <= 2048 && value.none(Char::isISOControl))
+                        "title" -> require(value.length <= 160 && value.none(Char::isISOControl))
+                        "text" -> require(value.isNotBlank() && value.length <= VoiceDelegationProtocol.MAX_TEXT)
+                    }
+                }
+                if (name == "create_session") require(arguments["draft_id"]?.takeUnless { it == JsonNull } != null ||
+                    arguments["directory"]?.takeUnless { it == JsonNull } != null)
             }
             "list_models", "switch_model" -> {
-                require(arguments.keys == if (name == "list_models") setOf("session_id")
-                    else setOf("session_id", "provider_id", "model_id", "variant"))
+                if (name == "list_models") {
+                    require("session_id" in arguments && setOf("session_id", "directory", "query", "cursor", "limit").containsAll(arguments.keys))
+                    val directory = arguments["directory"] ?: JsonNull
+                    require(directory == JsonNull || directory is JsonPrimitive && directory.isString &&
+                        directory.content.startsWith("/") && directory.content.length <= 2048 &&
+                        directory.content.none(Char::isISOControl))
+                    for (field in listOf("query", "cursor")) {
+                        val value = arguments[field] ?: JsonNull
+                        require(value == JsonNull || value is JsonPrimitive && value.isString &&
+                            value.content.length <= (if (field == "query") 160 else 128))
+                    }
+                    val limit = (arguments["limit"] ?: JsonPrimitive(40)) as? JsonPrimitive
+                    require(limit != null && !limit.isString && limit.intOrNull in 1..50)
+                } else require(arguments.keys == setOf("session_id", "provider_id", "model_id", "variant"))
                 val value = arguments["session_id"]
                 require(value == JsonNull && name == "list_models" ||
                     value is JsonPrimitive && value.isString && value.content.startsWith("ses_") &&
@@ -534,7 +631,7 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 }
                 if (name == "list_sessions") {
                     require(arguments["filter"] in listOf(JsonNull,
-                        JsonPrimitive("running"), JsonPrimitive("needs_input"), JsonPrimitive("pinned")))
+                        JsonPrimitive("running"), JsonPrimitive("needs_input"), JsonPrimitive("pinned"), JsonPrimitive("unread")))
                 }
                 if (name == "search_sessions") {
                     val query = (arguments["query"] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -554,12 +651,26 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                         text.length <= VoiceDelegationProtocol.MAX_TEXT)
                 }
                 if (name == "wait_for_session") {
-                    val task = (arguments["task_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    require(task != null && task.matches(Regex("app_[a-f0-9]{32}")))
+                    val rawTask = arguments["task_id"]
+                    val task = (rawTask as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    require(rawTask == JsonNull || task != null && task.matches(Regex("app_[a-f0-9]{32}")))
                     val wait = (arguments["timeout_ms"] as? JsonPrimitive)
                         ?.takeUnless { it.isString }?.longOrNull
-                    require(wait != null && wait in 0..10_000)
+                    require(wait != null && wait in 0..90_000)
                 }
+            }
+            "capture_app_screenshot" -> {
+                require(arguments.keys == setOf("server_id", "session_id", "feedback", "delivery"))
+                for (field in listOf("server_id", "session_id")) {
+                    val value = arguments[field] as? JsonPrimitive
+                    require(value != null && value.isString && value.content.length in 1..256 &&
+                        value.content.none(Char::isISOControl) &&
+                        (field != "session_id" || value.content.startsWith("ses_")))
+                }
+                val feedback = arguments["feedback"] as? JsonPrimitive
+                require(feedback != null && feedback.isString && feedback.content.isNotBlank() &&
+                    feedback.content.length <= VoiceDelegationProtocol.MAX_TEXT)
+                require(arguments["delivery"] in setOf(JsonPrimitive("queue"), JsonPrimitive("steer")))
             }
             "interrupt_session" -> {
                 require(arguments.keys == setOf("server_id", "session_id"))
@@ -593,7 +704,11 @@ internal class VoiceAssistantWorker(
     private val backend: VoiceAssistantBackend,
     private val read: suspend (String, JsonObject) -> String,
     private val current: () -> Boolean,
+    private val submitOriginal: (suspend (String) -> String)?,
 ) : AutoCloseable {
+    constructor(backend: VoiceAssistantBackend, read: suspend (String, JsonObject) -> String,
+        current: () -> Boolean) : this(backend, read, current, null)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val turns = Mutex()
     private val closed = AtomicBoolean()
@@ -610,100 +725,120 @@ internal class VoiceAssistantWorker(
                     var usedSession = false
                     var submitted = false
                     var toolCount = 0
+                    val toolTurns = Mutex() // Reverse-MCP may invoke callbacks concurrently within this turn.
                     val text = withTimeout(10 * 60_000L) {
                         withContext(VoiceRouteContext(request)) {
                             VoiceRouteTrace.record(VoiceRouteStage.MODEL_REQUEST, VoiceRouteOutcome.STARTED, request = request)
                             backend.run(input) { name, arguments ->
-                            checkCurrent()
-                            VoiceRouteTrace.record(VoiceRouteStage.MODEL_TOOL_SELECTED, VoiceRouteOutcome.ACCEPTED,
-                                request = request, tool = name)
-                            val safeArguments = try {
-                                VoiceAssistantProtocol.normalizedReadOnlyArguments(name, arguments).also {
-                                    VoiceAssistantProtocol.validate(name, it)
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                // A malformed model tool call is not a media protocol failure.
-                                // Return an explicit tool result so the model can correct it.
-                                VoiceRouteTrace.record(VoiceRouteStage.TOOL_REJECTED, VoiceRouteOutcome.REJECTED,
-                                    request = request, tool = name)
-                                null
-                            }
-                            if (++toolCount > 32) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.CAPACITY)
-                            if (safeArguments == null) VoiceAssistantProtocol.error("invalid_tool_arguments")
-                            else if (name == "end_call" && !VoiceAssistantProtocol.explicitlyEndsCall(input.utterance))
-                                VoiceAssistantProtocol.error("explicit_end_request_required")
-                            else if (name == "send_call_log" && !VoiceAssistantProtocol.explicitlyRequestsCallLog(input.utterance))
-                                VoiceAssistantProtocol.error("explicit_log_request_required")
-                            else if (name == "send_message" && submitted)
-                                VoiceAssistantProtocol.error("one_coding_task_per_request")
-                            else if (name == "delegate") {
-                                if (submitted) VoiceAssistantProtocol.error("one_coding_task_per_request")
-                                else if (VoiceAssistantProtocol.explicitlyOtherSession(input.utterance)) {
-                                    // The original coding target is immutable. A mistaken model tool
-                                    // choice must not send the user's OTHER-session request there.
-                                    // No admission occurs and the model may choose send_message.
-                                    VoiceRouteTrace.record(VoiceRouteStage.TOOL_REJECTED,
-                                        VoiceRouteOutcome.REJECTED, request = request, tool = "delegate")
-                                    VoiceAssistantProtocol.error("other_session_requires_send_message")
-                                } else {
-                                    submitted = true // Never admit a second action even after an uncertain result.
-                                    val result = CompletableDeferred<String>()
-                                    val next = CompletableDeferred<VoiceReasoningDecision>()
-                                    val continuation = AtomicBoolean()
-                                    VoiceRouteTrace.record(VoiceRouteStage.TOOL_STARTED, VoiceRouteOutcome.STARTED,
-                                        request = request, tool = "delegate")
-                                    reply.complete(VoiceReasoningDecision.Delegate(safeArguments.getValue("text").jsonPrimitive.content) { output ->
-                                        check(continuation.compareAndSet(false, true)) { "Tool result already consumed" }
-                                        require(output.length <= VoiceAssistantProtocol.MAX_RESULT)
-                                        val status = runCatching { Json.parseToJsonElement(output).jsonObject["status"]?.jsonPrimitive?.content }.getOrNull()
-                                        VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED,
-                                            if (status in setOf("failed", "rejected")) VoiceRouteOutcome.FAILED
-                                            else VoiceRouteOutcome.COMPLETED, request = request, tool = "delegate")
-                                        result.complete(output)
-                                        try { next.await() } catch (e: CancellationException) {
-                                            next.cancel(e); ownerJob.cancel(e); throw e
-                                        }
-                                    })
-                                    reply = next
-                                    result.await().also { output ->
-                                        // Explicit failed admission is safe to explain after the target is retired.
-                                        val status = runCatching { Json.parseToJsonElement(output).jsonObject["status"]?.jsonPrimitive?.content }.getOrNull()
-                                        if (status !in setOf("failed", "rejected")) usedSession = true
-                                    }
-                                }
-                            } else {
-                                VoiceRouteTrace.record(VoiceRouteStage.TOOL_STARTED, VoiceRouteOutcome.STARTED,
-                                    request = request, tool = name)
-                                try {
-                                    if (name == "send_message") submitted = true
-                                    read(name, safeArguments).also {
-                                        require(it.length <= VoiceAssistantProtocol.MAX_RESULT)
-                                        val status = runCatching {
-                                            Json.parseToJsonElement(it).jsonObject["status"]?.jsonPrimitive?.content
-                                        }.getOrNull()
-                                        if (name in setOf("read_session", "session_status") && status != "failed")
-                                            usedSession = true
-                                        VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED,
-                                            if (status == "failed") VoiceRouteOutcome.FAILED else VoiceRouteOutcome.COMPLETED,
+                                // Reverse-MCP callbacks run in a different scope; install request
+                                // authority on every invocation, not just around backend.run.
+                                withContext(VoiceRouteContext(request) + VoiceAdmissionContext(input.admissionCurrent)) {
+                                    toolTurns.withLock {
+                                        checkCurrent()
+                                        VoiceRouteTrace.record(VoiceRouteStage.MODEL_TOOL_SELECTED, VoiceRouteOutcome.ACCEPTED,
                                             request = request, tool = name)
+                                        val safeArguments = try {
+                                            VoiceAssistantProtocol.normalizedReadOnlyArguments(name, arguments).also {
+                                                VoiceAssistantProtocol.validate(name, it)
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            // A malformed model tool call is not a media protocol failure.
+                                            // Return an explicit tool result so the model can correct it.
+                                            VoiceRouteTrace.record(VoiceRouteStage.TOOL_REJECTED, VoiceRouteOutcome.REJECTED,
+                                                request = request, tool = name)
+                                            null
+                                        }
+                                        if (++toolCount > 32) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.CAPACITY)
+                                        if (safeArguments == null) VoiceAssistantProtocol.error("invalid_tool_arguments")
+                                        else if (name !in readOnlyTools && !input.admissionCurrent())
+                                            VoiceAssistantProtocol.error("new_input_before_admission")
+                                        else if (name == "end_call" && !VoiceAssistantProtocol.explicitlyEndsCall(input.utterance))
+                                            VoiceAssistantProtocol.error("explicit_end_request_required")
+                                        else if (name == "send_call_log" && !VoiceAssistantProtocol.explicitlyRequestsCallLog(input.utterance))
+                                            VoiceAssistantProtocol.error("explicit_log_request_required")
+                                        else if (codingSubmission(name, safeArguments) && submitted)
+                                            VoiceAssistantProtocol.error("one_coding_task_per_request")
+                                        else if (name == "delegate") {
+                                            if (submitted) VoiceAssistantProtocol.error("one_coding_task_per_request")
+                                            else if (VoiceAssistantProtocol.explicitlyOtherSession(input.utterance)) {
+                                                // The original coding target is immutable. A mistaken model tool
+                                                // choice must not send the user's OTHER-session request there.
+                                                // No admission occurs and the model may choose send_message.
+                                                VoiceRouteTrace.record(VoiceRouteStage.TOOL_REJECTED,
+                                                    VoiceRouteOutcome.REJECTED, request = request, tool = "delegate")
+                                                VoiceAssistantProtocol.error("other_session_requires_send_message")
+                                            } else if (submitOriginal != null) {
+                                                submitted = true
+                                                try {
+                                                    submitOriginal.invoke(safeArguments.getValue("text").jsonPrimitive.content).also {
+                                                        require(it.length <= VoiceAssistantProtocol.MAX_RESULT)
+                                                        // Registry receipts/results carry their own exact scope and
+                                                        // remain explainable when no original binding exists.
+                                                    }
+                                                } catch (e: CancellationException) { throw e }
+                                                catch (e: VoiceDelegationFailure) { VoiceAssistantProtocol.error(e.reason.name.lowercase()) }
+                                            } else {
+                                                submitted = true // Never admit a second action even after an uncertain result.
+                                                val result = CompletableDeferred<String>()
+                                                val next = CompletableDeferred<VoiceReasoningDecision>()
+                                                val continuation = AtomicBoolean()
+                                                VoiceRouteTrace.record(VoiceRouteStage.TOOL_STARTED, VoiceRouteOutcome.STARTED,
+                                                    request = request, tool = "delegate")
+                                                reply.complete(VoiceReasoningDecision.Delegate(safeArguments.getValue("text").jsonPrimitive.content) { output ->
+                                                    check(continuation.compareAndSet(false, true)) { "Tool result already consumed" }
+                                                    require(output.length <= VoiceAssistantProtocol.MAX_RESULT)
+                                                    val status = runCatching { Json.parseToJsonElement(output).jsonObject["status"]?.jsonPrimitive?.content }.getOrNull()
+                                                    VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED,
+                                                        if (status in setOf("failed", "rejected")) VoiceRouteOutcome.FAILED
+                                                        else VoiceRouteOutcome.COMPLETED, request = request, tool = "delegate")
+                                                    result.complete(output)
+                                                    try { next.await() } catch (e: CancellationException) {
+                                                        next.cancel(e); ownerJob.cancel(e); throw e
+                                                    }
+                                                })
+                                                reply = next
+                                                result.await().also { output ->
+                                                    // Explicit failed admission is safe to explain after the target is retired.
+                                                    val status = runCatching { Json.parseToJsonElement(output).jsonObject["status"]?.jsonPrimitive?.content }.getOrNull()
+                                                    if (status !in setOf("failed", "rejected")) usedSession = true
+                                                }
+                                            }
+                                        } else {
+                                            VoiceRouteTrace.record(VoiceRouteStage.TOOL_STARTED, VoiceRouteOutcome.STARTED,
+                                                request = request, tool = name)
+                                            try {
+                                                if (codingSubmission(name, safeArguments)) submitted = true
+                                                read(name, safeArguments).also {
+                                                    require(it.length <= VoiceAssistantProtocol.MAX_RESULT)
+                                                    val status = runCatching {
+                                                        Json.parseToJsonElement(it).jsonObject["status"]?.jsonPrimitive?.content
+                                                    }.getOrNull()
+                                                    if ((name == "session_status" ||
+                                                            name == "read_session" && safeArguments.keys == setOf("cursor")) &&
+                                                        status != "failed") usedSession = true
+                                                    VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED,
+                                                        if (status == "failed") VoiceRouteOutcome.FAILED else VoiceRouteOutcome.COMPLETED,
+                                                        request = request, tool = name)
+                                                }
+                                            }
+                                            catch (e: CancellationException) { throw e }
+                                            catch (e: VoiceDelegationFailure) {
+                                                VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED, VoiceRouteOutcome.FAILED,
+                                                    request = request, tool = name, reason = e.reason)
+                                                VoiceAssistantProtocol.error(e.reason.name.lowercase())
+                                            } catch (e: Exception) {
+                                                if (name !in setOf("read_session", "session_status", "list_requests",
+                                                        "list_sessions", "search_sessions", "list_projects", "list_models",
+                                                        "list_queued", "list_servers", "local_runtime_status")) throw e
+                                                VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED, VoiceRouteOutcome.FAILED,
+                                                    request = request, tool = name)
+                                                VoiceAssistantProtocol.error("read_unavailable")
+                                            }
+                                        }
                                     }
                                 }
-                                catch (e: CancellationException) { throw e }
-                                catch (e: VoiceDelegationFailure) {
-                                    VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED, VoiceRouteOutcome.FAILED,
-                                        request = request, tool = name, reason = e.reason)
-                                    VoiceAssistantProtocol.error(e.reason.name.lowercase())
-                                } catch (e: Exception) {
-                                    if (name !in setOf("read_session", "session_status", "list_requests",
-                                            "list_sessions", "search_sessions", "list_projects", "list_models",
-                                            "list_queued", "list_servers", "local_runtime_status")) throw e
-                                    VoiceRouteTrace.record(VoiceRouteStage.TOOL_COMPLETED, VoiceRouteOutcome.FAILED,
-                                        request = request, tool = name)
-                                    VoiceAssistantProtocol.error("read_unavailable")
-                                }
-                            }
                             }
                         }
                     }
@@ -723,6 +858,14 @@ internal class VoiceAssistantWorker(
         }
         try { first.await() } catch (e: CancellationException) { job.cancel(e); throw e }
     }
+
+    private val readOnlyTools = setOf("read_session", "session_status", "list_requests",
+        "list_sessions", "search_sessions", "list_projects", "list_models", "list_queued",
+        "list_servers", "local_runtime_status", "wait_for_session")
+
+    private fun codingSubmission(name: String, arguments: JsonObject): Boolean =
+        name in setOf("send_message", "capture_app_screenshot") ||
+            name == "create_session" && arguments["text"]?.takeUnless { it == JsonNull } != null
 
     private fun checkCurrent() {
         if (closed.get() || !current()) throw CancellationException("Voice assistant ended")

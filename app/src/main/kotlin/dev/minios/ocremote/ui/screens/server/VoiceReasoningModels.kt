@@ -61,7 +61,7 @@ internal fun voiceReasoningSelectionReady(
     phone: VoicePhoneAccessState,
     subscription: dev.minios.ocremote.data.voice.PhoneSubscriptionState = dev.minios.ocremote.data.voice.PhoneSubscriptionState(),
 ): Boolean = when (selection.source) {
-    VoiceReasoningSource.SESSION_MODEL -> models.loaded && !models.loading && models.sessionModel != null
+    VoiceReasoningSource.UNSELECTED -> false
     VoiceReasoningSource.SERVER_MODEL -> models.loaded && !models.loading &&
         reasoningModel(models.providers, selection.serverProvider, selection.serverModel) != null
     VoiceReasoningSource.PHONE_RESPONSES -> phone.ready && selection.phoneModel.isNotBlank() &&

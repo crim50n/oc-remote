@@ -11,10 +11,13 @@ import dev.minios.ocremote.data.repository.ServerConnectionSnapshot
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
+import dev.minios.ocremote.domain.model.Message
 import dev.minios.ocremote.domain.model.MessageWithParts
 import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.domain.model.Session
+import dev.minios.ocremote.domain.model.SessionStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
@@ -78,6 +81,36 @@ class VoiceAppReadTools @Inject constructor(
         catch (_: Exception) { null }
         return result?.takeIf { serverUnchanged(serverId, read) }
     }
+
+    /** A creation/reasoning directory must be a real project or the explicitly selected session location. */
+    internal suspend fun projectLocation(
+        serverId: String, directory: String?, originalId: String? = null,
+    ): VoiceSessionDraftLocation? {
+        val read = activeServer(serverId) ?: return null
+        val original = originalId?.let { id ->
+            resolve(buildJsonObject { put("server_id", serverId); put("session_id", id) }, serverId, id)
+        }
+        val selected = directory ?: original?.session?.directory ?: return null
+        if (selected.isBlank() || selected.length > 4096 || selected.any(Char::isISOControl)) return null
+        if (original != null && original.connection == read.connection && original.revision == read.revision &&
+            original.session.directory == selected && current(original)) {
+            return VoiceSessionDraftLocation(serverId, read.connection, read.revision, selected,
+                original.session.projectId.takeIf { it.isNotBlank() }, original.session.workspaceId)
+        }
+        val projects = try { withTimeoutOrNull(10_000L) { api.listProjects(read.connection) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null } ?: return null
+        val project = projects.singleOrNull { project ->
+            !project.isArchived && selected in
+                (listOf(project.worktree, project.path) + listOfNotNull(project.directory) + project.sandboxes)
+        } ?: return null
+        if (!serverUnchanged(serverId, read)) return null
+        return VoiceSessionDraftLocation(serverId, read.connection, read.revision, selected,
+            project.id.takeIf { it.isNotBlank() })
+    }
+
+    internal suspend fun projectLocationCurrent(location: VoiceSessionDraftLocation, originalId: String? = null): Boolean =
+        projectLocation(location.serverId, location.directory, originalId) == location
 
     /** Verify an exact root session on the saved connected server even when not in UI cache. */
     internal suspend fun resolvedRootSession(serverId: String, sessionId: String): Scope? {
@@ -212,20 +245,123 @@ class VoiceAppReadTools @Inject constructor(
                 serverId, originalId)
         }, ::current, currentCall, serverId)
 
-    internal fun sessionActions(serverId: String, originalId: String, currentCall: () -> Boolean) =
-        VoiceSessionActions(OpenCodeVoiceSessionActionsGateway(api), { id ->
-            resolve(buildJsonObject { put("server_id", serverId); put("session_id", id) },
-                serverId, originalId)
-        }, ::current, originalId, currentCall,
+    internal fun sessionActions(
+        serverId: String,
+        originalId: String?,
+        currentCall: () -> Boolean,
+        grant: VoiceAssistantGrant = VoiceAssistantGrant(VoiceAssistantScope.SERVER, serverId),
+        navigation: VoiceAppNavigation? = null,
+        submitCreated: suspend (String, String, String) -> String? = { _, _, _ -> null },
+    ): VoiceSessionActions {
+        val visibleDrafts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        lateinit var actions: VoiceSessionActions
+        actions = VoiceSessionActions(OpenCodeVoiceSessionActionsGateway(api), { id ->
+            if (!grant.allowsSession(serverId, id)) null else
+                resolve(buildJsonObject { put("server_id", serverId); put("session_id", id) }, serverId, originalId)
+        }, { scope -> grant.allowsSession(scope.serverId, scope.session.id) && current(scope) },
+            originalId, currentCall,
             running = { scope ->
-                events.sessionStatuses.value[scope.serverId + ":" + scope.session.id] is
-                    dev.minios.ocremote.domain.model.SessionStatus.Busy
+                events.sessionStatuses.value[scope.serverId + ":" + scope.session.id] is SessionStatus.Busy
             }, confirmInterrupt = { scope ->
-                approval.request(scope.serverId, scope.session.id, scope.session.id,
-                    "interrupt_session",
-                    "Stop the running task in this OpenCode session? Existing changes will not be undone.",
-                    currentCall)
+                approval.request(scope.serverId, scope.session.id, scope.session.id, "interrupt_session",
+                    "Stop the running task in this OpenCode session? Existing changes will not be undone.", currentCall)
+            },
+            resolveDraft = { requestedServer, directory ->
+                val selectedServer = requestedServer ?: serverId
+                if (!grant.allowsSessionCreation || !grant.allowsServer(selectedServer)) null else
+                    projectLocation(selectedServer, directory, originalId.takeIf { selectedServer == serverId })
+            },
+            draftCurrent = { location ->
+                currentCall() && grant.allowsSessionCreation && grant.allowsServer(location.serverId) &&
+                    projectLocationCurrent(location, originalId.takeIf { location.serverId == serverId })
+            },
+            showDraft = { id, location, title ->
+                visibleDrafts += id
+                navigation?.showDraft(id, location.serverId, location.directory, title, currentCall,
+                    dismissed = { actions.cancelDraft(id) }) { changedTitle, text ->
+                    actions.submitNativeDraft(id, changedTitle, text)
+                    actions.createdDraft(id)
+                } == true
+            },
+            openSession = { location, session ->
+                // The verified create response supplies the real project context for the existing Chat route.
+                events.forServer(location.serverId).upsertSession(location.serverId, session)
+                navigation?.open(location.serverId, session.id, verifiedRemoteRoot = true) == true
+            },
+            submitCreated = { location, session, text ->
+                if (!currentCall() || !grant.allowsSession(location.serverId, session.id)) null
+                else submitCreated(location.serverId, session.id, text)
+            },
+            activeTask = { scope ->
+                val observed = api.getSession(scope.connection, scope.session.id, scope.session.directory)
+                val same = observed.id == scope.session.id && observed.directory == scope.session.directory &&
+                    observed.projectId == scope.session.projectId && observed.time.created == scope.session.time.created &&
+                    observed.parentId == null && !observed.isArchived && !observed.isVoiceReasoning
+                val busy = observed.time.busy
+                if (same && busy != null && busy > (observed.time.idle ?: -1L) && current(scope))
+                    "busy:" + busy else null
+            },
+            discardDraft = { id -> visibleDrafts.remove(id); navigation?.dismissDraft(id, notifyOwner = false) },
+            onClosed = { visibleDrafts.forEach { navigation?.dismissDraft(it) }; visibleDrafts.clear() },
+            boundServerId = serverId,
+            retainCreatedMessage = { location, session, text, recovery ->
+                navigation?.retainCreatedMessage(location.serverId, session.id, text, recovery) == true
             })
+        return actions
+    }
+
+    /**
+     * Observe an existing session without owning or submitting its work. A null task_id uses
+     * this path; exact admitted voice-task receipts remain in VoiceScopedTasks.
+     */
+    internal suspend fun waitForSession(
+        args: JsonObject, defaultServerId: String, defaultSessionId: String?,
+        callCurrent: () -> Boolean = { true },
+    ): String {
+        VoiceAssistantProtocol.validate("wait_for_session", args)
+        require(args["task_id"] == null || args["task_id"] == JsonNull)
+        val timeout = args["timeout_ms"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.long ?: 90_000L
+        require(timeout in 0..90_000)
+        if (!callCurrent()) return error("call_closed")
+        val started = System.nanoTime()
+        // Zero requests one fresh bounded snapshot; it does not skip the read or start polling.
+        val scope = withTimeoutOrNull(if (timeout == 0L) 10_000L else minOf(timeout, 10_000L)) {
+            resolve(args, defaultServerId, defaultSessionId)
+        } ?: return error("unknown_or_disconnected_session")
+        if (!callCurrent()) return error("call_closed")
+        val remaining = if (timeout == 0L) 0L else
+            (timeout - (System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1)
+        return voiceObserveSession(scope.serverId, scope.session.id, remaining,
+            read = { sessionObservation(scope) },
+            current = { callCurrent() && current(scope) }).toString()
+    }
+
+    private suspend fun sessionObservation(scope: Scope): VoiceSessionWaitSnapshot {
+        val session = api.getSession(scope.connection, scope.session.id, scope.session.directory)
+        require(session.id == scope.session.id && session.parentId == null && !session.isArchived &&
+            !session.isVoiceReasoning && session.directory == scope.session.directory &&
+            session.projectId == scope.session.projectId && session.time.created == scope.session.time.created)
+        val statuses = api.listSessionStatuses(scope.connection, scope.session.directory)
+        // Both status APIs enumerate active sessions. A just-finished status read may race the
+        // earlier session GET; a newer busy timestamp conservatively waits for the next sample.
+        val status = statuses[session.id] ?: if ((session.time.busy ?: 0L) > (session.time.idle ?: 0L))
+            SessionStatus.Busy else SessionStatus.Idle
+        val permissions = api.listPendingPermissions(scope.connection, scope.session.directory)
+            .count { it.sessionId == session.id }
+        val questions = api.listPendingQuestions(scope.connection, scope.session.directory)
+            .count { it.sessionId == session.id }
+        val reply = if (status == SessionStatus.Idle && permissions == 0 && questions == 0) {
+            val page = api.listMessagesPage(scope.connection, session.id, 8,
+                directory = scope.session.directory)
+            require(page.messages.size <= 8 && page.messages.all { message ->
+                message.info.sessionId == session.id &&
+                    message.parts.all { it.sessionId == session.id && it.messageId == message.info.id }
+            })
+            page.messages.asReversed().firstOrNull { it.info is Message.Assistant }
+                ?.takeIf { it.info.time.completed != null }
+        } else null
+        return VoiceSessionWaitSnapshot(status, permissions, questions, reply)
+    }
 
     internal suspend fun execute(
         name: String, args: JsonObject, defaultServerId: String, defaultSessionId: String?,
@@ -238,11 +374,20 @@ class VoiceAppReadTools @Inject constructor(
             withTimeoutOrNull(20_000L) {
                 when (name) {
                     "read_session" -> {
-                        val limit = args.getValue("limit").jsonPrimitive.int
+                        val messageId = args["message_id"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content
+                        val offset = args["offset"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.int ?: 0
                         val cursor = args["cursor"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content
-                        voiceReadSessionProjection(scope.serverId, scope.session.id,
-                            api.listMessagesPage(scope.connection, scope.session.id, limit,
-                                cursor, directory = scope.session.directory), limit)
+                        if (messageId != null) {
+                            require(cursor == null)
+                            voiceReadMessageProjection(scope.serverId, scope.session.id, messageId,
+                                api.getMessage(scope.connection, scope.session.id, messageId), offset)
+                        } else {
+                            require(offset == 0)
+                            val limit = args.getValue("limit").jsonPrimitive.int
+                            voiceReadSessionProjection(scope.serverId, scope.session.id,
+                                api.listMessagesPage(scope.connection, scope.session.id, limit,
+                                    cursor, directory = scope.session.directory), limit)
+                        }
                     }
                     "list_requests" -> {
                         val permissions = api.listPendingPermissions(scope.connection, scope.session.directory)
@@ -309,20 +454,155 @@ internal fun voiceReadSessionProjection(
     put("nextCursor", page.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
     putJsonArray("messages") {
         page.messages.asReversed().forEach { message ->
-            add(buildJsonObject {
-                put("message_id", message.info.id)
-                put("role", message.info.role)
-                put("created", message.info.time.created)
-                put("text", message.parts.filterIsInstance<Part.Text>()
-                    .filter { it.ignored != true }
-                    .joinToString("\n") { it.text }.take(2000))
-                putJsonArray("tools") {
-                    message.parts.filterIsInstance<Part.Tool>().take(12).forEach { part ->
-                        add(part.tool.take(64))
-                    }
-                }
-            })
+            add(voiceReadMessageEntry(sessionId, message, 0, 2000))
         }
+    }
+}
+
+/**
+ * Character paging is separate from the history cursor. Every returned next_offset addresses
+ * the same verified message; ignored parts, tool output and hidden reasoning never enter text.
+ */
+internal fun voiceReadMessageProjection(
+    serverId: String, sessionId: String, messageId: String, message: MessageWithParts, offset: Int,
+): JsonObject {
+    require(message.info.id == messageId)
+    return buildJsonObject {
+        put("status", "ok")
+        put("read_kind", "message")
+        put("server_id", serverId)
+        put("session_id", sessionId)
+        put("historyIsPartial", true)
+        put("nextCursor", JsonNull)
+        putJsonArray("messages") { add(voiceReadMessageEntry(sessionId, message, offset, 6000)) }
+    }
+}
+
+private fun voiceReadMessageEntry(
+    sessionId: String, message: MessageWithParts, offset: Int, maxCharacters: Int,
+): JsonObject {
+    require(message.info.sessionId == sessionId &&
+        message.parts.all { it.sessionId == sessionId && it.messageId == message.info.id })
+    require(message.info.id.length in 1..256 && message.info.id.none(Char::isISOControl))
+    val text = message.parts.asSequence().filterIsInstance<Part.Text>()
+        .filter { it.ignored != true }.joinToString("\n") { it.text }
+    require(offset in 0..text.length)
+    require(offset == 0 || offset == text.length ||
+        !(text[offset].isLowSurrogate() && text[offset - 1].isHighSurrogate()))
+    // Bound both characters and serialized JSON size. A control-heavy message must not make
+    // an otherwise valid page exceed the tool result budget. Never split a surrogate pair.
+    var end = offset
+    var encoded = 0
+    val encodedBudget = maxCharacters * 2
+    while (end < text.length) {
+        val count = if (text[end].isHighSurrogate() && end + 1 < text.length &&
+            text[end + 1].isLowSurrogate()) 2 else 1
+        val cost = if (count == 2) 2 else when (text[end]) {
+            '"', '\\' -> 2
+            in '\u0000'..'\u001f' -> 6
+            else -> 1
+        }
+        if (end - offset + count > maxCharacters || encoded + cost > encodedBudget) break
+        end += count
+        encoded += cost
+    }
+    return buildJsonObject {
+        put("message_id", message.info.id)
+        put("role", message.info.role)
+        put("created", message.info.time.created)
+        put("text", text.substring(offset, end))
+        put("offset", offset)
+        put("total_characters", text.length)
+        put("truncated", end < text.length)
+        put("next_offset", if (end < text.length) JsonPrimitive(end) else JsonNull)
+        putJsonArray("tools") {
+            message.parts.filterIsInstance<Part.Tool>().take(12).forEach { part ->
+                add(part.tool.take(64).filterNot(Char::isISOControl))
+            }
+        }
+    }
+}
+
+internal data class VoiceSessionWaitSnapshot(
+    val status: SessionStatus,
+    val permissions: Int = 0,
+    val questions: Int = 0,
+    val latestReply: MessageWithParts? = null,
+) {
+    init { require(permissions >= 0 && questions >= 0) }
+}
+
+private class VoiceObservationScopeChanged : Exception()
+
+/** A bounded read-only observation, never a receipt for a task admitted by this voice call. */
+internal suspend fun voiceObserveSession(
+    serverId: String, sessionId: String, timeoutMs: Long,
+    read: suspend () -> VoiceSessionWaitSnapshot,
+    current: suspend () -> Boolean,
+): JsonObject {
+    require(timeoutMs in 0..90_000)
+    var last: VoiceSessionWaitSnapshot? = null
+    fun failure(reason: String) = buildJsonObject {
+        put("status", "failed")
+        put("observation", "session")
+        put("server_id", serverId)
+        put("session_id", sessionId)
+        put("reason", reason)
+        put("instruction", "No task was sent, cancelled or confirmed complete.")
+    }
+    val finished = try {
+        withTimeoutOrNull(if (timeoutMs == 0L) 10_000L else timeoutMs) {
+            do {
+                if (!current()) throw VoiceObservationScopeChanged()
+                val next = read()
+                next.latestReply?.let { reply ->
+                    require(reply.info is Message.Assistant)
+                    voiceReadMessageEntry(sessionId, reply, 0, 6000)
+                }
+                if (!current()) throw VoiceObservationScopeChanged()
+                last = next
+                if (timeoutMs == 0L || next.permissions > 0 || next.questions > 0 || next.status == SessionStatus.Idle)
+                    return@withTimeoutOrNull true
+                delay(750)
+            } while (true)
+            @Suppress("UNREACHABLE_CODE")
+            false
+        }
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: VoiceObservationScopeChanged) {
+        return failure("session_scope_changed")
+    } catch (_: Exception) {
+        return failure("read_unavailable")
+    }
+    // A cancellation at the deadline must not publish data after the call/server was retired.
+    val stillCurrent = try { withTimeoutOrNull(1000L) { current() } == true }
+    catch (cancel: CancellationException) { throw cancel }
+    catch (_: Exception) { return failure("read_unavailable") }
+    if (!stillCurrent) return failure("session_scope_changed")
+    val snapshot = last
+    val state = when {
+        snapshot == null -> "unknown"
+        snapshot.permissions > 0 || snapshot.questions > 0 -> "needs_input"
+        snapshot.status == SessionStatus.Idle -> "idle"
+        else -> "running"
+    }
+    return buildJsonObject {
+        put("status", "observed")
+        put("observation", "session")
+        put("task_correlated", false)
+        put("server_id", serverId)
+        put("session_id", sessionId)
+        put("session_status", state)
+        put("timed_out", finished != true)
+        put("pending_permissions", snapshot?.permissions?.let(::JsonPrimitive) ?: JsonNull)
+        put("pending_questions", snapshot?.questions?.let(::JsonPrimitive) ?: JsonNull)
+        put("latest_reply", if (state == "idle" && finished == true)
+            snapshot?.latestReply?.let { voiceReadMessageEntry(sessionId, it, 0, 6000) } ?: JsonNull
+            else JsonNull)
+        put("instruction", "This is the observed session state and its latest reply, not completion " +
+            "of a particular voice task. No task was sent or cancelled. Read any truncated reply " +
+            "with read_session using its message_id and next_offset; a timeout does not stop server work.")
     }
 }
 

@@ -58,7 +58,7 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
     // Clicking Send / the IME send action explicitly commits the displayed draft. A still
     // composing last word must not leave the button disabled after the call connects.
     val send = { if (canSend) { field = field.copy(composition = null); onSend() } }
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("voiceTextComposer"),
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("voiceTextComposer").hideInAppScreenshots(),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(value = field, onValueChange = {
             if (state.phase == VoicePhase.ACTIVE && it.text.length <= 4096 && '\u0000' !in it.text) { field = it; onChanged(it.text) }

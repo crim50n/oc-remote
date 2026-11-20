@@ -43,7 +43,7 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
         val values = store.data.first()
         val saved = values[REASONING_SOURCE]
         // Unknown persisted sources must not silently select another authentication path.
-        val source = if (saved == null) VoiceReasoningSource.SESSION_MODEL else
+        val source = if (saved == null || saved == "SESSION_MODEL") VoiceReasoningSource.UNSELECTED else
             VoiceReasoningSource.entries.singleOrNull { it.name == saved }
                 ?: throw IllegalStateException("Unsupported saved reasoning source")
         return VoiceReasoningSelection(source, values[REASONING_SERVER_MODEL].orEmpty(),

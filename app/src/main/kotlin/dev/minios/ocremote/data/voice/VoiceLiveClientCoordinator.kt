@@ -47,8 +47,8 @@ internal class VoiceLiveClientCoordinator(
     private var transcriptOverflowed = false
     private var consumedThrough = -1L
     private var latestInputEnd = -1L
-    private var revision = 0L
-    private var closed = false
+    @Volatile private var revision = 0L
+    @Volatile private var closed = false
 
     /** Counts/phases only; no text, arbitrary IDs or target details in diagnostics. */
     fun phases(): Map<Phase, Int> = requests.values.groupingBy { it.phase }.eachCount()
@@ -152,7 +152,8 @@ internal class VoiceLiveClientCoordinator(
         request.phase = Phase.REASONING
         requests[id] = request
         VoiceRouteTrace.record(VoiceRouteStage.INPUT_RECEIVED, VoiceRouteOutcome.ACCEPTED, request = id)
-        reason.invoke(id, VoiceReasoningInput(text, references, pending, typed = true, requestId = id))
+        reason.invoke(id, VoiceReasoningInput(text, references, pending, typed = true, requestId = id,
+            admissionCurrent = admissionGate(request.revision)))
         return true
     }
 
@@ -213,7 +214,8 @@ internal class VoiceLiveClientCoordinator(
                 val conversation = transcripts.filter { it.start >= frontier && it.end <= request.offset }
                     .sortedWith(compareBy({ it.start }, { it.end }))
                 VoiceRouteTrace.record(VoiceRouteStage.INPUT_RECEIVED, VoiceRouteOutcome.ACCEPTED, request = request.id)
-                val input = VoiceReasoningInput(utterance, references, conversation, requestId = request.id)
+                val input = VoiceReasoningInput(utterance, references, conversation, requestId = request.id,
+                    admissionCurrent = admissionGate(request.revision))
                 reason.invoke(request.id, input)
                 return@forEach
             }
@@ -276,7 +278,10 @@ internal class VoiceLiveClientCoordinator(
 
     fun reasoningCurrent(id: String): Boolean = live() && requests[id]?.phase == Phase.REASONING
 
-    private fun dispatch(request: Request, tool: VoiceDelegationToolCall) {
+    private fun dispatch(request: Request, proposed: VoiceDelegationToolCall) {
+        val tool = VoiceDelegationToolCall(proposed.id, proposed.name, proposed.arguments, proposed.dialect,
+            proposed.delegationId, proposed.responseId, proposed.delivery, proposed.attachments,
+            admissionCurrent = admissionGate(request.revision))
         request.phase = Phase.DISPATCHED // Linearize before callback, including synchronous output.
         if (!claim(tool)) protocolFailure()
         when (val result = dispatch(tool)) {
@@ -391,6 +396,10 @@ internal class VoiceLiveClientCoordinator(
             typedResult(result)
         }
     }
+
+    /** Capture a value, never the actor-owned mutable request map, for IO/MCP callbacks. */
+    private fun admissionGate(expectedRevision: Long): () -> Boolean =
+        { !closed && revision == expectedRevision && current() }
 
     private fun live() = !closed && current()
 

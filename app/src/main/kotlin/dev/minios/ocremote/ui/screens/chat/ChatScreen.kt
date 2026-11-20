@@ -11,6 +11,7 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.ui.components.backIcon
 import dev.minios.ocremote.ui.components.forwardIcon
 import dev.minios.ocremote.ui.components.mirrorForRtl
+import dev.minios.ocremote.ui.screens.server.hideInAppScreenshots
 import dev.minios.ocremote.ui.components.undoIcon
 
 import androidx.compose.animation.AnimatedVisibility
@@ -2316,7 +2317,7 @@ fun ChatScreen(
             }
 
             if (!isTerminalMode && uiState.sessionLoaded && uiState.parentSessionId == null) {
-            Column(chatWidthModifier) {
+            Column(chatWidthModifier.hideInAppScreenshots()) {
             val uncertainPrompts by viewModel.uncertainPrompts.collectAsState()
             UncertainPromptBar(uncertainPrompts, viewModel::copyPendingToDraft, viewModel::dismissPendingCopy)
             InboxQueueBar(queuedInbox, inboxActions, isServerConnected) { id, delivery ->

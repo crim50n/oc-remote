@@ -108,7 +108,11 @@ class VoiceServerTransportTest {
                     request.url.encodedPath == "/api/session/ses_target/prompt" ->
                         FixtureResponse("""{"data":{"id":"msg_voice","sessionID":"ses_target","type":"user","delivery":"steer","payload":{"text":"Inspect only"}}}""")
                     request.url.encodedPath == "/api/session" -> {
-                        scratch = request.jsonBody(json)
+                        // A server session includes its persisted identity beyond the create payload.
+                        scratch = JsonObject(request.jsonBody(json) + mapOf(
+                            "projectID" to JsonPrimitive("project"),
+                            "time" to buildJsonObject { put("created", 2) },
+                        ))
                         FixtureResponse(buildJsonObject { put("data", scratch) }.toString())
                     }
                     request.url.encodedPath.endsWith("/generate") -> FixtureResponse("""{"data":{"text":"reasoning answer"}}""")

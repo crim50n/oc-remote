@@ -77,9 +77,12 @@ class VoiceAppToolsTest {
             assertThrows(IllegalArgumentException::class.java) {
                 VoiceAssistantProtocol.validate(name, buildJsonObject { put("session_id", "not-a-session") })
             }
+            VoiceAssistantProtocol.validate(name, buildJsonObject {
+                put("session_id", "ses_a"); put("server_id", "server2")
+            })
             assertThrows(IllegalArgumentException::class.java) {
                 VoiceAssistantProtocol.validate(name, buildJsonObject {
-                    put("session_id", "ses_a"); put("server_id", "server2")
+                    put("session_id", "ses_a"); put("server_id", "server2"); put("credentials", "PRIVATE")
                 })
             }
         }

@@ -24,11 +24,16 @@ class VoiceInteractionActionsTest {
         var permissionRequest: PermissionRequest? = null
         var formRequest: QuestionRequest? = null
         var writes = 0
+        var reads = 0
         var failAfterWrite = false
-        override suspend fun permissions(scope: VoiceAppReadTools.Scope) =
-            listOfNotNull(permissionRequest)
-        override suspend fun questions(scope: VoiceAppReadTools.Scope) =
-            listOfNotNull(formRequest)
+        override suspend fun permissions(scope: VoiceAppReadTools.Scope): List<PermissionRequest> {
+            reads++
+            return listOfNotNull(permissionRequest)
+        }
+        override suspend fun questions(scope: VoiceAppReadTools.Scope): List<QuestionRequest> {
+            reads++
+            return listOfNotNull(formRequest)
+        }
         override suspend fun permission(scope: VoiceAppReadTools.Scope, id: String, decision: String, note: String?): Boolean {
             writes++; if (failAfterWrite) error("Lost ACK"); return true
         }
@@ -137,4 +142,28 @@ class VoiceInteractionActionsTest {
         assertNull(hub.pending.value)
         after.join()
     }
+    @Test fun foreignServerCannotReachResolutionReadsOrNativeApprovalAndResolverCannotSubstituteScope() = runTest {
+        val backend = Backend().apply { permissionRequest = pending }
+        var resolves = 0
+        var approvals = 0
+        var resolvedServer = "srv"
+        var resolvedSession = session
+        val actions = VoiceInteractionActions(backend, { _, _, _, _ -> approvals++; true },
+            { resolves++; VoiceAppReadTools.Scope(resolvedServer, resolvedSession,
+                ServerConnection("https://fixture.invalid", null), ServerConnectionSnapshot(true, true, 1, 1)) },
+            { true }, { true }, "srv")
+        actions.observeListRequests(list())
+        fun params(server: String?) = args("server_id" to (server?.let(::JsonPrimitive) ?: JsonNull),
+            "session_id" to JsonPrimitive("ses_a"), "request_id" to JsonPrimitive("per_1"),
+            "decision" to JsonPrimitive("once"), "note" to JsonNull)
+        assertEquals("scope_denied", reason(actions.execute("reply_permission", params("other"))))
+        assertEquals(0, resolves)
+        resolvedServer = "other"
+        assertEquals("scope_denied", reason(actions.execute("reply_permission", params("srv"))))
+        resolvedServer = "srv"
+        resolvedSession = session.copy(id = "ses_replacement")
+        assertEquals("scope_denied", reason(actions.execute("reply_permission", params(null))))
+        assertEquals(0, backend.reads + backend.writes + approvals)
+    }
+
 }

@@ -1,6 +1,7 @@
 package dev.minios.ocremote.data.voice
 
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.PromptPart
 import dev.minios.ocremote.data.api.PermissionRequest
 import dev.minios.ocremote.data.repository.ServerConnectionSnapshot
 import kotlinx.coroutines.test.*
@@ -17,6 +18,7 @@ class VoiceScopedTasksTest {
         var afterAdmitPending = VoicePendingRequests()
         val attempted = mutableListOf<Triple<String, String, String>>()
         val deliveries = mutableListOf<String>()
+        val attachments = mutableListOf<Pair<String, List<PromptPart>>>()
         val completed = mutableSetOf<String>()
         override fun isCurrent(target: VoiceCodingTarget) = true
         override suspend fun preflight(target: VoiceCodingTarget, requireIdle: Boolean) = Unit
@@ -30,6 +32,11 @@ class VoiceScopedTasksTest {
         override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String): VoicePromptAdmission {
             deliveries += delivery
             return admit(target, promptId, text)
+        }
+        override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String,
+            delivery: String, parts: List<PromptPart>): VoicePromptAdmission {
+            attachments += target.sessionId to parts.toList()
+            return admit(target, promptId, text, delivery)
         }
         override suspend fun reply(target: VoiceCodingTarget, promptId: String) =
             if (promptId in completed) VoiceCodingReply.Final("done:" + target.sessionId + ":" + promptId)
@@ -62,6 +69,72 @@ class VoiceScopedTasksTest {
         } finally {
             tasks.close()
         }
+    }
+
+    @Test fun screenshotUsesTheNamedSessionExistingLedgerAndBoundedTaskReceipt() = runTest {
+        val repo = Repo()
+        val tasks = VoiceScopedTasks(this, VoiceCallIdentity("screenshot-call", 1), repo,
+            { _, session -> target(session) }, { true })
+        val image = PromptPart(type = "file", mime = "image/png", filename = "app.png",
+            url = "data:image/png;base64,iVBORw0KGgo=")
+        try {
+            val receiptText = tasks.send("server1", "ses_feedback", "inspect this screen", "queue", listOf(image))
+            val receipt = Json.parseToJsonElement(receiptText).jsonObject
+            assertEquals("queued", receipt.getValue("status").jsonPrimitive.content)
+            assertFalse(receiptText.contains(image.url!!))
+            runCurrent()
+            assertEquals(listOf("ses_feedback" to listOf(image)), repo.attachments)
+            assertEquals(listOf("queue"), repo.deliveries)
+            assertEquals(1, repo.attempted.size)
+            val prompt = receipt.getValue("prompt_id").jsonPrimitive.content
+            repo.completed += prompt
+            advanceTimeBy(1000); runCurrent()
+            val result = Json.parseToJsonElement(tasks.waitFor(receipt.getValue("task_id").jsonPrimitive.content,
+                "server1", "ses_feedback", 0)).jsonObject
+            assertEquals("completed", result.getValue("status").jsonPrimitive.content)
+            assertEquals(prompt, result.getValue("prompt_id").jsonPrimitive.content)
+            assertEquals(1, repo.attempted.size)
+        } finally { tasks.close() }
+    }
+
+    @Test fun screenshotBudgetIsCallWideAndCompletedResultsDoNotReleaseRetainedPayloads() = runTest {
+        val repo = Repo()
+        val image = PromptPart(type = "file", mime = "image/png", filename = "app.png",
+            url = "data:image/png;base64,iVBORw0KGgo=")
+        val tasks = VoiceScopedTasks(this, VoiceCallIdentity("bounded-screenshots", 1), repo,
+            { _, session -> target(session) }, { true }, maxAttachmentChars = image.url!!.length * 2)
+        try {
+            val first = Json.parseToJsonElement(tasks.send("server1", "ses_a", "first", "steer", listOf(image))).jsonObject
+            runCurrent()
+            repo.completed += first.getValue("prompt_id").jsonPrimitive.content
+            advanceTimeBy(1000); runCurrent()
+            assertEquals("completed", Json.parseToJsonElement(tasks.waitFor(
+                first.getValue("task_id").jsonPrimitive.content, "server1", "ses_a", 0)).jsonObject
+                .getValue("status").jsonPrimitive.content)
+            val second = Json.parseToJsonElement(tasks.send("server1", "ses_b", "second", "steer", listOf(image))).jsonObject
+            assertEquals("queued", second.getValue("status").jsonPrimitive.content)
+            val rejected = Json.parseToJsonElement(tasks.send("server1", "ses_c", "third", "steer", listOf(image))).jsonObject
+            assertEquals("attachment_capacity", rejected.getValue("reason").jsonPrimitive.content)
+            val textOnly = Json.parseToJsonElement(tasks.send("server1", "ses_c", "text is still allowed")).jsonObject
+            assertEquals("queued", textOnly.getValue("status").jsonPrimitive.content)
+            runCurrent()
+            assertEquals(listOf("ses_a", "ses_b", "ses_c"), repo.attempted.map { it.first })
+            assertEquals(listOf(listOf(image), listOf(image), emptyList<PromptPart>()), repo.attachments.map { it.second })
+        } finally { tasks.close() }
+    }
+
+    @Test fun invalidScreenshotCannotResolveATargetOrEnqueueWork() = runTest {
+        val repo = Repo()
+        var resolutions = 0
+        val tasks = VoiceScopedTasks(this, VoiceCallIdentity("invalid-screenshot", 1), repo,
+            { _, session -> resolutions++; target(session) }, { true })
+        try {
+            val receipt = Json.parseToJsonElement(tasks.send("server1", "ses_feedback", "inspect", "steer",
+                listOf(PromptPart("file", url = "file:///private/credentials", mime = "image/png", filename = "app.png")))).jsonObject
+            assertEquals("invalid_arguments", receipt.getValue("reason").jsonPrimitive.content)
+            assertEquals(0, resolutions)
+            assertTrue(repo.attempted.isEmpty())
+        } finally { tasks.close() }
     }
 
     @Test fun differentSessionsRetainTargetsAcrossOutOfOrderReplies() = runTest {

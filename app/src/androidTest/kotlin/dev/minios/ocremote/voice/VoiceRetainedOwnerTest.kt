@@ -16,6 +16,7 @@ import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.ui.screens.server.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,23 +74,49 @@ class VoiceRetainedOwnerTest {
                 ))
                 fun viewModel() = VoiceViewModel(json, connections, handle(), context, servers, events, preferences, registry)
                 val original = viewModel().also { first.put("voice", it) }
-                val operation = scope.launch {
-                    runtime.run(launch, MutableStateFlow(VoiceCallStatus(VoiceCallPhase.ACTIVE)),
-                        original.controller::stop, { it }) { awaitCancellation() }
+                withTimeout(2_000) { original.setup.first { it.preferencesLoaded } }
+                val stopped = CompletableDeferred<Unit>()
+                val model = VoiceModel("gpt-realtime-2.1", "openai", listOf("webrtc"), true)
+                val models: suspend (() -> Boolean) -> VoiceModels = { VoiceModels(listOf(model), model.model) }
+                val media: suspend (VoiceModel, String, String, Boolean, () -> Boolean, () -> Unit,
+                    (VoiceTranscriptUpdate) -> Unit) -> Unit = { _, _, _, _, current, ready, _ ->
+                    val identity = requireNotNull(original.controller.activeCallIdentity())
+                    assertTrue(current())
+                    try {
+                        runtime.run(launch, MutableStateFlow(VoiceCallStatus(VoiceCallPhase.ACTIVE)),
+                            original.controller::stop, { it }, ownerCallId = identity.id) {
+                            ready()
+                            awaitCancellation()
+                        }
+                    } finally { stopped.complete(Unit) }
                 }
-                yield()
-                assertTrue(runtime.isAdmitted("retained-call"))
+                // Replace only I/O boundaries. The real controller still admits the explicit Start
+                // and generates the identity used by the production registry/FGS retention guard.
+                VoiceController::class.java.getDeclaredField("models").apply { isAccessible = true }
+                    .set(original.controller, models)
+                VoiceController::class.java.getDeclaredField("call").apply { isAccessible = true }
+                    .set(original.controller, media)
+                original.controller.executionMode(false)
+                original.controller.open()
+                withTimeout(2_000) { original.controller.state.first { it.loaded && it.phase == VoicePhase.IDLE } }
+                original.controller.permissionResult(requireNotNull(original.controller.permissionRequest()), true)
+                withTimeout(2_000) { original.controller.state.first { it.phase == VoicePhase.ACTIVE } }
+                val admitted = requireNotNull(runtime.state.value)
+                assertEquals(requireNotNull(original.controller.activeCallIdentity()).id, admitted.ownerCallId)
+                assertTrue(runtime.isAdmitted(admitted.id))
+                assertNotNull(registry.presentation(admitted))
                 original.foregroundStopped()
                 first.clear()
-                assertTrue(runtime.isCurrent("retained-call"))
+                assertTrue(runtime.isCurrent(admitted.id))
                 val returned = viewModel().also { second.put("voice", it) }
                 assertSame(original.controller, returned.controller)
                 assertSame(original.setup, returned.setup)
+                assertNotNull(registry.presentation(admitted))
                 assertEquals(1, promotions)
                 assertNull(runtime.launch("expired"))
-                runtime.end("retained-call")
-                operation.join()
-                assertNull(runtime.launch("retained-call"))
+                runtime.end(admitted.id)
+                withTimeout(2_000) { stopped.await() }
+                assertNull(runtime.launch(admitted.id))
                 second.clear()
             }
         } finally {

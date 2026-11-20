@@ -1,5 +1,7 @@
 package dev.minios.ocremote.data.voice
 
+import dev.minios.ocremote.data.api.PromptPart
+import dev.minios.ocremote.data.api.v2PromptBody
 import dev.minios.ocremote.data.api.OpenCodeV2Api
 import dev.minios.ocremote.data.api.OpenCodeHttpException
 import dev.minios.ocremote.data.api.ServerConnection
@@ -76,17 +78,25 @@ internal class V2VoiceDelegationRepository(
         target.revision.connected && target.revision.matchesConfiguration &&
             snapshot(target.serverId, target.connection) == target.revision
 
-    override suspend fun preflight(target: VoiceCodingTarget, requireIdle: Boolean) {
+    override suspend fun preflight(target: VoiceCodingTarget, requireIdle: Boolean) =
+        preflightSession(target, requireRoute = true)
+
+    override suspend fun preflightObservation(target: VoiceCodingTarget) =
+        preflightSession(target, requireRoute = false)
+
+    private suspend fun preflightSession(target: VoiceCodingTarget, requireRoute: Boolean) {
         val data = scoped(target, sessionPath(target.sessionId),
             operation = VoiceServerOperation.GET_TARGET_SESSION).dataObject()
         checkVoiceTarget(data)
-        if (data.string("id") != target.sessionId || identity(data) != target.identity)
+        val observed = identity(data)
+        if (data.string("id") != target.sessionId || !sameVoiceSessionIdentity(observed, target.identity) ||
+            requireRoute && observed != target.identity)
             fail(VoiceDelegationFailure.Reason.TARGET_CHANGED)
         val time = data.obj("time") ?: fail(VoiceDelegationFailure.Reason.PROTOCOL)
         if (time["archived"] !in listOf(null, JsonNull)) fail(VoiceDelegationFailure.Reason.TARGET_DELETED)
-        // requireIdle is retained for existing launch callers. Both modes now permit active work
-        // and queued input: delivery=steer is promoted at the next safe step, not an interrupt.
-        // Permissions/forms are checked separately by the bridge immediately before admission.
+        // New admissions retain the exact route snapshot. An acknowledged prompt remains observable
+        // after a later model/agent selection; its session identity and connection must stay unchanged.
+        // Legacy requireIdle permits active work; pending approvals are checked before admission.
     }
 
     override suspend fun pending(target: VoiceCodingTarget): VoicePendingRequests = guarded(target) {
@@ -128,6 +138,136 @@ internal class V2VoiceDelegationRepository(
         return voiceCodingContext(target, session, messages)
     }
 
+    fun isCurrent(scope: VoiceReasoningServerScope): Boolean =
+        scope.revision.connected && scope.revision.matchesConfiguration &&
+            snapshot(scope.serverId, scope.connection) == scope.revision
+
+    private suspend fun serverPreflight(scope: VoiceReasoningServerScope) {
+        if (!isCurrent(scope)) fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+        if (!VoiceServerTransport.allows(scope.connection.baseUrl) ||
+            ServerProtocolRegistry.resolve(client, json, scope.connection) != ServerProtocol.V2)
+            fail(VoiceDelegationFailure.Reason.UNSUPPORTED)
+        val info = serverScoped(scope, "/api/info", operation = VoiceServerOperation.GET_INFO)
+        if (!supportsVoiceSteer(info.string("version"))) fail(VoiceDelegationFailure.Reason.UNSUPPORTED)
+    }
+
+    /** Explicit server/project catalog without choosing an existing coding session. */
+    suspend fun reasoningProviders(scope: VoiceReasoningServerScope): List<ProviderInfo> {
+        serverPreflight(scope)
+        val providers = serverScoped(scope, "/api/provider",
+            operation = VoiceServerOperation.GET_PROVIDERS).dataArray()
+        val models = JsonArray(serverScoped(scope, "/api/model", query = mapOf("types" to "chat"),
+            operation = VoiceServerOperation.GET_MODELS).dataArray().filter {
+            (it as? JsonObject)?.string("type") in setOf(null, "chat")
+        })
+        val catalog = V2Protocol.providers(json, providers, models)
+        return catalog.all.filter { it.id in catalog.connected }.map {
+            ProviderInfo(id = it.id, name = it.name, models = it.models)
+        }
+    }
+
+    suspend fun reasoningSession(scope: VoiceReasoningServerScope, selectedModel: JsonObject,
+        toolsNamespace: String? = null): VoiceServerReasoning {
+        serverPreflight(scope)
+        val model = voiceReasoningRequestModel(selectedModel)
+        val id = "ses_" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val permissions = reasoningPermissions(toolsNamespace)
+        val created = serverScoped(scope, "/api/session", HttpMethod.Post, buildJsonObject {
+            put("id", id); put("title", "Voice reasoning"); put("model", model)
+            putJsonObject("location") { put("directory", scope.directory) }
+            put("permissions", permissions)
+            putJsonObject("metadata") { put("ocRemoteVoiceReasoning", true) }
+        }, expectedStatus = HttpStatusCode.OK, operation = VoiceServerOperation.POST_REASONING_SESSION)
+        validateScratch(created, id, model, scope.directory, VoiceScratchOperation.CREATE_ACK, permissions)
+        val confirmed = serverScoped(scope, sessionPath(id), expectedStatus = HttpStatusCode.OK,
+            operation = VoiceServerOperation.GET_REASONING_SESSION)
+        validateScratch(confirmed, id, model, scope.directory, VoiceScratchOperation.CREATED_READ, permissions)
+        val identity = identity(confirmed.dataObject())
+        if (scope.projectId != null && identity.projectId != scope.projectId)
+            fail(VoiceDelegationFailure.Reason.TARGET_CHANGED)
+        val observer = VoiceCodingTarget(scope.serverId, scope.connection, scope.revision, id, identity)
+        return VoiceServerReasoning(id, model, permissions, observer)
+    }
+
+    private fun ownedReasoning(scope: VoiceReasoningServerScope, session: VoiceServerReasoning): VoiceCodingTarget {
+        val owned = session.observer ?: fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+        if (owned.serverId != scope.serverId || owned.connection != scope.connection ||
+            owned.revision != scope.revision || owned.directory != scope.directory ||
+            owned.sessionId != session.id || !session.id.startsWith("ses_") || !isCurrent(scope))
+            fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+        return owned
+    }
+
+    suspend fun askAssistant(scope: VoiceReasoningServerScope, session: VoiceServerReasoning, prompt: String): String {
+        require(prompt.length <= 32 * 1024)
+        val observer = ownedReasoning(scope, session)
+        val read = serverScoped(scope, sessionPath(session.id),
+            operation = VoiceServerOperation.GET_REASONING_SESSION)
+        validateScratch(read, session.id, session.model, scope.directory,
+            VoiceScratchOperation.GENERATE_READ, session.permissions)
+        if (identity(read.dataObject()) != observer.identity) fail(VoiceDelegationFailure.Reason.TARGET_CHANGED)
+        val promptId = "msg_" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val ack = serverScoped(scope, sessionPath(session.id) + "/prompt", HttpMethod.Post, buildJsonObject {
+            put("id", promptId); put("text", prompt); put("resume", true); put("delivery", "steer")
+        }, operation = VoiceServerOperation.POST_ASSISTANT_PROMPT).dataObject()
+        if (ack.string("id") != promptId || ack.string("sessionID") != session.id ||
+            ack.string("type") != "user" || ack.obj("payload")?.string("text") != prompt ||
+            ack.string("delivery") != "steer")
+            fail(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            when (val answer = reply(observer, promptId, requireRoute = true)) {
+                is VoiceCodingReply.Final -> return answer.text
+                VoiceCodingReply.Waiting -> delay(300)
+            }
+        }
+    }
+
+    suspend fun assistantSocket(scope: VoiceReasoningServerScope, name: String): DefaultClientWebSocketSession {
+        require(name.matches(Regex("voice_[a-f0-9]{24}")))
+        if (!isCurrent(scope)) fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+        val base = scope.connection.baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        return client.webSocketSession {
+            url(base + "/api/experimental/client-mcp")
+            scope.connection.authHeader?.let { header(HttpHeaders.Authorization, it) }
+            directoryHeader(scope.directory); parameter("name", name)
+        }.also { socket ->
+            if (!isCurrent(scope)) {
+                socket.coroutineContext[Job]?.cancel()
+                fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+            }
+        }
+    }
+
+    suspend fun stopAssistant(scope: VoiceReasoningServerScope, session: VoiceServerReasoning) {
+        ownedReasoning(scope, session)
+        serverScoped(scope, sessionPath(session.id) + "/interrupt", HttpMethod.Post,
+            operation = VoiceServerOperation.STOP_ASSISTANT)
+    }
+
+    suspend fun closeReasoning(scope: VoiceReasoningServerScope, session: VoiceServerReasoning) {
+        ownedReasoning(scope, session)
+        serverScoped(scope, sessionPath(session.id), HttpMethod.Delete,
+            operation = VoiceServerOperation.DELETE_REASONING_SESSION)
+    }
+
+    private suspend fun serverScoped(
+        scope: VoiceReasoningServerScope, path: String, method: HttpMethod = HttpMethod.Get,
+        body: JsonObject? = null, query: Map<String, String?> = emptyMap(),
+        expectedStatus: HttpStatusCode? = null, operation: VoiceServerOperation,
+    ): JsonObject {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent(scope)) fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+        return try {
+            call(scope.connection, path, method, body, scope.directory, query, expectedStatus, operation).also {
+                currentCoroutineContext().ensureActive()
+                if (!isCurrent(scope)) fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (failure: VoiceDelegationFailure) { throw failure }
+        catch (error: Exception) { throw sanitized(error) }
+    }
+
     /** Same V2 provider/model catalog adapters as chat; chat models only, no defaults or secrets. */
     suspend fun reasoningProviders(target: VoiceCodingTarget): List<ProviderInfo> {
         preflight(target, requireIdle = false)
@@ -146,20 +286,26 @@ internal class V2VoiceDelegationRepository(
     override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String): VoicePromptAdmission =
         admit(target, promptId, text, "steer")
 
-    override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String): VoicePromptAdmission {
+    override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String): VoicePromptAdmission =
+        admit(target, promptId, text, delivery, emptyList())
+
+    override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String,
+        attachments: List<PromptPart>): VoicePromptAdmission {
         require(promptId.startsWith("msg_") && promptId.length <= 256)
         require(text.isNotBlank() && text.length <= VoiceDelegationProtocol.MAX_TEXT)
         require(delivery in setOf("steer", "queue"))
-        val ack = scoped(target, "${sessionPath(target.sessionId)}/prompt", HttpMethod.Post, buildJsonObject {
-            put("id", promptId)
-            put("text", text)
-            put("delivery", delivery)
-            put("resume", true)
-            // No model/agent/account changes. The selected session's exact existing route is inherited.
-        }, operation = VoiceServerOperation.POST_CODING_PROMPT).dataObject()
+        require(validVoiceAttachments(attachments))
+        val body = if (attachments.isEmpty()) buildJsonObject {
+            put("id", promptId); put("text", text); put("delivery", delivery); put("resume", true)
+        } else JsonObject(v2PromptBody(promptId, listOf(PromptPart(type = "text", text = text)) + attachments) +
+            ("delivery" to JsonPrimitive(delivery)))
+        // No model/agent/account changes. Files follow the native chat adapter.
+        val ack = scoped(target, "${sessionPath(target.sessionId)}/prompt", HttpMethod.Post, body,
+            operation = VoiceServerOperation.POST_CODING_PROMPT).dataObject()
         if (ack.string("id") != promptId || ack.string("sessionID") != target.sessionId ||
             ack.string("type") != "user" || ack.obj("payload")?.string("text") != text ||
-            ack.string("delivery") != delivery)
+            ack.string("delivery") != delivery ||
+            attachments.isNotEmpty() && ack.obj("payload")?.get("files") != body["files"])
             fail(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION)
         return VoicePromptAdmission(target.sessionId, promptId)
     }
@@ -194,10 +340,11 @@ internal class V2VoiceDelegationRepository(
         validateScratch(created, id, model, target.directory, VoiceScratchOperation.CREATE_ACK, reasoningPermissions(toolsNamespace))
         // Bind the documented full create acknowledgement to one authoritative read of that ID.
         // No retry/replayed create, envelope fallback or generation before exact validation.
-        validateScratch(scoped(target, sessionPath(id), expectedStatus = HttpStatusCode.OK,
-            operation = VoiceServerOperation.GET_REASONING_SESSION),
-            id, model, target.directory, VoiceScratchOperation.CREATED_READ, reasoningPermissions(toolsNamespace))
-        return VoiceServerReasoning(id, model, reasoningPermissions(toolsNamespace))
+        val confirmed = scoped(target, sessionPath(id), expectedStatus = HttpStatusCode.OK,
+            operation = VoiceServerOperation.GET_REASONING_SESSION)
+        validateScratch(confirmed, id, model, target.directory, VoiceScratchOperation.CREATED_READ, reasoningPermissions(toolsNamespace))
+        val observer = VoiceCodingTarget(target.serverId, target.connection, target.revision, id, identity(confirmed.dataObject()))
+        return VoiceServerReasoning(id, model, reasoningPermissions(toolsNamespace), observer)
     }
 
     suspend fun reason(target: VoiceCodingTarget, session: VoiceServerReasoning, prompt: String): String {
@@ -258,8 +405,13 @@ internal class V2VoiceDelegationRepository(
     /** Native agent prompt/tool loop, not the stateless /generate JSON-router seam. */
     suspend fun askAssistant(target: VoiceCodingTarget, session: VoiceServerReasoning, prompt: String): String {
         require(session.id != target.sessionId && prompt.length <= 32 * 1024)
-        validateScratch(scoped(target, sessionPath(session.id), operation = VoiceServerOperation.GET_REASONING_SESSION),
-            session.id, session.model, target.directory, VoiceScratchOperation.GENERATE_READ, session.permissions)
+        val observer = session.observer ?: fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+        if (observer.serverId != target.serverId || observer.connection != target.connection ||
+            observer.revision != target.revision || observer.directory != target.directory || observer.sessionId != session.id)
+            fail(VoiceDelegationFailure.Reason.STALE_SCOPE)
+        val read = scoped(target, sessionPath(session.id), operation = VoiceServerOperation.GET_REASONING_SESSION)
+        validateScratch(read, session.id, session.model, target.directory, VoiceScratchOperation.GENERATE_READ, session.permissions)
+        if (identity(read.dataObject()) != observer.identity) fail(VoiceDelegationFailure.Reason.TARGET_CHANGED)
         val promptId = "msg_" + java.util.UUID.randomUUID().toString().replace("-", "")
         val ack = scoped(target, "${sessionPath(session.id)}/prompt", HttpMethod.Post, buildJsonObject {
             put("id", promptId); put("text", prompt); put("resume", true); put("delivery", "steer")
@@ -267,11 +419,10 @@ internal class V2VoiceDelegationRepository(
         if (ack.string("id") != promptId || ack.string("sessionID") != session.id ||
             ack.string("type") != "user" || ack.obj("payload")?.string("text") != prompt)
             fail(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION)
-        // This view is used ONLY for observing our owned assistant, never selecting/admitting a coding target.
-        val observer = VoiceCodingTarget(target.serverId, target.connection, target.revision, session.id, target.identity)
+        // Observe only the confirmed app-owned scratch identity, never the original coding route.
         while (true) {
             currentCoroutineContext().ensureActive()
-            when (val answer = reply(observer, promptId)) {
+            when (val answer = reply(observer, promptId, requireRoute = true)) {
                 is VoiceCodingReply.Final -> return answer.text
                 VoiceCodingReply.Waiting -> delay(300)
             }
@@ -300,7 +451,8 @@ internal class V2VoiceDelegationRepository(
      * Keep those cases pending; neither an empty/failed read nor an old idle is completion.
      * These bounded reads are not an atomic server snapshot, so scope is rechecked on return.
      */
-    private suspend fun backgroundSettled(target: VoiceCodingTarget, observation: VoiceReplyObservation): Boolean {
+    private suspend fun backgroundSettled(target: VoiceCodingTarget, observation: VoiceReplyObservation,
+        requireRoute: Boolean): Boolean {
         val finalAt = observation.idleAt ?: fail(VoiceDelegationFailure.Reason.PROTOCOL)
         suspend fun hasJobs(): Boolean {
             val jobs = scoped(target, "/api/experimental/job", query = mapOf(
@@ -339,9 +491,13 @@ internal class V2VoiceDelegationRepository(
         }
         val parent = scoped(target, sessionPath(target.sessionId),
             operation = VoiceServerOperation.GET_TARGET_SESSION).dataObject()
-        if (parent.string("id") != target.sessionId || identity(parent) != target.identity)
+        val observed = identity(parent)
+        if (parent.string("id") != target.sessionId || !sameVoiceSessionIdentity(observed, target.identity) ||
+            requireRoute && observed != target.identity)
             fail(VoiceDelegationFailure.Reason.TARGET_CHANGED)
+        if (!requireRoute) checkVoiceTarget(parent)
         val time = parent.obj("time") ?: fail(VoiceDelegationFailure.Reason.PROTOCOL)
+        if (time["archived"] !in listOf(null, JsonNull)) fail(VoiceDelegationFailure.Reason.TARGET_DELETED)
         if ((time.number("busy") ?: 0L) > (time.number("idle") ?: 0L)) return false
         return !hasJobs()
     }
@@ -360,7 +516,10 @@ internal class V2VoiceDelegationRepository(
             operation = VoiceServerOperation.DELETE_REASONING_SESSION)
     }
 
-    override suspend fun reply(target: VoiceCodingTarget, promptId: String): VoiceCodingReply {
+    override suspend fun reply(target: VoiceCodingTarget, promptId: String): VoiceCodingReply =
+        reply(target, promptId, requireRoute = false)
+
+    private suspend fun reply(target: VoiceCodingTarget, promptId: String, requireRoute: Boolean): VoiceCodingReply {
         val descending = mutableListOf<JsonObject>()
         val ids = hashSetOf<String>()
         val cursors = hashSetOf<String>()
@@ -384,7 +543,7 @@ internal class V2VoiceDelegationRepository(
                 val observation = observeVoiceCodingReply(descending.asReversed(), promptId)
                 if (observation.reply is VoiceCodingReply.Final &&
                     (observation.children.isNotEmpty() || observation.shells.isNotEmpty()) &&
-                    !backgroundSettled(target, observation)) return VoiceCodingReply.Waiting
+                    !backgroundSettled(target, observation, requireRoute)) return VoiceCodingReply.Waiting
                 return observation.reply
             }
             if (cursor == null) {
@@ -395,12 +554,12 @@ internal class V2VoiceDelegationRepository(
                 pending.singleOrNull()?.let {
                     val item = it as? JsonObject ?: fail(VoiceDelegationFailure.Reason.PROTOCOL)
                     if (item.string("sessionID") != target.sessionId || item.string("type") != "user" ||
-                        item.string("delivery") != "steer")
+                        item.string("delivery") !in setOf("queue", "steer"))
                         fail(VoiceDelegationFailure.Reason.AMBIGUOUS_REPLY)
                 }
                 // Projection and inbox reads are not atomic: consumption may move our admitted ID
                 // into history between these reads. Absence in both snapshots is not ambiguity.
-                // The bridge's original deadline bounds further observation; never re-admit.
+                // The call owns further exact-ID observation; never re-admit.
                 return VoiceCodingReply.Waiting
             }
             if (!cursors.add(requireNotNull(cursor))) fail(VoiceDelegationFailure.Reason.HISTORY_LIMIT)
@@ -572,7 +731,8 @@ internal class V2VoiceDelegationRepository(
 }
 
 internal class VoiceServerReasoning(val id: String, val model: JsonObject,
-    val permissions: JsonArray = reasoningPermissions()) {
+    val permissions: JsonArray = reasoningPermissions(),
+    val observer: VoiceCodingTarget? = null) {
     override fun toString() = "VoiceServerReasoning(redacted)"
 }
 

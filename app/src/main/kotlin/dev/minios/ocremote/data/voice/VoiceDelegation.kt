@@ -1,5 +1,6 @@
 package dev.minios.ocremote.data.voice
 
+import dev.minios.ocremote.data.api.PromptPart
 import dev.minios.ocremote.data.api.PermissionRequest
 import dev.minios.ocremote.data.api.QuestionRequest
 import dev.minios.ocremote.data.api.ServerConnection
@@ -29,6 +30,15 @@ internal data class VoiceCodingIdentity(
     val model: JsonObject?,
 )
 
+/** Mutable model/agent selection is not the identity of an already admitted prompt. */
+internal fun sameVoiceSessionIdentity(a: VoiceCodingIdentity, b: VoiceCodingIdentity) =
+    a.directory == b.directory && a.projectId == b.projectId && a.created == b.created
+
+/** One writer and quarantine for a fixed server/session, even across explicit route changes. */
+internal fun sameVoiceCodingScope(a: VoiceCodingTarget, b: VoiceCodingTarget) =
+    a.key == b.key && a.connection == b.connection && a.revision == b.revision &&
+        sameVoiceSessionIdentity(a.identity, b.identity)
+
 internal class VoicePendingRequests(
     val permissions: List<PermissionRequest> = emptyList(),
     val questions: List<QuestionRequest> = emptyList(),
@@ -51,6 +61,8 @@ internal interface VoiceDelegationRepository {
     fun isCurrent(target: VoiceCodingTarget): Boolean
     /** Exact identity/steer-contract validation. Legacy requireIdle no longer rejects running work. */
     suspend fun preflight(target: VoiceCodingTarget, requireIdle: Boolean)
+    /** Read-only observation of an acknowledged prompt may outlive an explicit model/agent change. */
+    suspend fun preflightObservation(target: VoiceCodingTarget) = preflight(target, requireIdle = false)
     suspend fun pending(target: VoiceCodingTarget): VoicePendingRequests
     /** Exactly one mutation attempt. Transport failures may have admitted the supplied ID. */
     suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String): VoicePromptAdmission
@@ -59,6 +71,12 @@ internal interface VoiceDelegationRepository {
     suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String): VoicePromptAdmission {
         if (delivery != "steer") throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
         return admit(target, promptId, text)
+    }
+    /** App-approved attachments use the exact same one-shot admission contract. */
+    suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String, delivery: String,
+        attachments: List<PromptPart>): VoicePromptAdmission {
+        if (attachments.isNotEmpty()) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
+        return admit(target, promptId, text, delivery)
     }
     suspend fun reply(target: VoiceCodingTarget, promptId: String): VoiceCodingReply
 }
@@ -70,7 +88,7 @@ internal class VoiceDelegationFailure(
     enum class Reason {
         UNSUPPORTED, INVALID_TOOL, INVALID_ARGUMENTS, STALE_SCOPE, TARGET_DELETED, TARGET_CHANGED, TARGET_BUSY,
         AUTH, NETWORK, REJECTED, PROTOCOL, HISTORY_LIMIT, AMBIGUOUS_REPLY, RUN_FAILED, NO_FINAL_REPLY,
-        CAPACITY, DUPLICATE_MISMATCH, TIMEOUT, UNCERTAIN_ADMISSION, DELIVERY,
+        CAPACITY, DUPLICATE_MISMATCH, TIMEOUT, UNCERTAIN_ADMISSION, DELIVERY, NEW_INPUT_BEFORE_ADMISSION,
     }
 }
 
@@ -91,7 +109,11 @@ internal class VoiceDelegationToolCall(
     val delegationId: String? = null,
     val responseId: String? = null,
     val delivery: String = "steer",
+    attachments: List<PromptPart> = emptyList(),
+    /** Check only before admission. This must never retire an already submitted prompt. */
+    val admissionCurrent: () -> Boolean = { true },
 ) {
+    val attachments = attachments.toList()
     override fun toString() = "VoiceDelegationToolCall(redacted)"
 }
 
@@ -146,3 +168,17 @@ internal sealed interface VoiceDelegationDispatch {
     data class Duplicate(val promptId: String) : VoiceDelegationDispatch
     data class Rejected(val reason: VoiceDelegationFailure.Reason) : VoiceDelegationDispatch
 }
+
+
+/** Screenshot bytes may only enter through native capture/preview, never arbitrary model paths. */
+internal fun validVoiceAttachments(parts: List<PromptPart>): Boolean =
+    parts.size <= 1 && parts.all {
+        it.type == "file" && it.mime == "image/png" && it.text == null &&
+            it.path == null && it.source == null && it.filename?.let { name ->
+                name.length in 1..128 && name.endsWith(".png") && name.none(Char::isISOControl) &&
+                    '/' !in name && '\\' !in name
+            } == true && it.url?.let { uri ->
+                uri.startsWith("data:image/png;base64,") && uri.length <= 4 * 1024 * 1024 &&
+                    uri.length > "data:image/png;base64,".length
+            } == true
+    }

@@ -6,6 +6,7 @@ import dev.minios.ocremote.data.repository.ServerConnectionSnapshot
 import dev.minios.ocremote.data.voice.VoiceAppReadTools
 import dev.minios.ocremote.data.voice.VoiceSessionActions
 import dev.minios.ocremote.data.voice.VoiceSessionActionsGateway
+import dev.minios.ocremote.data.voice.VoiceSessionDraftLocation
 import dev.minios.ocremote.domain.model.Session
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -19,9 +20,10 @@ class VoiceSessionActionsContractTest {
         serverId = "one", time = Session.Time(1, 2))
     private class Api : VoiceSessionActionsGateway {
         var writes = 0
-        override suspend fun create(scope: VoiceAppReadTools.Scope, title: String): Session {
+        override suspend fun create(location: VoiceSessionDraftLocation, title: String): Session {
             writes++
-            return scope.session.copy(id = "ses_new", title = title)
+            return Session("ses_new", title = title, directory = location.directory,
+                projectId = location.projectId.orEmpty(), time = Session.Time(1, 2))
         }
         override suspend fun models(scope: VoiceAppReadTools.Scope) =
             ProviderCatalogResponse(emptyList())
@@ -42,7 +44,7 @@ class VoiceSessionActionsContractTest {
             if (id == "ses_original") VoiceAppReadTools.Scope(
                 "one", source, ServerConnection("https://fixture.invalid", null),
                 ServerConnectionSnapshot(true, true, 1, 1)) else null
-        }, { true }, "ses_original", { alive })
+        }, { true }, "ses_original", { alive }, showDraft = { _, _, _ -> true })
         fun args(key: String, value: JsonElement) =
             buildJsonObject { put(key, value) }
         val draft = Json.parseToJsonElement(actions.execute(

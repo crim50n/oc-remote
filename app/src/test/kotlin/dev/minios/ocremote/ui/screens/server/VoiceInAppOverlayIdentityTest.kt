@@ -41,4 +41,13 @@ class VoiceInAppOverlayIdentityTest {
     @Test fun endedCallDoesNotCreatePresentation() {
         assertFalse(sameActiveVoiceCall(VoiceCallSnapshot("old", first), null))
     }
+
+    @Test fun globalCallsRequireBothExactRuntimeAndControllerIdentity() {
+        val global = VoiceCallSnapshot("global", null, ownerCallId = "owner-1")
+        assertTrue(sameActiveVoiceCall(global, global.copy(status = VoiceCallStatus(VoiceCallPhase.ACTIVE))))
+        assertFalse(sameActiveVoiceCall(global, global.copy(id = "next-global")))
+        assertFalse(sameActiveVoiceCall(global, global.copy(ownerCallId = "other-owner")))
+        assertFalse(sameActiveVoiceCall(global, global.copy(ownerCallId = null)))
+        assertFalse(sameActiveVoiceCall(global, global.copy(launch = first)))
+    }
 }
