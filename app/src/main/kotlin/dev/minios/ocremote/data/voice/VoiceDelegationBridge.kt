@@ -24,8 +24,9 @@ internal class VoiceDelegationBinding internal constructor(
     override fun toString() = "VoiceDelegationBinding(redacted)"
 }
 
-/** Task observation budget. Ordinary background reviews can exceed the old 90-second window. */
+/** Admission/text submission budget; accepted coding work is observed for the lifetime of its call. */
 internal const val VOICE_CODING_WAIT_MS = 300_000L
+private const val CODING_OBSERVATION_READ_MS = 30_000L
 
 /**
  * Serialized admission, bounded concurrent result observers and pending FIFO, with a fail-closed
@@ -69,6 +70,7 @@ internal class VoiceDelegationBridge(
         @Volatile var state: VoiceDelegationRequestState,
     ) {
         var job: Job? = null
+        var queueExpiry: Job? = null
     }
 
     private val lock = Any()
@@ -118,7 +120,7 @@ internal class VoiceDelegationBridge(
             val active = ledger.values.filter { it.binding === owner && it.state.phase !in terminal }
             active.forEach { it.state = it.state.copy(phase = VoiceDelegationPhase.CANCELLED, pendingInput = null) }
             publish()
-            active.mapNotNull { it.job }
+            (removed + active).flatMap { listOfNotNull(it.job, it.queueExpiry) }
         }
         cancel.forEach { it.cancel(CancellationException("Voice delegation delivery invalidated")) }
     }
@@ -163,10 +165,12 @@ internal class VoiceDelegationBridge(
             VoiceDelegationDispatch.Accepted(id)
         }
         when (result) {
-            is VoiceDelegationDispatch.Accepted ->
+            is VoiceDelegationDispatch.Accepted -> {
                 VoiceRouteTrace.record(VoiceRouteStage.CODING_QUEUED, VoiceRouteOutcome.ACCEPTED,
                     request = tool.id, call = owner.call.id, prompt = result.promptId,
                     server = owner.target.serverId, session = owner.target.sessionId, tool = tool.name)
+                watchQueueDeadline(requireNotNull(synchronized(lock) { ledger[owner.call to tool.id] }))
+            }
             is VoiceDelegationDispatch.Duplicate ->
                 VoiceRouteTrace.record(VoiceRouteStage.CODING_QUEUED, VoiceRouteOutcome.WAITING,
                     request = tool.id, call = owner.call.id,
@@ -181,14 +185,34 @@ internal class VoiceDelegationBridge(
         return result
     }
 
+    /** Queued writes still expire even when all observer slots are occupied by long-running work. */
+    private fun watchQueueDeadline(entry: Entry) {
+        val expiry = scope.launch(start = CoroutineStart.LAZY) {
+            delay((entry.deadline - now()).coerceAtLeast(0))
+            val expired = synchronized(lock) { queue.remove(entry) }
+            if (expired) startEntry(entry)
+        }
+        synchronized(lock) {
+            entry.queueExpiry = expiry
+            if (entry !in queue || !current(entry.binding)) expiry.cancel()
+        }
+        expiry.start()
+    }
+
     private fun startNext() {
         val entry = synchronized(lock) {
             if (running != null || queue.isEmpty()) return
             if (awaitingCount() >= maxAwaiting) return
             queue.removeFirst().also { running = it }
         }
+        startEntry(entry)
+    }
+
+    private fun startEntry(entry: Entry) {
         val job = scope.launch(start = CoroutineStart.LAZY) { execute(entry) }
         synchronized(lock) {
+            entry.queueExpiry?.cancel()
+            entry.queueExpiry = null
             entry.job = job
             if (!current(entry.binding)) job.cancel()
         }
@@ -206,17 +230,26 @@ internal class VoiceDelegationBridge(
 
     private suspend fun execute(entry: Entry) {
         try {
-            val remaining = entry.deadline - now()
-            val outcome = if (remaining <= 0) VoiceDelegationOutcome.Failed(VoiceDelegationFailure.Reason.TIMEOUT)
-            else try {
-                withTimeout(remaining) { runRequest(entry) }
-            } catch (_: TimeoutCancellationException) {
-                VoiceDelegationOutcome.Failed(if (entry.state.admissionAttempted && !entry.state.admitted)
-                    VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION else VoiceDelegationFailure.Reason.TIMEOUT)
+            val outcome = try {
+                val remaining = entry.deadline - now()
+                val admission = if (remaining <= 0)
+                    VoiceDelegationOutcome.Failed(VoiceDelegationFailure.Reason.TIMEOUT)
+                else try {
+                    withTimeout(remaining) { admit(entry) }
+                } catch (_: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    // A cancellation-resistant transport can return a valid ACK at the deadline.
+                    // Its exact confirmed prompt may be observed, but the POST is never repeated.
+                    if (entry.state.admitted) null
+                    else VoiceDelegationOutcome.Failed(if (entry.state.admissionAttempted)
+                        VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION else VoiceDelegationFailure.Reason.TIMEOUT)
+                }
+                admission ?: observeReply(entry)
             } catch (e: VoiceDelegationFailure) {
                 logFailure(entry, e, e.reason)
                 val uncertain = entry.state.admissionAttempted && !entry.state.admitted &&
-                    e.reason in setOf(VoiceDelegationFailure.Reason.NETWORK, VoiceDelegationFailure.Reason.PROTOCOL)
+                    e.reason in setOf(VoiceDelegationFailure.Reason.NETWORK, VoiceDelegationFailure.Reason.TIMEOUT,
+                        VoiceDelegationFailure.Reason.PROTOCOL)
                 VoiceDelegationOutcome.Failed(if (uncertain) VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION else e.reason)
             } catch (e: CancellationException) {
                 throw e
@@ -253,6 +286,7 @@ internal class VoiceDelegationBridge(
                         phase = if (sent) VoiceDelegationPhase.DELIVERED else VoiceDelegationPhase.FAILED,
                         pendingInput = null,
                         outcome = if (sent) outcome else VoiceDelegationOutcome.Failed(VoiceDelegationFailure.Reason.DELIVERY),
+                        observedResult = outcome as? VoiceDelegationOutcome.Completed,
                     )
                     // The terminal output clears this tool's input notice in the media pump.
                     // Reassert a different still-waiting tool after that output so one result
@@ -295,7 +329,8 @@ internal class VoiceDelegationBridge(
         }
     }
 
-    private suspend fun runRequest(entry: Entry): VoiceDelegationOutcome {
+    /** Null means the exact prompt was acknowledged and can be observed outside the admission timeout. */
+    private suspend fun admit(entry: Entry): VoiceDelegationOutcome? {
         val target = entry.binding.target
         checkActive(entry)
         synchronized(lock) {
@@ -336,6 +371,11 @@ internal class VoiceDelegationBridge(
         VoiceRouteTrace.record(VoiceRouteStage.CODING_ACK, VoiceRouteOutcome.ACCEPTED,
             request = entry.tool.id, call = entry.binding.call.id, prompt = entry.state.promptId,
             server = target.serverId, session = target.sessionId)
+        return null
+    }
+
+    private suspend fun observeReply(entry: Entry): VoiceDelegationOutcome {
+        val target = entry.binding.target
         checkActive(entry)
         update(entry) { it.copy(phase = VoiceDelegationPhase.WAITING, admitted = true) }
         VoiceRouteTrace.record(VoiceRouteStage.CODING_WAIT, VoiceRouteOutcome.WAITING,
@@ -347,13 +387,13 @@ internal class VoiceDelegationBridge(
         startNext()
         while (true) {
             checkActive(entry)
-            read { repository.preflight(target, requireIdle = false) }
+            observeRead(entry) { repository.preflight(target, requireIdle = false) }
             // Settle our exact prompt first. Later session-wide requests must not mask its final.
-            when (val reply = read { repository.reply(target, entry.state.promptId) }) {
+            when (val reply = observeRead(entry) { repository.reply(target, entry.state.promptId) }) {
                 is VoiceCodingReply.Final -> {
                     if (reply.text.isBlank() || reply.text.length > VoiceDelegationProtocol.MAX_TEXT)
                         throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.PROTOCOL)
-                    read { repository.preflight(target, requireIdle = false) }
+                    observeRead(entry) { repository.preflight(target, requireIdle = false) }
                     checkActive(entry)
                     VoiceRouteTrace.record(VoiceRouteStage.CODING_FINISHED, VoiceRouteOutcome.COMPLETED,
                         request = entry.tool.id, call = entry.binding.call.id, prompt = entry.state.promptId,
@@ -361,7 +401,7 @@ internal class VoiceDelegationBridge(
                     return VoiceDelegationOutcome.Completed(reply.text)
                 }
                 VoiceCodingReply.Waiting -> {
-                    val requests = read { repository.pending(target) }
+                    val requests = observeRead(entry) { repository.pending(target) }
                     observeInput(entry, requests)
                     delay(pollMs)
                 }
@@ -409,6 +449,32 @@ internal class VoiceDelegationBridge(
         val call = entry.binding.call.id.takeIf { it.matches(Regex("[a-f0-9-]{36}")) } ?: "unassigned"
         Log.e("VoiceDelegation", "Coding delegation failed call=$call engine=${entry.binding.engine.name}" +
             " reason=${reason.name} ${voiceDiagnostic(error, stage).fields()}")
+    }
+
+    /** Only authenticated, identity-checked GET observation retries; mutations never enter this loop. */
+    private suspend fun <T> observeRead(entry: Entry, block: suspend () -> T): T {
+        var backoff = pollMs.coerceAtLeast(250)
+        var reported = false
+        while (true) {
+            checkActive(entry)
+            try {
+                val result = withTimeout(CODING_OBSERVATION_READ_MS) { block() }
+                checkActive(entry)
+                return result
+            } catch (error: TimeoutCancellationException) {
+                // This read's timeout is recoverable; call cancellation is not.
+                currentCoroutineContext().ensureActive()
+                if (!reported) logFailure(entry, error, VoiceDelegationFailure.Reason.TIMEOUT)
+            } catch (error: VoiceDelegationFailure) {
+                if (error.reason !in setOf(VoiceDelegationFailure.Reason.NETWORK, VoiceDelegationFailure.Reason.TIMEOUT))
+                    throw error
+                if (!reported) logFailure(entry, error, error.reason)
+            }
+            reported = true
+            checkActive(entry)
+            delay(backoff)
+            backoff = (backoff * 2).coerceAtMost(10_000)
+        }
     }
 
     private suspend fun <T> read(block: suspend () -> T): T {

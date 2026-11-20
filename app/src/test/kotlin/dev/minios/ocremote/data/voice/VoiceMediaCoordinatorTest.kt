@@ -224,14 +224,27 @@ class VoiceMediaCoordinatorTest {
         h.created(); h.tool(); h.finished(); runCurrent(); assertEquals(1, h.sent.size); h.close()
     }
 
-    @Test fun partialSendIsNeverRetriedAndInputTimeoutStillBoundsContinuation() = runTest {
+    @Test fun partialSendIsNeverRetriedAndLateTaskResultStartsItsOwnBoundedContinuation() = runTest {
         val h = Harness(this); h.sends = false; h.start(); h.created(); h.tool(); h.finished(); runCurrent()
         assertEquals(listOf(VoiceFailure.Reason.CONNECTION), h.errors)
         advanceTimeBy(1001); runCurrent(); assertEquals(1, h.sent.size); h.close()
+
         val waiting = Harness(this); waiting.repository.reply = VoiceCodingReply.Waiting
         waiting.start(); waiting.created(); waiting.tool(); waiting.finished(); runCurrent()
-        advanceTimeBy(1001); runCurrent(); assertEquals("timeout", waiting.output()["reason"]!!.jsonPrimitive.content)
-        advanceTimeBy(60_001); runCurrent(); assertEquals(listOf(VoiceFailure.Reason.CONNECTION), waiting.errors); waiting.close()
+        advanceTimeBy(500_000); runCurrent()
+        assertTrue(waiting.sent.isEmpty())
+        assertTrue(waiting.errors.isEmpty())
+        assertEquals(1, waiting.repository.admitted.size)
+        waiting.repository.reply = VoiceCodingReply.Final("late owned result")
+        advanceTimeBy(11); runCurrent()
+        assertEquals("completed", waiting.output()["status"]!!.jsonPrimitive.content)
+        assertEquals("late owned result", waiting.output()["text"]!!.jsonPrimitive.content)
+        assertEquals(1, waiting.sent.size)
+        advanceTimeBy(60_001); runCurrent()
+        assertEquals(listOf(VoiceFailure.Reason.CONNECTION), waiting.errors)
+        assertEquals(1, waiting.sent.size)
+        assertEquals(1, waiting.repository.admitted.size)
+        waiting.close()
     }
 
     @Test fun unsupportedProviderNeverAttachesCodingTools() = runTest {

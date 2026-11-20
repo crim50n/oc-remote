@@ -28,6 +28,7 @@ class VoiceDelegationBridgeTest {
         var ackPrompt: String? = null
         val admitted = mutableListOf<Triple<VoiceCodingTarget, String, String>>()
         var replyReads = 0
+        val replyPromptIds = mutableListOf<String>()
         val preflightModes = mutableListOf<Boolean>()
 
         override fun isCurrent(target: VoiceCodingTarget) = current
@@ -49,6 +50,7 @@ class VoiceDelegationBridgeTest {
         }
         override suspend fun reply(target: VoiceCodingTarget, promptId: String): VoiceCodingReply {
             replyReads++
+            replyPromptIds += promptId
             return onReplyForPrompt?.invoke(promptId) ?: onReply()
         }
     }
@@ -75,11 +77,11 @@ class VoiceDelegationBridgeTest {
         fun close() = bridge.invalidate(owner)
     }
 
-    @Test fun defaultBudgetRetainsOneObserverUntilAThreeMinuteTaskReturns() = runTest {
+    @Test fun defaultAdmissionBudgetRetainsOneObserverUntilAFiveHundredSecondTaskReturns() = runTest {
         val repository = FakeRepository()
         val sent = mutableListOf<List<JsonObject>>()
         repository.onReply = {
-            if (testScheduler.currentTime < 189_000) VoiceCodingReply.Waiting else VoiceCodingReply.Final("FINAL_947")
+            if (testScheduler.currentTime < 500_000) VoiceCodingReply.Waiting else VoiceCodingReply.Final("FINAL_947")
         }
         val bridge = VoiceDelegationBridge(this, repository, VoiceDelegationProtocol(Json),
             { _, events -> sent += events; true }, {}, now = { testScheduler.currentTime })
@@ -88,10 +90,10 @@ class VoiceDelegationBridgeTest {
             VoiceDelegationDialect.REALTIME_FUNCTION)
         bridge.dispatch(owner, task)
         runCurrent()
-        advanceTimeBy(180_000); runCurrent()
+        advanceTimeBy(490_000); runCurrent()
         assertTrue(sent.isEmpty())
         assertEquals(VoiceDelegationPhase.WAITING, bridge.state.value.requests.single().phase)
-        advanceTimeBy(10_000); runCurrent()
+        advanceTimeBy(20_000); runCurrent()
         assertEquals(1, repository.admitted.size)
         assertEquals(1, sent.size)
         assertTrue(sent.single().toString().contains("FINAL_947"))
@@ -511,37 +513,147 @@ class VoiceDelegationBridgeTest {
         assertEquals(1, h.inputEvents.size)
     }
 
-    @Test fun deadlineWhileAwaitingInputTerminatesOnceWithoutReadmission() = runTest {
+    @Test fun admissionDeadlineDoesNotTerminateAnAcceptedTaskAwaitingInput() = runTest {
         val h = Harness(this)
         h.repository.afterAdmitRequests = VoicePendingRequests(questions =
             listOf(QuestionRequest("form_waiting", "ses_selected", emptyList())))
         h.bridge.dispatch(h.owner, h.tool())
         runCurrent()
         assertEquals(VoiceDelegationPhase.WAITING_FOR_INPUT, h.state().phase)
-        advanceTimeBy(1001); runCurrent()
-        assertEquals(VoiceDelegationFailure.Reason.TIMEOUT, (h.state().outcome as VoiceDelegationOutcome.Failed).reason)
-        assertNull(h.state().pendingInput)
+        advanceTimeBy(5000); runCurrent()
+        assertEquals(VoiceDelegationPhase.WAITING_FOR_INPUT, h.state().phase)
+        assertEquals("form_waiting", h.state().pendingInput!!.questions.single().id)
         assertEquals(1, h.inputEvents.size)
-        assertEquals(1, h.sent.size)
-        assertEquals("failed", h.output()["status"]!!.jsonPrimitive.content)
+        assertTrue(h.sent.isEmpty())
         h.repository.afterAdmitRequests = VoicePendingRequests()
         h.repository.onReply = { VoiceCodingReply.Final("late answer") }
-        advanceTimeBy(100); runCurrent()
+        advanceTimeBy(11); runCurrent()
+        assertEquals(1, h.sent.size)
+        assertEquals("completed", h.output()["status"]!!.jsonPrimitive.content)
+        assertEquals("late answer", h.output()["text"]!!.jsonPrimitive.content)
+        assertNull(h.state().pendingInput)
+        assertEquals(1, h.repository.admitted.size)
+        h.close()
+    }
+
+    @Test fun admissionDeadlineDoesNotTerminateAcceptedWorkOrAllowDuplicatePrompt() = runTest {
+        val h = Harness(this)
+        h.bridge.dispatch(h.owner, h.tool())
+        runCurrent()
+        advanceTimeBy(1500); runCurrent()
+        assertEquals(VoiceDelegationPhase.WAITING, h.state().phase)
+        assertTrue(h.state().admitted)
+        assertTrue(h.sent.isEmpty())
+        assertEquals(1, h.repository.admitted.size)
+        assertTrue(h.bridge.dispatch(h.owner, h.tool()) is VoiceDelegationDispatch.Duplicate)
+        h.repository.onReply = { VoiceCodingReply.Final("finished after the admission deadline") }
+        advanceTimeBy(11); runCurrent()
+        assertEquals("completed", h.output()["status"]!!.jsonPrimitive.content)
         assertEquals(1, h.sent.size)
         assertEquals(1, h.repository.admitted.size)
         h.close()
     }
 
-    @Test fun timeoutAfterAdmissionIsNotCompletedAndDoesNotRetryThePrompt() = runTest {
+    @Test fun longNetworkReadOutageRecoversOnlyTheOwnedPromptWithoutReadmission() = runTest {
         val h = Harness(this)
+        h.repository.onReply = {
+            if (testScheduler.currentTime < 5000)
+                throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.NETWORK)
+            VoiceCodingReply.Final("recovered owned result")
+        }
+        val accepted = h.bridge.dispatch(h.owner, h.tool()) as VoiceDelegationDispatch.Accepted
+        runCurrent()
+        advanceTimeBy(4000); runCurrent()
+        assertEquals(VoiceDelegationPhase.WAITING, h.state().phase)
+        assertTrue(h.sent.isEmpty())
+        advanceTimeBy(4000); runCurrent()
+        assertEquals(1, h.repository.admitted.size)
+        assertEquals(setOf(accepted.promptId), h.repository.replyPromptIds.toSet())
+        assertEquals("recovered owned result", h.output()["text"]!!.jsonPrimitive.content)
+        assertEquals(1, h.sent.size)
+        h.close()
+    }
+
+    @Test fun hungObservationReadTimesOutThenRecoversWithoutResendingThePrompt() = runTest {
+        val h = Harness(this)
+        h.repository.onReply = {
+            if (h.repository.replyReads == 1) awaitCancellation()
+            VoiceCodingReply.Final("result after read timeout")
+        }
         h.bridge.dispatch(h.owner, h.tool())
         runCurrent()
-        advanceTimeBy(1001); runCurrent()
-        assertEquals(VoiceDelegationFailure.Reason.TIMEOUT, (h.state().outcome as VoiceDelegationOutcome.Failed).reason)
-        assertTrue(h.state().admitted)
-        assertEquals("failed", h.output()["status"]!!.jsonPrimitive.content)
+        advanceTimeBy(29_000); runCurrent()
+        assertTrue(h.sent.isEmpty())
+        assertEquals(VoiceDelegationPhase.WAITING, h.state().phase)
+        advanceTimeBy(2000); runCurrent()
+        assertEquals(2, h.repository.replyReads)
         assertEquals(1, h.repository.admitted.size)
+        assertEquals("completed", h.output()["status"]!!.jsonPrimitive.content)
+        assertEquals(1, h.sent.size)
+        h.close()
+    }
+
+    @Test fun fatalReadFailuresAfterAdmissionAreNotRetriedOrReportedAsCompletion() = runTest {
+        for (reason in listOf(VoiceDelegationFailure.Reason.AUTH, VoiceDelegationFailure.Reason.TARGET_CHANGED,
+            VoiceDelegationFailure.Reason.PROTOCOL, VoiceDelegationFailure.Reason.AMBIGUOUS_REPLY)) {
+            val h = Harness(this)
+            h.repository.onReply = { throw VoiceDelegationFailure(reason) }
+            h.bridge.dispatch(h.owner, h.tool())
+            runCurrent()
+            assertEquals(1, h.repository.admitted.size)
+            assertEquals(1, h.repository.replyReads)
+            assertEquals("failed", h.output()["status"]!!.jsonPrimitive.content)
+            assertEquals(reason, (h.state().outcome as VoiceDelegationOutcome.Failed).reason)
+            assertNull(h.state().observedResult)
+            advanceTimeBy(5000); runCurrent()
+            assertEquals(1, h.repository.replyReads)
+            h.close()
+        }
+    }
+
+    @Test fun endDuringReadBackoffStopsObservationAndNeverReplaysAdmission() = runTest {
+        val h = Harness(this)
+        h.repository.onReply = { throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.NETWORK) }
+        h.bridge.dispatch(h.owner, h.tool())
+        runCurrent()
+        advanceTimeBy(1000); runCurrent()
+        h.close(); runCurrent()
+        val reads = h.repository.replyReads
+        advanceTimeBy(10_000); runCurrent()
+        assertEquals(reads, h.repository.replyReads)
+        assertEquals(1, h.repository.admitted.size)
+        assertEquals(VoiceDelegationPhase.CANCELLED, h.state().phase)
+        assertTrue(h.sent.isEmpty())
+    }
+
+    @Test fun exactAckReturnedAfterAdmissionDeadlineStillAllowsSafeObservation() = runTest {
+        val h = Harness(this)
+        h.repository.beforeAdmit = { withContext(NonCancellable) { delay(1001) } }
+        h.repository.onReply = { VoiceCodingReply.Final("confirmed late ACK result") }
+        h.bridge.dispatch(h.owner, h.tool())
+        runCurrent()
+        advanceTimeBy(1002); runCurrent()
+        assertTrue(h.state().admitted)
+        assertEquals(1, h.repository.admitted.size)
+        assertEquals("completed", h.output()["status"]!!.jsonPrimitive.content)
+        assertEquals(1, h.sent.size)
         assertTrue(h.bridge.dispatch(h.owner, h.tool()) is VoiceDelegationDispatch.Duplicate)
+        h.close()
+    }
+
+    @Test fun explicitAdmissionTimeoutRemainsUncertainAndNeverRetriesThePost() = runTest {
+        val h = Harness(this)
+        h.repository.admitFailure = VoiceDelegationFailure.Reason.TIMEOUT
+        h.bridge.dispatch(h.owner, h.tool())
+        runCurrent()
+        assertTrue(h.state().admissionUncertain)
+        assertEquals(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION,
+            (h.state().outcome as VoiceDelegationOutcome.Failed).reason)
+        advanceTimeBy(5000); runCurrent()
+        assertEquals(1, h.repository.admitted.size)
+        assertEquals(0, h.repository.replyReads)
+        assertEquals(VoiceDelegationFailure.Reason.UNCERTAIN_ADMISSION,
+            (h.bridge.dispatch(h.owner, h.tool("new")) as VoiceDelegationDispatch.Rejected).reason)
         h.close()
     }
 
@@ -667,6 +779,8 @@ class VoiceDelegationBridgeTest {
         assertEquals(1, h.sent.size)
         assertEquals(VoiceDelegationPhase.FAILED, h.state().phase)
         assertEquals(VoiceDelegationFailure.Reason.DELIVERY, (h.state().outcome as VoiceDelegationOutcome.Failed).reason)
+        assertEquals("done", h.state().observedResult!!.text)
+        assertFalse(h.state().toString().contains("done"))
         assertTrue(h.bridge.dispatch(h.owner, h.tool()) is VoiceDelegationDispatch.Duplicate)
         assertEquals(1, h.sent.size)
         h.close()

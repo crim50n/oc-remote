@@ -135,6 +135,8 @@ internal data class VoiceDelegationRequestState(
     val replyUncertain: Boolean = false,
     val pendingInput: VoicePendingRequests? = null,
     val outcome: VoiceDelegationOutcome? = null,
+    /** Verified coding result retained even when media delivery fails; never implies audible delivery. */
+    val observedResult: VoiceDelegationOutcome.Completed? = null,
 )
 
 internal data class VoiceDelegationState(val requests: List<VoiceDelegationRequestState> = emptyList())
