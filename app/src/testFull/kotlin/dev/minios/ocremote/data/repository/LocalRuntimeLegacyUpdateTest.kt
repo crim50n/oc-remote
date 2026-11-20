@@ -12,168 +12,154 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-/** Native processes and atomic file replacements; official curl installers are offline fixtures. */
+/** Real local processes; only the proot boundary and official curl installers are offline fixtures. */
 class LocalRuntimeLegacyUpdateTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun bothChannelsUseOfficialInstallersWithoutNpmOrRegistryBootstrapping() {
-        val v1 = LocalRuntimeLegacyUpdate.command(LocalServerChannel.V1, "1.19.5", verifyOnly = true)
-        val v2 = LocalRuntimeLegacyUpdate.command(LocalServerChannel.V2, "2.2.7", verifyOnly = true)
-        assertTrue(v1.contains("guest install 'https://opencode.ai/install'"))
-        assertFalse(v1.contains("guest install 'https://opencode.ai/v2/install'"))
-        assertTrue(v2.contains("guest install 'https://opencode.ai/v2/install'"))
-        for (script in listOf(v1, v2)) {
-            assertFalse(script.contains("npm install"))
-            assertFalse(script.contains("registry.npmjs.org"))
-            assertTrue(script.contains("--no-modify-path"))
-            assertTrue(script.contains("official-install.sh"))
+    @Test fun bothChannelsUseOnlyTheirOfficialInstallerWithoutCustomReplacementOrPreview() {
+        val v1 = LocalRuntimeLegacyUpdate.command(LocalServerChannel.V1, "1.19.5")
+        val v2 = LocalRuntimeLegacyUpdate.command(LocalServerChannel.V2, "2.2.7")
+        val upgrade = LocalRuntimeLegacyUpdate.command(LocalServerChannel.V1, "1.19.5", upgradeToV2 = true)
+        assertTrue(v1.contains("https://opencode.ai/install"))
+        assertFalse(v1.contains("https://opencode.ai/v2/install"))
+        assertTrue(v2.contains("https://opencode.ai/v2/install"))
+        assertTrue(upgrade.contains("https://opencode.ai/v2/install"))
+        for (script in listOf(v1, v2, upgrade)) {
+            assertTrue(script.contains("bash -s -- --no-modify-path"))
+            assertTrue(script.contains("export HOME=/root"))
+            for (removed in listOf("npm install", "registry.npmjs.org", "official-install.sh",
+                "mktemp", "rollback", "mv ", "cp ", "kill ", "--bind", "XDG_")) {
+                assertFalse("The wrapper must not contain $removed", script.contains(removed))
+            }
         }
     }
 
-    @Test fun legacyUpdatePreservesDataSymlinksOldClientAndAnotherRunningPort() {
+    @Test fun sameMajorUpdateUsesRealHomeAndPreservesServersProfileAndLegacyLaunchers() {
         Fixture(symlink = true).use { f ->
-            val data = f.preserved()
+            val preserved = f.preserved()
             val server = f.start()
             val otherPort = ServerSocket(0).use { it.localPort }
             val other = f.start(otherPort)
             val result = f.update()
             assertEquals("updated", result["result"]?.jsonPrimitive?.content)
             assertEquals("1.19.5", result["version"]?.jsonPrimitive?.content)
-            assertTrue(server.waitFor(5, TimeUnit.SECONDS))
-            assertTrue(other.isAlive)
-            assertTrue(f.healthy(otherPort))
-            assertTrue(java.nio.file.Files.isSymbolicLink(f.binary.toPath()))
-            assertEquals(data, f.preserved())
             assertEquals("1.19.5", f.version())
-            assertFalse(File(f.home, "opencode-local/runtime.sh").exists())
-            assertFalse(File(f.root, "archive-escape").exists())
-            assertFalse(File(f.root, "profile-accessed").exists())
-            val oldClient = f.startFromOldScript()
-            assertTrue(oldClient.isAlive)
-            assertTrue(f.healthy())
-        }
-    }
-
-    @Test fun oneWayUpgradePreservesTheExistingProfileAndOnlyStopsItsOwnServerAfterVerification() {
-        Fixture(installedVersion = "1.19.5", candidateVersion = "2.2.5", releaseVersion = "2.2.5",
-            upgradeToV2 = true, symlink = true).use { f ->
-            val data = f.preserved()
-            val original = f.binary.readBytes()
-            val server = f.start()
-            val otherPort = ServerSocket(0).use { it.localPort }
-            val other = f.start(otherPort)
-            val preview = f.update(verifyOnly = true)
-            assertEquals("ready", preview["result"]?.jsonPrimitive?.content)
-            assertEquals("2.2.5", preview["version"]?.jsonPrimitive?.content)
-            assertArrayEquals(original, f.binary.readBytes())
             assertTrue(server.isAlive)
-            assertEquals("updated", f.update()["result"]?.jsonPrimitive?.content)
-            assertTrue(server.waitFor(5, TimeUnit.SECONDS))
             assertTrue(other.isAlive)
-            assertTrue(f.healthy(otherPort))
-            assertEquals(data, f.preserved())
-            assertEquals("2.2.5", f.version())
-            assertFalse(File(f.home, "opencode-local/runtime.sh").exists())
-            assertFalse(File(f.root, "profile-accessed").exists())
-            assertTrue(f.startFromOldScript().isAlive)
             assertTrue(f.healthy())
-        }
-    }
-
-    @Test fun failedV2CandidateNeverMigratesDataAndV2CannotUseTheV1UpgradeCommand() {
-        Fixture(candidateVersion = "2.2.5", releaseVersion = "2.2.5",
-            upgradeToV2 = true, brokenAfterReplacement = true).use { f ->
-            val data = f.preserved()
-            val original = f.binary.readBytes()
-            f.start()
-            assertEquals("verify", f.update()["reason"]?.jsonPrimitive?.content)
-            assertArrayEquals(original, f.binary.readBytes())
-            assertEquals(data, f.preserved())
-            assertFalse(File(f.root, "profile-accessed").exists())
+            assertTrue(f.healthy(otherPort))
+            assertEquals(preserved, f.preserved())
+            assertEquals(listOf(f.guest.path), f.installerHomes())
+            assertFalse(File(f.root, "config-accessed").exists())
+            f.assertNoCustomInstallation()
+            f.stop(server)
             assertTrue(f.startFromOldScript().isAlive)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            LocalRuntimeLegacyUpdate.command(LocalServerChannel.V2, "2.2.5", upgradeToV2 = true)
+            assertEquals(preserved, f.preserved())
         }
     }
 
-    @Test fun upgradeTo227ThenCurrentClientLaunchKeepsResolvedBinaryLinksProfileAndOldLauncher() {
-        Fixture(installedVersion = "1.19.5", candidateVersion = "2.2.7", releaseVersion = "2.2.7",
+    @Test fun oneWayUpgradeKeepsTheRealProfileAndUsesNewVersionOnlyAfterExplicitRestart() {
+        Fixture(installedVersion = "1.19.5", candidateVersion = "2.2.7",
             upgradeToV2 = true, symlink = true).use { f ->
             val preserved = f.preserved()
-            val originalServer = f.start()
-            assertEquals("updated", f.update()["result"]?.jsonPrimitive?.content)
-            assertTrue(originalServer.waitFor(5, TimeUnit.SECONDS))
-            val binary = f.binary.readBytes()
-            val link = java.nio.file.Files.readSymbolicLink(f.binary.toPath())
+            val original = f.start()
+            val result = f.update()
+            assertEquals("updated", result["result"]?.jsonPrimitive?.content)
+            assertEquals("2.2.7", result["version"]?.jsonPrimitive?.content)
+            assertTrue(original.isAlive)
+            assertTrue(f.healthy())
+            assertEquals(preserved, f.preserved())
+            assertEquals(listOf(f.guest.path), f.installerHomes())
+            assertEquals("https://opencode.ai/v2/install\n", f.requests.readText())
+            f.stop(original)
             val current = f.startFromCurrentClient("2.2.7")
             assertTrue(current.isAlive)
             assertEquals(preserved, f.preserved())
-            assertArrayEquals(binary, f.binary.readBytes())
-            assertEquals(link, java.nio.file.Files.readSymbolicLink(f.binary.toPath()))
-            assertEquals("2.2.7", f.version())
-            assertFalse(File(f.home, "opencode-local/runtime.sh").exists())
             f.stopCurrentClient()
             assertTrue(current.waitFor(5, TimeUnit.SECONDS))
-            val old = f.startFromOldScript()
-            assertTrue(old.isAlive)
-            assertArrayEquals(binary, f.binary.readBytes())
-            assertEquals(preserved, f.preserved())
+            assertTrue(f.startFromOldScript().isAlive)
+            assertEquals("2.2.7", f.version())
+            f.assertNoCustomInstallation()
         }
     }
 
-    @Test fun downloadFailuresLeaveTheWorkingServerAndBinaryUntouched() {
-        for (failure in listOf("metadata", "archive")) Fixture().use { f ->
+    @Test fun scriptAndPackageDownloadFailuresPreserveExistingBinaryAndRunningServer() {
+        for (failure in listOf("script", "package")) Fixture().use { f ->
             val original = f.binary.readBytes()
-            val data = f.preserved()
+            val preserved = f.preserved()
             val server = f.start()
             assertEquals("download", f.update(mapOf("FAIL_DOWNLOAD" to failure))["reason"]?.jsonPrimitive?.content)
             assertArrayEquals(original, f.binary.readBytes())
             assertTrue(server.isAlive)
             assertTrue(f.healthy())
-            assertEquals(data, f.preserved())
+            assertEquals(preserved, f.preserved())
             assertEquals("updated", f.update()["result"]?.jsonPrimitive?.content)
+            assertTrue(server.isAlive)
+            f.assertNoCustomInstallation()
         }
     }
 
-    @Test fun wrongChecksumOrCandidateVersionCannotStopOrReplaceTheExistingServer() {
-        for (failure in listOf("checksum", "version")) Fixture(candidateVersion = if (failure == "version") "2.2.6" else "1.19.5").use { f ->
+    @Test fun invalidInstallerFailsWithoutClaimingSuccessOrReplacingBinary() {
+        Fixture().use { f ->
             val original = f.binary.readBytes()
             val server = f.start()
-            val result = f.update(if (failure == "checksum") mapOf("CORRUPT_ARCHIVE" to "1") else emptyMap())
-            assertEquals(if (failure == "checksum") "download" else "verify",
-                result["reason"]?.jsonPrimitive?.content)
+            assertEquals("download", f.update(mapOf("INVALID_INSTALLER" to "1"))["reason"]?.jsonPrimitive?.content)
             assertArrayEquals(original, f.binary.readBytes())
             assertTrue(server.isAlive)
             assertTrue(f.healthy())
         }
     }
 
-    @Test fun alreadyCurrentAndNewerLocalVersionsDoNotDownloadOrStop() {
-        for (version in listOf("1.19.5", "1.20.0")) Fixture(installedVersion = version).use { f ->
+    @Test fun wrongInstalledMajorIsReportedWithoutCustomRollbackOrServerStop() {
+        Fixture(candidateVersion = "2.2.7").use { f ->
+            val preserved = f.preserved()
             val server = f.start()
+            assertEquals("verify", f.update()["reason"]?.jsonPrimitive?.content)
+            assertEquals("2.2.7", f.version())
+            assertTrue(server.isAlive)
+            assertTrue(f.healthy())
+            assertEquals(preserved, f.preserved())
+            f.assertNoCustomInstallation()
+        }
+    }
+
+    @Test fun failedPostInstallProbeDoesNotUndoTheOfficialInstallerOrStopTheRunningServer() {
+        Fixture(installedVersion = "1.19.5", candidateVersion = "2.2.7",
+            upgradeToV2 = true, brokenAfterReplacement = true).use { f ->
             val original = f.binary.readBytes()
+            val preserved = f.preserved()
+            val server = f.start()
+            assertEquals("verify", f.update()["reason"]?.jsonPrimitive?.content)
+            assertFalse(original.contentEquals(f.binary.readBytes()))
+            assertTrue(server.isAlive)
+            assertTrue(f.healthy())
+            assertEquals(preserved, f.preserved())
+            f.assertNoCustomInstallation()
+        }
+    }
+
+    @Test fun alreadyCurrentVersionIsDecidedByOfficialInstallerAndReportedUnchanged() {
+        Fixture(installedVersion = "1.19.5").use { f ->
+            val original = f.binary.readBytes()
+            val server = f.start()
             assertEquals("unchanged", f.update()["result"]?.jsonPrimitive?.content)
             assertArrayEquals(original, f.binary.readBytes())
             assertTrue(server.isAlive)
-            assertEquals(1, f.requests.readLines().size)
-        }
-    }
-
-    @Test fun latestStableResolutionStaysInsideV1OrV2() {
-        Fixture().use { f ->
-            assertEquals("1.19.5", f.update()["version"]?.jsonPrimitive?.content)
             assertEquals("https://opencode.ai/install\n", f.requests.readText())
-        }
-        Fixture(installedVersion = "2.2.5", candidateVersion = "2.2.6", releaseVersion = "2.2.6", channel = LocalServerChannel.V2).use { f ->
-            assertEquals("2.2.6", f.update()["version"]?.jsonPrimitive?.content)
-            assertEquals("2.2.6", f.version())
-            assertTrue(f.requests.readText().contains("https://opencode.ai/v2/install"))
-            assertFalse(f.requests.readText().contains("/opencode-ai"))
+            assertEquals(listOf(f.guest.path), f.installerHomes())
         }
     }
 
-    @Test fun changedInstallationAndNewControllerCannotBeOverwritten() {
+    @Test fun sameMajorV2UpdateUsesItsOwnOfficialInstaller() {
+        Fixture(installedVersion = "2.2.5", candidateVersion = "2.2.8",
+            channel = LocalServerChannel.V2).use { f ->
+            assertEquals("2.2.8", f.update()["version"]?.jsonPrimitive?.content)
+            assertEquals("2.2.8", f.version())
+            assertEquals("https://opencode.ai/v2/install\n", f.requests.readText())
+        }
+    }
+
+    @Test fun changedInstallationAndNewControllerAreRejectedBeforeDownloading() {
         Fixture().use { f ->
             val original = f.binary.readBytes()
             val server = f.start()
@@ -186,55 +172,48 @@ class LocalRuntimeLegacyUpdateTest {
         }
     }
 
-    @Test fun binaryChangeDuringDownloadCannotBeOverwritten() {
+    @Test fun danglingManagedPointerIsAlsoRejectedBeforeDownloading() {
         Fixture().use { f ->
-            val external = File(f.root, "external-opencode")
-            f.compile(external, "1.18.5")
-            val server = f.start()
-            assertEquals("verify", f.update(mapOf("REPLACE_DURING_DOWNLOAD" to external.path))["reason"]?.jsonPrimitive?.content)
-            assertEquals("1.18.5", f.version())
-            assertTrue(server.isAlive)
-            assertTrue(f.healthy())
+            java.nio.file.Files.createSymbolicLink(File(f.home, "opencode-local/active").toPath(),
+                File(f.root, "missing-release").toPath())
+            assertEquals("changed", f.update()["reason"]?.jsonPrimitive?.content)
+            assertFalse(f.requests.exists())
         }
     }
 
-    @Test fun failedPostReplacementProbeRestoresThePreviousBinary() {
-        Fixture(brokenAfterReplacement = true).use { f ->
-            val original = f.binary.readBytes()
-            val data = f.preserved()
-            val server = f.start()
-            assertEquals("verify", f.update()["reason"]?.jsonPrimitive?.content)
-            assertTrue(server.waitFor(5, TimeUnit.SECONDS))
-            assertArrayEquals(original, f.binary.readBytes())
-            assertEquals(data, f.preserved())
-            assertEquals("1.18.4", f.version())
-            f.startFromOldScript()
-            assertTrue(f.healthy())
-        }
-    }
-
-    @Test fun verificationOnlyNeverStopsOrReplacesAndConcurrentUpdatesAreRejected() {
+    @Test fun concurrentUpdatesAreRejectedWhileTheOfficialInstallerRuns() {
         Fixture().use { f ->
             val server = f.start()
-            val original = f.binary.readBytes()
-            assertEquals("ready", f.update(verifyOnly = true)["result"]?.jsonPrimitive?.content)
-            assertArrayEquals(original, f.binary.readBytes())
-            assertTrue(server.isAlive)
-            val first = f.spawn(f.script(), mapOf("HOLD_METADATA" to "1"))
+            val first = f.spawn(f.script(), mapOf("HOLD_SCRIPT" to "1"))
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (!File(f.root, "held").exists() && System.nanoTime() < deadline) Thread.sleep(20)
             assertTrue(File(f.root, "held").exists())
             assertEquals("busy", f.update()["reason"]?.jsonPrimitive?.content)
             File(f.root, "release").writeText("continue")
             assertEquals("updated", f.finish(first)["result"]?.jsonPrimitive?.content)
-            assertTrue(server.waitFor(5, TimeUnit.SECONDS))
+            assertTrue(server.isAlive)
+            assertTrue(f.healthy())
+            assertEquals(1, f.requests.readLines().size)
+        }
+    }
+
+    @Test fun invalidExpectedVersionsAndReverseMajorUpgradeCannotGenerateCommands() {
+        for (version in listOf("1.2.3; touch /tmp/unwanted", "1.2.3-beta", "1.02.3", "3.1.0")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                LocalRuntimeLegacyUpdate.command(LocalServerChannel.V1, version)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalRuntimeLegacyUpdate.command(LocalServerChannel.V1, "2.2.7")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalRuntimeLegacyUpdate.command(LocalServerChannel.V2, "2.2.7", upgradeToV2 = true)
         }
     }
 
     private inner class Fixture(
         private val installedVersion: String = "1.18.4",
         candidateVersion: String = "1.19.5",
-        private val releaseVersion: String = "1.19.5",
         private val channel: LocalServerChannel = LocalServerChannel.V1,
         private val upgradeToV2: Boolean = false,
         symlink: Boolean = false,
@@ -243,7 +222,7 @@ class LocalRuntimeLegacyUpdateTest {
         val root = temporary.newFolder()
         val home = File(root, "home").apply { mkdirs() }
         private val prefix = File(root, "prefix")
-        private val guest = File(prefix, "var/lib/proot-distro/containers/opencode-debian/rootfs/root").apply { mkdirs() }
+        val guest = File(prefix, "var/lib/proot-distro/containers/opencode-debian/rootfs/root").apply { mkdirs() }
         private val bin = File(root, "bin").apply { mkdirs() }
         val binary = File(guest, ".opencode/bin/opencode").apply { parentFile!!.mkdirs() }
         private val target = if (symlink) File(guest, "original/opencode").apply { parentFile!!.mkdirs() } else binary
@@ -251,41 +230,27 @@ class LocalRuntimeLegacyUpdateTest {
         val port = ServerSocket(0).use { it.localPort }
         private val tasks = mutableListOf<Pair<Process, File>>()
 
-        private val destination = if (upgradeToV2) LocalServerChannel.V2 else channel
-        private val packageName = if (destination == LocalServerChannel.V1) "opencode-ai" else "@opencode/cli"
-        private val binaryPackage = if (destination == LocalServerChannel.V1) "opencode-linux-arm64" else "@opencode/cli-linux-arm64"
         init {
             compile(target, installedVersion)
             if (symlink) java.nio.file.Files.createSymbolicLink(binary.toPath(), target.toPath())
-            val candidate = File(root, "package/bin/opencode").apply { parentFile!!.mkdirs() }
+            val candidate = File(root, "candidate/opencode").apply { parentFile!!.mkdirs() }
             compile(candidate, candidateVersion, brokenAfterReplacement)
-            val archive = File(root, "package.tgz")
-            val pack = ProcessBuilder("python3", "-c", """
-                import io, sys, tarfile
-                with tarfile.open(sys.argv[2], 'w:gz') as archive:
-                    archive.add(sys.argv[1], arcname='package/bin/opencode')
-                    entry = tarfile.TarInfo('../../archive-escape')
-                    entry.size = 1
-                    archive.addfile(entry, io.BytesIO(b'x'))
-            """.trimIndent(), candidate.path, archive.path).redirectErrorStream(true).start()
-            val packOutput = pack.inputStream.bufferedReader().readText()
-            assertTrue(pack.waitFor(10, TimeUnit.SECONDS))
-            assertEquals(packOutput, 0, pack.exitValue())
-            val integrity = java.util.Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-512").digest(archive.readBytes()))
-            val versions = listOf("${destination.major}.0.9", "${destination.major}.0.10", releaseVersion,
-                "${destination.major}.99.0-beta.1", if (destination == LocalServerChannel.V1) "2.99.0" else "3.99.0")
-            File(root, "versions.json").writeText(buildJsonObject {
-                putJsonObject("versions") { versions.forEach { version ->
-                    putJsonObject(version) { putJsonObject("optionalDependencies") { put(binaryPackage, version) } }
-                } }
-            }.toString())
-            File(root, "package.json").writeText(buildJsonObject {
-                put("name", binaryPackage); put("version", releaseVersion)
-                putJsonObject("dist") {
-                    put("tarball", "https://registry.npmjs.org/$binaryPackage/-/${binaryPackage.substringAfterLast('/')}-$releaseVersion.tgz")
-                    put("integrity", "sha512-$integrity")
-                }
-            }.toString())
+            File(root, "official-installer.sh").writeText("""
+                #!/bin/bash
+                set -euo pipefail
+                echo "Official installer fixture output"
+                echo "Official installer fixture diagnostic" >&2
+                [[ "${'$'}*" == "--no-modify-path" ]] || exit 3
+                printf '%s\n' "${'$'}HOME" >>"${'$'}FIXTURE/installer-homes"
+                [[ "${'$'}{FAIL_DOWNLOAD:-}" != package ]] || exit 4
+                installed=${'$'}("${'$'}HOME/.opencode/bin/opencode" --version)
+                [[ "${'$'}installed" != "$candidateVersion" ]] || exit 0
+                # Replacement policy belongs entirely to this offline official-installer fixture.
+                # It replaces the directory entry, allowing an existing server process to continue.
+                cp "${'$'}FIXTURE/candidate/opencode" "${'$'}HOME/.opencode/bin/opencode.official"
+                chmod 700 "${'$'}HOME/.opencode/bin/opencode.official"
+                mv -f "${'$'}HOME/.opencode/bin/opencode.official" "${'$'}HOME/.opencode/bin/opencode"
+            """.trimIndent() + "\n")
             executable("uname", "#!/bin/bash\nprintf 'aarch64\\n'")
             executable("proot-distro", """
                 #!/usr/bin/python3
@@ -293,18 +258,14 @@ class LocalRuntimeLegacyUpdateTest {
                 args = sys.argv[1:]
                 i = args.index('-c')
                 code = args[i + 1].replace('/root', os.environ['GUEST'])
-                if '--bind' in args:
-                    binding = args[args.index('--bind') + 1].split(':')[0]
-                    code = code.replace('/oc-remote-update', binding)
                 code = code.replace('/usr/local/bin/opencode', os.environ['GUEST'] + '/local-opencode')
-                # The production installer isolates PATH; keep fixture-only curl stub reachable.
-                code = code.replace('export PATH="/usr/bin:/bin"',
-                                    'export PATH="' + os.environ['FIXTURE'] + '/bin:/usr/bin:/bin"')
+                # Every fixture curl stays offline even when production sets the guest PATH.
+                code = code.replace('export PATH="', 'export PATH="' + os.environ['FIXTURE'] + '/bin:')
                 os.execv('/bin/bash', ['bash', '--noprofile', '--norc', '-c', code] + args[i + 2:])
             """)
             executable("curl", """
                 #!/usr/bin/python3
-                import os, shutil, sys, time
+                import os, sys, time
                 from pathlib import Path
                 root = Path(os.environ['FIXTURE'])
                 args = sys.argv[1:]
@@ -312,32 +273,16 @@ class LocalRuntimeLegacyUpdateTest {
                 if len(urls) != 1 or urls[0] not in (
                     'https://opencode.ai/install', 'https://opencode.ai/v2/install'):
                     sys.exit(22)
-                url = urls[0]
-                output = args[args.index('-o') + 1]
-                with (root / 'requests').open('a') as log: log.write(url + '\n')
-                if os.environ.get('FAIL_DOWNLOAD') == 'metadata': sys.exit(22)
-                if os.environ.get('HOLD_METADATA') == '1':
+                with (root / 'requests').open('a') as log: log.write(urls[0] + '\n')
+                if os.environ.get('FAIL_DOWNLOAD') == 'script': sys.exit(22)
+                if os.environ.get('HOLD_SCRIPT') == '1':
                     (root / 'held').touch()
                     deadline = time.monotonic() + 10
                     while not (root / 'release').exists() and time.monotonic() < deadline: time.sleep(.02)
-                if os.environ.get('REPLACE_DURING_DOWNLOAD'):
-                    replacement = os.environ['TARGET'] + '.external'
-                    shutil.copyfile(os.environ['REPLACE_DURING_DOWNLOAD'], replacement)
-                    os.chmod(replacement, 0o755)
-                    os.replace(replacement, os.environ['TARGET'])
-                if os.environ.get('CORRUPT_ARCHIVE') == '1':
-                    Path(output).write_text('#!/bin/bash\nthis is invalid syntax (()\n')
+                if os.environ.get('INVALID_INSTALLER') == '1':
+                    sys.stdout.write('#!/bin/bash\nthis is invalid syntax (()\n')
                 else:
-                    Path(output).write_text('\n'.join([
-                        '#!/bin/bash',
-                        'set -e',
-                        'echo "Official installer fixture banner"',
-                        '[[ "${'$'}1" == "--no-modify-path" ]] || exit 3',
-                        '[[ "${'$'}{FAIL_DOWNLOAD:-}" != "archive" ]] || exit 4',
-                        'mkdir -p "${'$'}HOME/.opencode/bin"',
-                        'cp "${'$'}FIXTURE/package/bin/opencode" "${'$'}HOME/.opencode/bin/opencode"',
-                        'chmod 700 "${'$'}HOME/.opencode/bin/opencode"',
-                    ]) + '\n')
+                    sys.stdout.write((root / 'official-installer.sh').read_text())
             """)
             File(home, "opencode-local").mkdirs()
             File(home, "opencode-local/start.sh").writeText("#!/bin/bash\nexec " +
@@ -348,7 +293,7 @@ class LocalRuntimeLegacyUpdateTest {
             File(guest, "project.txt").writeText("project sentinel")
         }
 
-        fun compile(output: File, version: String, brokenAfterReplacement: Boolean = false) {
+        private fun compile(output: File, version: String, brokenAfterReplacement: Boolean = false) {
             val source = File(root, "server-${System.nanoTime()}.c")
             source.writeText("""
                 #include <arpa/inet.h>
@@ -360,10 +305,10 @@ class LocalRuntimeLegacyUpdateTest {
                 #include <unistd.h>
                 int main(int argc, char **argv) {
                     if (argc == 2 && !strcmp(argv[1], "--version")) {
-                        const char *home = getenv("HOME"), *guest = getenv("GUEST"), *fixture = getenv("FIXTURE");
-                        if (fixture && ((home && guest && !strcmp(home, guest)) || getenv("OPENCODE_CONFIG") ||
-                            getenv("OPENCODE_CONFIG_DIR") || getenv("OPENCODE_CONFIG_CONTENT"))) {
-                            char marker[4096]; snprintf(marker, sizeof marker, "%s/profile-accessed", fixture);
+                        const char *fixture = getenv("FIXTURE");
+                        if (fixture && (getenv("OPENCODE_CONFIG") || getenv("OPENCODE_CONFIG_DIR") ||
+                            getenv("OPENCODE_CONFIG_CONTENT") || getenv("OPENCODE_BIN_PATH") || getenv("OPENCODE_TEST_HOME"))) {
+                            char marker[4096]; snprintf(marker, sizeof marker, "%s/config-accessed", fixture);
                             FILE *file = fopen(marker, "w"); if (file) fclose(file);
                             return 8;
                         }
@@ -386,17 +331,19 @@ class LocalRuntimeLegacyUpdateTest {
             assertTrue(compiler.waitFor(15, TimeUnit.SECONDS))
             assertEquals(log, 0, compiler.exitValue())
         }
+
         private fun executable(name: String, content: String) {
             File(bin, name).apply { writeText(content.trimIndent() + "\n"); setExecutable(true) }
         }
-        fun script(expected: String = installedVersion, verifyOnly: Boolean = false) =
-            LocalRuntimeLegacyUpdate.command(channel, expected, port, verifyOnly, upgradeToV2)
+        fun script(expected: String = installedVersion) =
+            LocalRuntimeLegacyUpdate.command(channel, expected, upgradeToV2 = upgradeToV2)
         fun spawn(script: String, extra: Map<String, String> = emptyMap()): Pair<Process, File> {
             val log = File(root, "task-${tasks.size}.log")
             val builder = ProcessBuilder("bash", "--noprofile", "--norc", "-c", script)
             builder.environment().putAll(mapOf("HOME" to home.path, "PREFIX" to prefix.path, "GUEST" to guest.path,
-                "FIXTURE" to root.path, "TARGET" to target.path, "PACKAGE_NAME" to packageName,
-                "OPENCODE_CONFIG" to "profile must not be loaded",
+                "FIXTURE" to root.path, "OPENCODE_CONFIG" to "must not load",
+                "OPENCODE_CONFIG_DIR" to "must not load", "OPENCODE_CONFIG_CONTENT" to "must not load",
+                "OPENCODE_BIN_PATH" to "must not use", "OPENCODE_TEST_HOME" to "must not use",
                 "TMPDIR" to File(root, "tmp").apply { mkdirs() }.path, "PATH" to "${bin.path}:/usr/bin:/bin") + extra)
             return (builder.redirectErrorStream(true).redirectOutput(log).start() to log).also { tasks += it }
         }
@@ -406,8 +353,8 @@ class LocalRuntimeLegacyUpdateTest {
             assertEquals(output, 0, task.first.exitValue())
             return Json.parseToJsonElement(output).jsonObject
         }
-        fun update(extra: Map<String, String> = emptyMap(), expected: String = installedVersion, verifyOnly: Boolean = false) =
-            finish(spawn(script(expected, verifyOnly), extra))
+        fun update(extra: Map<String, String> = emptyMap(), expected: String = installedVersion) =
+            finish(spawn(script(expected), extra))
         fun version(): String {
             val process = ProcessBuilder(binary.path, "--version").redirectErrorStream(true).start()
             val output = process.inputStream.bufferedReader().readText().trim()
@@ -415,10 +362,20 @@ class LocalRuntimeLegacyUpdateTest {
             assertEquals(output, 0, process.exitValue())
             return output
         }
+        fun installerHomes() = File(root, "installer-homes").readLines()
+        fun assertNoCustomInstallation() {
+            for (path in listOf("runtime.sh", "active", "previous", "releases")) {
+                assertFalse(File(home, "opencode-local/$path").exists())
+            }
+        }
         fun start(otherPort: Int = port): Process {
             val task = spawn("exec " + LocalRuntimeCommands.quote(binary.path) + " serve --hostname 127.0.0.1 --port $otherPort")
             awaitHealth(otherPort)
             return task.first
+        }
+        fun stop(process: Process) {
+            process.destroy()
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
         }
         fun startFromOldScript(): Process {
             val task = spawn("exec bash " + LocalRuntimeCommands.quote(File(home, "opencode-local/start.sh").path))

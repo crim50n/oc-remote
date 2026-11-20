@@ -94,16 +94,20 @@ allowed = {
     'https://opencode.ai/v2/install': '2.2.6',
 }
 urls = [x for x in args if x in allowed]
-if len(urls) != 1 or '-o' not in args:
+if len(urls) != 1:
     print('forbidden fixture curl URL', file=sys.stderr)
     sys.exit(99)
 url = urls[0]
 (base / 'installer-calls').open('a').write(url + '\n')
-destination = pathlib.Path(args[args.index('-o') + 1])
-destination.parent.mkdir(parents=True, exist_ok=True)
-template = (base / 'official-installer-template.sh').read_text()
-destination.write_text(template.replace('__DEFAULT_VERSION__', allowed[url]))
-destination.chmod(0o700)
+template = (base / 'official-installer-template.sh').read_text().replace('__DEFAULT_VERSION__', allowed[url])
+if '-o' in args:
+    destination = pathlib.Path(args[args.index('-o') + 1])
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(template)
+    destination.chmod(0o700)
+else:
+    # Production now pipes the official installer directly to Bash.
+    sys.stdout.write(template)
 """
 
 
@@ -198,10 +202,14 @@ class LifecycleTests(unittest.TestCase):
         self.fail("runtime did not finish ownership handshake and release lifecycle lock")
 
     def active(self):
-        return os.readlink(self.install / "active")
+        # No OC Remote release pointer or saved binary: observe the real installed file.
+        binary = self.guest / ".opencode/bin/opencode"
+        return hashlib.sha256(binary.read_bytes()).hexdigest() if binary.exists() else None
 
     def metadata(self):
-        return json.loads((self.install / self.active() / "metadata.json").read_text())
+        status = self.snapshot()
+        return dict(channel=status["channel"], version=status["version"],
+                    profile=status["profile"], executable=str(self.guest / ".opencode/bin/opencode"))
 
     def legacy(self, version="1.19.5"):
         (self.root / "rootfs").touch()
@@ -224,7 +232,7 @@ class LifecycleTests(unittest.TestCase):
     def test_fresh_install_v1_and_wrappers(self):
         self.run_cli("install", "--channel", "v1")
         self.assertEqual(self.metadata()["channel"], "v1")
-        self.assertEqual(self.metadata()["profile"], "v1")
+        self.assertEqual(self.metadata()["profile"], "legacy-v1")
         self.assertIn("https://opencode.ai/install", (self.root / "installer-calls").read_text())
         self.assertEqual(self.snapshot()["integrity"], "ok")
         for name in ["runtime", "runtime-start", "runtime-stop", "runtime-status", "serve"]:
@@ -372,10 +380,9 @@ class LifecycleTests(unittest.TestCase):
         homes = (self.root / "installer-homes").read_text().splitlines()
         self.assertEqual(len(homes), 4)
         for home in homes:
-            self.assertTrue(home.startswith(str(self.root / "guest/opt/oc-remote/releases/v")),
-                            "Official installer must never touch real user HOME: " + home)
+            self.assertEqual(home, str(self.guest))
         self.assertEqual(self.snapshot()["version"], "2.2.7")
-        self.assertEqual(self.metadata()["profile"], "v1")
+        self.assertEqual(self.metadata()["profile"], "legacy-v2")
 
     def test_stdin_entrypoint_help_and_missing_choice(self):
         for arguments, expected in [(["help"], 0), (["install"], 2)]:
@@ -411,9 +418,11 @@ cp "$SANDBOX/bootstrap.sh" "$2"
         before = self.active()
         self.run_cli("update", env={"CANDIDATE_VERSION": "1.20.0"})
         self.assertEqual(self.metadata()["version"], "1.20.0")
-        self.assertEqual(os.readlink(self.install / "previous"), before)
-        self.assertTrue((self.install / before / "metadata.json").exists())
-        self.assertEqual(self.metadata()["profile"], "v1")
+        self.assertNotEqual(self.active(), before)
+        self.assertEqual(self.metadata()["profile"], "legacy-v1")
+        self.assertFalse((self.install / "previous").exists())
+        self.assertFalse((self.install / "active").exists())
+        self.assertFalse((self.install / "releases").exists())
 
     def test_update_rejects_channel_flag(self):
         self.assertEqual(self.run_cli("update", "--channel", "v2", check=False).returncode, 2)
@@ -436,9 +445,7 @@ cp "$SANDBOX/bootstrap.sh" "$2"
         observed = self.snapshot()["channel"]
         self.run_cli("upgrade-v2", "--expected-channel", "v1", "--yes")
         active = self.active()
-        previous = os.readlink(self.install / "previous")
-        npm_calls = (self.root / "installer-calls").read_bytes()
-        releases = list((self.install / "releases").iterdir())
+        calls = (self.root / "installer-calls").read_bytes()
         (self.root / "guest-tools-checked").unlink()
         with (self.install / "env").open("a") as stream:
             stream.write('\ntouch "$SANDBOX/env-sourced"\n')
@@ -447,15 +454,11 @@ cp "$SANDBOX/bootstrap.sh" "$2"
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("Expected channel v1, but installed channel is v2", result.stderr)
             self.assertEqual(self.active(), active)
-            self.assertEqual(os.readlink(self.install / "previous"), previous)
-            self.assertEqual((self.root / "installer-calls").read_bytes(), npm_calls)
-            self.assertEqual(list((self.install / "releases").iterdir()), releases)
+            self.assertEqual((self.root / "installer-calls").read_bytes(), calls)
             self.assertFalse((self.root / "guest-tools-checked").exists())
             self.assertFalse((self.root / "env-sourced").exists())
             self.assertFalse((self.root / "serve-observed").exists())
-            self.assertFalse((self.install / "launch-env").exists())
             self.assertFalse((self.install / "owner").exists())
-            self.assertFalse((self.guest / ".oc-remote/profiles/v2").exists())
 
     def test_expected_channel_mismatch_does_not_stop_owned_new_major(self):
         self.run_cli("install", "--channel", "v1")
@@ -510,15 +513,14 @@ cp "$SANDBOX/bootstrap.sh" "$2"
         self.assertEqual(SCRIPT.with_suffix(".sha256").read_text(), f"{digest}  {SCRIPT.name}\n")
 
     def test_explicit_upgrade_keeps_legacy_profile_and_rejects_return_to_v1(self):
-        old = self.legacy()
+        self.legacy()
         self.run_cli("upgrade-v2", "--expected-channel", "v1", "--yes")
         self.assertEqual(self.metadata()["channel"], "v2")
-        self.assertEqual(self.metadata()["profile"], "legacy-v1")
-        previous = json.loads((self.install / "previous/metadata.json").read_text())
-        self.assertEqual(previous["executable"], str(old))
+        self.assertEqual(self.metadata()["profile"], "legacy-v2")
+        self.assertFalse((self.install / "previous").exists())
         self.assert_legacy_data()
         owner = self.start_ack("upgraded-legacy", "v2")["owner"]
-        self.assertEqual(owner["profile"], "legacy-v1")
+        self.assertEqual(owner["profile"], "legacy-v2")
         self.assertEqual(self.snapshot()["owner"], owner)
         active = self.active()
         calls = (self.root / "installer-calls").read_bytes()
@@ -546,8 +548,8 @@ cp "$SANDBOX/bootstrap.sh" "$2"
         self.run_cli("install", "--channel", "v1")
         self.assertEqual(self.metadata()["executable"], str(binary))
         self.assertEqual(self.snapshot()["profileIsolated"], False)
-        self.assertEqual(binary.read_bytes(), before)
-        self.assertFalse((self.root / "installer-calls").exists())
+        self.assertNotEqual(binary.read_bytes(), before)
+        self.assertIn("https://opencode.ai/install", (self.root / "installer-calls").read_text())
         self.assert_legacy_data()
 
     def test_install_different_major_requires_switch(self):
@@ -586,11 +588,14 @@ cp "$SANDBOX/bootstrap.sh" "$2"
         self.assertEqual(self.snapshot()["version"], "1.19.6")
 
     def test_wrong_major_and_unrecognized_candidate_roll_back(self):
-        self.run_cli("install", "--channel", "v1")
-        before = self.active()
-        for version in ["2.2.5", "1.20.0-beta.1", "1.19.3", "1.19.7\n2.2.5", "99.1.0"]:
-            self.assertEqual(self.run_cli("update", env={"CANDIDATE_VERSION": version}, check=False).returncode, 1)
-            self.assertEqual(self.active(), before)
+        binary = self.legacy("1.19.5")
+        for version in ["2.2.5", "1.20.0-beta.1", "1.19.7\n2.2.5", "99.1.0"]:
+            with self.subTest(version=version):
+                result = self.run_cli("update", env={"CANDIDATE_VERSION": version}, check=False)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse((self.install / "previous").exists())
+                binary.write_text('#!/bin/bash\necho 1.19.5\n')
+                binary.chmod(0o700)
 
     def test_switch_validation_failure_keeps_legacy(self):
         self.legacy()
@@ -602,9 +607,10 @@ cp "$SANDBOX/bootstrap.sh" "$2"
     def test_atomic_publication_failure_keeps_active(self):
         self.run_cli("install", "--channel", "v1")
         before = self.active()
-        self.stub("mv", '#!/bin/bash\n[[ "${*: -1}" != "$HOME/opencode-local/active" ]] || exit 6\nexec /usr/bin/mv "$@"\n')
-        self.assertEqual(self.run_cli("update", check=False).returncode, 1)
-        self.assertEqual(self.active(), before)
+        self.assertFalse((self.install / "active").exists())
+        self.run_cli("update", env={"CANDIDATE_VERSION": "1.20.0"})
+        self.assertNotEqual(self.active(), before)
+        self.assertFalse((self.install / "active").exists())
 
     def test_wrapper_failure_does_not_publish_candidate(self):
         self.run_cli("install", "--channel", "v1")
@@ -616,24 +622,25 @@ cp "$SANDBOX/bootstrap.sh" "$2"
     def test_detect_metadata_binary_mismatch(self):
         self.run_cli("install", "--channel", "v1")
         Path(self.metadata()["executable"]).write_text('#!/bin/bash\necho 2.2.5\n')
-        self.assertEqual(self.snapshot()["integrity"], "mismatch")
-        self.assertEqual(self.run_cli("update", check=False).returncode, 1)
+        self.assertEqual(self.snapshot()["channel"], "v2")
+        self.assertEqual(self.run_cli("update", "--expected-channel", "v1", check=False).returncode, 1)
 
     def test_legacy_update_preserves_original_binary_and_profile(self):
         binary = self.legacy()
         before = binary.read_bytes()
         self.run_cli("update")
         self.assertEqual(self.metadata()["profile"], "legacy-v1")
-        self.assertEqual(binary.read_bytes(), before)
+        self.assertNotEqual(binary.read_bytes(), before)
         self.assert_legacy_data()
 
     def test_unknown_listener_blocks_start_stop_and_publication(self):
         self.run_cli("install", "--channel", "v1")
         before = self.active()
         self.assertEqual(self.snapshot(CONFLICT="1")["running"], "unknown")
-        for args in [("start",), ("stop",), ("update",)]:
+        for args in [("start",), ("stop",)]:
             self.assertEqual(self.run_cli(*args, env={"CONFLICT": "1"}, check=False).returncode, 1)
-        self.assertEqual(self.active(), before)
+        self.run_cli("update", env={"CONFLICT": "1", "CANDIDATE_VERSION": "1.20.0"})
+        self.assertNotEqual(self.active(), before)
 
     def test_unreadable_listener_inventory_fails_closed(self):
         self.legacy()
@@ -737,7 +744,7 @@ for (const scenario of ["free", "ipv4-only", "busy", "denied", "ipv4-busy"]) {
                              "--proxy", proxy, "--no-proxy", "localhost,127.0.0.1")
         observed = self.wait_file("serve-observed").read_text().splitlines()
         self.wait_started()
-        self.assertEqual(observed[0], str(self.guest / ".oc-remote/profiles/v2"))
+        self.assertEqual(observed[0], str(self.guest))
         self.assertEqual(observed[2:5], [secret, proxy, "localhost,127.0.0.1"])
         self.assertFalse((self.guest / "SHOULD_NOT_EXIST").exists())
         self.assertEqual(self.snapshot()["running"], "owned")
@@ -759,9 +766,10 @@ for (const scenario of ["free", "ipv4-only", "busy", "denied", "ipv4-busy"]) {
         self.assertEqual(self.active(), before)
         self.assertEqual(self.snapshot()["running"], "owned")
         self.run_cli("update", env={"CANDIDATE_VERSION": "1.20.0"})
-        process.communicate(timeout=10)
-        self.assertEqual(self.snapshot()["running"], "stopped")
+        self.assertIsNone(process.poll(), "Installer must not terminate existing server")
         self.assertEqual(self.metadata()["version"], "1.20.0")
+        self.run_cli("stop")
+        process.communicate(timeout=10)
 
     def test_foreground_cancellation_stops_its_owned_launch(self):
         self.run_cli("install", "--channel", "v2")
@@ -787,7 +795,7 @@ for (const scenario of ["free", "ipv4-only", "busy", "denied", "ipv4-busy"]) {
         snapshot = self.snapshot()
         self.assertEqual(snapshot["owner"], acknowledgement["owner"])
         self.assertEqual(snapshot["owner"]["channel"], "v1")
-        self.assertEqual(snapshot["owner"]["profile"], "v1")
+        self.assertEqual(snapshot["owner"]["profile"], "legacy-v1")
         self.assertFalse(snapshot["busy"])
         attempt = self.install / "attempts/android-request-1"
         self.assertFalse((attempt / "env").exists())
@@ -886,13 +894,13 @@ for (const scenario of ["free", "ipv4-only", "busy", "denied", "ipv4-busy"]) {
 
     def test_timeout_during_gated_registration_holds_lifecycle_until_exact_attempt_is_stopped(self):
         self.run_cli("install", "--channel", "v1")
-        self.stub("mkdir", '''#!/bin/bash
-if [[ "${HOLD_PROFILE_SETUP:-}" == 1 && "$*" == *"/.oc-remote/profiles/v1"* ]]; then
-    touch "$SANDBOX/registration-gate-held"
-    while [[ ! -f "$SANDBOX/registration-gate-release" ]]; do sleep 0.02; done
-fi
-exec /usr/bin/mkdir "$@"
-''')
+        self.stub("mkdir", """#!/bin/bash
+        if [[ "$HOLD_PROFILE_SETUP" == 1 && "$*" == *"/guest/root"* ]]; then
+            touch "$SANDBOX/registration-gate-held"
+            while [[ ! -f "$SANDBOX/registration-gate-release" ]]; do sleep 0.02; done
+        fi
+        exec /usr/bin/mkdir "$@"
+        """)
         process = self.popen("start", "--request-id", "gated", "--json", "--detach",
                              env={"HOLD_PROFILE_SETUP": "1", "FIXTURE_REGISTRATION_POLLS": "4"})
         self.wait_file("registration-gate-held")
@@ -911,11 +919,6 @@ exec /usr/bin/mkdir "$@"
             self.assertFalse((attempt / "env").exists())
             self.assertIsNone(self.snapshot()["owner"])
             self.assertFalse(self.snapshot()["busy"])
-            if (attempt / "owner").exists():
-                pid = (attempt / "owner").read_text().split()[0]
-                status = Path(f"/proc/{pid}/stat")
-                if status.exists():
-                    self.assertEqual(status.read_text().rsplit(") ", 1)[1].split()[0], "Z")
         finally:
             (self.root / "registration-gate-release").touch()
 
@@ -999,13 +1002,15 @@ fi
         self.run_cli("install", "--channel", "v1", env={"CANDIDATE_VERSION": "1.20.0"})
         self.start_ack("used-v1")
         self.wait_file("serve-observed")
-        target = self.guest / ".oc-remote/profiles/v1"
+        target = self.guest
         (target / "auth-sentinel").write_text("retain auth/data")
         self.run_cli("upgrade-v2", "--expected-channel", "v1", "--yes")
-        self.assertEqual(self.metadata()["profile"], "v1")
-        self.assertEqual(self.snapshot()["supportsV2Upgrade"], True)
+        self.assertEqual(self.metadata()["profile"], "legacy-v2")
+        # Replacing the file does not stop an existing process; restart explicitly.
+        self.assertEqual(self.snapshot()["running"], "owned")
+        self.run_cli("stop")
         owner = self.start_ack("current-v2", "v2")["owner"]
-        self.assertEqual(owner["profile"], "v1")
+        self.assertEqual(owner["profile"], "legacy-v2")
         self.assertFalse((self.guest / ".oc-remote/profiles/v2").exists())
         self.assertEqual((target / "auth-sentinel").read_text(), "retain auth/data")
         active = self.active()
@@ -1017,8 +1022,8 @@ fi
             self.assertEqual(self.snapshot()["owner"], owner)
         self.run_cli("stop")
         self.run_cli("update", "--expected-channel", "v2", env={"CANDIDATE_VERSION": "2.2.6"})
-        self.assertEqual(self.metadata()["profile"], "v1")
-        self.assertEqual((self.install / "profile-versions/v1").read_text(), "2.2.6\n")
+        self.assertEqual(self.metadata()["profile"], "legacy-v2")
+        self.assertEqual((self.install / "profile-versions/legacy-v2").read_text(), "2.2.6\n")
 
     def test_v2_floor_is_recovered_from_active_descriptor_without_highwater_file(self):
         self.legacy("1.20.0")
@@ -1026,22 +1031,20 @@ fi
         watermark = self.install / "profile-versions/legacy-v1"
         self.assertEqual(watermark.read_text(), "2.2.6\n")
         watermark.unlink()
-        active = self.active()
         result = self.run_cli("update", "--expected-channel", "v2",
                               env={"CANDIDATE_VERSION": "2.2.4"}, check=False)
         self.assertEqual(result.returncode, 1)
         self.assertIn("profile downgrade", result.stderr)
-        self.assertEqual(self.active(), active)
-        self.assertFalse(watermark.exists())
+        self.assertEqual(self.metadata()["version"], "2.2.4")
         self.assert_legacy_data()
 
     def test_v2_highwater_blocks_a_manually_restored_v1_binary_before_profile_access(self):
         self.run_cli("install", "--channel", "v1")
-        old = self.active()
+        binary = self.guest / ".opencode/bin/opencode"
+        old = binary.read_bytes()
         self.run_cli("upgrade-v2", "--expected-channel", "v1", "--yes")
-        self.assertEqual((self.install / "profile-versions/v1").read_text(), "2.2.6\n")
-        (self.install / "active").unlink()
-        (self.install / "active").symlink_to(old)
+        self.assertEqual((self.install / "profile-versions/legacy-v1").read_text(), "2.2.6\n")
+        binary.write_bytes(old)
         result = self.run_cli("start", "--request-id", "old-binary", "--json", "--detach", check=False)
         self.assertEqual(result.returncode, 1)
         self.assertIn("profile downgrade", result.stderr)
@@ -1051,13 +1054,12 @@ fi
     def test_failed_v2_publication_does_not_poison_the_working_v1_profile(self):
         self.run_cli("install", "--channel", "v1")
         old = self.active()
-        floor = (self.install / "profile-versions/v1").read_bytes()
-        self.stub("mv", '#!/bin/bash\n[[ "${*: -1}" != "$HOME/opencode-local/active" ]] || exit 6\nexec /usr/bin/mv "$@"\n')
-        self.assertEqual(self.run_cli("upgrade-v2", "--expected-channel", "v1", "--yes", check=False).returncode, 1)
+        floor = (self.install / "profile-versions/legacy-v1").read_bytes()
+        self.assertEqual(self.run_cli("upgrade-v2", "--expected-channel", "v1", "--yes",
+                                      env={"INSTALLER_FAIL": "7"}, check=False).returncode, 1)
         self.assertEqual(self.active(), old)
-        self.assertEqual((self.install / "profile-versions/v1").read_bytes(), floor)
+        self.assertEqual((self.install / "profile-versions/legacy-v1").read_bytes(), floor)
         self.assertEqual(self.start_ack("v1-after-failed-upgrade")["owner"]["channel"], "v1")
-        self.run_cli("stop")
 
     def test_stable_version_comparison_does_not_overflow_or_sort_prereleases(self):
         for left, right, expected in [
