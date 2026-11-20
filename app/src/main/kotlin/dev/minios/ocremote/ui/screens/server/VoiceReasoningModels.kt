@@ -26,19 +26,16 @@ data class VoiceReasoningModels(
     val failed: Boolean = false,
 )
 
-/**
- * Curated documented Responses/function-call routes, not account discovery or entitlement.
- * Official model pages checked 2026-11-16: gpt-6-luna, gpt-5.6-terra, gpt-6.1-sol,
- * gpt-5-mini and gpt-4.1 at developers.openai.com/api/docs/models/<id>.
- * Keep legacy documented routes selectable; do not remove one because a voice transport failed.
- */
-internal val phoneReasoningProviders = listOf(ProviderInfo("openai", "OpenAI", models = listOf(
-    ProviderModel("gpt-6-luna", "openai", "GPT-6 Luna"),
-    ProviderModel("gpt-5.6-terra", "openai", "GPT-5.6 Terra"),
-    ProviderModel("gpt-6.1-sol", "openai", "GPT-6.1 Sol"),
-    ProviderModel("gpt-5-mini", "openai", "GPT-5 mini", status = "deprecated"),
-    ProviderModel("gpt-4.1", "openai", "GPT-4.1", status = "deprecated"),
-).associateBy { it.id }))
+/** No built-in models. These entries come only from GET /models using the selected saved key. */
+internal fun phoneReasoningProviders(
+    entries: List<dev.minios.ocremote.data.voice.PhoneDiscoveredModel>,
+    endpoint: String,
+): List<ProviderInfo> = listOf(ProviderInfo("openai",
+    if (endpoint == dev.minios.ocremote.data.voice.OPENAI_TEXT_ENDPOINT) "OpenAI" else "API endpoint",
+    models = entries.asSequence()
+        .filter { it.type == null || it.type == "chat" || it.type == "text" }
+        .associate { it.id to ProviderModel(it.id, "openai", it.name) },
+))
 
 internal fun reasoningModel(providers: List<ProviderInfo>, providerId: String, modelId: String): VoiceReasoningModel? {
     val provider = providers.singleOrNull { it.id == providerId } ?: return null
@@ -70,9 +67,8 @@ internal fun voiceReasoningSelectionReady(
     VoiceReasoningSource.PHONE_RESPONSES -> phone.ready && selection.phoneModel.isNotBlank() &&
         selection.phoneModel.length <= 256 && selection.phoneModel.none(Char::isISOControl) &&
         runCatching { dev.minios.ocremote.data.voice.normalizedVoiceTextEndpoint(selection.phoneEndpoint) == selection.phoneEndpoint }.getOrDefault(false) &&
-        (selection.phoneEndpoint != "https://api.openai.com/v1" ||
-            selection.phoneProtocol != dev.minios.ocremote.data.voice.VoiceTextProtocol.RESPONSES ||
-            reasoningModel(phoneReasoningProviders, "openai", selection.phoneModel) != null)
+        models.loaded && !models.loading &&
+        reasoningModel(models.providers, "openai", selection.phoneModel) != null
     VoiceReasoningSource.PHONE_SUBSCRIPTION -> subscription.ready(selection.subscriptionAccount, selection.subscriptionModel)
 }
 

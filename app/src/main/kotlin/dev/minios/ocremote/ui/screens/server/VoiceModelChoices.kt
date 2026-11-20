@@ -21,9 +21,8 @@ internal fun voiceModelCallFailure(error: Exception): VoiceModelCallStatus {
 }
 
 internal fun primaryVoiceModels(models: List<VoiceModel>, selected: String?, results: Map<String, VoiceModelCallStatus>): List<VoiceModel> {
-    val preferred = setOf("gpt-live-1", "gpt-realtime-2.1")
     val primary = models.filter { it.model == selected || results[it.model] == VoiceModelCallStatus.CONNECTED ||
-        it.available && (it.model in preferred || VoiceEngine.of(it.model) in setOf(VoiceEngine.GEMINI, VoiceEngine.GROK)) }
+        it.available && VoiceEngine.of(it.model) in setOf(VoiceEngine.LIVE, VoiceEngine.GEMINI, VoiceEngine.GROK) }
     // A broker with a different catalog still has a usable picker. Never fabricate missing IDs.
     return if (primary.isNotEmpty()) primary else models.filter { VoiceEngine.of(it.model) != null }
         .sortedByDescending { it.available }.take(2)

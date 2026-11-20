@@ -1514,7 +1514,6 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_playback_limited">Playback could not keep up, so buffered voice replies were interrupted.</string>
     <string name="voice_saved_selected">Using the saved device key. It is excluded from app sync and exports.</string>
     <string name="voice_saved_corrupt">The saved key cannot be read. Replace or delete it; no other credential will be used automatically.</string>
-    <string name="voice_once_ready">A key is ready in memory for one call. It will be discarded when used or when you leave this screen or change access.</string>
     <string name="voice_invalid_key">Enter a nonempty API key with no internal spaces or control characters.</string>
     <string name="voice_key_storage_error">The key action could not be completed. Reopen this screen to check the actual saved-key state, then replace or delete it if needed.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

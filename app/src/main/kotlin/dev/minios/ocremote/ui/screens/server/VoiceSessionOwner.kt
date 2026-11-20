@@ -103,6 +103,7 @@ internal class VoiceSessionOwner(
     private val api = VoiceApi(json)
     private val rejectionCapture = VoiceRejectionCapture({ context.noBackupFilesDir }, json)
     private val phoneApi = OpenAiPhoneVoiceApi(json, network = networkProxy)
+    private val modelDiscovery = dev.minios.ocremote.data.voice.PhoneModelDiscovery(json, network = networkProxy)
     private val credentials = VoiceCredentialApi(api, phoneApi)
     private val keyStore = PhoneVoiceKeyStore(context)
     private val phone = VoicePhoneAccess(viewModelScope, keyStore::read, keyStore::save, keyStore::delete, ::invalidateRoute)
@@ -126,21 +127,44 @@ internal class VoiceSessionOwner(
     private val coding = V2VoiceDelegationRepository(json, connections::connectionSnapshot)
     private val reasoningModels = VoiceReasoningModelsController(viewModelScope,
         load = {
-            val picked = requireNotNull(launch)
-            val server = requireNotNull(brokerServer)
-            val selected = coding.select(server.id, server.connection(), picked.directory, picked.sessionId)
-            if (requireNotNull(targetGuard).checkSelected(selected) != null)
-                throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
-            val providers = coding.reasoningProviders(selected)
-            VoiceReasoningModels(providers, sessionReasoningModel(providers, selected.identity.model))
+            val choice = _setup.value.reasoning
+            if (choice.source == VoiceReasoningSource.PHONE_RESPONSES) {
+                val stored = reasoningKeyStore().read()
+                require(stored is dev.minios.ocremote.data.voice.PhoneVoiceKeyRead.Available)
+                stored.key.use { key ->
+                    val catalog = modelDiscovery.list(key, choice.phoneEndpoint) {
+                        reasoningCatalogCurrent() && _setup.value.reasoning == choice
+                    }
+                    VoiceReasoningModels(phoneReasoningProviders(catalog, choice.phoneEndpoint))
+                }
+            } else {
+                val picked = requireNotNull(launch)
+                val server = requireNotNull(brokerServer)
+                val selected = coding.select(server.id, server.connection(), picked.directory, picked.sessionId)
+                if (requireNotNull(targetGuard).checkSelected(selected) != null)
+                    throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
+                val providers = coding.reasoningProviders(selected)
+                VoiceReasoningModels(providers, sessionReasoningModel(providers, selected.identity.model))
+            }
         },
         current = ::reasoningCatalogCurrent)
     private val delegationProtocol = VoiceDelegationProtocol(json)
     private val media = VoiceMediaCoordinator(viewModelScope, coding, delegationProtocol)
     val controller: VoiceController = VoiceController(viewModelScope,
         models = { current ->
-            if (source == VoiceCredentialSource.PHONE_OPENAI_KEY) phoneModels()
-            else api.models(requireNotNull(brokerServer).connection(), current)
+            if (source != VoiceCredentialSource.PHONE_OPENAI_KEY)
+                api.models(requireNotNull(brokerServer).connection(), current)
+            else {
+                val stored = keyStore.read()
+                if (stored !is dev.minios.ocremote.data.voice.PhoneVoiceKeyRead.Available)
+                    VoiceModels(emptyList())
+                else stored.key.use { key ->
+                    val catalog = modelDiscovery.list(key, current = current)
+                    VoiceModels(catalog.filter { dev.minios.ocremote.data.voice.supportedPhoneVoiceModel(it.id) }
+                        .map { VoiceModel(it.id, "openai", listOf("webrtc"), true,
+                            dev.minios.ocremote.data.voice.VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE) })
+                }
+            }
         },
         call = { model, transport, instructions, speaker, current, ready, transcript ->
             if (independentPhoneReasoning()) runIndependentMedia(model, transport, instructions, speaker, current, ready, transcript)
@@ -189,10 +213,15 @@ internal class VoiceSessionOwner(
         val active = runtime?.state?.value ?: return false
         return active.launch == launch && runtime.isAdmitted(active.id)
     }
-    private fun reasoningCatalogCurrent() = uiForeground && launch != null && _setup.value.preferencesLoaded &&
-        _setup.value.reasoning.source in setOf(VoiceReasoningSource.SESSION_MODEL, VoiceReasoningSource.SERVER_MODEL) &&
-        VoiceEngine.of(controller.state.value.selected.orEmpty()) == VoiceEngine.LIVE &&
-        controller.state.value.phase == VoicePhase.IDLE && currentTargetProblem() == null
+    private fun reasoningCatalogCurrent() = uiForeground && _setup.value.preferencesLoaded &&
+        controller.state.value.phase == VoicePhase.IDLE &&
+        when (_setup.value.reasoning.source) {
+            VoiceReasoningSource.PHONE_RESPONSES -> reasoningPhone.state.value.ready
+            VoiceReasoningSource.SESSION_MODEL, VoiceReasoningSource.SERVER_MODEL ->
+                launch != null && VoiceEngine.of(controller.state.value.selected.orEmpty()) == VoiceEngine.LIVE &&
+                    currentTargetProblem() == null
+            else -> false
+        }
     fun source(value: VoiceCredentialSource) {
         if (!_setup.value.preferencesLoaded || _setup.value.targetLoading) return
         if (source == value && !selection.requiresSourceChoice) return
@@ -211,7 +240,7 @@ internal class VoiceSessionOwner(
         persistPreference { preferences.source(value) }
         refreshAfterChange()
     }
-    fun useKey(input: CharArray, save: Boolean) = phone.submit(input, save)
+    fun useKey(input: CharArray) = phone.submit(input)
     fun deleteKey() = phone.remove()
 
     fun reasoning(value: VoiceReasoningSelection) {
@@ -225,8 +254,7 @@ internal class VoiceSessionOwner(
         if ((value.serverProvider != previous.serverProvider || value.serverModel != previous.serverModel) &&
             reasoningModel(reasoningModels.state.value.providers, value.serverProvider, value.serverModel) == null) return
         if (value.phoneModel != previous.phoneModel && value.phoneModel.isNotEmpty() &&
-            value.phoneEndpoint == "https://api.openai.com/v1" && value.phoneProtocol == dev.minios.ocremote.data.voice.VoiceTextProtocol.RESPONSES &&
-            reasoningModel(phoneReasoningProviders, "openai", value.phoneModel) == null) return
+            reasoningModel(reasoningModels.state.value.providers, "openai", value.phoneModel) == null) return
         if (value.subscriptionAccount != previous.subscriptionAccount &&
             _setup.value.subscription.accounts.none { it.key == value.subscriptionAccount }) return
         if (value.subscriptionModels != previous.subscriptionModels &&
@@ -245,7 +273,7 @@ internal class VoiceSessionOwner(
             value.subscriptionAccount != previous.subscriptionAccount) subscriptionAccess?.refresh()
         persistPreference { preferences.reasoning(value) }
     }
-    fun useReasoningKey(input: CharArray, save: Boolean) = reasoningPhone.submit(input, save)
+    fun useReasoningKey(input: CharArray) = reasoningPhone.submit(input)
     fun deleteReasoningKey() = reasoningPhone.remove()
 
     fun refreshReasoningModels() {
@@ -254,8 +282,11 @@ internal class VoiceSessionOwner(
             subscriptionAccess?.refresh()
             return
         }
-        if (VoiceEngine.of(controller.state.value.selected.orEmpty()) == VoiceEngine.LIVE &&
-            _setup.value.reasoning.source != VoiceReasoningSource.PHONE_RESPONSES) reasoningModels.refresh()
+        val source = _setup.value.reasoning.source
+        if (reasoningCatalogCurrent() &&
+            (source == VoiceReasoningSource.PHONE_RESPONSES ||
+                source == VoiceReasoningSource.SERVER_MODEL || source == VoiceReasoningSource.SESSION_MODEL))
+            reasoningModels.refresh()
         else reasoningModels.cancel()
     }
     suspend fun loadProxy(): dev.minios.ocremote.data.voice.VoiceProxyConfiguration =
@@ -752,7 +783,23 @@ internal class VoiceSessionOwner(
                 _setup.update { it.copy(preferencesLoaded = true, preferenceError = true) }
             }
         }
-        viewModelScope.launch { phone.state.collect { controller.credentialReady(source != VoiceCredentialSource.PHONE_OPENAI_KEY || it.ready) } }
+        viewModelScope.launch {
+            var lastReady: Boolean? = null
+            phone.state.collect { state ->
+                controller.credentialReady(source != VoiceCredentialSource.PHONE_OPENAI_KEY || state.ready)
+                if (source == VoiceCredentialSource.PHONE_OPENAI_KEY && state.ready && lastReady != true &&
+                    controller.state.value.phase == VoicePhase.IDLE) controller.refresh()
+                lastReady = state.ready
+            }
+        }
+        viewModelScope.launch {
+            var lastReady: Boolean? = null
+            reasoningPhone.state.collect { state ->
+                if (_setup.value.reasoning.source == VoiceReasoningSource.PHONE_RESPONSES &&
+                    lastReady != state.ready) refreshReasoningModels()
+                lastReady = state.ready
+            }
+        }
         subscriptionAccess?.let { access ->
             viewModelScope.launch { access.state.collect { status -> _setup.update { it.copy(subscription = status) } } }
         }
@@ -820,7 +867,7 @@ internal class VoiceSessionOwner(
     fun dispose() {
         reasoningModels.cancel()
         controller.stop(); initialization.close(); refreshJob?.cancel(); targetJob?.cancel(); phone.close()
-        media.close(); coding.close(); api.close(); phoneApi.close()
+        media.close(); coding.close(); api.close(); phoneApi.close(); modelDiscovery.close()
         reasoningPhone.close(); reasoningApi.close(); subscriptionAccess?.close(); subscriptionApi.close()
         viewModelScope.cancel()
     }
@@ -830,10 +877,5 @@ internal class VoiceSessionOwner(
             VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)
 }
 
-internal fun phoneModels() = VoiceModels(
-    OpenAiPhoneVoiceApi.SUPPORTED_MODELS.map { VoiceModel(it, "openai", listOf("webrtc"), true,
-        dev.minios.ocremote.data.voice.VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE) },
-    "gpt-realtime-2.1",
-)
 private fun ServerConfig.connection() = ServerConnection.from(url, username, password)
 private fun ServerConfig.voiceName() = name?.takeIf { it.isNotBlank() } ?: host

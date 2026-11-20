@@ -1,6 +1,6 @@
 package dev.minios.ocremote.ui.screens.server
 
-import dev.minios.ocremote.data.voice.OpenAiPhoneVoiceApi
+import dev.minios.ocremote.data.voice.testPhoneVoiceModels
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.PhoneVoiceKey
 import dev.minios.ocremote.data.voice.PhoneVoiceKeyRead
@@ -23,7 +23,7 @@ class VoiceSetupSelectionTest {
             if (source == VoiceCredentialSource.SERVER_BROKER) { brokerReads++; error("Disconnected broker") }
             phoneModels()
         }, { model, transport, _, _, _, ready, _ ->
-            assertTrue(model.model in OpenAiPhoneVoiceApi.SUPPORTED_MODELS)
+            assertTrue(model.model in testPhoneVoiceModels)
             assertEquals("webrtc", transport)
             calls++; oldReady = ready; ready(); awaitCancellation()
         }, { source == VoiceCredentialSource.PHONE_OPENAI_KEY }, { revision })
@@ -34,7 +34,7 @@ class VoiceSetupSelectionTest {
         revision++
         controller.credentialSource(source)
         controller.environmentChanged(); controller.refresh(); runCurrent()
-        assertEquals(OpenAiPhoneVoiceApi.SUPPORTED_MODELS, controller.state.value.models.map { it.model }.toSet())
+        assertEquals(testPhoneVoiceModels, controller.state.value.models.map { it.model }.toSet())
         assertFalse(controller.state.value.canStart) // Explicit key selection still required.
         controller.credentialReady(true)
         assertEquals(listOf("webrtc"), controller.state.value.transports)

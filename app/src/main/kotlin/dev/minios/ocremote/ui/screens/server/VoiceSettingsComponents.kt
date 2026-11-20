@@ -63,14 +63,13 @@ internal fun <T> VoiceSourceChoice(label: String, selected: T, choices: List<Pai
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VoiceKeySettings(phone: VoicePhoneAccessState, enabled: Boolean,
-    deleteHint: String, submit: (CharArray, Boolean) -> Unit, delete: () -> Unit) {
+    deleteHint: String, submit: (CharArray) -> Unit, delete: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) { editing = false; deleting = false } }
-    val busy = phone.busy || phone.saved == VoiceSavedKeyStatus.UNKNOWN && !phone.oneCallReady
+    val busy = phone.busy || phone.saved == VoiceSavedKeyStatus.UNKNOWN
     val status = when {
         busy -> R.string.voice_key_loading
-        phone.oneCallReady -> R.string.voice_once_ready
         phone.useSaved && phone.saved == VoiceSavedKeyStatus.AVAILABLE -> R.string.voice_saved_selected
         phone.saved == VoiceSavedKeyStatus.CORRUPT -> R.string.voice_saved_corrupt
         phone.saved == VoiceSavedKeyStatus.AVAILABLE -> R.string.voice_saved_on_device
@@ -101,7 +100,7 @@ internal fun VoiceKeySettings(phone: VoicePhoneAccessState, enabled: Boolean,
             TextButton(onClick = { deleting = true }, enabled = enabled && !busy) { Text(stringResource(R.string.voice_delete_key)) }
     }
     if (showEditor) VoiceKeyEntry(enabled && !busy, phone.saved == VoiceSavedKeyStatus.AVAILABLE,
-        submit = { input -> editing = false; submit(input, true) })
+        submit = { input -> editing = false; submit(input) })
     if (deleting && enabled) VoiceSettingsFormDialog(
         title = stringResource(R.string.voice_delete_key), onDismissRequest = { deleting = false },
         confirmText = stringResource(R.string.delete), confirmEnabled = !busy, destructive = true,

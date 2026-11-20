@@ -48,7 +48,7 @@ class VoiceSessionSetupTest {
             assertEquals(fixture.left.id to "ses_imported", withContext(Dispatchers.Main.immediate) { first.requestSession() })
             val resumed = CompletableDeferred<Unit>()
             withContext(Dispatchers.Main.immediate) {
-                first.useKey("fixture-one-call".toCharArray(), save = false)
+                first.useKey("fixture-saved-key".toCharArray())
                 first.changeSetup()
                 first.controller.open()
             }
@@ -113,7 +113,7 @@ class VoiceSessionSetupTest {
                 vm.finishSetup { finished++ }
                 assertEquals(0, finished)
                 assertTrue(vm.setup.value.editing)
-                vm.useKey("fixture-explicit-one-call".toCharArray(), save = false)
+                vm.useKey("fixture-saved-key".toCharArray())
             }
             withTimeout(5_000) {
                 vm.controller.state.first { it.loaded && it.credentialReady && it.phase == VoicePhase.IDLE }
@@ -128,7 +128,7 @@ class VoiceSessionSetupTest {
                 assertEquals(fixture.left.id to "ses_imported", vm.requestSession())
                 assertEquals("gpt-realtime-mini", vm.controller.state.value.selected)
                 assertEquals(VoicePhase.IDLE, vm.controller.state.value.phase)
-                assertTrue(vm.phoneState.value.oneCallReady) // Done did not acquire/consume or start audio.
+                assertTrue(vm.phoneState.value.useSaved) // Done did not acquire/consume or start audio.
             }
         } finally { fixture.close() }
     }
@@ -156,7 +156,7 @@ class VoiceSessionSetupTest {
                 assertEquals("gpt-realtime-mini", vm.controller.state.value.selected)
                 assertEquals(fixture.left.id to "ses_imported", vm.requestSession())
                 assertEquals(VoicePhase.IDLE, vm.controller.state.value.phase)
-                assertFalse(vm.phoneState.value.oneCallReady)
+                assertFalse(vm.phoneState.value.useSaved)
                 vm.close()
                 vm.foregroundStarted()
                 assertFalse(vm.controller.state.value.visible)

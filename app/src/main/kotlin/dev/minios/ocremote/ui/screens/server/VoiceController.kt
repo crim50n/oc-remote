@@ -437,7 +437,7 @@ class VoiceController(
         source: VoiceCredentialSource, engine: VoiceEngine?, transport: String, coding: Boolean) {
         if (!current()) return
         // One correlated diagnostic record; model identity is restricted to fixed public IDs.
-        val known = _state.value.selected?.takeIf { it in dev.minios.ocremote.data.voice.OpenAiPhoneVoiceApi.SUPPORTED_MODELS }
+        val known = _state.value.selected?.takeIf { it == "gpt-live-1" }
             ?: engine?.family
         val modelFields = if (engine == null) "" else " model=$known modelResult=${voiceModelCallFailure(error).name}"
         reportFailure(voiceFailureLog(error, trace, correlation, source, engine, transport, coding) + modelFields)

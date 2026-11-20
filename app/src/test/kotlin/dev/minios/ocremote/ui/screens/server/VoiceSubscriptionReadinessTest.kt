@@ -18,7 +18,7 @@ class VoiceSubscriptionReadinessTest {
             PhoneSubscriptionAccountLabel("two", "Same email · two", true, true)),
             catalogAccount = "one", models = listOf(PhoneSubscriptionModel("slug-one", "Model one")))
         fun ready(selected: VoiceReasoningSelection = choice, status: PhoneSubscriptionState = state) =
-            voiceReasoningSelectionReady(selected, VoiceReasoningModels(), VoicePhoneAccessState(oneCallReady = true), status)
+            voiceReasoningSelectionReady(selected, VoiceReasoningModels(), VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true), status)
         assertTrue(ready())
         assertFalse(ready(choice.copy(subscriptionAccount = "two")))
         assertFalse(ready(status = state.copy(catalogAccount = "two")))

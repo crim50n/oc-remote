@@ -74,7 +74,7 @@ class VoiceRtcHandshakeTest {
     }
 
     @Test fun productionDispatchThroughHandshakeAndHttpBindsEverySelectedModelWithoutSocketOrBroker() = runTest {
-        for (selected in OpenAiPhoneVoiceApi.REALTIME_MODELS) {
+        for (selected in testPhoneRealtimeModels) {
             val peer = Peer()
             var socketAllocations = 0
             val forbiddenBroker = FixtureEngine { error("Phone route must not contact broker") }
@@ -139,7 +139,7 @@ class VoiceRtcHandshakeTest {
 
     @Test fun unsupportedPhoneRoutesFailBeforeAnyMediaDispatch() = runTest {
         for ((selected, transport) in listOf(model to "websocket", "gpt-live-unsupported" to "webrtc",
-            "grok-voice-3.0" to "websocket", "gpt-realtime-invented" to "webrtc")) {
+            "grok-voice-3.0" to "websocket", "gpt-4o-realtime-preview" to "webrtc")) {
             failure(VoiceFailure.Reason.UNSUPPORTED) {
                 voiceMediaPlan(VoiceCredentialSource.PHONE_OPENAI_KEY, selected, transport)
                     .dispatch({ error("No RTC") }, { error("No socket") })

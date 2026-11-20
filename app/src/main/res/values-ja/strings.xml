@@ -1830,7 +1830,6 @@
     <string name="voice_saved_available">暗号化されたキーがこの端末に保存されています。使用するには明示的に選択してください。</string>
     <string name="voice_saved_selected">保存済み端末キーを使用中です。アプリの同期やエクスポートには含まれません。</string>
     <string name="voice_saved_corrupt">保存済みキーを読み取れません。置き換えまたは削除してください。他の認証情報は自動的に使用されません。</string>
-    <string name="voice_once_ready">1回のみ使用するためのキーがメモリに準備されています。使用後、またはこの画面を離れるかアクセス方法を変更すると破棄されます。</string>
     <string name="voice_invalid_key">空白や制御文字を含まない、空でないAPIキーを入力してください。</string>
     <string name="voice_key_storage_error">キーの操作を完了できませんでした。この画面を再度開き、保存済みキーの状態を確認し、必要に応じて置き換えまたは削除してください。</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

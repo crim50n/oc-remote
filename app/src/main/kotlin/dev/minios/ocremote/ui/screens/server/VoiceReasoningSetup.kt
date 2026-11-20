@@ -19,7 +19,7 @@ internal fun VoiceReasoningSetup(
     models: VoiceReasoningModels,
     enabled: Boolean,
     choose: (VoiceReasoningSelection) -> Unit,
-    onKey: (CharArray, Boolean) -> Unit,
+    onKey: (CharArray) -> Unit,
     onDelete: () -> Unit,
     onRefresh: () -> Unit,
     subscription: dev.minios.ocremote.data.voice.PhoneSubscriptionState = dev.minios.ocremote.data.voice.PhoneSubscriptionState(),
@@ -35,9 +35,7 @@ internal fun VoiceReasoningSetup(
     var endpointDraft by remember(selection.phoneEndpoint) { mutableStateOf(selection.phoneEndpoint) }
     var protocolDraft by remember(selection.phoneProtocol) { mutableStateOf(selection.phoneProtocol) }
     val phoneMode = selection.source == VoiceReasoningSource.PHONE_RESPONSES
-    val customPhone = phoneMode && (selection.phoneEndpoint != "https://api.openai.com/v1" ||
-        selection.phoneProtocol != dev.minios.ocremote.data.voice.VoiceTextProtocol.RESPONSES)
-    val providers = if (phoneMode) phoneReasoningProviders else models.providers
+    val providers = if (phoneMode && !phone.ready) emptyList() else models.providers
     val providerId = if (phoneMode) "openai" else selection.serverProvider
     val modelId = if (phoneMode) selection.phoneModel else selection.serverModel
     val selected = reasoningModel(providers, providerId, modelId)
@@ -79,39 +77,37 @@ internal fun VoiceReasoningSetup(
             }
             if (models.loaded && !models.loading && models.sessionModel == null)
                 Text(stringResource(R.string.voice_reasoning_session_missing), color = MaterialTheme.colorScheme.error)
-        } else if (customPhone) {
-            OutlinedTextField(value = selection.phoneModel, onValueChange = {
-                if (it.length <= 256 && it.none(Char::isISOControl)) choose(selection.copy(phoneModel = it))
-            }, label = { Text(stringResource(R.string.voice_reasoning_model_id)) }, singleLine = true,
-                enabled = enabled, modifier = Modifier.fillMaxWidth())
         } else {
             VoiceSettingField(stringResource(R.string.voice_text_model),
                 selected?.modelName ?: stringResource(R.string.voice_reasoning_choose_model),
-                enabled && (phoneMode || models.loaded && !models.loading), { picking = true })
+                enabled && models.loaded && !models.loading && (!phoneMode || phone.ready) &&
+                    providers.any { it.models.isNotEmpty() },
+                { picking = true })
             if (selected != null) {
                 Text(selected.providerName, style = MaterialTheme.typography.bodyMedium)
-            } else if (modelId.isNotBlank() && !models.loading) {
+            } else if (modelId.isNotBlank() && !models.loading && (!phoneMode || phone.ready)) {
                 Text("$providerId/$modelId", style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(R.string.voice_reasoning_model_unavailable), color = MaterialTheme.colorScheme.error)
             }
         }
-        if (!phoneMode) {
-            if (models.loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (phoneMode || selection.source == VoiceReasoningSource.SERVER_MODEL) {
+            if (models.loading && (!phoneMode || phone.ready)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 dev.minios.ocremote.ui.components.LoadingIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Text(stringResource(R.string.voice_reasoning_loading))
             }
-            if (models.failed) Text(stringResource(R.string.voice_reasoning_load_error), color = MaterialTheme.colorScheme.error)
-            if (models.loaded && models.providers.isEmpty() && selection.source == VoiceReasoningSource.SERVER_MODEL)
+            if (models.failed && (!phoneMode || phone.ready)) Text(stringResource(R.string.voice_reasoning_load_error), color = MaterialTheme.colorScheme.error)
+            if (models.loaded && (!phoneMode || phone.ready) && providers.all { it.models.isEmpty() })
                 Text(stringResource(R.string.voice_reasoning_no_models), style = MaterialTheme.typography.bodySmall)
             VoiceSettingsAction(stringResource(R.string.voice_reasoning_refresh), onRefresh,
-                enabled = enabled && !models.loading)
-        } else {
+                enabled = enabled && !models.loading && (!phoneMode || phone.ready))
+        }
+        if (phoneMode) {
             key(selection.phoneEndpoint, selection.phoneProtocol, selection.source) {
                 VoiceKeySettings(phone, enabled, stringResource(R.string.voice_reasoning_delete_key), onKey, onDelete)
             }
         }
     }
-    if (picking && enabled) ModelPickerDialog(providers, providerId, modelId,
+    if (picking && enabled && (!phoneMode || phone.ready) && models.loaded) ModelPickerDialog(providers, providerId, modelId,
         onSelect = { provider, model ->
             choose(if (phoneMode) selection.copy(phoneModel = model)
                 else selection.copy(serverProvider = provider, serverModel = model))

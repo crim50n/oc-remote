@@ -44,7 +44,7 @@ class OpenAiPhoneVoiceApiTest {
     ) = """{"value":"$value","expires_at":$expires,"session":{"id":"sess_fixture","type":"$type","model":"$responseModel"}}"""
 
     @Test fun everyListedPhoneModelIsSentExactlyWithoutDefaultOrFallbackSubstitution() = runBlocking {
-        for (selected in OpenAiPhoneVoiceApi.REALTIME_MODELS) {
+        for (selected in testPhoneRealtimeModels) {
             val engine = FixtureEngine { request ->
                 assertEquals(selected, request.jsonBody(json)["session"]!!.jsonObject["model"]!!.jsonPrimitive.content)
                 FixtureResponse(credential(responseModel = selected))
@@ -127,7 +127,7 @@ class OpenAiPhoneVoiceApiTest {
         OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine)) { now }.use { api ->
             for ((unsupportedModel, transport) in listOf(
                 "gpt-live-unsupported" to "webrtc", "grok-voice" to "websocket",
-                "gemini-3.8-live" to "websocket", "gpt-realtime-invented" to "websocket",
+                "gemini-3.8-live" to "websocket",
                 "gpt-4o-realtime-preview" to "websocket", model to "http",
             )) {
                 failure(VoiceFailure.Reason.UNSUPPORTED) {

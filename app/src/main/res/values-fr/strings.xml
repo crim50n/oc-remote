@@ -1830,7 +1830,6 @@ Espace de travail : %2$s</string>
     <string name="voice_saved_available">Une clé chiffrée est enregistrée sur cet appareil. Sélectionnez-la explicitement pour l’utiliser.</string>
     <string name="voice_saved_selected">Utilisation de la clé d’appareil enregistrée. Elle est exclue de la synchronisation et des exports de l’application.</string>
     <string name="voice_saved_corrupt">La clé enregistrée ne peut pas être lue. Remplacez-la ou supprimez-la ; aucun autre identifiant ne sera utilisé automatiquement.</string>
-    <string name="voice_once_ready">Une clé est prête en mémoire pour un appel. Elle sera supprimée après utilisation, ou si vous quittez cet écran ou changez d’accès.</string>
     <string name="voice_invalid_key">Saisissez une clé API non vide, sans espaces internes ni caractères de contrôle.</string>
     <string name="voice_key_storage_error">L’action sur la clé n’a pas pu être effectuée. Rouvrez cet écran pour vérifier l’état réel de la clé enregistrée, puis remplacez-la ou supprimez-la si nécessaire.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

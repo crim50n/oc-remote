@@ -1830,7 +1830,6 @@ Workspace: %2$s</string>
     <string name="voice_saved_available">Ein verschlüsselter Schlüssel ist auf diesem Gerät gespeichert. Wählen Sie ihn explizit aus, um ihn zu verwenden.</string>
     <string name="voice_saved_selected">Der gespeicherte Geräteschlüssel wird verwendet. Er ist von App-Synchronisierung und Exporten ausgeschlossen.</string>
     <string name="voice_saved_corrupt">Der gespeicherte Schlüssel kann nicht gelesen werden. Ersetzen oder löschen Sie ihn; keine andere Zugangsdaten werden automatisch verwendet.</string>
-    <string name="voice_once_ready">Ein Schlüssel ist für einen Anruf im Speicher bereit. Er wird verworfen, sobald er genutzt wurde oder Sie diesen Bildschirm verlassen oder den Zugriff ändern.</string>
     <string name="voice_invalid_key">Geben Sie einen nicht-leeren API-Schlüssel ohne Leerzeichen oder Steuerzeichen ein.</string>
     <string name="voice_key_storage_error">Die Schlüsselaktion konnte nicht abgeschlossen werden. Öffnen Sie diesen Bildschirm erneut, um den tatsächlichen Status des gespeicherten Schlüssels zu prüfen, und ersetzen oder löschen Sie ihn bei Bedarf.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

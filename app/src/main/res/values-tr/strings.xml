@@ -1830,7 +1830,6 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_saved_available">Bu cihazda şifreli bir anahtar kayıtlı. Kullanmak için açıkça seçin.</string>
     <string name="voice_saved_selected">Kayıtlı cihaz anahtarı kullanılıyor. Uygulama senkronizasyonu ve dışa aktarmalara dahil edilmez.</string>
     <string name="voice_saved_corrupt">Kayıtlı anahtar okunamıyor. Değiştirin veya silin; başka bir kimlik bilgisi otomatik olarak kullanılmaz.</string>
-    <string name="voice_once_ready">Bir arama için bellekte bir anahtar hazır. Kullanıldığında, bu ekrandan çıktığınızda veya erişimi değiştirdiğinizde silinir.</string>
     <string name="voice_invalid_key">Boş olmayan, içinde boşluk veya kontrol karakteri bulunmayan bir API anahtarı girin.</string>
     <string name="voice_key_storage_error">Anahtar işlemi tamamlanamadı. Bu ekranı yeniden açarak kayıtlı anahtar durumunu kontrol edin, gerekirse değiştirin veya silin.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

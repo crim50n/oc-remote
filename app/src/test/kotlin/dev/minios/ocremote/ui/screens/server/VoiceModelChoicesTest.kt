@@ -9,10 +9,10 @@ class VoiceModelChoicesTest {
     private fun model(id: String, ready: Boolean = true) = VoiceModel(id, "openai", listOf("webrtc"), ready)
     @Test fun normalPickerShowsCurrentRoutesWithoutPretendingOtherCandidatesHaveBeenTested() {
         val candidates = listOf(model("gpt-realtime"), model("gpt-live-1"), model("gpt-realtime-2.1"), model("gpt-realtime-mini"))
-        assertEquals(listOf("gpt-live-1", "gpt-realtime-2.1"), primaryVoiceModels(candidates, null, emptyMap()).map { it.model })
+        assertEquals(listOf("gpt-live-1"), primaryVoiceModels(candidates, null, emptyMap()).map { it.model })
         assertEquals(4, candidates.size)
-        assertEquals(3, primaryVoiceModels(candidates, "gpt-realtime-mini", emptyMap()).size)
-        assertEquals(3, primaryVoiceModels(candidates, null, mapOf("gpt-realtime" to VoiceModelCallStatus.CONNECTED)).size)
+        assertEquals(2, primaryVoiceModels(candidates, "gpt-realtime-mini", emptyMap()).size)
+        assertEquals(2, primaryVoiceModels(candidates, null, mapOf("gpt-realtime" to VoiceModelCallStatus.CONNECTED)).size)
     }
     @Test fun brokerWithoutOurPreferredModelsStillShowsItsOwnChoices() {
         val custom = listOf(model("gpt-realtime-1.5"), model("gpt-realtime-mini"))

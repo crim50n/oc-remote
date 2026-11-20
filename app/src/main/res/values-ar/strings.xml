@@ -1830,7 +1830,6 @@
     <string name="voice_saved_available">تم حفظ مفتاح مشفر على هذا الجهاز. اختره صراحةً لاستخدامه.</string>
     <string name="voice_saved_selected">يتم استخدام مفتاح الجهاز المحفوظ. يتم استثناؤه من مزامنة التطبيق والتصدير.</string>
     <string name="voice_saved_corrupt">لا يمكن قراءة المفتاح المحفوظ. استبدله أو احذفه؛ لن يتم استخدام أي بيانات اعتماد أخرى تلقائياً.</string>
-    <string name="voice_once_ready">هناك مفتاح جاهز في الذاكرة لمكالمة واحدة. سيتم التخلص منه عند الاستخدام أو عند مغادرة هذه الشاشة أو تغيير طريقة الوصول.</string>
     <string name="voice_invalid_key">أدخل مفتاح API غير فارغ ولا يحتوي على مسافات داخلية أو رموز تحكم.</string>
     <string name="voice_key_storage_error">تعذر إكمال إجراء المفتاح. أعد فتح هذه الشاشة للتحقق من حالة المفتاح المحفوظ الفعلية، ثم استبدله أو احذفه إذا لزم الأمر.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

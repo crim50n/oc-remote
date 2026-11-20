@@ -47,20 +47,26 @@ class VoicePhoneAccessTest {
         }
     }
 
-    @Test fun unsavedInputIsConsumedForOneCallClosedAtEndAndNeverPersisted() = runTest {
+    @Test fun savedInputCanBeReusedForLaterCallsAndIsClearedOnRemoval() = runTest {
         var invalidations = 0
-        val access = VoicePhoneAccess(this, { PhoneVoiceKeyRead.Missing }, { fail("One call must not save") }, {}, { invalidations++ })
-        val input = "fixture-one-call".toCharArray()
-        access.submit(input, persist = false)
+        var persisted = false
+        val access = VoicePhoneAccess(this, {
+            if (persisted) PhoneVoiceKeyRead.Available(key()) else PhoneVoiceKeyRead.Missing
+        }, { persisted = true }, { persisted = false }, { invalidations++ })
+        val input = "fixture-saved-key".toCharArray()
+        access.submit(input); runCurrent()
         assertTrue(input.all { it == '\u0000' })
         assertTrue(access.state.value.ready)
-        val snapshot = access.acquire { true }
-        assertFalse(access.state.value.oneCallReady)
-        assertEquals(1, invalidations)
+        val first = access.acquire { true }
         access.endCall()
-        closed(snapshot)
-        try { access.acquire { true }; fail("No implicit reuse") }
-        catch (e: VoiceFailure) { assertEquals(VoiceFailure.Reason.AUTH, e.reason) }
+        closed(first)
+        val second = access.acquire { true }
+        access.endCall()
+        closed(second)
+        assertEquals(1, invalidations)
+        access.remove(); runCurrent()
+        assertFalse(persisted)
+        assertFalse(access.state.value.ready)
         access.close()
     }
 
@@ -71,18 +77,18 @@ class VoicePhoneAccessTest {
         var deletes = 0
         access = VoicePhoneAccess(this, { PhoneVoiceKeyRead.Available(key()) }, { saves++ }, { deletes++ },
             { invalidations++; access.endCall() })
-        access.submit("fixture-first".toCharArray(), false)
+        access.submit("fixture-first".toCharArray()); runCurrent()
         val first = access.acquire { true }
-        access.submit("fixture-replacement".toCharArray(), true); runCurrent()
+        access.submit("fixture-replacement".toCharArray()); runCurrent()
         closed(first)
-        assertEquals(1, saves)
+        assertEquals(2, saves)
         assertTrue(access.state.value.useSaved)
         val saved = access.acquire { true }
         access.remove(); runCurrent()
         closed(saved)
         assertEquals(1, deletes)
         assertEquals(VoiceSavedKeyStatus.MISSING, access.state.value.saved)
-        access.submit("fixture-source-change".toCharArray(), false)
+        access.submit("fixture-source-change".toCharArray()); runCurrent()
         val active = access.acquire { true }
         access.close()
         closed(active)
@@ -115,7 +121,7 @@ class VoicePhoneAccessTest {
         }, {
             withContext(NonCancellable) { release.await(); persisted = true }
         }, {}, {})
-        access.submit("fixture-save".toCharArray(), true); runCurrent()
+        access.submit("fixture-save".toCharArray()); runCurrent()
         access.close()
         release.complete(Unit); runCurrent()
         assertTrue(persisted)
@@ -160,14 +166,15 @@ class VoicePhoneAccessTest {
         access.close()
     }
 
-    @Test fun resumedSavedReasoningInspectionKeepsOneCallKeyPrecedence() = runTest {
+    @Test fun resumedReasoningReadsOnlyExplicitlySavedKeyWithoutMemoryMode() = runTest {
         val access = VoicePhoneAccess(this, { PhoneVoiceKeyRead.Available(key()) }, {}, {}, {})
-        access.submit("explicit-one-call".toCharArray(), false)
         restoreVoiceReasoningAccess(dev.minios.ocremote.data.voice.VoiceReasoningSource.PHONE_RESPONSES, access)
         runCurrent()
-        assertTrue(access.state.value.oneCallReady)
-        assertFalse(access.state.value.useSaved)
-        access.acquire { true }.use { assertEquals("Bearer explicit-one-call", it.authorization()) }
+        assertTrue(access.state.value.useSaved)
+        assertTrue(access.state.value.ready)
+        access.acquire { true }.use {
+            assertEquals("Bearer fixture-not-a-real-api-key", it.authorization())
+        }
         access.close()
     }
 

@@ -58,18 +58,29 @@ class VoiceReasoningModelsTest {
         assertEquals(VoiceReasoningSource.SERVER_MODEL, selection.source)
     }
 
-    @Test fun documentedPhoneChoicesRequireSeparateReadyKeyWithoutEntitlementClaims() {
-        val selection = VoiceReasoningSelection(VoiceReasoningSource.PHONE_RESPONSES, phoneModel = "gpt-6-luna")
-        assertEquals(setOf("gpt-6-luna", "gpt-5.6-terra", "gpt-6.1-sol", "gpt-5-mini", "gpt-4.1"),
-            phoneReasoningProviders.single().models.keys)
-        assertFalse(voiceReasoningSelectionReady(selection, VoiceReasoningModels(), VoicePhoneAccessState()))
-        val phone = VoicePhoneAccessState(oneCallReady = true)
-        assertTrue(voiceReasoningSelectionReady(selection, VoiceReasoningModels(), phone))
-        assertFalse(voiceReasoningSelectionReady(selection.copy(phoneModel = "gpt-live"),
-            VoiceReasoningModels(), phone))
-        assertFalse(voiceReasoningSelectionReady(selection.copy(phoneModel = "invented-default"),
-            VoiceReasoningModels(), phone))
-        assertTrue(phoneReasoningProviders.all { it.key == null && it.options.isEmpty() })
+    @Test fun phoneChoicesRequireSavedKeyAndModelActuallyReturnedByItsEndpoint() {
+        val discovered = phoneReasoningProviders(listOf(
+            dev.minios.ocremote.data.voice.PhoneDiscoveredModel("fixture-chat-a", "Test A", null),
+            dev.minios.ocremote.data.voice.PhoneDiscoveredModel("fixture-chat-b", "Test B", "chat"),
+            dev.minios.ocremote.data.voice.PhoneDiscoveredModel("fixture-embed", "Embedding", "embedding"),
+        ), "https://api.openai.com/v1")
+        assertEquals(setOf("fixture-chat-a", "fixture-chat-b"), discovered.single().models.keys)
+        val choice = VoiceReasoningSelection(VoiceReasoningSource.PHONE_RESPONSES, phoneModel = "fixture-chat-b")
+        val phone = VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true)
+        assertFalse(voiceReasoningSelectionReady(choice, VoiceReasoningModels(), phone))
+        assertFalse(voiceReasoningSelectionReady(choice, VoiceReasoningModels(discovered), phone))
+        val loaded = VoiceReasoningModels(discovered, loaded = true)
+        assertFalse(voiceReasoningSelectionReady(choice, loaded, VoicePhoneAccessState()))
+        assertTrue(voiceReasoningSelectionReady(choice, loaded, phone))
+        assertFalse(voiceReasoningSelectionReady(choice.copy(phoneModel = "fixture-not-listed"), loaded, phone))
+        assertFalse(voiceReasoningSelectionReady(choice.copy(phoneModel = "fixture-embed"), loaded, phone))
+        assertFalse(voiceReasoningSelectionReady(choice, loaded.copy(failed = true, loaded = false), phone))
+        val alternate = phoneReasoningProviders(
+            listOf(dev.minios.ocremote.data.voice.PhoneDiscoveredModel("endpoint-only", "Endpoint", "chat")),
+            "https://provider.example/v1")
+        assertEquals("API endpoint", alternate.single().name)
+        assertFalse(voiceReasoningSelectionReady(choice, VoiceReasoningModels(alternate, loaded = true), phone))
+        assertTrue(alternate.all { it.key == null && it.options.isEmpty() })
     }
 
     @Test fun canceledOrChangedCatalogCannotInstallLateModelsOrASelection() = runTest {

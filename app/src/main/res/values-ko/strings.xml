@@ -1830,7 +1830,6 @@
     <string name="voice_saved_available">암호화된 키가 이 기기에 저장되어 있습니다. 사용하려면 명시적으로 선택하세요.</string>
     <string name="voice_saved_selected">저장된 기기 키를 사용 중입니다. 앱 동기화 및 내보내기에는 포함되지 않습니다.</string>
     <string name="voice_saved_corrupt">저장된 키를 읽을 수 없습니다. 교체하거나 삭제하세요. 다른 자격 증명은 자동으로 사용되지 않습니다.</string>
-    <string name="voice_once_ready">한 번의 통화를 위해 메모리에 키가 준비되었습니다. 사용하거나 이 화면을 나가거나 접근 방식을 변경하면 삭제됩니다.</string>
     <string name="voice_invalid_key">공백이나 제어 문자가 없는 비어 있지 않은 API 키를 입력하세요.</string>
     <string name="voice_key_storage_error">키 작업을 완료할 수 없습니다. 이 화면을 다시 열어 저장된 키 상태를 확인한 후, 필요하다면 교체하거나 삭제하세요.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

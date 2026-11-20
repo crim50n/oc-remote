@@ -36,7 +36,7 @@ class VoiceReasoningSetupTest {
         val selection = mutableStateOf(VoiceReasoningSelection(VoiceReasoningSource.SERVER_MODEL))
         compose.setContent { MaterialTheme {
             VoiceReasoningSetup(selection.value, VoicePhoneAccessState(), models, true,
-                { selection.value = it }, { input, _ -> input.fill('\u0000') }, {}, {})
+                { selection.value = it }, { input -> input.fill('\u0000') }, {}, {})
         } }
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         compose.onNodeWithText(label(R.string.voice_reasoning_choose_model)).performClick()
@@ -54,7 +54,7 @@ class VoiceReasoningSetupTest {
     @Test fun sessionModeShowsCurrentFriendlyModelReadOnly() {
         compose.setContent { MaterialTheme {
             VoiceReasoningSetup(VoiceReasoningSelection(), VoicePhoneAccessState(), models, true,
-                {}, { input, _ -> input.fill('\u0000') }, {}, {})
+                {}, { input -> input.fill('\u0000') }, {}, {})
         } }
         compose.onNodeWithText("Friendly Luna").assertIsDisplayed()
         compose.onNodeWithText("Personal provider · high").assertIsDisplayed()
@@ -63,21 +63,40 @@ class VoiceReasoningSetupTest {
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
     }
 
+    @Test fun missingKeyNeverShowsOrEnablesOldPhoneModelChoices() {
+        val selection = VoiceReasoningSelection(VoiceReasoningSource.PHONE_RESPONSES,
+            phoneModel = "route-alias")
+        // Simulate a stale server catalog still present while changing to phone credentials.
+        compose.setContent { MaterialTheme {
+            VoiceReasoningSetup(selection,
+                VoicePhoneAccessState(saved = dev.minios.ocremote.ui.screens.server.VoiceSavedKeyStatus.MISSING),
+                models, true, {}, { input -> input.fill('\u0000') }, {}, {})
+        } }
+        compose.onNodeWithText(label(R.string.voice_reasoning_choose_model)).assertIsNotEnabled()
+        compose.onNodeWithText("Friendly Luna").assertDoesNotExist()
+        compose.onNodeWithText("Other model").assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_saved_missing)).assertIsDisplayed()
+    }
+
     @Test fun phoneModelPickerRetainsSeparateServerChoiceAndLabelsAccessUnverified() {
         val selection = mutableStateOf(VoiceReasoningSelection(VoiceReasoningSource.PHONE_RESPONSES,
             serverProvider = "source/account", serverModel = "route-alias"))
         compose.setContent { MaterialTheme {
-            VoiceReasoningSetup(selection.value, VoicePhoneAccessState(oneCallReady = true), models, true,
-                { selection.value = it }, { input, _ -> input.fill('\u0000') }, {}, {})
+            VoiceReasoningSetup(selection.value, VoicePhoneAccessState(
+                saved = dev.minios.ocremote.ui.screens.server.VoiceSavedKeyStatus.AVAILABLE, useSaved = true),
+                VoiceReasoningModels(dev.minios.ocremote.ui.screens.server.phoneReasoningProviders(
+                    listOf(dev.minios.ocremote.data.voice.PhoneDiscoveredModel("model-available", "Available model", "chat")),
+                    "https://api.openai.com/v1"), loaded = true),
+                true, { selection.value = it }, { input -> input.fill('\u0000') }, {}, {})
         } }
         compose.onNodeWithText(label(R.string.voice_reasoning_choose_model)).performClick()
-        compose.onNodeWithText("GPT-6 Luna").performClick()
+        compose.onNodeWithText("Available model").performClick()
         compose.runOnIdle {
-            assertEquals("gpt-6-luna", selection.value.phoneModel)
+            assertEquals("model-available", selection.value.phoneModel)
             assertEquals("source/account", selection.value.serverProvider)
             assertEquals("route-alias", selection.value.serverModel)
         }
-        compose.onNodeWithText(label(R.string.voice_once_ready)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.voice_saved_selected)).assertIsDisplayed()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
     }
 
@@ -88,7 +107,7 @@ class VoiceReasoningSetupTest {
         var signIns = 0
         compose.setContent { MaterialTheme {
             VoiceReasoningSetup(selection.value, VoicePhoneAccessState(), models, true,
-                { selection.value = it }, { input, _ -> input.fill('\u0000') }, {}, {},
+                { selection.value = it }, { input -> input.fill('\u0000') }, {}, {},
                 onSignIn = { signIns++ })
         } }
         compose.onNodeWithText(label(R.string.voice_subscription_continue)).performClick()
@@ -107,7 +126,7 @@ class VoiceReasoningSetupTest {
                 dev.minios.ocremote.data.voice.PhoneSubscriptionModel("account-slug", "Entitled model")))
         compose.setContent { MaterialTheme {
             VoiceReasoningSetup(selection.value, VoicePhoneAccessState(), models, true,
-                { selection.value = it }, { input, _ -> input.fill('\u0000') }, {}, {}, subscription = subscription)
+                { selection.value = it }, { input -> input.fill('\u0000') }, {}, {}, subscription = subscription)
         } }
         compose.onNodeWithText(label(R.string.voice_reasoning_choose_model)).performClick()
         compose.onNodeWithText("Entitled model").performClick()

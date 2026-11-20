@@ -13,11 +13,10 @@ enum class VoiceKeyProblem { INVALID, STORAGE, MISSING, CORRUPT }
 data class VoicePhoneAccessState(
     val saved: VoiceSavedKeyStatus = VoiceSavedKeyStatus.UNKNOWN,
     val useSaved: Boolean = false,
-    val oneCallReady: Boolean = false,
     val busy: Boolean = false,
     val problem: VoiceKeyProblem? = null,
 ) {
-    val ready get() = !busy && (oneCallReady || useSaved && saved == VoiceSavedKeyStatus.AVAILABLE)
+    val ready get() = !busy && useSaved && saved == VoiceSavedKeyStatus.AVAILABLE
 }
 
 /** Main-owned secrets, never part of StateFlow/SavedState/navigation. Read results and call keys are owned. */
@@ -30,7 +29,6 @@ internal class VoicePhoneAccess(
 ) : AutoCloseable {
     private val _state = MutableStateFlow(VoicePhoneAccessState())
     val state = _state.asStateFlow()
-    private var memory: PhoneVoiceKey? = null
     private var active: PhoneVoiceKey? = null
     private var job: Job? = null
     private var generation = 0L
@@ -46,11 +44,11 @@ internal class VoicePhoneAccess(
         currentCoroutineContext().ensureActive()
         _state.value = _state.value.copy(saved = status,
             useSaved = status == VoiceSavedKeyStatus.AVAILABLE &&
-                (_state.value.useSaved || useSaved && !_state.value.oneCallReady && active == null))
+                (_state.value.useSaved || useSaved && active == null))
     }
 
     /** Takes ownership of input even if invalid. The editor must immediately clear its own Editable. */
-    fun submit(input: CharArray, persist: Boolean) {
+    fun submit(input: CharArray) {
         val key = try { PhoneVoiceKey.fromUserInput(input) }
         catch (_: PhoneVoiceKeyFailure) {
             _state.value = _state.value.copy(problem = VoiceKeyProblem.INVALID)
@@ -58,24 +56,18 @@ internal class VoicePhoneAccess(
         } finally { input.fill('\u0000') }
         if (_state.value.busy) { key.close(); return }
         invalidate()
-        clearMemory()
-        if (!persist) {
-            memory = key
-            _state.value = _state.value.copy(oneCallReady = true, useSaved = false, problem = null)
-        } else {
-            operation(owned = key) {
-                save(key)
-                currentCoroutineContext().ensureActive()
-                _state.value = _state.value.copy(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true)
-            }
+        clearSelection()
+        operation(owned = key) {
+            save(key)
+            currentCoroutineContext().ensureActive()
+            _state.value = _state.value.copy(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true)
         }
     }
 
     fun remove() {
         if (_state.value.busy) return
         invalidate()
-        clearMemory()
-        _state.value = _state.value.copy(useSaved = false)
+        clearSelection()
         operation {
             delete()
             _state.value = _state.value.copy(saved = VoiceSavedKeyStatus.MISSING)
@@ -84,10 +76,7 @@ internal class VoicePhoneAccess(
 
     suspend fun acquire(current: () -> Boolean): PhoneVoiceKey {
         if (!current()) throw CancellationException("Voice credential changed")
-        val selected = if (_state.value.oneCallReady) memory.also {
-            memory = null
-            _state.value = _state.value.copy(oneCallReady = false)
-        } else if (_state.value.useSaved) {
+        val selected = if (_state.value.useSaved) {
             when (val result = read()) {
                 is PhoneVoiceKeyRead.Available -> result.key
                 PhoneVoiceKeyRead.Missing -> {
@@ -111,9 +100,8 @@ internal class VoicePhoneAccess(
     }
 
     fun endCall() { active?.close(); active = null }
-    fun clearMemory() {
-        memory?.close(); memory = null
-        _state.value = _state.value.copy(oneCallReady = false, useSaved = false)
+    private fun clearSelection() {
+        _state.value = _state.value.copy(useSaved = false)
     }
 
     private fun operation(owned: PhoneVoiceKey? = null, block: suspend () -> Unit) {
@@ -138,12 +126,12 @@ internal class VoicePhoneAccess(
     override fun close() {
         generation++
         job?.cancel(); job = null
-        endCall(); clearMemory()
+        endCall(); clearSelection()
         _state.value = _state.value.copy(busy = false)
     }
 }
 
-/** Foreground initialization only; inspection preserves one-call precedence and never starts audio. */
+/** Foreground initialization inspects an explicitly selected saved key without starting audio. */
 internal fun restoreVoiceReasoningAccess(
     source: dev.minios.ocremote.data.voice.VoiceReasoningSource,
     access: VoicePhoneAccess,

@@ -240,7 +240,7 @@ class VoiceCallSurfaceTest {
             MaterialTheme {
                 VoiceSetupSurface(VoiceUiState(), VoiceSetupState(preferencesLoaded = true),
                     VoicePhoneAccessState(), connected = false, onClose = {}, onSource = {}, onModel = {},
-                    onRefresh = {}, onKey = { _, _ -> }, onDeleteKey = {}, onDone = {})
+                    onRefresh = {}, onKey = { _ -> }, onDeleteKey = {}, onDone = {})
             }
         }
         text(R.string.voice_session_setup_hint).assertIsDisplayed()
@@ -261,7 +261,7 @@ class VoiceCallSurfaceTest {
         compose.setContent {
             MaterialTheme {
                 VoiceSetupSurface(state.value, setup.copy(preferredModel = model.model), phone.value, true,
-                    onClose = {}, onSource = {}, onModel = {}, onRefresh = {}, onKey = { _, _ -> },
+                    onClose = {}, onSource = {}, onModel = {}, onRefresh = {}, onKey = { _ -> },
                     onDeleteKey = {}, onDone = { done++ })
             }
         }

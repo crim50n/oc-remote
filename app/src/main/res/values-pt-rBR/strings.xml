@@ -1830,7 +1830,6 @@ Workspace: %2$s</string>
     <string name="voice_saved_available">Uma chave criptografada está salva neste dispositivo. Selecione-a explicitamente para usá-la.</string>
     <string name="voice_saved_selected">Usando a chave salva do dispositivo. Ela está excluída da sincronização e exportação do app.</string>
     <string name="voice_saved_corrupt">Não foi possível ler a chave salva. Substitua ou exclua-a; nenhuma outra credencial será usada automaticamente.</string>
-    <string name="voice_once_ready">Uma chave está pronta na memória para uma chamada. Ela será descartada ao ser usada, ao sair desta tela ou ao alterar o acesso.</string>
     <string name="voice_invalid_key">Digite uma chave de API não vazia, sem espaços internos ou caracteres de controle.</string>
     <string name="voice_key_storage_error">Não foi possível concluir a ação da chave. Reabra esta tela para verificar o estado real da chave salva e, se necessário, substitua ou exclua-a.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

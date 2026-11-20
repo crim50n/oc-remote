@@ -81,11 +81,6 @@ class VoiceApi internal constructor(
                 require(catalog.models.map { it.model }.distinct().size == catalog.models.size)
                 require(catalog.models.all { it.model.length in 1..256 && it.provider.length in 1..256 &&
                     it.transports.size <= 8 && it.transports.all { transport -> transport.length <= 32 } })
-            }.let { catalog ->
-                // Official shutdown 2026-07-23, not merely deprecated or unavailable to one account.
-                val retired = "gpt-realtime-mini-2025-10-06"
-                catalog.copy(models = catalog.models.filterNot { it.provider == "openai" && it.model == retired },
-                    default = catalog.default?.takeUnless { it == retired })
             }
         } catch (e: Exception) { throw voiceFailure(e, VoiceStage.RESPONSE_PARSE, VoiceFailure.Reason.PROTOCOL) }
     }

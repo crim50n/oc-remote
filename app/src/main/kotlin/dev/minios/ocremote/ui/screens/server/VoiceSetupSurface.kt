@@ -20,11 +20,11 @@ import dev.minios.ocremote.ui.components.readableContentWidth
 internal fun VoiceSetupSurface(
     state: VoiceUiState, setup: VoiceSetupState, phone: VoicePhoneAccessState, connected: Boolean,
     onClose: () -> Unit, onSource: (VoiceCredentialSource) -> Unit, onModel: (String) -> Unit,
-    onRefresh: () -> Unit, onKey: (CharArray, Boolean) -> Unit,
+    onRefresh: () -> Unit, onKey: (CharArray) -> Unit,
     onDeleteKey: () -> Unit, onDone: () -> Unit,
     reasoningPhone: VoicePhoneAccessState = VoicePhoneAccessState(),
     onReasoning: (dev.minios.ocremote.data.voice.VoiceReasoningSelection) -> Unit = {},
-    onReasoningKey: (CharArray, Boolean) -> Unit = { input, _ -> input.fill('\u0000') },
+    onReasoningKey: (CharArray) -> Unit = { input -> input.fill('\u0000') },
     onDeleteReasoningKey: () -> Unit = {},
     onRefreshReasoning: () -> Unit = {},
     onSubscriptionSignIn: (String?) -> Unit = {},

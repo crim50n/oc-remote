@@ -30,7 +30,7 @@ internal suspend fun <T> VoiceMediaPlan.dispatch(
 internal fun voiceMediaPlan(source: VoiceCredentialSource, model: String, transport: String): VoiceMediaPlan {
     val engine = VoiceEngine.of(model) ?: throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
     if (source == VoiceCredentialSource.PHONE_OPENAI_KEY) {
-        if (model !in OpenAiPhoneVoiceApi.SUPPORTED_MODELS || transport != "webrtc")
+        if (!supportedPhoneVoiceModel(model) || transport != "webrtc")
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
         return VoiceMediaPlan.Rtc(if (engine == VoiceEngine.LIVE) VoiceRtcSignaling.OPENAI_LIVE
             else VoiceRtcSignaling.OPENAI_REALTIME)

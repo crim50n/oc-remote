@@ -1830,7 +1830,6 @@ Area di lavoro: %2$s</string>
     <string name="voice_saved_available">Una chiave criptata è salvata su questo dispositivo. Selezionala esplicitamente per utilizzarla.</string>
     <string name="voice_saved_selected">Utilizzo della chiave dispositivo salvata. È esclusa dalla sincronizzazione e dall’esportazione dell’app.</string>
     <string name="voice_saved_corrupt">La chiave salvata non può essere letta. Sostituiscila o eliminala; nessun’altra credenziale verrà usata automaticamente.</string>
-    <string name="voice_once_ready">Una chiave è pronta in memoria per una chiamata. Verrà eliminata dopo l’uso, all’uscita da questa schermata o al cambio di accesso.</string>
     <string name="voice_invalid_key">Inserisci una chiave API non vuota, senza spazi interni o caratteri di controllo.</string>
     <string name="voice_key_storage_error">Impossibile completare l’azione sulla chiave. Riapri questa schermata per verificare lo stato effettivo della chiave salvata, poi sostituiscila o eliminala se necessario.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

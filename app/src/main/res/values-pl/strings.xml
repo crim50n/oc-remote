@@ -1830,7 +1830,6 @@ Przestrzeń robocza: %2$s</string>
     <string name="voice_saved_available">Zaszyfrowany klucz jest zapisany na tym urządzeniu. Wybierz go wyraźnie, aby go użyć.</string>
     <string name="voice_saved_selected">Używany jest zapisany klucz urządzenia. Jest wykluczony z synchronizacji i eksportu aplikacji.</string>
     <string name="voice_saved_corrupt">Nie można odczytać zapisanego klucza. Zamień go lub usuń; żadne inne dane logowania nie zostaną użyte automatycznie.</string>
-    <string name="voice_once_ready">Klucz jest gotowy w pamięci do jednego połączenia. Zostanie usunięty po użyciu, opuszczeniu tego ekranu lub zmianie dostępu.</string>
     <string name="voice_invalid_key">Wprowadź niepusty klucz API bez spacji i znaków sterujących.</string>
     <string name="voice_key_storage_error">Nie udało się wykonać operacji na kluczu. Otwórz ponownie ten ekran, aby sprawdzić aktualny stan zapisanego klucza, a następnie zamień go lub usuń, jeśli to konieczne.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

@@ -1830,7 +1830,6 @@ Espacio de trabajo: %2$s</string>
     <string name="voice_saved_available">Hay una clave cifrada guardada en este dispositivo. Selecciónala explícitamente para usarla.</string>
     <string name="voice_saved_selected">Usando la clave de dispositivo guardada. Se excluye de la sincronización y exportaciones de la app.</string>
     <string name="voice_saved_corrupt">No se puede leer la clave guardada. Reemplázala o elimínala; no se usará automáticamente otra credencial.</string>
-    <string name="voice_once_ready">Hay una clave lista en memoria para una llamada. Se descartará al usarla, salir de esta pantalla o cambiar el acceso.</string>
     <string name="voice_invalid_key">Ingresa una clave API no vacía, sin espacios internos ni caracteres de control.</string>
     <string name="voice_key_storage_error">No se pudo completar la acción de la clave. Vuelve a abrir esta pantalla para comprobar el estado real de la clave guardada y reemplázala o elimínala si es necesario.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

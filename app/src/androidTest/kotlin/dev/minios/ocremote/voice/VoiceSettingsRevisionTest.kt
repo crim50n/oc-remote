@@ -74,7 +74,7 @@ class VoiceSettingsRevisionTest {
         var deletes = 0
         compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
             VoiceReasoningSetup(selection.value, VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true),
-                VoiceReasoningModels(), true, { selection.value = it }, { input, _ -> input.fill('\u0000') }, { deletes++ }, {})
+                VoiceReasoningModels(), true, { selection.value = it }, { input -> input.fill('\u0000') }, { deletes++ }, {})
         } } }
         compose.onNodeWithText(text(R.string.voice_delete_key)).performScrollTo().performClick()
         compose.onNodeWithText(text(R.string.voice_reasoning_delete_key)).assertIsDisplayed()
@@ -109,7 +109,7 @@ class VoiceSettingsRevisionTest {
             preferencesLoaded = true, reasoningLoaded = true, reasoning = first, subscription = subscription(), proxy = VoiceProxyStatus(loaded = true))
         compose.setContent { MaterialTheme(colorScheme = darkColorScheme()) {
             VoiceSetupSurface(state, setup, VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true), true,
-                {}, {}, {}, {}, { input, _ -> input.fill('\u0000') }, {}, {})
+                {}, {}, {}, {}, { input -> input.fill('\u0000') }, {}, {})
         } }
         compose.onNodeWithText(text(R.string.voice_setup_title)).assertIsDisplayed()
         capture("settings-voice.png")

@@ -31,7 +31,7 @@ internal class VoiceRtcHandshake(
     suspend fun connect(exchange: suspend (String) -> VoiceTicket) {
         checkCurrent()
         if (signaling == VoiceRtcSignaling.OPENAI_REALTIME &&
-            (engine != VoiceEngine.REALTIME || model !in OpenAiPhoneVoiceApi.REALTIME_MODELS))
+            (engine != VoiceEngine.REALTIME || model == null || !supportedRealtimePhoneModel(model)))
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
         if (signaling == VoiceRtcSignaling.OPENAI_LIVE && (engine != VoiceEngine.LIVE || model != "gpt-live-1"))
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)

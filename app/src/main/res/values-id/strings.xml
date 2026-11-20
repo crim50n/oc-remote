@@ -1836,7 +1836,6 @@ Workspace: %2$s</string>
     <string name="voice_saved_available">Kunci terenkripsi tersimpan di perangkat ini. Pilih secara eksplisit untuk menggunakannya.</string>
     <string name="voice_saved_selected">Menggunakan kunci perangkat yang tersimpan. Kunci ini tidak disinkronkan atau diekspor bersama aplikasi.</string>
     <string name="voice_saved_corrupt">Kunci yang tersimpan tidak dapat dibaca. Ganti atau hapus; tidak ada kredensial lain yang akan digunakan secara otomatis.</string>
-    <string name="voice_once_ready">Kunci siap digunakan di memori untuk satu panggilan. Kunci akan dihapus setelah digunakan atau saat Anda meninggalkan layar ini atau mengubah akses.</string>
     <string name="voice_invalid_key">Masukkan API key yang tidak kosong tanpa spasi atau karakter kontrol di dalamnya.</string>
     <string name="voice_key_storage_error">Aksi kunci tidak dapat diselesaikan. Buka ulang layar ini untuk memeriksa status kunci yang tersimpan, lalu ganti atau hapus jika diperlukan.</string>
     <string name="voice_media_summary">%1$s • %2$s</string>

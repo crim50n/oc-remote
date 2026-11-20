@@ -63,7 +63,7 @@ class OpenAiPhoneVoiceApi internal constructor(
         var stage = VoiceStage.CREDENTIAL
         try {
             if (model == "gpt-live-1") return liveSession(key, model, session, transport, sdp, current)
-            if (model !in REALTIME_MODELS || transport !in setOf("webrtc", "websocket"))
+            if (!supportedRealtimePhoneModel(model) || transport !in setOf("webrtc", "websocket"))
                 throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
             require(session["type"] == JsonPrimitive("realtime"))
             require(session["model"] == null || session["model"] == JsonPrimitive(model))
@@ -245,13 +245,6 @@ class OpenAiPhoneVoiceApi internal constructor(
     override fun close() = clients.close()
 
     companion object {
-        // Exact implemented routes; catalog membership is not a claim of account entitlement.
-        val REALTIME_MODELS: Set<String> = setOf(
-            "gpt-realtime", "gpt-realtime-1.5", "gpt-realtime-2", "gpt-realtime-2.1", "gpt-realtime-2.1-mini",
-            "gpt-realtime-2025-08-28", "gpt-realtime-mini", 
-            "gpt-realtime-mini-2025-12-15",
-        )
-        val SUPPORTED_MODELS: Set<String> = setOf("gpt-live-1") + REALTIME_MODELS
         private const val LIVE_SESSIONS = "https://api.openai.com/v1/live/sessions"
         private const val CLIENT_SECRETS = "https://api.openai.com/v1/realtime/client_secrets"
         private const val CALLS = "https://api.openai.com/v1/realtime/calls"

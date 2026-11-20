@@ -1830,7 +1830,6 @@
     <string name="voice_saved_available">本设备已保存加密密钥。需手动选择后才能使用。</string>
     <string name="voice_saved_selected">正在使用已保存的设备密钥。该密钥不会参与应用同步或导出。</string>
     <string name="voice_saved_corrupt">无法读取已保存密钥。请替换或删除；不会自动使用其他凭证。</string>
-    <string name="voice_once_ready">内存中已有一次通话可用的密钥。使用后或离开此页面、更改访问方式时将被清除。</string>
     <string name="voice_invalid_key">请输入非空、无空格或控制字符的 API 密钥。</string>
     <string name="voice_key_storage_error">无法完成密钥操作。请重新打开此页面以检查实际密钥状态，如有需要请替换或删除。</string>
     <string name="voice_media_summary">%1$s • %2$s</string>
