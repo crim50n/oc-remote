@@ -9018,7 +9018,7 @@ private fun ChatInputBar(
                             fontFamily = if (isShellMode) FontFamily.Monospace else FontFamily.Default
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                        maxLines = if (compactHeight) 2 else 5,
+                        maxLines = 2,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         visualTransformation = visualTransformation,
                         decorationBox = { innerTextField ->
