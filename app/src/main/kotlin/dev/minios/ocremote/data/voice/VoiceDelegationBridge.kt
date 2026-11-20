@@ -351,11 +351,13 @@ internal class VoiceDelegationBridge(
             server = target.serverId, session = target.sessionId)
         read { repository.preflight(target, requireIdle = false) }
         val pending = read { repository.pending(target) }
-        if (!pending.isEmpty) return needsInput(entry, pending)
+        // Like OpenCode's explicit queue, a later inbox item never answers a pending request.
+        // Only steering is held here; queued work remains blocked by the server's existing request.
+        if (entry.tool.delivery == "steer" && !pending.isEmpty) return needsInput(entry, pending)
         // Recheck after asynchronous permission/form reads. Upstream has no atomic read→admit precondition.
         read { repository.preflight(target, requireIdle = false) }
         val latestRequests = read { repository.pending(target) }
-        if (!latestRequests.isEmpty) return needsInput(entry, latestRequests)
+        if (entry.tool.delivery == "steer" && !latestRequests.isEmpty) return needsInput(entry, latestRequests)
         checkActive(entry)
         synchronized(lock) {
             if (!current(entry.binding) || entry.state.phase == VoiceDelegationPhase.CANCELLED)
