@@ -5,7 +5,6 @@ import dev.minios.ocremote.data.voice.VoiceCodingTarget
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoiceEngine
 import dev.minios.ocremote.data.voice.VoiceReasoningSelection
-import dev.minios.ocremote.data.voice.VoiceReasoningSource
 import dev.minios.ocremote.data.voice.VoiceAssistantScope
 import dev.minios.ocremote.data.voice.VoiceAssistantGrant
 
@@ -66,26 +65,17 @@ internal fun voiceSetupGrant(setup: VoiceSetupState): VoiceAssistantGrant? = run
     }
 } }.getOrNull()
 
-internal fun voiceScopeReasoningReady(setup: VoiceSetupState): Boolean {
-    if (voiceSetupGrant(setup) == null) return false
-    if (setup.scope == VoiceAssistantScope.APPLICATION &&
-        setup.reasoning.source == VoiceReasoningSource.SERVER_MODEL) return false
-    if (setup.reasoning.source == VoiceReasoningSource.SERVER_MODEL && setup.scope != VoiceAssistantScope.SESSION) {
-        if (setup.scopeDirectory.isNullOrBlank() ||
-            setup.availableProjects.none { it.directory == setup.scopeDirectory }) return false
-    }
-    return true
-}
+/** Scope authorization is independent of any legacy text-backend preferences. */
+internal fun voiceScopeReady(setup: VoiceSetupState): Boolean = voiceSetupGrant(setup) != null
 
 /** A completed setup can start its explicitly chosen scope without borrowing another session. */
 internal fun voiceCanFinishSetup(
     setup: VoiceSetupState,
     state: VoiceUiState,
     phone: VoicePhoneAccessState,
-    reasoningPhone: VoicePhoneAccessState = VoicePhoneAccessState(),
 ): Boolean {
-    if (!setup.preferencesLoaded || setup.targetLoading || setup.subscription.busy || state.phase != VoicePhase.IDLE) return false
-    if (!voiceScopeReasoningReady(setup)) return false
+    if (!setup.preferencesLoaded || setup.targetLoading || state.phase != VoicePhase.IDLE) return false
+    if (!voiceScopeReady(setup)) return false
     if (state.credentialSource == VoiceCredentialSource.SERVER_BROKER &&
         setup.scope != VoiceAssistantScope.SESSION &&
         setup.availableServers.none { it.id == setup.scopeServerId }) return false
@@ -93,10 +83,6 @@ internal fun voiceCanFinishSetup(
     if (!state.loaded || state.selected == null || state.transport !in state.transports ||
         setup.preferredModel != null && setup.preferredModel != state.selected) return false
     if (state.models.none { it.model == state.selected && it.available && VoiceEngine.of(it.model) != null }) return false
-    if (VoiceEngine.of(state.selected.orEmpty()) == VoiceEngine.LIVE) {
-        if (!setup.reasoningLoaded) return false
-        if (!voiceReasoningSelectionReady(setup.reasoning, setup.reasoningModels, reasoningPhone, setup.subscription)) return false
-    }
     return state.credentialSource != VoiceCredentialSource.PHONE_OPENAI_KEY || phone.ready && state.credentialReady
 }
 

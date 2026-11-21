@@ -46,23 +46,25 @@ internal class VoiceMediaCoordinator(
         codingCurrent: () -> Boolean = { true },
         textResult: (VoiceTextResult) -> Unit = {},
         backendModelLabel: String = "",
+        embeddedResponses: VoiceLiveResponsesConfig? = null,
         backendAnswer: (VoiceBackendAnswer) -> Unit = {},
     ): VoiceMediaAttachment {
         if (!voiceRouteCapabilities(engine, transport).delegation)
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
         // Never recover a missing reasoning configuration by reverting Live to automatic coding.
-        if (engine == VoiceEngine.LIVE && reasoning == null)
+        if (engine == VoiceEngine.LIVE && reasoning == null && embeddedResponses == null)
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
         if (!current()) throw CancellationException("Voice call invalidated")
         close()
-        require(target != null || engine == VoiceEngine.LIVE && reasoning != null)
+        require(embeddedResponses == null || engine == VoiceEngine.LIVE && reasoning == null)
+        require(target != null || engine == VoiceEngine.LIVE && (reasoning != null || embeddedResponses != null))
         val owner = target?.let { bridge.bind(call, it, engine, codingCurrent) }
         val generation = synchronized(claims) { ++sequence }
         return VoiceMediaAttachment(call, engine, owner, bridge, protocol, clock, current,
             { target == null || repository.isCurrent(target) }, input, end,
             claim = { tool ->
                 val fingerprint = listOf(tool.name, tool.responseId, tool.delegationId,
-                    if (tool.name == "delegate") protocol.text(tool) else "{}").joinToString("\u0000")
+                    tool.arguments).joinToString("\u0000")
                 synchronized(claims) {
                     val key = call to tool.id
                     val previous = claims[key]
@@ -82,6 +84,7 @@ internal class VoiceMediaCoordinator(
             textResult = textResult,
             backendModelLabel = backendModelLabel,
             backendAnswer = backendAnswer,
+            embeddedResponses = embeddedResponses,
         ).also { active.set(it) }
     }
 
@@ -120,6 +123,7 @@ internal class VoiceMediaAttachment internal constructor(
     private val textResult: (VoiceTextResult) -> Unit = {},
     private val backendModelLabel: String = "",
     private val backendAnswer: (VoiceBackendAnswer) -> Unit = {},
+    private val embeddedResponses: VoiceLiveResponsesConfig? = null,
 ) : AutoCloseable {
     private sealed interface Command {
         class Raw(val root: JsonObject, val rejection: VoiceClientRejection?) : Command
@@ -131,6 +135,8 @@ internal class VoiceMediaAttachment internal constructor(
         class Reason(val id: String, val input: VoiceReasoningInput) : Command
         class Reasoned(val id: String, val decision: VoiceReasoningDecision?) : Command
         class Resume(val id: String, val run: suspend () -> VoiceReasoningDecision) : Command
+        class EmbeddedRound(val value: VoiceLiveResponsesCoordinator.Round) : Command
+        class EmbeddedOutput(val value: VoiceLiveResponsesCoordinator.Round, val outputs: List<String>) : Command
     }
     private class Tool(val call: VoiceDelegationToolCall) {
         var dispatched = false
@@ -160,7 +166,7 @@ internal class VoiceMediaAttachment internal constructor(
     private val _working = kotlinx.coroutines.flow.MutableStateFlow(false)
     val working: kotlinx.coroutines.flow.StateFlow<Boolean> = _working
     private fun updateVisualActivity() = synchronized(writes) {
-        _working.value = isCurrent && if (client != null) {
+        _working.value = isCurrent && if (embedded != null) embedded.working else if (client != null) {
             client.phases().any { (phase, count) -> count > 0 && phase in setOf(
                 VoiceLiveClientCoordinator.Phase.SETTLING, VoiceLiveClientCoordinator.Phase.REASONING,
                 VoiceLiveClientCoordinator.Phase.DISPATCHED, VoiceLiveClientCoordinator.Phase.QUEUED,
@@ -228,7 +234,7 @@ internal class VoiceMediaAttachment internal constructor(
     private fun dispatch(tool: VoiceDelegationToolCall): VoiceDelegationDispatch =
         binding?.takeIf { codingUsable() }?.let { bridge.dispatch(it, tool) }
             ?: VoiceDelegationDispatch.Rejected(VoiceDelegationFailure.Reason.UNSUPPORTED)
-    private val client = if (engine == VoiceEngine.LIVE) VoiceLiveClientCoordinator(call,
+    private val client = if (engine == VoiceEngine.LIVE && embeddedResponses == null) VoiceLiveClientCoordinator(call,
         { dispatch(it) }, { isCurrent }, now, claim = claim,
         reason = reasoning?.let { { id, input ->
             if (!commands.trySend(Command.Reason(id, input)).isSuccess)
@@ -241,6 +247,13 @@ internal class VoiceMediaAttachment internal constructor(
                 throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.CAPACITY)
         }, typedResult = ::completeText, backendModelLabel = backendModelLabel,
         backendAnswer = backendAnswer) else null
+    private val embedded = embeddedResponses?.let { config ->
+        VoiceLiveResponsesCoordinator(config, { isCurrent }, now, claim,
+            round = { value ->
+                if (!commands.trySend(Command.EmbeddedRound(value)).isSuccess)
+                    throw VoiceFailure(VoiceFailure.Reason.PROTOCOL)
+            }, typedResult = ::completeText, backendAnswer = backendAnswer, report = report)
+    }
     private var userFragments = 0
     private var assistantFragments = 0
     private var clientDelegations = 0
@@ -253,7 +266,7 @@ internal class VoiceMediaAttachment internal constructor(
     private val clientInputs = linkedMapOf<String, VoiceDelegationInputEvent>()
     internal fun clientPhases() = synchronized(writes) { client?.phases().orEmpty() }
 
-    fun session(base: JsonObject): JsonObject = protocol.session(engine, base)
+    fun session(base: JsonObject): JsonObject = embeddedResponses?.session(base) ?: protocol.session(engine, base)
 
     fun submitText(id: String, text: String): Boolean = synchronized(writes) {
         if (!started.get() || !isCurrent || !validVoiceText(text) || id.length !in 1..128 ||
@@ -266,14 +279,14 @@ internal class VoiceMediaAttachment internal constructor(
 
     /** Queue a passive view delta for this already-running call; never creates an audio session. */
     fun viewedSessionChanged(location: VoiceAppLocation): Boolean {
-        if (client == null || !isCurrent) return false
+        if (client == null && embedded == null || !isCurrent) return false
         // A full queue drops this optional hint. Never compromise media or retry ambiguously.
         return commands.trySend(Command.View(location)).isSuccess
     }
 
     /** Previous multi-session task resolved; the call's existing media writer owns delivery. */
     fun backgroundTaskNotice(notice: VoiceBackgroundTaskNotice): Boolean {
-        if (client == null || !isCurrent) return false
+        if (client == null && embedded == null || !isCurrent) return false
         return commands.trySend(Command.Background(notice)).isSuccess
     }
 
@@ -315,14 +328,14 @@ internal class VoiceMediaAttachment internal constructor(
                 // can remove a terminal/tool frame, then lose it to prompt timeout cancellation.
                 val command = select<Command?> {
                     commands.onReceiveCatching { it.getOrNull() }
-                    onTimeout(if (client != null) 250 else 1000) { null }
+                    onTimeout(if (client != null || embedded != null) 250 else 1000) { null }
                 }
                 failure.get()?.let { throw VoiceFailure(it) }
                 if (closed.get() || !current()) break
                 if (!targetCurrent()) throw VoiceFailure(VoiceFailure.Reason.CONNECTION)
                 when (command) {
                     is Command.Background -> {
-                        if (client != null && isCurrent) synchronized(writes) {
+                        if ((client != null || embedded != null) && isCurrent) synchronized(writes) {
                             if (isCurrent) {
                                 val event = VoiceLiveClientProtocol().backgroundTaskNotice(command.notice)
                                 // A previous coding result is context, never a new coding prompt.
@@ -332,9 +345,10 @@ internal class VoiceMediaAttachment internal constructor(
                         }
                     }
                     is Command.View -> {
-                        if (client != null && isCurrent) synchronized(writes) {
+                        if ((client != null || embedded != null) && isCurrent) synchronized(writes) {
                             if (isCurrent) {
-                                val events = VoiceLiveClientProtocol().viewedSessionContextEvents(command.location)
+                                val events = embedded?.let { listOf(it.contextUpdate()) }
+                                    ?: VoiceLiveClientProtocol().viewedSessionContextEvents(command.location)
                                 // All context deltas use the existing serialized media pump.
                                 // Failure is not retried and never touches coding admission.
                                 if (!send(events)) report("Voice view context update not delivered")
@@ -342,10 +356,39 @@ internal class VoiceMediaAttachment internal constructor(
                         }
                     }
                     is Command.Text -> synchronized(writes) {
-                        val accepted = if (!isCurrent) false else if (client != null)
-                            client.typed(command.id, command.text)
+                        val accepted = if (!isCurrent) false else if (embedded != null)
+                            embedded.typed(command.id, command.text)
+                        else if (client != null) client.typed(command.id, command.text)
                         else realtimeText?.queue(command.id, command.text) == true
                         if (!accepted) completeText(VoiceTextResult.Failed(command.id, VoiceTextProblem.FAILED))
+                    }
+                    is Command.EmbeddedRound -> {
+                        val value = command.value
+                        val jobId = "embedded_" + value.responseId
+                        if (reasoningJobs.size >= 8 || reasoningJobs.containsKey(jobId))
+                            throw VoiceFailure(VoiceFailure.Reason.PROTOCOL)
+                        val job = launch(start = CoroutineStart.LAZY) {
+                            val outputs = value.calls.map { tool ->
+                                try {
+                                    val arguments = protocol.arguments(tool.arguments)
+                                    requireNotNull(embeddedResponses).execute(tool.name, arguments, value.input)
+                                        .also { require(it.length <= VoiceAssistantProtocol.MAX_RESULT) }
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: VoiceDelegationFailure) { VoiceAssistantProtocol.error(e.reason.name.lowercase()) }
+                                catch (e: Exception) {
+                                    report("Embedded Live native tool failed " + voiceDiagnostic(e).fields())
+                                    VoiceAssistantProtocol.error("tool_failed")
+                                }
+                            }
+                            if (isCurrent && !commands.trySend(Command.EmbeddedOutput(value, outputs)).isSuccess)
+                                failure.compareAndSet(null, VoiceFailure.Reason.PROTOCOL)
+                        }
+                        reasoningJobs[jobId] = job
+                        job.start()
+                    }
+                    is Command.EmbeddedOutput -> {
+                        reasoningJobs.remove("embedded_" + command.value.responseId)
+                        synchronized(writes) { if (isCurrent) embedded?.completed(command.value, command.outputs) }
                     }
                     is Command.Reason, is Command.Resume -> {
                         val id = if (command is Command.Reason) command.id else (command as Command.Resume).id
@@ -423,7 +466,12 @@ internal class VoiceMediaAttachment internal constructor(
                         val rejection = command.rejection
                             ?: voiceClientRejection(engine, root, allowLiveRejections = true)
                         if (rejection != null) {
-                            if (client != null) synchronized(writes) {
+                            if (embedded != null) synchronized(writes) {
+                                if (isCurrent) {
+                                    val matched = embedded.reject(rejection)
+                                    report("Embedded Live event rejected matched=$matched ${rejection.diagnostic.fields()}")
+                                }
+                            } else if (client != null) synchronized(writes) {
                                 if (isCurrent) {
                                     val matched = client.reject(rejection)
                                     report("Live client append rejected call=${diagnosticCall()} matched=$matched" +
@@ -433,7 +481,9 @@ internal class VoiceMediaAttachment internal constructor(
                         }
                         else {
                             if (root["type"] == JsonPrimitive("session.closed")) return@coroutineScope
-                            if (client != null) {
+                            if (embedded != null) {
+                                synchronized(writes) { if (isCurrent) embedded.receive(root) }
+                            } else if (client != null) {
                                 synchronized(writes) { if (isCurrent) {
                                     when (root["type"]) {
                                         JsonPrimitive("session.input_transcript.delta") -> userFragments = increment(userFragments)
@@ -445,6 +495,10 @@ internal class VoiceMediaAttachment internal constructor(
                                     if (root["type"] == JsonPrimitive("session.delegation.created")) traceClient("delegation_received")
                                 } }
                                 continueClient(send)
+                                continue
+                            }
+                            if (embedded != null) {
+                                continueEmbedded(send)
                                 continue
                             }
                             val shape = if (engine == VoiceEngine.LIVE &&
@@ -502,6 +556,10 @@ internal class VoiceMediaAttachment internal constructor(
                     }
                     null -> Unit
                 }
+                if (embedded != null) {
+                    continueEmbedded(send)
+                    continue
+                }
                 if (client != null) {
                     continueClient(send)
                     continue
@@ -540,6 +598,13 @@ internal class VoiceMediaAttachment internal constructor(
         } finally {
             if (client != null) synchronized(writes) { traceClient("media_ended") }
             try { clearPendingInput() } finally { close() }
+        }
+    }
+
+    private fun continueEmbedded(send: (List<JsonObject>) -> Boolean) = synchronized(writes) {
+        if (isCurrent) {
+            embedded?.tick()
+            embedded?.flush { events -> isCurrent && send(events) }
         }
     }
 
@@ -824,6 +889,7 @@ internal class VoiceMediaAttachment internal constructor(
                     clientInputs.values.forEach(::clearClientInput)
                     clientInputs.clear()
                     client?.close()
+                    embedded?.close()
                     pendingTexts.toList().forEach { completeText(VoiceTextResult.Failed(it, VoiceTextProblem.UNCERTAIN)) }
                 }
             }

@@ -100,8 +100,8 @@ class VoiceSettingsRevisionTest {
         compose.waitForIdle()
         compose.runOnIdle { assertEquals("http://proxy.example:3128", saved?.url); assertTrue(saved?.enabled == true) }
     }
-    @Test fun voiceAndAssistantSettingsAreSeparateCardsWithStableChoices() {
-        val launch = VoiceSessionLaunch("server", "session", "/repo", null, 1, 1)
+    @Test fun voiceKeyAndAnswerDisplaySettingsNeedNoIndependentTextBackend() {
+        val launch = VoiceSessionLaunch("server", "ses_session", "/repo", null, 1, 1)
         val state = VoiceUiState(loaded = true, selected = "gpt-live-1", credentialReady = true,
             models = listOf(VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)),
             credentialSource = VoiceCredentialSource.PHONE_OPENAI_KEY)
@@ -113,8 +113,10 @@ class VoiceSettingsRevisionTest {
         } }
         compose.onNodeWithText(text(R.string.voice_setup_title)).assertIsDisplayed()
         capture("settings-voice.png")
-        compose.onNodeWithText("Model A").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Model A").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.voice_reasoning_choose_source)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.voice_subscription_continue)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.settings_show_voice_backend_answers)).performScrollTo().assertIsDisplayed()
         capture("settings-assistant.png")
         compose.onNodeWithText(text(R.string.voice_proxy_title)).performScrollTo().assertIsDisplayed()
         capture("settings-network.png")

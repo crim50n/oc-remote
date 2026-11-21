@@ -156,7 +156,13 @@ class OpenAiPhoneVoiceApi internal constructor(
         if (transport != "webrtc") throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
         require(validSdp(sdp) && session.toString().length <= 64 * 1024)
         require(session["model"] == null || session["model"] == JsonPrimitive(model))
-        require((session["delegation"] as? JsonObject)?.get("type") == JsonPrimitive("client"))
+        val delegation = session["delegation"] as? JsonObject
+        require(delegation?.get("type") in setOf(JsonPrimitive("client"), JsonPrimitive("responses")))
+        if (delegation?.get("type") == JsonPrimitive("responses")) {
+            val responses = requireNotNull(delegation["responses"] as? JsonObject)
+            require(responses["model"] == JsonPrimitive(VoiceLiveResponsesConfig.INTERNAL_MODEL))
+            require(responses["tools"] is JsonArray && responses["instructions"] is JsonPrimitive)
+        }
         require(session["type"] == null && session["tools"] == null)
         checkCurrent(current)
         var ownedId: String? = null

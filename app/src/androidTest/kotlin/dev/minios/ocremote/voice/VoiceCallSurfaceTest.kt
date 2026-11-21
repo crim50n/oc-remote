@@ -318,7 +318,8 @@ class VoiceCallSurfaceTest {
                     onRefresh = {}, onKey = { _ -> }, onDeleteKey = {}, onDone = {})
             }
         }
-        text(R.string.voice_data_flow_hint).assertIsDisplayed()
+        text(R.string.voice_data_flow_hint).assertDoesNotExist()
+        text(R.string.voice_reasoning_choose_source).assertDoesNotExist()
         text(R.string.voice_scope_application).performScrollTo().assertIsDisplayed()
         text(R.string.voice_scope_server_select).performScrollTo().assertIsDisplayed()
         text(R.string.voice_start).assertDoesNotExist()

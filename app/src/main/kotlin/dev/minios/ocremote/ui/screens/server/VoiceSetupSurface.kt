@@ -17,7 +17,6 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoiceEngine
 import dev.minios.ocremote.data.voice.VoiceAssistantScope
-import dev.minios.ocremote.data.voice.VoiceReasoningSource
 import dev.minios.ocremote.ui.components.readableContentWidth
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -27,33 +26,22 @@ internal fun VoiceSetupSurface(
     onClose: () -> Unit, onSource: (VoiceCredentialSource) -> Unit, onModel: (String) -> Unit,
     onRefresh: () -> Unit, onKey: (CharArray) -> Unit,
     onDeleteKey: () -> Unit, onDone: () -> Unit,
-    reasoningPhone: VoicePhoneAccessState = VoicePhoneAccessState(),
-    onReasoning: (dev.minios.ocremote.data.voice.VoiceReasoningSelection) -> Unit = {},
-    onReasoningKey: (CharArray) -> Unit = { input -> input.fill('\u0000') },
-    onDeleteReasoningKey: () -> Unit = {},
-    onRefreshReasoning: () -> Unit = {},
-    onSubscriptionSignIn: (String?) -> Unit = {},
-    onSubscriptionCancel: () -> Unit = {},
-    onSubscriptionSignOut: (String) -> Unit = {},
-    onSubscriptionWelcome: (String) -> Unit = {},
     loadProxy: suspend () -> dev.minios.ocremote.data.voice.VoiceProxyConfiguration = { dev.minios.ocremote.data.voice.VoiceProxyConfiguration() },
     saveProxy: suspend (dev.minios.ocremote.data.voice.VoiceProxyConfiguration) -> Boolean = { false },
     onScope: (VoiceAssistantScope) -> Unit = {},
     onScopeServer: (String) -> Unit = {},
-    onScopeDirectory: (String) -> Unit = {},
-    onRefreshProjects: () -> Unit = {},
     showBackendAnswers: Boolean = false,
     onShowBackendAnswers: (Boolean) -> Unit = {},
 ) {
     val phoneMode = state.credentialSource == VoiceCredentialSource.PHONE_OPENAI_KEY
-    val editable = setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE && !setup.subscription.busy
+    val editable = setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE
     Scaffold(modifier = Modifier.imePadding(), topBar = {
         TopAppBar(title = { Text(stringResource(R.string.voice_setup_title)) }, navigationIcon = {
             IconButton(onClick = onClose) { Icon(Lucide.ArrowLeft, stringResource(R.string.back)) }
         })
     }, bottomBar = {
         Surface(tonalElevation = 2.dp) {
-            Button(onClick = onDone, enabled = !setup.subscription.busy && voiceCanFinishSetup(setup, state, phone, reasoningPhone),
+            Button(onClick = onDone, enabled = voiceCanFinishSetup(setup, state, phone),
                 modifier = Modifier.readableContentWidth().navigationBarsPadding().padding(16.dp).fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.voice_setup_done))
             }
@@ -63,8 +51,6 @@ internal fun VoiceSetupSurface(
             .verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (setup.launch != null) Text(setup.sessionTitle?.ifBlank { null } ?: setup.launch.sessionId,
                 style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(stringResource(R.string.voice_data_flow_hint), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
             VoiceSettingSection(stringResource(R.string.voice_scope_label), Lucide.Globe) {
                 VoiceSourceChoice(stringResource(R.string.voice_scope_label), setup.scope,
                     VoiceAssistantScope.entries.filter { it != VoiceAssistantScope.SESSION || setup.launch != null }
@@ -111,48 +97,19 @@ internal fun VoiceSetupSurface(
                 if (phoneMode) Text(stringResource(R.string.voice_phone_catalog_hint), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (VoiceEngine.of(state.selected.orEmpty()) == VoiceEngine.LIVE || setup.scope != VoiceAssistantScope.SESSION) {
-                VoiceSettingSection(stringResource(R.string.voice_reasoning_title), Lucide.Brain) {
-                    if (setup.scope == VoiceAssistantScope.APPLICATION &&
-                        setup.reasoning.source == VoiceReasoningSource.SERVER_MODEL) {
-                        Text(stringResource(R.string.voice_scope_phone_required), color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (setup.scope == VoiceAssistantScope.SERVER &&
-                        setup.reasoning.source == VoiceReasoningSource.SERVER_MODEL) {
-                        VoiceSourceChoice(stringResource(R.string.voice_scope_project_label), setup.scopeDirectory.orEmpty(),
-                            setup.availableProjects.map { it.directory to it.name }, editable && !setup.projectsLoading,
-                            onScopeDirectory, placeholder = stringResource(R.string.voice_scope_project_select))
-                        Text(stringResource(R.string.voice_scope_project_hint), style = MaterialTheme.typography.bodySmall,
+            VoiceSettingSection(stringResource(R.string.voice_transcript_assistant), Lucide.Brain) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = showBackendAnswers, role = Role.Switch, onValueChange = onShowBackendAnswers)
+                    .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.settings_show_voice_backend_answers),
+                            style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_show_voice_backend_answers_desc),
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (setup.projectsLoading) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                        if (setup.projectsFailed) Text(stringResource(R.string.voice_scope_projects_failed),
-                            color = MaterialTheme.colorScheme.error)
-                        VoiceSettingsAction(stringResource(R.string.voice_scope_refresh_projects), onRefreshProjects,
-                            enabled = editable && !setup.projectsLoading &&
-                                setup.availableServers.any { it.id == setup.scopeServerId && it.connected })
                     }
-                    VoiceReasoningSetup(setup.reasoning, reasoningPhone, setup.reasoningModels, editable,
-                        onReasoning, onReasoningKey, onDeleteReasoningKey, onRefreshReasoning,
-                        subscription = setup.subscription, onSignIn = onSubscriptionSignIn,
-                        onCancelSignIn = onSubscriptionCancel, onSignOut = onSubscriptionSignOut,
-                        onWelcomeDismissed = onSubscriptionWelcome,
-                        hasSession = setup.scope == VoiceAssistantScope.SESSION && setup.launch != null ||
-                            setup.scope == VoiceAssistantScope.SERVER && !setup.scopeDirectory.isNullOrBlank(),
-                        showSessionHint = false, allowServerSource = setup.scope != VoiceAssistantScope.APPLICATION)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(value = showBackendAnswers, role = Role.Switch, onValueChange = onShowBackendAnswers)
-                        .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(stringResource(R.string.settings_show_voice_backend_answers),
-                                style = MaterialTheme.typography.bodyLarge)
-                            Text(stringResource(R.string.settings_show_voice_backend_answers_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked = showBackendAnswers, onCheckedChange = null)
-                    }
+                    Switch(checked = showBackendAnswers, onCheckedChange = null)
                 }
             }
             VoiceSettingSection(stringResource(R.string.voice_network_section), Lucide.Globe) {

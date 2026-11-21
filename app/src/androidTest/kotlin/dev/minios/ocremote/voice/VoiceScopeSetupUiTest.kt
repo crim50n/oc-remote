@@ -29,11 +29,17 @@ class VoiceScopeSetupUiTest {
     private fun field(text: String) = compose.onNode(hasText(text) and hasClickAction())
     private fun choice(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("voiceSettingsDialog")))
 
-    private fun show(setup: MutableState<VoiceSetupState>, chosen: MutableList<VoiceAssistantScope> = mutableListOf()) {
+    private fun show(
+        setup: MutableState<VoiceSetupState>,
+        chosen: MutableList<VoiceAssistantScope> = mutableListOf(),
+        state: VoiceUiState = voice,
+        phone: VoicePhoneAccessState = VoicePhoneAccessState(),
+        done: () -> Unit = {},
+    ) {
         compose.setContent { MaterialTheme {
-            VoiceSetupSurface(voice, setup.value, VoicePhoneAccessState(), true,
+            VoiceSetupSurface(state, setup.value, phone, true,
                 onClose = {}, onSource = {}, onModel = {}, onRefresh = {},
-                onKey = { it.fill('\u0000') }, onDeleteKey = {}, onDone = {},
+                onKey = { it.fill('\u0000') }, onDeleteKey = {}, onDone = done,
                 onScope = { value ->
                     chosen += value
                     setup.value = setup.value.copy(scope = value,
@@ -41,10 +47,7 @@ class VoiceScopeSetupUiTest {
                         scopeDirectory = if (value == VoiceAssistantScope.SESSION) launch.directory else setup.value.scopeDirectory)
                 },
                 onScopeServer = { id -> setup.value = setup.value.copy(scopeServerId = id, scopeDirectory = null,
-                    mediaServerName = saved.single { it.id == id }.name,
-                    availableProjects = listOf(VoiceScopeProject("/chosen-project", "Chosen project"))) },
-                onScopeDirectory = { setup.value = setup.value.copy(scopeDirectory = it) },
-                onReasoning = { setup.value = setup.value.copy(reasoning = it) })
+                    mediaServerName = saved.single { it.id == id }.name) })
         } }
     }
 
@@ -77,51 +80,53 @@ class VoiceScopeSetupUiTest {
         }
     }
 
-    @Test fun globalEntryCannotBorrowSessionAndServerProjectRequireExplicitChoices() {
+    @Test fun globalEntryCannotBorrowSessionAndServerScopeNeedsOnlyAnExplicitSavedServer() {
         val originalChoice = VoiceReasoningSelection(source = VoiceReasoningSource.SERVER_MODEL,
             serverProvider = "remembered-provider", serverModel = "remembered-model")
         val setup = mutableStateOf(VoiceSetupState(preferencesLoaded = true, availableServers = saved,
-            reasoning = originalChoice))
+            reasoning = originalChoice, subscription = PhoneSubscriptionState(busy = true)))
         show(setup)
         compose.onNodeWithText(label(R.string.voice_setup_done)).assertIsNotEnabled()
-        compose.onNodeWithText(label(R.string.voice_scope_phone_required)).performScrollTo().assertIsDisplayed()
-        field(label(R.string.voice_reasoning_choose_source)).performScrollTo().performClick()
-        choice(label(R.string.voice_reasoning_server)).assertDoesNotExist()
-        choice(label(R.string.close)).performClick()
-        compose.runOnIdle { assertEquals(originalChoice, setup.value.reasoning); assertNull(setup.value.launch) }
+        compose.onNodeWithText(label(R.string.voice_scope_phone_required)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_reasoning_choose_source)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_data_flow_hint)).assertDoesNotExist()
         field(label(R.string.voice_scope_application)).performScrollTo().performClick()
         choice(label(R.string.voice_scope_session)).assertDoesNotExist()
         choice(label(R.string.voice_scope_server)).performClick()
         field(label(R.string.voice_scope_server_select)).performScrollTo().performClick()
         choice("Other server").performClick()
+        compose.onNodeWithText(label(R.string.voice_scope_project_select)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_setup_done)).assertIsEnabled()
         compose.runOnIdle {
             assertEquals("other", setup.value.scopeServerId)
             assertNull(setup.value.scopeDirectory)
-            assertEquals(originalChoice, setup.value.reasoning)
-        }
-        field(label(R.string.voice_scope_project_select)).performScrollTo().performClick()
-        choice("Chosen project").performClick()
-        compose.runOnIdle {
-            assertEquals("/chosen-project", setup.value.scopeDirectory)
+            assertTrue(setup.value.availableProjects.isEmpty())
             assertNull(setup.value.launch)
+            assertEquals(originalChoice, setup.value.reasoning)
             assertEquals(VoiceAssistantScope.SERVER, setup.value.scope)
         }
     }
 
-    @Test fun globalUnselectedReasonerStaysUnselectedUntilItsOwnSourceIsChosen() {
-        val setup = mutableStateOf(VoiceSetupState(preferencesLoaded = true, availableServers = saved))
-        show(setup)
-        compose.onNodeWithText(label(R.string.voice_setup_done)).assertIsNotEnabled()
-        field(label(R.string.voice_reasoning_choose_source)).performScrollTo().performClick()
-        choice(label(R.string.voice_reasoning_server)).assertDoesNotExist()
-        choice(label(R.string.voice_reasoning_phone)).performClick()
+    @Test fun globalPhoneLiveSetupFinishesWithOneVoiceKeyAndNoTextSourceOrServer() {
+        val setup = mutableStateOf(VoiceSetupState(preferencesLoaded = true, preferredModel = model.model,
+            subscription = PhoneSubscriptionState(busy = true, loadingModels = true)))
+        var done = 0
+        show(setup,
+            state = voice.copy(credentialSource = VoiceCredentialSource.PHONE_OPENAI_KEY),
+            phone = VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true),
+            done = { done++ })
+        compose.onNodeWithText(label(R.string.voice_setup_done)).assertIsEnabled().performClick()
+        compose.onNodeWithText(label(R.string.voice_saved_selected)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.voice_scope_server_select)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_reasoning_choose_source)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_subscription_continue)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.settings_show_voice_backend_answers)).performScrollTo().assertIsDisplayed()
         compose.runOnIdle {
-            assertEquals(VoiceReasoningSource.PHONE_RESPONSES, setup.value.reasoning.source)
-            assertEquals("", setup.value.reasoning.phoneModel)
+            assertEquals(1, done)
+            assertEquals(VoiceReasoningSource.UNSELECTED, setup.value.reasoning.source)
             assertEquals(VoiceAssistantScope.APPLICATION, setup.value.scope)
             assertNull(setup.value.launch)
             assertNull(setup.value.scopeServerId)
         }
-        compose.onNodeWithText(label(R.string.voice_setup_done)).assertIsNotEnabled()
     }
 }

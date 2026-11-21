@@ -208,6 +208,8 @@ internal class VoiceDelegationProtocol(private val json: Json) {
             dialect, delegation,
         )
 
+    internal fun arguments(raw: String): JsonObject = objectValue(raw)
+
     private fun objectValue(raw: String): JsonObject = try {
         require(raw.length <= 64 * 1024)
         readV2Response(json, raw.reader(), "voice-delegate",

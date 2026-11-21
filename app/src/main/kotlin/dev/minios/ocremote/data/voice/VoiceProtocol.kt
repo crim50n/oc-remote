@@ -196,7 +196,8 @@ internal fun voiceClientRejection(
     if (!allowLiveRejections &&
         failure.diagnostic.providerDetail?.reason == VoiceProviderReason.MODEL_ACCESS_DENIED)
         throw VoiceFailure(VoiceFailure.Reason.MODEL_ACCESS_DENIED, voiceDiagnostic(failure))
-    if (!allowLiveRejections || code in setOf("session_expired", "invalid_api_key", "insufficient_quota",
+    if (!allowLiveRejections || code in setOf("responses_validation_failed",
+            "session_expired", "invalid_api_key", "insufficient_quota",
             "billing_hard_limit_reached") || errorType in setOf("authentication_error", "permission_error") ||
         errorType != "invalid_request_error") throw failure
     val source = when {

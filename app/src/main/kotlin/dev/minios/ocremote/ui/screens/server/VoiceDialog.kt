@@ -53,7 +53,6 @@ fun VoiceScreen(
     val state by viewModel.controller.state.collectAsState()
     val setup by viewModel.setup.collectAsState()
     val phone by viewModel.phoneState.collectAsState()
-    val reasoningPhone by viewModel.reasoningPhoneState.collectAsState()
     val connected by viewModel.connected.collectAsState()
     val readingAutoHide by viewModel.readingAutoHide.collectAsState(initial = true)
     val readingHideStatus by viewModel.readingHideStatus.collectAsState(initial = true)
@@ -103,17 +102,9 @@ fun VoiceScreen(
             onClose = ::close, onSource = viewModel::source, onModel = viewModel::selectModel,
             onRefresh = viewModel.controller::refresh,
             onScope = viewModel::scope, onScopeServer = viewModel::scopeServer,
-            onScopeDirectory = viewModel::scopeDirectory, onRefreshProjects = viewModel::refreshProjects,
             onKey = viewModel::useKey, onDeleteKey = viewModel::deleteKey,
-            reasoningPhone = reasoningPhone, onReasoning = viewModel::reasoning,
             showBackendAnswers = showVoiceBackendAnswers,
             onShowBackendAnswers = viewModel::setShowVoiceBackendAnswers,
-            onReasoningKey = viewModel::useReasoningKey, onDeleteReasoningKey = viewModel::deleteReasoningKey,
-            onRefreshReasoning = viewModel::refreshReasoningModels,
-            onSubscriptionSignIn = viewModel::subscriptionSignIn,
-            onSubscriptionCancel = viewModel::subscriptionCancelSignIn,
-            onSubscriptionSignOut = viewModel::subscriptionSignOut,
-            onSubscriptionWelcome = viewModel::subscriptionWelcomeDismissed,
             loadProxy = viewModel::loadProxy, saveProxy = viewModel::saveProxy,
             onDone = {
                 viewModel.finishSetup()

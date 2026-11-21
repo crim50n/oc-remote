@@ -73,7 +73,8 @@ internal class VoiceRtcHandshake(
                     if ((actual["id"] as? JsonPrimitive)?.content.isNullOrBlank()) bad()
                     if (actual["model"] != null && actual["model"] != JsonPrimitive(model)) bad()
                     val delegation = actual["delegation"] as? JsonObject
-                    if (delegation != null && delegation["type"] != JsonPrimitive("client")) bad()
+                    val expected = (session["delegation"] as? JsonObject)?.get("type")
+                    if (delegation != null && delegation["type"] != expected) bad()
                 }
                 checkCurrent()
                 configured = true
@@ -105,8 +106,10 @@ internal class VoiceRtcHandshake(
     }
 
     private fun checkLiveMode(root: JsonObject, linked: Boolean) {
-        if (engine == VoiceEngine.LIVE && (root["type"] == JsonPrimitive("response.event") ||
-                !linked && root["type"] == JsonPrimitive("session.delegation.created")))
+        if (engine != VoiceEngine.LIVE) return
+        val embedded = (session["delegation"] as? JsonObject)?.get("type") == JsonPrimitive("responses")
+        if (root["type"] == JsonPrimitive("response.event") && (!linked || !embedded) ||
+            !linked && root["type"] == JsonPrimitive("session.delegation.created"))
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
     }
 

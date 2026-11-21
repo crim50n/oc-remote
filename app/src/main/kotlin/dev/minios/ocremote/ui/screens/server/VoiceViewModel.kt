@@ -11,7 +11,6 @@ import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoicePreferences
-import dev.minios.ocremote.data.voice.VoiceReasoningSelection
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -41,7 +40,6 @@ class VoiceViewModel @Inject constructor(
     val controller = owner.controller
     val connected = owner.connected
     val phoneState = owner.phoneState
-    val reasoningPhoneState = owner.reasoningPhoneState
     fun setShowVoiceBackendAnswers(enabled: Boolean) {
         viewModelScope.launch { settings?.setShowVoiceBackendAnswers(enabled) }
     }
@@ -52,22 +50,12 @@ class VoiceViewModel @Inject constructor(
     fun source(value: VoiceCredentialSource) = owner.source(value)
     fun scope(value: dev.minios.ocremote.data.voice.VoiceAssistantScope) = owner.scope(value)
     fun scopeServer(id: String) = owner.scopeServer(id)
-    fun scopeDirectory(directory: String) = owner.scopeDirectory(directory)
-    fun refreshProjects() = owner.refreshProjects()
     fun canStart() = owner.canStart()
     fun selectModel(model: String) = owner.selectModel(model)
     fun useKey(input: CharArray) = owner.useKey(input)
     fun deleteKey() = owner.deleteKey()
-    fun reasoning(value: VoiceReasoningSelection) = owner.reasoning(value)
-    fun useReasoningKey(input: CharArray) = owner.useReasoningKey(input)
-    fun deleteReasoningKey() = owner.deleteReasoningKey()
-    fun refreshReasoningModels() = owner.refreshReasoningModels()
     suspend fun loadProxy() = owner.loadProxy()
     suspend fun saveProxy(config: dev.minios.ocremote.data.voice.VoiceProxyConfiguration) = owner.saveProxy(config)
-    fun subscriptionSignIn(key: String?) = owner.subscriptionSignIn(key)
-    fun subscriptionCancelSignIn() = owner.subscriptionCancelSignIn()
-    fun subscriptionSignOut(key: String) = owner.subscriptionSignOut(key)
-    fun subscriptionWelcomeDismissed(key: String) = owner.subscriptionWelcomeDismissed(key)
     fun changeSetup() = owner.changeSetup()
     fun finishSetup(onFinished: () -> Unit = {}) = owner.finishSetup(onFinished)
     fun end() = owner.end()

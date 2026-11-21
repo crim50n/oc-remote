@@ -41,7 +41,6 @@ class VoiceSessionOwners @Inject constructor(
     private val runtime: VoiceCallRuntime,
     private val appLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub,
     private val appTools: dev.minios.ocremote.data.voice.VoiceAppTools,
-    private val subscription: dev.minios.ocremote.data.voice.PhoneSubscriptionRepository? = null,
     private val proxy: dev.minios.ocremote.data.voice.VoiceProxyRepository? = null,
 ) {
     private class Entry(val owner: VoiceSessionOwner, var screens: Int = 0, var observation: Job? = null)
@@ -72,7 +71,7 @@ class VoiceSessionOwners @Inject constructor(
             "locationRevision", "launchProcess", "sessionCreatedAt", "sessionProjectId").map { handle.get<Any?>(it) }
         val entry = entries.getOrPut(key) {
             Entry(VoiceSessionOwner(json, connections, handle, context, servers, events, preferences,
-                runtime, subscription, proxy, appLocation, appTools)).also { entry ->
+                runtime, proxy, appLocation, appTools)).also { entry ->
                 entry.observation = scope.launch {
                     combine(entry.owner.controller.state, runtime.state) { controller, call -> controller to call }.collect {
                         if (entry.screens == 0 && !entry.owner.retainingCall && entries[key] === entry) {
