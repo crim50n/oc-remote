@@ -2,11 +2,14 @@ package dev.minios.ocremote.ui.screens.server
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
@@ -39,6 +42,8 @@ internal fun VoiceSetupSurface(
     onScopeServer: (String) -> Unit = {},
     onScopeDirectory: (String) -> Unit = {},
     onRefreshProjects: () -> Unit = {},
+    showBackendAnswers: Boolean = false,
+    onShowBackendAnswers: (Boolean) -> Unit = {},
 ) {
     val phoneMode = state.credentialSource == VoiceCredentialSource.PHONE_OPENAI_KEY
     val editable = setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE && !setup.subscription.busy
@@ -135,6 +140,19 @@ internal fun VoiceSetupSurface(
                         hasSession = setup.scope == VoiceAssistantScope.SESSION && setup.launch != null ||
                             setup.scope == VoiceAssistantScope.SERVER && !setup.scopeDirectory.isNullOrBlank(),
                         showSessionHint = false, allowServerSource = setup.scope != VoiceAssistantScope.APPLICATION)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(value = showBackendAnswers, role = Role.Switch, onValueChange = onShowBackendAnswers)
+                        .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(R.string.settings_show_voice_backend_answers),
+                                style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(R.string.settings_show_voice_backend_answers_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = showBackendAnswers, onCheckedChange = null)
+                    }
                 }
             }
             VoiceSettingSection(stringResource(R.string.voice_network_section), Lucide.Globe) {

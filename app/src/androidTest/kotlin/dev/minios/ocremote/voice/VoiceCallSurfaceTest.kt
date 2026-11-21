@@ -85,6 +85,81 @@ class VoiceCallSurfaceTest {
         }
     }
 
+    @Test fun activeCallSettingsTogglePreservesTheCallAndFullSetupRemainsExplicit() {
+        val state = mutableStateOf(VoiceUiState(selected = "gpt-live-1", phase = VoicePhase.ACTIVE,
+            callGeneration = 42))
+        val shown = mutableStateOf(false)
+        var toggles = 0
+        var setupRequests = 0
+        var mediaActions = 0
+        compose.setContent {
+            MaterialTheme {
+                VoiceCallSurface(state.value, setup, readingAutoHide = false,
+                    showBackendAnswers = shown.value,
+                    onShowBackendAnswers = { shown.value = it; toggles++ },
+                    onSetup = { setupRequests++ },
+                    onStart = { mediaActions++ }, onEnd = { mediaActions++ },
+                    onClose = { mediaActions++ }, onMute = { mediaActions++ },
+                    onSpeaker = { mediaActions++ })
+            }
+        }
+        fun captureSettings(name: String) {
+            val bitmap = compose.onNode(isPopup()).captureToImage().asAndroidBitmap()
+            val directory = java.io.File(context.cacheDir, "voice-ui-verification").also { it.mkdirs() }
+            java.io.File(directory, name).outputStream().use {
+                assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        val settings = compose.onNodeWithTag("voiceCallSettings")
+        settings.assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag("voiceCallBackendAnswers").assertIsOff()
+        compose.waitForIdle()
+        captureSettings("call-settings-backend-off.png")
+        compose.onNodeWithTag("voiceCallBackendAnswers").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue(shown.value)
+            assertEquals(1, toggles)
+            assertEquals(0, setupRequests)
+            assertEquals(0, mediaActions)
+            assertEquals(VoicePhase.ACTIVE, state.value.phase)
+            assertEquals(42L, state.value.callGeneration)
+        }
+        settings.performClick()
+        compose.onNodeWithTag("voiceCallBackendAnswers").assertIsOn()
+        compose.waitForIdle()
+        captureSettings("call-settings-backend-on.png")
+        compose.onNodeWithTag("voiceCallBackendAnswers").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(false, shown.value)
+            assertEquals(2, toggles)
+            assertEquals(0, setupRequests)
+            assertEquals(0, mediaActions)
+        }
+        settings.performClick()
+        compose.onNodeWithTag("voiceCallBackendAnswers").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.STOPPING) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("voiceCallBackendAnswers").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, setupRequests)
+            assertEquals(2, toggles)
+            state.value = state.value.copy(phase = VoicePhase.ACTIVE)
+        }
+        settings.performClick()
+        compose.onNodeWithTag("voiceCallFullSetup").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(1, setupRequests)
+            assertEquals(0, mediaActions)
+            state.value = state.value.copy(phase = VoicePhase.IDLE)
+        }
+        settings.performClick()
+        compose.onNodeWithTag("voiceCallBackendAnswers").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, setupRequests) }
+    }
+
     @Test fun expandedLongTranscriptCannotScrollTheOrbOutOfView() {
         val dark = mutableStateOf(false)
         val reply = (1..18).joinToString("\n\n") { section ->
@@ -250,6 +325,13 @@ class VoiceCallSurfaceTest {
         text(R.string.voice_choose_session).assertDoesNotExist()
         text(R.string.voice_coding_choice).assertDoesNotExist()
         text(R.string.voice_setup_done).assertIsNotEnabled()
+        text(R.string.settings_show_voice_backend_answers).assertExists().performScrollTo().assertIsDisplayed()
+        compose.waitForIdle()
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val directory = java.io.File(context.cacheDir, "voice-ui-verification").also { it.mkdirs() }
+        java.io.File(directory, "voice-setup-backend-answer-toggle.png").outputStream().use {
+            assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+        }
     }
 
     @Test fun phoneSetupDoneWaitsForAutomaticSavedKeyAndModelReadinessWithoutManualUseStep() {

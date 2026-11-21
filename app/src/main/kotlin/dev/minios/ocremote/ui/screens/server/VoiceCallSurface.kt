@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -33,6 +34,8 @@ import dev.minios.ocremote.data.voice.VoiceAudioLevels
 import dev.minios.ocremote.data.voice.VoiceTextProblem
 import dev.minios.ocremote.data.voice.visibleVoiceTranscript
 import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppDropdownMenu
+import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.readableContentWidth
@@ -66,12 +69,14 @@ internal fun VoiceCallSurface(
     fontSize: String = "medium", compactMessages: Boolean = false,
     audioLevels: StateFlow<VoiceAudioLevels>? = null,
     showBackendAnswers: Boolean = false,
+    onShowBackendAnswers: (Boolean) -> Unit = {},
 ) {
     // A new linked session or call cannot inherit another conversation's presentation.
     key(setup.launch, setup.scope, setup.scopeServerId, state.callGeneration) {
         VoiceCallSurfaceContent(state, setup, pendingStart, attempted, canStart, onClose, onSetup,
             onMute, onEnd, onStart, onOpenSession, onSpeaker, onOpenCoding, onTextChanged, onSendText,
-            readingAutoHide, readingHideStatus, readingHideNavigation, fontSize, compactMessages, audioLevels, showBackendAnswers)
+            readingAutoHide, readingHideStatus, readingHideNavigation, fontSize, compactMessages, audioLevels,
+            showBackendAnswers, onShowBackendAnswers)
     }
 }
 
@@ -88,6 +93,7 @@ private fun VoiceCallSurfaceContent(
     fontSize: String = "medium", compactMessages: Boolean = false,
     audioLevels: StateFlow<VoiceAudioLevels>? = null,
     showBackendAnswers: Boolean = false,
+    onShowBackendAnswers: (Boolean) -> Unit = {},
 ) {
     var reveal by rememberSaveable { mutableFloatStateOf(0f) }
     var revealAnimation by remember { mutableStateOf<Job?>(null) }
@@ -112,6 +118,7 @@ private fun VoiceCallSurfaceContent(
         }
     }
     val active = state.phase == VoicePhase.ACTIVE
+    var callSettingsExpanded by remember(active) { mutableStateOf(false) }
     val inCall = state.phase in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)
     val messages = remember(state.transcript) { visibleVoiceTranscript(state.transcript) }
     val hasConversation = messages.isNotEmpty() || showBackendAnswers && state.backendAnswers.any {
@@ -231,9 +238,34 @@ private fun VoiceCallSurfaceContent(
                         IconButton(onOpenCoding, enabled = chatEnabled, modifier = Modifier.size(48.dp).testTag("voiceOpenCodingSession")) {
                             Icon(Lucide.MessageCircle, stringResource(R.string.voice_open_session))
                         }
-                        FilledIconButton(onSetup, Modifier.size(48.dp), colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)) {
-                            Icon(Lucide.Settings, stringResource(R.string.voice_fix_setup))
+                        Box {
+                            FilledIconButton(
+                                onClick = { if (active) callSettingsExpanded = true else onSetup() },
+                                modifier = Modifier.size(48.dp).testTag("voiceCallSettings"),
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface),
+                            ) {
+                                Icon(Lucide.Settings, stringResource(R.string.voice_fix_setup))
+                            }
+                            AppDropdownMenu(expanded = active && callSettingsExpanded,
+                                onDismissRequest = { callSettingsExpanded = false }) {
+                                AppDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.settings_show_voice_backend_answers)) },
+                                    onClick = { onShowBackendAnswers(!showBackendAnswers) },
+                                    modifier = Modifier.testTag("voiceCallBackendAnswers").semantics {
+                                        role = Role.Switch
+                                        toggleableState = if (showBackendAnswers) ToggleableState.On else ToggleableState.Off
+                                    },
+                                    trailingIcon = { Switch(checked = showBackendAnswers, onCheckedChange = null) },
+                                )
+                                HorizontalDivider()
+                                AppDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.voice_setup_title)) },
+                                    onClick = onSetup,
+                                    modifier = Modifier.testTag("voiceCallFullSetup"),
+                                )
+                            }
                         }
                     }
                 }

@@ -3,6 +3,7 @@ package dev.minios.ocremote.ui.screens.server
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
@@ -11,6 +12,7 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoicePreferences
 import dev.minios.ocremote.data.voice.VoiceReasoningSelection
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 
@@ -25,7 +27,7 @@ class VoiceViewModel @Inject constructor(
     eventStore: ServerEventStore? = null,
     preferences: VoicePreferences = VoicePreferences(context),
     private val owners: VoiceSessionOwners? = null,
-    settings: dev.minios.ocremote.data.repository.SettingsRepository? = null,
+    private val settings: dev.minios.ocremote.data.repository.SettingsRepository? = null,
 ) : ViewModel() {
     private val owner = owners?.attach(savedStateHandle)
         ?: VoiceSessionOwner(json, connections, savedStateHandle, context, serverRepository, eventStore, preferences)
@@ -40,6 +42,9 @@ class VoiceViewModel @Inject constructor(
     val connected = owner.connected
     val phoneState = owner.phoneState
     val reasoningPhoneState = owner.reasoningPhoneState
+    fun setShowVoiceBackendAnswers(enabled: Boolean) {
+        viewModelScope.launch { settings?.setShowVoiceBackendAnswers(enabled) }
+    }
     fun open() = owner.open()
     fun close() = owner.close()
     fun foregroundStarted() = owner.foregroundStarted()

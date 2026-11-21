@@ -14,9 +14,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -81,6 +83,7 @@ class VoiceBackendAnswerUiTest {
 
     @Test fun answersStayOptInAttributedIndependentlyExpandableAndCopyExactText() {
         val enabled = mutableStateOf(false)
+        val dark = mutableStateOf(false)
         val displayedMessages = mutableStateOf(messages)
         val raw = "  **Exact backend answer**\n\n`code`\n"
         // Completion order differs from request order; placement must retain the original user anchors.
@@ -89,7 +92,7 @@ class VoiceBackendAnswerUiTest {
         lateinit var clipboard: ClipboardManager
         compose.setContent {
             clipboard = LocalClipboardManager.current
-            RussianVoiceTheme(dark = false) {
+            RussianVoiceTheme(dark = dark.value) {
                 Surface {
                     Column(Modifier.width(360.dp).height(640.dp)
                         .verticalScroll(rememberScrollState()).padding(12.dp)) {
@@ -114,6 +117,14 @@ class VoiceBackendAnswerUiTest {
         val nextRequest = compose.onNodeWithTag("voiceTranscriptMessage-3").getUnclippedBoundsInRoot()
         assertTrue("An answer stays after its original request group despite reversed completion",
             supplemental.top >= originalReply.bottom && supplemental.bottom <= nextRequest.top)
+        assertEquals("The secondary card aligns with the conversation", originalReply.left, supplemental.left)
+        assertEquals(originalReply.right, supplemental.right)
+        compose.onNodeWithTag("voiceBackendAnswerToggle-first", true)
+            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithTag("voiceBackendAnswerCopy-first", true)
+            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithTag("voiceBackendAnswerRequest-first", true).assertDoesNotExist()
+        compose.onNodeWithTag("voiceBackendAnswerRequest-second", true).assertDoesNotExist()
         val second = compose.onNodeWithTag("voiceBackendAnswer-second", true).getUnclippedBoundsInRoot()
         val secondReply = compose.onNodeWithTag("voiceTranscriptMessage-4").getUnclippedBoundsInRoot()
         assertTrue(second.top >= secondReply.bottom)
@@ -126,13 +137,25 @@ class VoiceBackendAnswerUiTest {
         compose.onNodeWithTag("voiceBackendAnswerToggle-first", true).performScrollTo().performClick()
         compose.onNodeWithTag("voiceBackendAnswerBody-first", true).assertExists()
         compose.onNodeWithTag("voiceBackendAnswerBody-second", true).assertDoesNotExist()
+        val requestFooter = compose.onNodeWithTag("voiceBackendAnswerRequest-first", true)
+            .assertIsDisplayed().getUnclippedBoundsInRoot()
+        val finalCode = compose.onNodeWithText("code", substring = true, useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        assertTrue("The repeated request follows the full answer", requestFooter.top >= finalCode.bottom)
         compose.onNodeWithTag("voiceBackendAnswerToggle-first", true).assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, labels.getString(R.string.chat_collapse)))
+        capture("answer-light-expanded.png")
+        compose.runOnIdle { dark.value = true }
+        compose.waitForIdle()
+        capture("answer-dark-expanded.png")
+        compose.runOnIdle { dark.value = false }
+        compose.waitForIdle()
         compose.onNodeWithTag("voiceBackendAnswerCopy-first", true).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(raw, clipboard.getText()?.text) }
         compose.onNodeWithTag("voiceBackendAnswerBody-first", true).assertExists()
         compose.onNodeWithTag("voiceBackendAnswerToggle-first", true).performClick()
         compose.onNodeWithTag("voiceBackendAnswerBody-first", true).assertDoesNotExist()
+        compose.onNodeWithTag("voiceBackendAnswerRequest-first", true).assertDoesNotExist()
         compose.runOnIdle { enabled.value = false }
         compose.onNodeWithTag("voiceBackendAnswer-first", true).assertDoesNotExist()
         compose.onNodeWithTag("voiceBackendAnswer-unpaired", true).assertDoesNotExist()
@@ -140,12 +163,18 @@ class VoiceBackendAnswerUiTest {
         compose.runOnIdle { displayedMessages.value = emptyList(); enabled.value = true }
         compose.onNodeWithTag("voiceBackendAnswer-unpaired", true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("voiceBackendAnswer-first", true).assertExists()
+        compose.onNodeWithTag("voiceBackendAnswerRequest-first", true).assertExists()
         compose.onAllNodesWithText(labels.getString(R.string.voice_transcript_assistant)).assertCountEquals(0)
         compose.onNodeWithTag("voiceBackendAnswerToggle-unpaired", true).performClick()
-        compose.onNodeWithTag("voiceBackendAnswerBody-unpaired", true).assertIsDisplayed()
+        val unknownBody = compose.onNodeWithTag("voiceBackendAnswerBody-unpaired", true)
+            .assertIsDisplayed().getUnclippedBoundsInRoot()
+        val unknownRequest = compose.onNodeWithTag("voiceBackendAnswerRequest-unpaired", true)
+            .getUnclippedBoundsInRoot()
+        assertTrue("An unanchored answer keeps its request before the result", unknownRequest.bottom <= unknownBody.top)
     }
 
     @Test fun expandedLongAnswerUsesSharedMarkdownAndLargeTextInDarkTheme() {
+        val longModel = "GPT-6.1 Sol · OpenAI · профиль для анализа большого проекта"
         val result = """
             ## Проверка исходного кода
 
@@ -171,15 +200,33 @@ class VoiceBackendAnswerUiTest {
                     Column(Modifier.width(360.dp).height(640.dp)
                         .verticalScroll(rememberScrollState()).padding(12.dp)) {
                         VoiceTranscriptMessages(messages.take(2), fontSize = "large",
-                            backendAnswers = listOf(answer("long", 1, result)), showBackendAnswers = true)
+                            backendAnswers = listOf(answer("long", 1, result).copy(modelLabel = longModel)),
+                            showBackendAnswers = true)
                     }
                 }
             }
         }
-        compose.onNodeWithTag("voiceBackendAnswerToggle-long", true).performScrollTo().performClick()
-        compose.onNodeWithTag("voiceBackendAnswerBody-long", true).assertExists()
+        val toggle = compose.onNodeWithTag("voiceBackendAnswerToggle-long", true)
+            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        val copy = compose.onNodeWithTag("voiceBackendAnswerCopy-long", true)
+            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        assertTrue("Long labels must leave separate action space",
+            toggle.getUnclippedBoundsInRoot().right <= copy.getUnclippedBoundsInRoot().left)
+        compose.onNodeWithTag("voiceBackendAnswerRequest-long", true).assertDoesNotExist()
+        toggle.performScrollTo().performClick()
+        val body = compose.onNodeWithTag("voiceBackendAnswerBody-long", true).assertExists()
+        assertEquals("The answer begins directly under its header", toggle.getUnclippedBoundsInRoot().bottom.value,
+            body.getUnclippedBoundsInRoot().top.value, 0.5f)
+        val modelLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(longModel, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(modelLayouts) }
+        assertTrue("The long model name wraps", modelLayouts.single().lineCount > 1)
+        assertFalse("The expanded model name remains fully readable", modelLayouts.single().hasVisualOverflow)
         capture("answer-dark-expanded-large.png")
-        compose.onNodeWithText("Конец ответа текстовой модели.", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        val ending = compose.onNodeWithText("Конец ответа текстовой модели.", useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("The original request stays after the complete Markdown answer",
+            compose.onNodeWithTag("voiceBackendAnswerRequest-long", true).getUnclippedBoundsInRoot().top >= ending.bottom)
         compose.onNodeWithTag("voiceBackendAnswerCopy-long", true).performScrollTo().assertIsDisplayed()
     }
 
@@ -200,7 +247,9 @@ class VoiceBackendAnswerUiTest {
         val viewport = compose.onNodeWithTag("voiceTranscriptViewport")
         fun axis() = viewport.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         val before = axis().value()
-        compose.onNodeWithTag("voiceBackendAnswerToggle-older", true).performClick()
+        compose.onNodeWithTag("voiceBackendAnswerRequest-older", true).assertDoesNotExist()
+        compose.onNodeWithTag("voiceBackendAnswerToggle-older", true)
+            .assertHeightIsAtLeast(48.dp).performClick()
         compose.waitForIdle()
         assertTrue("Expanded text must exceed the viewport", axis().maxValue() > before + 100f)
         assertEquals("A pending request must not force the reader to the bottom", before, axis().value(), 1f)

@@ -1,6 +1,12 @@
 package dev.minios.ocremote.ui.screens.server
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -9,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -17,13 +24,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Bot
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Lucide
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.data.voice.VoiceBackendAnswerDisplay
 import dev.minios.ocremote.ui.screens.chat.LocalChatFontSize
 import dev.minios.ocremote.ui.screens.chat.MarkdownContent
@@ -82,14 +92,14 @@ internal fun VoiceTranscriptMessages(
                 }
             }
             supplemental[message.id].orEmpty().forEach { answer -> key(answer.requestId) {
-                VoiceBackendAnswer(answer, fontSize,
-                    modifier = Modifier.padding(horizontal = 12.dp), onAnswerInteraction = onAnswerInteraction)
+                VoiceBackendAnswer(answer, fontSize, requestAnchored = true,
+                    onAnswerInteraction = onAnswerInteraction)
             } }
         }
         // An unknown user-message anchor remains explicit rather than joining an unrelated reply.
         supplemental[null].orEmpty().forEach { answer -> key(answer.requestId) {
-            VoiceBackendAnswer(answer, fontSize,
-                modifier = Modifier.padding(horizontal = 12.dp), onAnswerInteraction = onAnswerInteraction)
+            VoiceBackendAnswer(answer, fontSize, requestAnchored = false,
+                onAnswerInteraction = onAnswerInteraction)
         } }
     }
 }
@@ -98,56 +108,88 @@ internal fun VoiceTranscriptMessages(
 private fun VoiceBackendAnswer(
     answer: VoiceBackendAnswerDisplay,
     fontSize: String,
+    requestAnchored: Boolean,
     modifier: Modifier = Modifier,
     onAnswerInteraction: () -> Unit,
 ) {
     var expanded by rememberSaveable(answer.requestId) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val isAmoled = isAmoledTheme()
     val expandLabel = stringResource(if (expanded) R.string.chat_collapse else R.string.chat_expand)
-    Column(modifier.fillMaxWidth().testTag("voiceBackendAnswer-" + answer.requestId),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        HorizontalDivider(Modifier.padding(top = 8.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).heightIn(min = 48.dp)
-                .testTag("voiceBackendAnswerToggle-" + answer.requestId)
-                .semantics { stateDescription = expandLabel }
-                .clickable(role = Role.Button, onClickLabel = expandLabel) {
+    Surface(
+        modifier = modifier.fillMaxWidth().testTag("voiceBackendAnswer-" + answer.requestId),
+        shape = conversationBubbleShape(user = false),
+        color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoled) 0.75f else 0.9f)),
+        tonalElevation = 0.dp,
+    ) {
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).heightIn(min = 64.dp)
+                    .testTag("voiceBackendAnswerToggle-" + answer.requestId)
+                    .semantics { stateDescription = expandLabel }
+                    .clickable(role = Role.Button, onClickLabel = expandLabel) {
+                        onAnswerInteraction()
+                        expanded = !expanded
+                    }.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Lucide.Bot, contentDescription = null, modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(stringResource(R.string.voice_backend_answer),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(answer.modelLabel, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(if (expanded) Lucide.ChevronUp else Lucide.ChevronDown, contentDescription = null,
+                        modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = {
                     onAnswerInteraction()
-                    expanded = !expanded
-                }.padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.voice_backend_answer), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(answer.modelLabel, style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    clipboard.setText(AnnotatedString(answer.text))
+                    Toast.makeText(context, R.string.chat_copied_clipboard, Toast.LENGTH_SHORT).show()
+                }, modifier = Modifier.size(48.dp).testTag("voiceBackendAnswerCopy-" + answer.requestId)) {
+                    Icon(Lucide.Copy, contentDescription = stringResource(R.string.chat_copy),
+                        modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(if (expanded) Lucide.ChevronUp else Lucide.ChevronDown, contentDescription = null,
-                    modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = {
-                onAnswerInteraction()
-                clipboard.setText(AnnotatedString(answer.text))
-                Toast.makeText(context, R.string.chat_copied_clipboard, Toast.LENGTH_SHORT).show()
-            }, modifier = Modifier.size(48.dp).testTag("voiceBackendAnswerCopy-" + answer.requestId)) {
-                Icon(Lucide.Copy, contentDescription = stringResource(R.string.chat_copy),
-                    modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Without an exact visible request, retain the context even while the answer is collapsed.
+            if (!requestAnchored) {
+                VoiceBackendAnswerRequest(answer, maxLines = if (expanded) Int.MAX_VALUE else 2,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
             }
-        }
-        SelectionContainer {
-            Text(stringResource(R.string.voice_backend_answer_request, answer.requestText),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-        }
-        if (expanded) {
-            Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("voiceBackendAnswerBody-" + answer.requestId)) {
-                CompositionLocalProvider(LocalChatFontSize provides fontSize) {
-                    MarkdownContent(answer.text, MaterialTheme.colorScheme.onSurface, isUser = false,
-                        allowServerFileLinks = false, allowImageSaving = false)
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                    .testTag("voiceBackendAnswerBody-" + answer.requestId),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CompositionLocalProvider(LocalChatFontSize provides fontSize) {
+                        MarkdownContent(answer.text, MaterialTheme.colorScheme.onSurface, isUser = false,
+                            allowServerFileLinks = false, allowImageSaving = false)
+                    }
+                    if (requestAnchored) VoiceBackendAnswerRequest(answer)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VoiceBackendAnswerRequest(
+    answer: VoiceBackendAnswerDisplay,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    SelectionContainer(modifier.fillMaxWidth().testTag("voiceBackendAnswerRequest-" + answer.requestId)) {
+        Text(stringResource(R.string.voice_backend_answer_request, answer.requestText),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
 }

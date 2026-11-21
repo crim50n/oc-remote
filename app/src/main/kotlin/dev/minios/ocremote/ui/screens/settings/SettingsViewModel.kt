@@ -170,12 +170,6 @@ class SettingsViewModel @Inject constructor(
         initialValue = true,
     )
 
-    val showVoiceBackendAnswers = settingsRepository.showVoiceBackendAnswers.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false,
-    )
-
     val hapticFeedback = settingsRepository.hapticFeedback.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -406,10 +400,6 @@ class SettingsViewModel @Inject constructor(
 
     fun setShowTurnDividers(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setShowTurnDividers(enabled) }
-    }
-
-    fun setShowVoiceBackendAnswers(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setShowVoiceBackendAnswers(enabled) }
     }
 
     fun setHapticFeedback(enabled: Boolean) {
