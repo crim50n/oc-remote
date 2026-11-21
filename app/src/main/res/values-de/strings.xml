@@ -769,6 +769,10 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="workspace_parent_directory">Übergeordnetes Verzeichnis</string>
     <string name="workspace_show_source">Quelltext anzeigen</string>
     <string name="workspace_show_preview">Vorschau anzeigen</string>
+    <string name="workspace_view_mode">Ansichtsmodus</string>
+    <string name="workspace_copy_path">Pfad kopieren</string>
+    <string name="workspace_open_in_another_app">In einer anderen App öffnen</string>
+    <string name="workspace_preview_unavailable">Keine Vorschau verfügbar</string>
     <string name="workspace_html_static">Statische HTML-Vorschau. Skripte und externe Ressourcen sind deaktiviert.</string>
     <string name="workspace_preview_unsupported">Für diese Datei ist keine Vorschau verfügbar. Sie können sie herunterladen und in einer anderen App öffnen.</string>
     <string name="workspace_previous_page">Zurück</string>

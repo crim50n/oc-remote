@@ -2,7 +2,6 @@ package dev.minios.ocremote.ui.screens.files
 
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.ui.components.backIcon
-import dev.minios.ocremote.ui.components.mirrorForRtl
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +27,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.foundation.layout.heightIn
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
@@ -59,7 +59,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.SpanStyle
 import dev.minios.ocremote.data.api.parseServerFileLink
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -73,7 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.components.MarkdownComponent
 import com.mikepenz.markdown.compose.LocalMarkdownTypography
@@ -83,6 +82,9 @@ import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.DefaultMarkdownTypography
 import com.mikepenz.markdown.model.MarkdownTypography
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.api.isWindowsServerPath
+import dev.minios.ocremote.data.api.resolveServerPath
+import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.ui.components.AppLoadingEdge
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.screens.chat.LocalCodeWordWrap
@@ -110,6 +112,7 @@ fun WorkspaceFilesScreen(
     val settingsCapabilities by capabilitiesViewModel.capabilities.collectAsState()
     val additionalApiFeatures by capabilitiesViewModel.additionalApiFeatures.collectAsState()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var showActions by remember { mutableStateOf(false) }
     val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
@@ -124,17 +127,32 @@ fun WorkspaceFilesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val fileSavedMessage = stringResource(R.string.workspace_file_saved)
     val fileSaveFailedMessage = stringResource(R.string.workspace_file_save_failed)
-    val previewBytes = remember(state.preview) {
-        state.preview?.content?.let(::workspaceFileBytes)
+    val preview = state.preview
+    val previewBytes = remember(preview?.content) { preview?.content?.let(::workspaceFileBytes) }
+    val previewMime = preview?.let { workspaceFileMimeType(it.node, it.content) }
+    val isTextPreview = preview?.content?.type == "text" && previewMime?.startsWith("image/") != true
+    val hasPreviewMode = isTextPreview && previewBytes != null &&
+        (isWorkspaceMarkdownFile(preview.node.name) || preview.node.name.substringAfterLast('.', "").lowercase() in setOf("html", "htm"))
+    val diff = preview?.content?.diff?.takeUnless(String::isBlank)
+    var requestedMode by rememberSaveable(preview?.node?.path) {
+        mutableStateOf(if (hasPreviewMode && preview?.line == null) FileViewMode.PREVIEW else FileViewMode.SOURCE)
     }
-    val previewMime = state.preview?.let { workspaceFileMimeType(it.node, it.content) }
-    val isTextPreview = state.preview?.content?.type == "text" && previewMime?.startsWith("image/") != true
-    val isMarkdownPreview = state.preview?.node?.name?.let(::isWorkspaceMarkdownFile) == true
-    val isHtmlPreview = state.preview?.node?.name?.substringAfterLast('.', "")?.lowercase() in setOf("html", "htm")
-    var renderMarkdown by rememberSaveable(state.preview?.node?.path) {
-        mutableStateOf((isMarkdownPreview || isHtmlPreview) && state.preview?.line == null)
+    val mode = when {
+        requestedMode == FileViewMode.DIFF && diff == null -> FileViewMode.SOURCE
+        requestedMode == FileViewMode.PREVIEW && !hasPreviewMode -> FileViewMode.SOURCE
+        else -> requestedMode
     }
-    var showDiff by rememberSaveable(state.preview?.node?.path) { mutableStateOf(false) }
+    val remoteDownload = state.capabilities.rawDownload || preview?.requiresDownload == true
+    val canTransfer = state.transfer == null && !state.isLoading &&
+        (previewBytes != null || remoteDownload)
+    val canDownload = canTransfer && (!remoteDownload || isServerConnected)
+    val canOpen = preview != null && canTransfer &&
+        (canDownload || state.downloaded?.path == preview.node.path) &&
+        (DistributionPolicy.APK_INSTALL || !isWorkspaceApk(
+            DownloadedWorkspaceFile("", previewMime.orEmpty(), preview.node.name, preview.node.path)
+        ))
+    val canEdit = preview != null && state.capabilities.write && isTextPreview &&
+        preview.content.content.length <= 1_000_000 && isServerConnected && !state.isLoading
     val saveLauncher = rememberLauncherForActivityResult(
         contract = WorkspaceDownloadContract(),
     ) { uri ->
@@ -192,27 +210,81 @@ fun WorkspaceFilesScreen(
     Scaffold(
         snackbarHost = { dev.minios.ocremote.ui.components.AppSnackbarHost(snackbarHostState) },
         topBar = {
+            val currentLocation = state.currentPath.ifEmpty { state.directory }
+            if (preview != null) {
+                val copyPath = remember(preview.node.path, state.directory) {
+                    val filePath = preview.node.path
+                    val directory = state.directory
+                    // An unknown workspace root must not turn a relative file into a fictitious /file.
+                    if (filePath.startsWith('/') || isWindowsServerPath(filePath) ||
+                        directory.startsWith('/') || isWindowsServerPath(directory)
+                    ) runCatching { resolveServerPath(filePath, directory) }.getOrNull() else null
+                }
+                FileViewerChrome(
+                    name = preview.node.name,
+                    loading = state.isLoading,
+                    mode = mode,
+                    hasPreviewMode = hasPreviewMode,
+                    hasDiffMode = diff != null,
+                    wordWrap = wordWrap,
+                    onWordWrap = if (isTextPreview || diff != null) ({ viewModel.setWordWrap(!wordWrap) }) else null,
+                    onMode = { requestedMode = it },
+                    onBack = navigateBack,
+                    onFolder = if (isServerConnected) ({ searchVisible = false; viewModel.browseParent() }) else null,
+                    onEdit = if (canEdit) viewModel::openEditor else null,
+                    onOpenExternally = if (canOpen) ({ viewModel.openExternally() }) else null,
+                    onDownload = if (canDownload) ({ viewModel.prepareDownload()?.let(saveLauncher::launch) }) else null,
+                ) {
+                    AppDropdownMenuItem(
+                        text = { Text(stringResource(R.string.workspace_copy_path)) },
+                        enabled = copyPath != null,
+                        leadingIcon = { Icon(Lucide.Copy, null) },
+                        onClick = {
+                            copyPath?.let {
+                                try {
+                                    clipboard.setText(AnnotatedString(it))
+                                    if (android.os.Build.VERSION.SDK_INT < 33) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(context.getString(R.string.chat_copied_clipboard))
+                                        }
+                                    }
+                                } catch (e: RuntimeException) {
+                                    dev.minios.ocremote.logging.AppLogger.e(
+                                        "WorkspaceFiles", "Could not copy server file path", IllegalStateException(e.javaClass.simpleName),
+                                    )
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(context.getString(R.string.session_copy_failed))
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
+                        onClick = openDownloads, leadingIcon = { Icon(Lucide.FolderDown, null) })
+                    AppDropdownMenuItem(text = { Text(stringResource(R.string.usage_refresh)) },
+                        enabled = isServerConnected, onClick = viewModel::retry,
+                        leadingIcon = { Icon(Lucide.RefreshCw, null) })
+                    if (additionalApiFeatures && settingsCapabilities.v1 && state.capabilities.gitStatus) {
+                        AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_patch_title)) },
+                            enabled = isServerConnected, onClick = { viewModel.patchController.open() },
+                            leadingIcon = { Icon(Lucide.GitBranch, null) })
+                    }
+                    if (previewBytes != null || remoteDownload) {
+                        AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_share_file)) },
+                            enabled = canDownload || (canTransfer && state.downloaded?.path == preview.node.path),
+                            onClick = { viewModel.openExternally(share = true) }, leadingIcon = { Icon(Lucide.Share2, null) })
+                    }
+                    if (state.capabilities.write) {
+                        AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_edit_external)) },
+                            enabled = isServerConnected && state.transfer == null && !state.isLoading,
+                            onClick = viewModel::editExternally, leadingIcon = { Icon(Lucide.FilePenLine, null) })
+                    }
+                }
+            } else {
             TopAppBar(
                 title = {
-                    val currentLocation = state.currentPath.ifEmpty { state.directory }
-                    val preview = state.preview
-                    if (state.gitStatuses != null && preview == null) {
+                    if (state.gitStatuses != null) {
                         Text(stringResource(R.string.workspace_changed_files), style = MaterialTheme.typography.titleMedium)
-                    } else if (preview != null) {
-                        Column {
-                            Text(
-                                text = preview.node.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = currentLocation,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     } else {
                         Text(
                             text = currentLocation,
@@ -228,8 +300,7 @@ fun WorkspaceFilesScreen(
                     }
                 },
                 actions = {
-                    val preview = state.preview
-                    if (preview == null && state.gitStatuses == null) {
+                    if (state.gitStatuses == null) {
                         IconButton(onClick = { viewModel.setGridView(!gridView) }) {
                             Icon(if (gridView) Lucide.List else Lucide.LayoutGrid,
                                 stringResource(if (gridView) R.string.workspace_list_view else R.string.workspace_grid_view))
@@ -241,58 +312,22 @@ fun WorkspaceFilesScreen(
                     }
                     IconButton(
                         onClick = { searchVisible = false; viewModel.browseParent() },
-                        enabled = isServerConnected && (preview != null || state.currentPath.isNotEmpty()),
+                        enabled = isServerConnected && state.currentPath.isNotEmpty(),
                     ) {
                         Icon(Lucide.FolderUp, stringResource(R.string.workspace_parent_directory))
-                    }
-                    if (isTextPreview) {
-                        IconButton(onClick = { viewModel.setWordWrap(!wordWrap) }) {
-                            Icon(
-                                Lucide.WrapText,
-                                contentDescription = stringResource(R.string.workspace_word_wrap),
-                                 tint = if (wordWrap) {
-                                     MaterialTheme.colorScheme.primary
-                                 } else {
-                                     MaterialTheme.colorScheme.onSurfaceVariant
-                                 },
-                                 modifier = Modifier.mirrorForRtl(),
-                            )
-                        }
-                    }
-                    if (isMarkdownPreview || isHtmlPreview) {
-                        IconButton(onClick = { renderMarkdown = !renderMarkdown }) {
-                            Icon(
-                                imageVector = if (renderMarkdown) Lucide.Code else Lucide.ScanEye,
-                                contentDescription = stringResource(
-                                    if (renderMarkdown) R.string.workspace_show_source else R.string.workspace_show_preview,
-                                ),
-                            )
-                        }
-                    }
-                    if (preview != null && (previewBytes != null || state.capabilities.rawDownload || preview.requiresDownload)) {
-                        IconButton(onClick = { viewModel.openExternally() }, enabled = state.transfer == null && !state.isLoading) {
-                            Icon(Lucide.ExternalLink, contentDescription = stringResource(R.string.workspace_open_file))
-                        }
-                        IconButton(onClick = { viewModel.prepareDownload()?.let(saveLauncher::launch) }, enabled = state.transfer == null && !state.isLoading) {
-                            Icon(Lucide.Download, contentDescription = stringResource(R.string.workspace_download_file))
-                        }
                     }
                     Box {
                         IconButton(onClick = { showActions = true }) { Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options)) }
                         AppDropdownMenu(showActions, { showActions = false }) {
                             AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
                                 onClick = { showActions = false; openDownloads() },
-                                leadingIcon = { Icon(Lucide.Download, null) })
-                            if (!preview?.content?.diff.isNullOrBlank()) AppDropdownMenuItem(
-                                text = { Text(stringResource(if (showDiff) R.string.workspace_show_source else R.string.workspace_show_diff)) },
-                                onClick = { showDiff = !showDiff }, leadingIcon = { Icon(Lucide.GitBranch, null) },
-                            )
-                            if (preview == null && state.capabilities.write) AppDropdownMenuItem(
+                                leadingIcon = { Icon(Lucide.FolderDown, null) })
+                            if (state.capabilities.write) AppDropdownMenuItem(
                                 text = { Text(stringResource(R.string.workspace_upload_file)) },
                                 enabled = isServerConnected && state.transfer == null,
                                 onClick = { uploadLauncher.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Lucide.Upload, null) },
                             )
-                            AppDropdownMenuItem(text = { Text(stringResource(R.string.retry)) }, enabled = isServerConnected,
+                            AppDropdownMenuItem(text = { Text(stringResource(R.string.usage_refresh)) }, enabled = isServerConnected,
                                 onClick = viewModel::retry, leadingIcon = { Icon(Lucide.RefreshCw, null) })
                             if (additionalApiFeatures && settingsCapabilities.v1 && state.capabilities.gitStatus) AppDropdownMenuItem(
                                 text = { Text(stringResource(R.string.workspace_patch_title)) },
@@ -300,28 +335,12 @@ fun WorkspaceFilesScreen(
                                 onClick = { showActions = false; viewModel.patchController.open() },
                                 leadingIcon = { Icon(Lucide.GitBranch, null) },
                             )
-                            if (preview != null && (previewBytes != null || state.capabilities.rawDownload || preview.requiresDownload)) {
-                                AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_share_file)) },
-                                    enabled = state.transfer == null, onClick = { viewModel.openExternally(share = true) },
-                                    leadingIcon = { Icon(Lucide.Share2, null) })
-                            }
-                            if (state.capabilities.write && isTextPreview && preview != null && preview.content.content.length <= 1_000_000) {
-                                AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_edit_file)) },
-                                    enabled = isServerConnected && !state.isLoading,
-                                    onClick = { showActions = false; viewModel.openEditor() },
-                                    leadingIcon = { Icon(Lucide.Pencil, null) })
-                            }
-                            if (state.capabilities.write && preview != null) AppDropdownMenuItem(
-                                text = { Text(stringResource(R.string.workspace_edit_external)) },
-                                enabled = isServerConnected && state.transfer == null && !state.isLoading,
-                                onClick = { showActions = false; viewModel.editExternally() },
-                                leadingIcon = { Icon(Lucide.ExternalLink, null) })
-                            if (preview == null && state.capabilities.textSearch) {
+                            if (state.capabilities.textSearch) {
                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_search_contents)) }, enabled = isServerConnected,
                                     onClick = { searchVisible = true; viewModel.setContentSearch(!state.searchContents) },
                                     leadingIcon = { Icon(if (state.searchContents) Lucide.Check else Lucide.Search, null) })
                             }
-                            if (preview == null && state.capabilities.gitStatus) {
+                            if (state.capabilities.gitStatus) {
                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_changed_files)) }, enabled = isServerConnected,
                                     onClick = { searchVisible = false; viewModel.loadGitStatus() }, leadingIcon = { Icon(Lucide.GitBranch, null) })
                             }
@@ -330,6 +349,7 @@ fun WorkspaceFilesScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
             )
+            }
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -374,16 +394,12 @@ fun WorkspaceFilesScreen(
                         }
                     }
                 }
-                state.preview != null -> WorkspaceFileContent(
-                    preview = if (showDiff && state.preview!!.content.diff != null) state.preview!!.copy(
-                        content = dev.minios.ocremote.data.api.FileContent("text", state.preview!!.content.diff!!),
-                        line = null, endLine = null,
-                    ) else state.preview!!,
+                preview != null -> WorkspaceFileContent(
+                    preview = preview,
                     bytes = previewBytes,
                     wordWrap = wordWrap,
-                    renderMarkdown = renderMarkdown && !showDiff,
+                    mode = mode,
                     onOpenLink = viewModel::openLink,
-                    canDownload = state.capabilities.rawDownload || state.preview?.requiresDownload == true,
                     modifier = Modifier.fillMaxSize(),
                 )
                 state.gitStatuses != null -> WorkspaceChangesPane(
@@ -418,7 +434,7 @@ fun WorkspaceFilesScreen(
                 }
             }
 
-            if (state.isLoading) {
+            if (state.isLoading && preview == null) {
                 AppLoadingEdge(
                     active = true,
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -452,9 +468,8 @@ private fun WorkspaceFileContent(
     preview: WorkspaceFilePreview,
     bytes: ByteArray?,
     wordWrap: Boolean,
-    renderMarkdown: Boolean,
+    mode: FileViewMode,
     onOpenLink: (String) -> Unit,
-    canDownload: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val mime = workspaceFileMimeType(preview.node, preview.content)
@@ -469,38 +484,40 @@ private fun WorkspaceFileContent(
     }
     CompositionLocalProvider(LocalUriHandler provides uriHandler) {
     when {
-        bytes == null -> {
-            Box(modifier = modifier.padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(if (canDownload) R.string.workspace_preview_unsupported else R.string.workspace_binary_unavailable),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        mode == FileViewMode.DIFF -> WorkspaceSourcePreview(
+            preview.copy(
+                content = dev.minios.ocremote.data.api.FileContent("text", preview.content.diff.orEmpty()),
+                line = null, endLine = null,
+            ), wordWrap, modifier,
+        )
+        bytes == null -> FilePreviewUnavailable(preview.node, modifier)
         mime.startsWith("image/") -> {
-            AsyncImage(
+            SubcomposeAsyncImage(
                 model = bytes,
                 contentDescription = preview.node.name,
                 modifier = modifier.padding(12.dp),
                 contentScale = ContentScale.Fit,
+                error = { FilePreviewUnavailable(preview.node, Modifier.fillMaxSize()) },
             )
         }
-        mime == "application/pdf" -> WorkspacePdfPreview(bytes, modifier)
-        preview.node.name.substringAfterLast('.', "").lowercase() in setOf("html", "htm") && renderMarkdown ->
+        mime == "application/pdf" -> WorkspacePdfPreview(bytes, preview.node, modifier)
+        preview.node.name.substringAfterLast('.', "").lowercase() in setOf("html", "htm") && mode == FileViewMode.PREVIEW ->
             WorkspaceHtmlPreview(preview.content.content, modifier)
-        preview.content.type != "text" -> {
-            Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.workspace_preview_unsupported), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        isWorkspaceMarkdownFile(preview.node.name) && renderMarkdown -> {
+        preview.content.type != "text" -> FilePreviewUnavailable(preview.node, modifier)
+        isWorkspaceMarkdownFile(preview.node.name) && mode == FileViewMode.PREVIEW -> {
             WorkspaceMarkdownPreview(
                 markdown = preview.content.content,
                 wordWrap = wordWrap,
                 modifier = modifier,
             )
         }
-        else -> {
+        else -> WorkspaceSourcePreview(preview, wordWrap, modifier)
+    }
+    }
+}
+
+@Composable
+private fun WorkspaceSourcePreview(preview: WorkspaceFilePreview, wordWrap: Boolean, modifier: Modifier) {
             val language = remember(preview.node.name) { workspaceSyntaxLanguage(preview.node.name) }
             val darkMode = MaterialTheme.colorScheme.surface.luminance() < 0.5f
             val text = remember(preview.content.content, language, darkMode) {
@@ -551,9 +568,6 @@ private fun WorkspaceFileContent(
                     )
                 }
             }
-        }
-    }
-    }
 }
 
 @Composable

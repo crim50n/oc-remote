@@ -769,6 +769,10 @@
     <string name="workspace_parent_directory">Батьківська директорія</string>
     <string name="workspace_show_source">Показати джерело</string>
     <string name="workspace_show_preview">Показати попередній перегляд</string>
+    <string name="workspace_view_mode">Режим перегляду</string>
+    <string name="workspace_copy_path">Скопіювати шлях</string>
+    <string name="workspace_open_in_another_app">Відкрити в іншому додатку</string>
+    <string name="workspace_preview_unavailable">Попередній перегляд недоступний</string>
     <string name="workspace_html_static">Статичний HTML-перегляд. Скрипти та зовнішні ресурси вимкнено.</string>
     <string name="workspace_preview_unsupported">Попередній перегляд цього файлу недоступний. Ви можете завантажити його для відкриття в іншому застосунку.</string>
     <string name="workspace_previous_page">Попередній</string>

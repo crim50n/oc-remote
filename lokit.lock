@@ -1997,6 +1997,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -2025,6 +2026,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -2054,6 +2056,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -2076,6 +2079,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -4086,6 +4090,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -4114,6 +4119,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -4143,6 +4149,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -4165,6 +4172,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -6175,6 +6183,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -6203,6 +6212,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -6232,6 +6242,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -6254,6 +6265,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -8264,6 +8276,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -8292,6 +8305,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -8321,6 +8335,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -8343,6 +8358,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -10353,6 +10369,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -10381,6 +10398,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -10410,6 +10428,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -10432,6 +10451,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -12442,6 +12462,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -12470,6 +12491,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -12499,6 +12521,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -12521,6 +12544,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -14531,6 +14555,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -14559,6 +14584,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -14588,6 +14614,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -14610,6 +14637,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -16620,6 +16648,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -16648,6 +16677,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -16677,6 +16707,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -16699,6 +16730,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -18709,6 +18741,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -18737,6 +18770,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -18766,6 +18800,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -18788,6 +18823,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -20798,6 +20834,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -20826,6 +20863,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -20855,6 +20893,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -20877,6 +20916,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -22887,6 +22927,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -22915,6 +22956,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -22944,6 +22986,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -22966,6 +23009,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -24976,6 +25020,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -25004,6 +25049,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -25033,6 +25079,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -25055,6 +25102,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -27065,6 +27113,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -27093,6 +27142,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -27122,6 +27172,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -27144,6 +27195,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
@@ -29154,6 +29206,7 @@ checksums:
         workspace_binary_unavailable: c1f1d73e8f833e4bfdb7c7575b10a876
         workspace_changed_files: 9871057706facc01f6ed240f18ffa60f
         workspace_context_unavailable: d8352e1ceb01405855a5018a56651ec8
+        workspace_copy_path: 09033968f219d61c319b58aaa0749e87
         workspace_destination_path: 9d289d57bd16c16439eb9aaa68b1eef0
         workspace_diff_branch: f53d4053f38e1457b8fb5b535a1a5c41
         workspace_diff_committed: ba13f539c929f2785a91ec5de744bdf4
@@ -29182,6 +29235,7 @@ checksums:
         workspace_no_changes: 6425ccf8a84a8e77f47467b3c77ba0ca
         workspace_no_viewer: 95913d440d2a3cb335dd170e33ff2255
         workspace_open_file: a66483ad6234c64ebd68a0e4574f1e75
+        workspace_open_in_another_app: b4404ef480b388733c53781b6ad784bd
         workspace_parent_directory: c138d61a6784e7f536e8354ea8fbcab1
         workspace_patch_applied: eb75892312f9bb511ca70ba4b8e0d303
         workspace_patch_apply: ebe6187b82f937072d526fef7e336d00
@@ -29211,6 +29265,7 @@ checksums:
         workspace_patch_title: 7fdb6061bc0f3af23c35ea146babd102
         workspace_patch_truncated: 0cc125d0c2652c76123167c7b4527105
         workspace_pdf_page: d09783833fd5826afbec97ccb8b08dfa
+        workspace_preview_unavailable: 04039238b4ec019804f3bbe6aa2386da
         workspace_preview_unsupported: 36d87cf3c207c5b9d587cdae136c8fff
         workspace_previous_page: 8c02517271eb1cc4c61f6c1628a4550a
         workspace_review_apply: 68b38b497679184566b918ceedf9aa0a
@@ -29233,6 +29288,7 @@ checksums:
         workspace_upload_complete: 06ec2baf613f282565a9b91b6e482dd2
         workspace_upload_file: 30434fcd9f1c83b669397a9fc777b949
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
+        workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014

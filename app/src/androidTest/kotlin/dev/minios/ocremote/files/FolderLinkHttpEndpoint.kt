@@ -15,7 +15,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /** Device-local, read-only fixture. It exposes metadata; it never touches a server filesystem. */
-internal class FolderLinkHttpEndpoint(private val v2: Boolean) : Closeable {
+internal class FolderLinkHttpEndpoint(
+    private val v2: Boolean,
+    private val viewerFixtures: Boolean = false,
+    private val screenshotCapture: Boolean = false,
+    private val identityCapture: Boolean = false,
+) : Closeable {
     data class Request(val uri: URI, val headers: Map<String, String>) {
         val query = uri.rawQuery.orEmpty().split('&').filter { it.isNotEmpty() }.associate {
             val pair = it.split('=', limit = 2)
@@ -80,14 +85,30 @@ internal class FolderLinkHttpEndpoint(private val v2: Boolean) : Closeable {
             "/api/fs/list", "/file" -> {
                 check(path == if (v2) "/api/fs/list" else "/file")
                 val scope = URLDecoder.decode(headers.getValue("x-opencode-directory"), "UTF-8")
-                check(scope == ROOT || scope == EXTERNAL)
+                check(scope == ROOT || scope == EXTERNAL || screenshotCapture && scope == CAPTURE_ROOT ||
+                    identityCapture && scope == CAPTURE_IDENTITY_PARENT)
                 val selected = request.query.getValue("path")
                 if (selected == "" && holdDiscovery) {
                     discoveryStarted.countDown()
                     check(releaseDiscovery.await(10, TimeUnit.SECONDS))
                 }
                 val nodes = when (scope to selected) {
-                    ROOT to "" -> listOf("docs.v2/" to "directory", "LICENSE" to "file", "README.md" to "file")
+                    CAPTURE_IDENTITY_PARENT to "" ->
+                        listOf("LICENSE" to "file", CAPTURE_IDENTITY_APK to "file")
+                    CAPTURE_ROOT to "" -> listOf(
+                        "LICENSE" to "file",
+                        (if (v2) "README.md" else "oc-remote-icon.png") to "file",
+                        "app/" to "directory",
+                    )
+                    CAPTURE_ROOT to "app" -> listOf("app/build/" to "directory")
+                    CAPTURE_ROOT to "app/build" -> listOf("app/build/outputs/" to "directory")
+                    CAPTURE_ROOT to "app/build/outputs" -> listOf("app/build/outputs/apk/" to "directory")
+                    CAPTURE_ROOT to "app/build/outputs/apk" -> listOf("app/build/outputs/apk/full/" to "directory")
+                    CAPTURE_ROOT to "app/build/outputs/apk/full" -> listOf("app/build/outputs/apk/full/debug/" to "directory")
+                    CAPTURE_ROOT to CAPTURE_RELATIVE_APK_DIRECTORY ->
+                        listOf("$CAPTURE_RELATIVE_APK_DIRECTORY/$CAPTURE_APK_NAME" to "file")
+                    ROOT to "" -> listOf("docs.v2/" to "directory", "LICENSE" to "file", "README.md" to "file") +
+                        if (viewerFixtures) listOf("image.png" to "file", "sample-build.apk" to "file") else emptyList()
                     ROOT to "docs.v2" -> listOf("docs.v2/inside.txt" to "file")
                     EXTERNAL to "" -> listOf("guide.md" to "file")
                     else -> error("Unexpected listing $selected")
@@ -95,18 +116,43 @@ internal class FolderLinkHttpEndpoint(private val v2: Boolean) : Closeable {
                 val entries = buildJsonArray { nodes.forEach { (entry, type) -> add(buildJsonObject {
                     put("path", entry); put("type", type)
                     if (!v2) { put("name", entry.trimEnd('/').substringAfterLast('/')); put("ignored", false) }
+                    if (entry == "sample-build.apk") put("size", 5_242_880)
+                    if (entry.endsWith("/$CAPTURE_APK_NAME") || entry == CAPTURE_IDENTITY_APK) {
+                        val size = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("viewerApkBytes")
+                        put("size", requireNotNull(size).toLong())
+                    }
                 }) } }
                 200 to if (v2) """{"data":$entries}""" else entries.toString()
             }
             "/api/fs/read/inside.txt", "/api/fs/read/LICENSE", "/api/fs/read/README.md", "/api/fs/read/guide.md", "/file/content" -> {
                 val file = request.query["path"] ?: path.substringAfterLast('/')
-                check(file in listOf("inside.txt", "LICENSE", "README.md", "guide.md")) { "A folder was read as a file: $file" }
-                val text = when (file) {
-                    "README.md" -> "[Open external guide]($EXTERNAL/guide.md)"
-                    "guide.md" -> "External fixture guide"
-                    else -> "Folder fixture contents"
+                if (screenshotCapture && file == "oc-remote-icon.png") {
+                    200 to buildJsonObject {
+                        put("type", "binary")
+                        put("encoding", "base64")
+                        put("mimeType", "image/png")
+                        put("content", android.util.Base64.encodeToString(captureAsset("oc-remote-icon.png"), android.util.Base64.NO_WRAP))
+                    }.toString()
+                } else if (viewerFixtures && file == "image.png" && !v2) {
+                    200 to buildJsonObject {
+                        put("type", "binary")
+                        put("encoding", "base64")
+                        put("mimeType", "image/png")
+                        put("content", "iVBORw0KGgoAAAANSUhEUgAAABgAAAAUCAIAAAAY12rUAAAAH0lEQVR4nGMUS97CQA3ARBVTRg0aNWjUoFGDRg3CAwAp2QFVH4CTkQAAAABJRU5ErkJggg==")
+                    }.toString()
+                } else {
+                    check(file in listOf("inside.txt", "LICENSE", "README.md", "guide.md")) { "A folder was read as a file: $file" }
+                    val text = when (file) {
+                        "LICENSE" -> if (screenshotCapture) captureAsset("LICENSE").decodeToString() else "Folder fixture contents"
+                        "README.md" -> if (screenshotCapture && v2) CAPTURE_MARKDOWN
+                            else "[Open external guide]($EXTERNAL/guide.md)"
+                        "guide.md" -> "External fixture guide"
+                        else -> "Folder fixture contents"
+                    }
+                    200 to if (v2) text else buildJsonObject {
+                        put("type", "text"); put("content", text)
+                    }.toString()
                 }
-                200 to if (v2) text else buildJsonObject { put("type", "text"); put("content", text) }.toString()
             }
             else -> error("Unexpected fixture request $path")
         }
@@ -121,6 +167,10 @@ internal class FolderLinkHttpEndpoint(private val v2: Boolean) : Closeable {
     }
 
     fun assertHealthy() { failure.get()?.let { throw AssertionError("Folder fixture failed", it) } }
+    private fun captureAsset(name: String): ByteArray {
+        val cache = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        return java.io.File(cache, "viewer-capture-input/$name").readBytes()
+    }
     override fun close() {
         closed = true; releaseDiscovery.countDown(); listener.close(); sockets.forEach { it.close() }
         executor.shutdownNow(); check(executor.awaitTermination(5, TimeUnit.SECONDS)); assertHealthy()
@@ -128,5 +178,15 @@ internal class FolderLinkHttpEndpoint(private val v2: Boolean) : Closeable {
     companion object {
         const val ROOT = "/fixture project/100% Отчёт"
         const val EXTERNAL = "/fixture-external"
+        const val CAPTURE_ROOT = "/fixture-workspace/oc-remote"
+        const val CAPTURE_RELATIVE_APK_DIRECTORY = "app/build/outputs/apk/full/debug"
+        const val CAPTURE_APK_NAME = "app-full-debug.apk"
+        const val CAPTURE_IDENTITY_PARENT =
+            "/fixture-workspace/apks"
+        const val CAPTURE_IDENTITY_APK = "OC-Remote-full-debug.apk"
+        const val CAPTURE_MARKDOWN_HEADING = "Проверка предпросмотра"
+        const val CAPTURE_MARKDOWN = "# $CAPTURE_MARKDOWN_HEADING\n\n" +
+            "Это **форматированный текст**. В режиме исходника видны символы Markdown.\n\n" +
+            "1. Предпросмотр\n2. Исходный текст\n\n```kotlin\nval preview = true\n```"
     }
 }

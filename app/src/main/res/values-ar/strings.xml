@@ -769,6 +769,10 @@
     <string name="workspace_parent_directory">الدليل الرئيسي</string>
     <string name="workspace_show_source">عرض المصدر</string>
     <string name="workspace_show_preview">عرض المعاينة</string>
+    <string name="workspace_view_mode">وضع العرض</string>
+    <string name="workspace_copy_path">نسخ المسار</string>
+    <string name="workspace_open_in_another_app">فتح في تطبيق آخر</string>
+    <string name="workspace_preview_unavailable">لا توجد معاينة متاحة</string>
     <string name="workspace_html_static">معاينة HTML ثابتة. تم تعطيل السكربتات والموارد الخارجية.</string>
     <string name="workspace_preview_unsupported">المعاينة غير متوفرة لهذا الملف. يمكنك تنزيله لفتحه في تطبيق آخر.</string>
     <string name="workspace_previous_page">السابق</string>

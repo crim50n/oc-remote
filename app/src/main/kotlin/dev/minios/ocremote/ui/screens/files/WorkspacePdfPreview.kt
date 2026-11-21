@@ -14,13 +14,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.api.FileNode
 import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-internal fun WorkspacePdfPreview(bytes: ByteArray, modifier: Modifier = Modifier) {
+internal fun WorkspacePdfPreview(bytes: ByteArray, node: FileNode, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var page by remember(bytes) { mutableIntStateOf(0) }
     var pageCount by remember(bytes) { mutableIntStateOf(0) }
@@ -57,11 +58,14 @@ internal fun WorkspacePdfPreview(bytes: ByteArray, modifier: Modifier = Modifier
             failed = true
         }
     }
+    if (failed) {
+        FilePreviewUnavailable(node, modifier)
+        return
+    }
     Column(modifier) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val image = bitmap
             when {
-                failed -> Text(stringResource(R.string.workspace_preview_unsupported), Modifier.padding(24.dp))
                 image == null -> dev.minios.ocremote.ui.components.LoadingIndicator()
                 else -> Image(image.asImageBitmap(), stringResource(R.string.workspace_pdf_page, page + 1, pageCount),
                     Modifier.fillMaxSize().padding(12.dp))

@@ -68,6 +68,10 @@
     <string name="workspace_parent_directory">Parent directory</string>
     <string name="workspace_show_source">Show source</string>
     <string name="workspace_show_preview">Show preview</string>
+    <string name="workspace_view_mode">View mode</string>
+    <string name="workspace_copy_path">Copy path</string>
+    <string name="workspace_open_in_another_app">Open in another app</string>
+    <string name="workspace_preview_unavailable">No preview available</string>
     <string name="workspace_html_static">Static HTML preview. Scripts and external resources are disabled.</string>
     <string name="workspace_preview_unsupported">Preview is not available for this file. You can download it to open in another app.</string>
     <string name="workspace_previous_page">Previous</string>

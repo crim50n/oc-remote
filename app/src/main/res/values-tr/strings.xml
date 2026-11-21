@@ -769,6 +769,10 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="workspace_parent_directory">Üst dizin</string>
     <string name="workspace_show_source">Kaynağı göster</string>
     <string name="workspace_show_preview">Önizlemeyi göster</string>
+    <string name="workspace_view_mode">Görünüm modu</string>
+    <string name="workspace_copy_path">Yolu kopyala</string>
+    <string name="workspace_open_in_another_app">Başka bir uygulamada aç</string>
+    <string name="workspace_preview_unavailable">Önizleme mevcut değil</string>
     <string name="workspace_html_static">Statik HTML önizlemesi. Scriptler ve harici kaynaklar devre dışı bırakıldı.</string>
     <string name="workspace_preview_unsupported">Bu dosya için önizleme mevcut değil. Başka bir uygulamada açmak için indirebilirsiniz.</string>
     <string name="workspace_previous_page">Önceki</string>

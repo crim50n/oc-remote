@@ -770,6 +770,10 @@
     <string name="workspace_parent_directory">Родительская папка</string>
     <string name="workspace_show_source">Показать исходник</string>
     <string name="workspace_show_preview">Показать предпросмотр</string>
+    <string name="workspace_view_mode">Режим просмотра</string>
+    <string name="workspace_copy_path">Копировать путь</string>
+    <string name="workspace_open_in_another_app">Открыть в другом приложении</string>
+    <string name="workspace_preview_unavailable">Предпросмотр недоступен</string>
     <string name="workspace_html_static">Статический HTML-просмотр. Скрипты и внешние ресурсы отключены.</string>
     <string name="workspace_preview_unsupported">Предпросмотр этого файла недоступен. Вы можете скачать его и открыть в другом приложении.</string>
     <string name="workspace_previous_page">Назад</string>

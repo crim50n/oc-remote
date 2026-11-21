@@ -769,6 +769,10 @@
     <string name="workspace_parent_directory">上级目录</string>
     <string name="workspace_show_source">显示源代码</string>
     <string name="workspace_show_preview">显示预览</string>
+    <string name="workspace_view_mode">查看模式</string>
+    <string name="workspace_copy_path">复制路径</string>
+    <string name="workspace_open_in_another_app">在其他应用中打开</string>
+    <string name="workspace_preview_unavailable">无法预览</string>
     <string name="workspace_html_static">静态 HTML 预览。脚本和外部资源已被禁用。</string>
     <string name="workspace_preview_unsupported">此文件无法预览。你可以下载后用其他应用打开。</string>
     <string name="workspace_previous_page">上一页</string>

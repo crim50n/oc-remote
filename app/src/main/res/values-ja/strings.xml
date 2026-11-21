@@ -769,6 +769,10 @@
     <string name="workspace_parent_directory">親ディレクトリ</string>
     <string name="workspace_show_source">ソースを表示</string>
     <string name="workspace_show_preview">プレビューを表示</string>
+    <string name="workspace_view_mode">表示モード</string>
+    <string name="workspace_copy_path">パスをコピー</string>
+    <string name="workspace_open_in_another_app">他のアプリで開く</string>
+    <string name="workspace_preview_unavailable">プレビューは利用できません</string>
     <string name="workspace_html_static">静的HTMLプレビューです。スクリプトや外部リソースは無効化されています。</string>
     <string name="workspace_preview_unsupported">このファイルのプレビューは利用できません。別のアプリで開くにはダウンロードしてください。</string>
     <string name="workspace_previous_page">前へ</string>

@@ -769,6 +769,10 @@ Tokeny: ~%4$d -&gt; ~%5$d</string>
     <string name="workspace_parent_directory">Folder nadrzędny</string>
     <string name="workspace_show_source">Pokaż źródło</string>
     <string name="workspace_show_preview">Pokaż podgląd</string>
+    <string name="workspace_view_mode">Tryb wyświetlania</string>
+    <string name="workspace_copy_path">Kopiuj ścieżkę</string>
+    <string name="workspace_open_in_another_app">Otwórz w innej aplikacji</string>
+    <string name="workspace_preview_unavailable">Brak podglądu</string>
     <string name="workspace_html_static">Statyczny podgląd HTML. Skrypty i zasoby zewnętrzne są wyłączone.</string>
     <string name="workspace_preview_unsupported">Podgląd nie jest dostępny dla tego pliku. Możesz go pobrać i otworzyć w innej aplikacji.</string>
     <string name="workspace_previous_page">Poprzedni</string>

@@ -1,15 +1,34 @@
 package dev.minios.ocremote.files
 
+import android.content.Intent
+import android.content.ClipboardManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.text.format.Formatter
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.core.app.ActivityOptionsCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -26,6 +45,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.*
 import dev.minios.ocremote.data.repository.*
 import dev.minios.ocremote.di.NetworkModule
+import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.components.rememberInteractiveMarkdownLinks
 import dev.minios.ocremote.ui.navigation.Screen
@@ -34,6 +54,7 @@ import dev.minios.ocremote.ui.screens.files.WorkspaceFilesScreen
 import dev.minios.ocremote.ui.screens.files.WorkspaceFilesViewModel
 import dev.minios.ocremote.ui.screens.files.workspaceFileServerBinding
 import dev.minios.ocremote.ui.screens.server.ServerSettingsCapabilitiesViewModel
+import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -41,6 +62,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.TimeUnit
+import java.io.File
+import java.util.Locale
 
 /** Native Markdown click -> production navigation callback -> real VM/API -> production Files UI. */
 class WorkspaceFolderLinkNavigationTest {
@@ -132,6 +155,8 @@ class WorkspaceFolderLinkNavigationTest {
                     compose.onNodeWithText("inside.txt").performClick()
                     compose.waitUntil(10_000) { fixture.latest?.uiState?.value?.preview?.content?.content == "Folder fixture contents" }
                     compose.onNodeWithText("Folder fixture contents", substring = true).assertIsDisplayed()
+                    assertNoViewerPath(root, "$root/docs.v2", "$root/docs.v2/inside.txt")
+                    copyAndAssertServerPath(fixture, "$root/docs.v2/inside.txt")
                 }
                 val back = fixture.context.getString(R.string.back)
                 compose.onNodeWithContentDescription(back).performClick()
@@ -227,6 +252,8 @@ class WorkspaceFolderLinkNavigationTest {
             compose.onNodeWithText("Open external guide").performClick()
             compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "guide.md" && !model.uiState.value.isLoading }
             compose.onNodeWithText("External fixture guide", substring = true).assertIsDisplayed()
+            assertNoViewerPath(FolderLinkHttpEndpoint.EXTERNAL, "${FolderLinkHttpEndpoint.EXTERNAL}/guide.md")
+            copyAndAssertServerPath(fixture, "${FolderLinkHttpEndpoint.EXTERNAL}/guide.md")
             compose.onNodeWithContentDescription(parent).performClick()
             compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null &&
                 model.uiState.value.currentPath == FolderLinkHttpEndpoint.EXTERNAL }
@@ -247,8 +274,316 @@ class WorkspaceFolderLinkNavigationTest {
         }
     }
 
-    @Test fun v1ReadOnlyWorkspaceDoesNotExposeUnsupportedEditor() = inlineEditor(false)
-    @Test fun v2MenuOpensEditorInWorkspaceAndBackKeepsDraft() = inlineEditor(true)
+    @Test fun v1ReadOnlyViewerKeepsEditSlotDisabled() = inlineEditor(false)
+    @Test fun v2EditIconOpensEditorInWorkspaceAndBackKeepsDraft() = inlineEditor(true)
+
+    @Test fun productionViewerKeepsSameSlotsForLicenseImageAndApkAndUsesManualSaveContract() {
+        val fixture = Fixture(false, viewerFixtures = true)
+        val connected = mutableStateOf(true)
+        var documentIntent: Intent? = null
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+                ) {
+                    documentIntent = contract.createIntent(fixture.context, input)
+                }
+            }
+        }
+        try {
+            lateinit var model: WorkspaceFilesViewModel
+            lateinit var caps: ServerSettingsCapabilitiesViewModel
+            compose.runOnIdle { model = fixture.model(null); caps = fixture.capabilities(null) }
+            compose.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    MaterialTheme {
+                        WorkspaceFilesScreen(onNavigateBack = {}, viewModel = model, capabilitiesViewModel = caps,
+                            isServerConnected = connected.value)
+                    }
+                }
+            }
+            val folder = button(fixture, R.string.workspace_parent_directory)
+            val mode = button(fixture, R.string.workspace_view_mode)
+            val edit = button(fixture, R.string.workspace_edit_file)
+            val external = button(fixture, R.string.workspace_open_in_another_app)
+            val download = button(fixture, R.string.workspace_download_file)
+            val slots = listOf(folder, mode, edit, external, download)
+            fun open(name: String) {
+                compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null }
+                compose.onNodeWithText(name).performClick()
+                compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview?.node?.name == name }
+            }
+            fun positions() = slots.map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
+
+            open("LICENSE")
+            compose.onNodeWithText("Folder fixture contents", substring = true).assertIsDisplayed()
+            edit.assertIsNotEnabled()
+            mode.assertIsEnabled()
+            external.assertIsEnabled()
+            val licensePositions = positions()
+            folder.performClick()
+            open("image.png")
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("image.png").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("image.png").assertIsDisplayed()
+            edit.assertIsNotEnabled()
+            mode.assertIsNotEnabled()
+            external.assertIsEnabled()
+            assertEquals(licensePositions, positions())
+            folder.performClick()
+            open("sample-build.apk")
+            compose.onAllNodesWithText("sample-build.apk").assertCountEquals(2)
+            compose.onNodeWithText(Formatter.formatShortFileSize(fixture.context, 5_242_880)).assertIsDisplayed()
+            compose.onNodeWithText(fixture.context.getString(R.string.workspace_preview_unavailable)).assertIsDisplayed()
+            edit.assertIsNotEnabled()
+            mode.assertIsNotEnabled()
+            if (DistributionPolicy.APK_INSTALL) external.assertIsEnabled() else external.assertIsNotEnabled()
+            assertEquals(licensePositions, positions())
+            download.assertIsEnabled().performClick()
+            compose.runOnIdle {
+                val intent = requireNotNull(documentIntent)
+                assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
+                assertEquals("application/vnd.android.package-archive", intent.type)
+                assertEquals("sample-build.apk", intent.getStringExtra(Intent.EXTRA_TITLE))
+                assertNull(model.uiState.value.transfer)
+            }
+            compose.runOnIdle { connected.value = false }
+            val root = FolderLinkHttpEndpoint.ROOT
+            assertNoViewerPath(root, "$root/sample-build.apk")
+            copyAndAssertServerPath(fixture, "$root/sample-build.apk")
+            fixture.endpoint.assertHealthy()
+        } finally {
+            compose.runOnIdle { fixture.stores.forEach(ViewModelStore::clear) }
+            fixture.close()
+        }
+    }
+
+    private fun button(fixture: Fixture, resource: Int) =
+        compose.onNodeWithContentDescription(fixture.context.getString(resource))
+
+    private fun assertNoViewerPath(vararg paths: String) {
+        paths.forEach { path ->
+            compose.onNodeWithText(path, substring = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription(path, substring = true).assertDoesNotExist()
+        }
+    }
+
+    private fun copyAndAssertServerPath(
+        fixture: Fixture, expected: String, labels: android.content.Context = fixture.context,
+        beforeCopy: () -> Unit = {},
+    ) {
+        val clipboard = requireNotNull(fixture.context.getSystemService(ClipboardManager::class.java))
+        compose.runOnIdle { clipboard.clearPrimaryClip() }
+        val requests = fixture.endpoint.requests.toList()
+        compose.onNodeWithContentDescription(labels.getString(R.string.more_options)).performClick()
+        val copyLabel = labels.getString(R.string.workspace_copy_path)
+        compose.onAllNodesWithText(copyLabel).assertCountEquals(1)
+        val copy = compose.onNodeWithText(copyLabel).assertIsDisplayed().assertIsEnabled()
+        beforeCopy()
+        copy.performClick()
+        compose.runOnIdle {
+            val result = requireNotNull(clipboard.primaryClip)
+            assertEquals(1, result.itemCount)
+            assertEquals(expected, result.getItemAt(0).text.toString())
+            assertEquals("Copy path should not make an HTTP request", requests, fixture.endpoint.requests.toList())
+        }
+    }
+
+    @Test fun captureRussianDarkViewerEvidence() {
+        val args = InstrumentationRegistry.getArguments()
+        org.junit.Assume.assumeNotNull(args.getString("viewerApkBytes"))
+        val followup = args.getString("viewerFollowup") == "true"
+        val identity = args.getString("viewerIdentity") == "true"
+        val fixture = Fixture(followup, screenshotCapture = true, identityCapture = identity)
+        val narrow = mutableStateOf(false)
+        val locale = Locale.forLanguageTag("ru-RU")
+        val refContext = fixture.context.createConfigurationContext(
+            Configuration(fixture.context.resources.configuration).apply { setLocale(locale) },
+        )
+        val evidence = File(fixture.context.cacheDir, "viewer-capture").apply { mkdirs() }
+        val geometry = StringBuilder()
+        val resources = listOf(R.string.workspace_parent_directory, R.string.workspace_view_mode,
+            R.string.workspace_edit_file, R.string.workspace_open_in_another_app, R.string.workspace_download_file)
+        fun action(id: Int) = compose.onNodeWithContentDescription(refContext.getString(id))
+        fun label(id: Int) = compose.onNodeWithText(refContext.getString(id))
+        fun capture(name: String, compareTo: List<androidx.compose.ui.unit.DpRect>? = null, waitForImage: Boolean = false):
+            List<androidx.compose.ui.unit.DpRect> {
+            val bounds = resources.map { action(it).assertIsDisplayed().getUnclippedBoundsInRoot() }
+            if (compareTo != null) assertEquals(compareTo, bounds)
+            screenshot(name, waitForImage)
+            return bounds
+        }
+        try {
+            lateinit var model: WorkspaceFilesViewModel
+            lateinit var caps: ServerSettingsCapabilitiesViewModel
+            compose.runOnIdle { model = fixture.model(null); caps = fixture.capabilities(null) }
+            compose.setContent {
+                val host = LocalContext.current
+                val config = LocalConfiguration.current
+                val deviceDensity = LocalDensity.current
+                val registryOwner = checkNotNull(LocalActivityResultRegistryOwner.current)
+                val fontScale = if (narrow.value) 1.6f else if (identity) 1.4f else 1f
+                val localized = remember(host, config, fontScale) {
+                    host.createConfigurationContext(Configuration(config).apply {
+                        setLocale(locale)
+                        uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+                        this.fontScale = fontScale
+                    })
+                }
+                CompositionLocalProvider(
+                    LocalContext provides localized,
+                    LocalConfiguration provides localized.resources.configuration,
+                    LocalDensity provides Density(deviceDensity.density, fontScale),
+                    LocalActivityResultRegistryOwner provides registryOwner,
+                ) {
+                    OpenCodeTheme(darkTheme = true) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
+                            contentAlignment = Alignment.TopCenter) {
+                            Box(if (narrow.value) Modifier.width(280.dp) else Modifier.fillMaxSize()) {
+                                WorkspaceFilesScreen(onNavigateBack = {}, viewModel = model, capabilitiesViewModel = caps)
+                            }
+                        }
+                    }
+                }
+            }
+            fun open(name: String) {
+                compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null }
+                compose.onNodeWithText(name).performClick()
+                compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview?.node?.name == name }
+            }
+            if (identity) {
+                val fullPath = FolderLinkHttpEndpoint.CAPTURE_IDENTITY_PARENT
+                val apkName = FolderLinkHttpEndpoint.CAPTURE_IDENTITY_APK
+                open("LICENSE")
+                val textSlots = resources.map { action(it).getUnclippedBoundsInRoot() }
+                action(R.string.workspace_parent_directory).performClick()
+                open(apkName)
+                label(R.string.workspace_preview_unavailable).assertIsDisplayed()
+                val phoneSlots = capture("01-phone-apk-identity", textSlots)
+                fun assertTypography() {
+                    val title = compose.onAllNodes(hasText(apkName) or hasContentDescription(apkName))
+                        .fetchSemanticsNodes().minBy { it.boundsInRoot.top }
+                    val titleLayout = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                    compose.onNode(SemanticsMatcher("file viewer title") { it.id == title.id })
+                        .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+                            assertTrue(it(titleLayout))
+                        }
+                    assertEquals(16f, titleLayout.single().layoutInput.style.fontSize.value)
+                    assertTrue(!titleLayout.single().hasVisualOverflow)
+                }
+                assertTypography()
+                assertNoViewerPath(fullPath, "$fullPath/$apkName", "file-viewer-icons-followup")
+                compose.runOnIdle { narrow.value = true }
+                geometry.appendLine("Phone 140%: $phoneSlots")
+                assertTypography()
+                geometry.appendLine("Centered 280 dp, 160%: ${capture("02-narrow-apk-identity")}")
+                assertNoViewerPath(fullPath, "$fullPath/$apkName", "file-viewer-icons-followup")
+                compose.runOnIdle { narrow.value = false }
+                copyAndAssertServerPath(fixture, "$fullPath/$apkName", refContext) {
+                    screenshot("03-copy-path-overflow-ru-dark")
+                }
+                File(evidence, "geometry.txt").writeText(geometry.toString())
+                fixture.endpoint.assertHealthy()
+                return
+            }
+            val positions = if (followup) {
+                open("README.md")
+                assertTrue(model.uiState.value.capabilities.write)
+                val heading = FolderLinkHttpEndpoint.CAPTURE_MARKDOWN_HEADING
+                compose.onNodeWithText(heading).assertIsDisplayed()
+                compose.onNodeWithText("# $heading", substring = true).assertDoesNotExist()
+                action(R.string.workspace_edit_file).assertIsEnabled()
+                val markdownPositions = capture("01-markdown-toolbar-ru-dark")
+                action(R.string.workspace_view_mode).performClick()
+                label(R.string.workspace_show_source).assertDoesNotExist()
+                label(R.string.workspace_show_preview).assertIsOn().assertIsDisplayed()
+                screenshot("02-markdown-menu-preview-on-ru-dark")
+                label(R.string.workspace_show_preview).performClick()
+                compose.onNodeWithText("# $heading", substring = true).assertIsDisplayed()
+                action(R.string.workspace_view_mode).performClick()
+                label(R.string.workspace_show_preview).assertIsOff().assertIsDisplayed()
+                screenshot("03-markdown-menu-preview-off-ru-dark")
+                label(R.string.workspace_show_preview).performClick()
+                compose.onNodeWithText(heading).assertIsDisplayed()
+                markdownPositions
+            } else {
+                open("LICENSE")
+                compose.onNodeWithText("MIT License", substring = true).assertIsDisplayed()
+                if (!model.wordWrap.value) {
+                    action(R.string.workspace_view_mode).performClick()
+                    label(R.string.workspace_word_wrap).performClick()
+                    compose.waitUntil(5000) { model.wordWrap.value }
+                }
+                val licensePositions = capture("01-license-ru-dark")
+                action(R.string.workspace_view_mode).performClick()
+                label(R.string.workspace_word_wrap).assertIsOn().assertIsDisplayed()
+                screenshot("02-view-mode-menu-ru-dark-wrap-selected")
+                label(R.string.workspace_word_wrap).performClick()
+                compose.waitUntil(5000) { !model.wordWrap.value }
+                label(R.string.workspace_word_wrap).assertDoesNotExist()
+                action(R.string.workspace_parent_directory).performClick()
+                open("oc-remote-icon.png")
+                compose.waitUntil(5000) {
+                    compose.onAllNodesWithContentDescription("oc-remote-icon.png").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithContentDescription("oc-remote-icon.png").assertIsDisplayed()
+                capture("03-image-ru-dark", licensePositions, waitForImage = true)
+                licensePositions
+            }
+            geometry.appendLine("portrait 100%: $positions")
+            action(R.string.workspace_parent_directory).performClick()
+            var subdirectory = ""
+            FolderLinkHttpEndpoint.CAPTURE_RELATIVE_APK_DIRECTORY.split('/').forEach { folder ->
+                compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null }
+                compose.onNodeWithText(folder).performClick()
+                subdirectory = listOf(subdirectory, folder).filter(String::isNotEmpty).joinToString("/")
+                compose.waitUntil(10_000) {
+                    !model.uiState.value.isLoading && model.uiState.value.currentPath == subdirectory
+                }
+            }
+            open(FolderLinkHttpEndpoint.CAPTURE_APK_NAME)
+            label(R.string.workspace_preview_unavailable).assertIsDisplayed()
+            action(R.string.workspace_view_mode).assertIsNotEnabled()
+            action(R.string.workspace_edit_file).assertIsNotEnabled()
+            capture("04-apk-unsupported-ru-dark", positions)
+            if (followup) {
+                action(R.string.more_options).performClick()
+                for (resource in listOf(R.string.downloads_title, R.string.usage_refresh, R.string.workspace_edit_external)) {
+                    label(resource).assertIsDisplayed().assertIsEnabled()
+                }
+                screenshot("05-apk-writable-overflow-ru-dark")
+            } else {
+                compose.runOnIdle { narrow.value = true }
+                geometry.appendLine("centered 280 dp, 160%: ${capture("05-apk-narrow-280dp-font160-ru-dark")}")
+            }
+            File(evidence, "geometry.txt").writeText(geometry.toString())
+            fixture.endpoint.assertHealthy()
+        } finally {
+            compose.runOnIdle { fixture.stores.forEach(ViewModelStore::clear) }
+            fixture.close()
+        }
+    }
+
+    private fun screenshot(name: String, waitForImage: Boolean = false) {
+        compose.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        fun takeFrame(): Boolean {
+            val image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                // Image semantics can be laid out before Coil decoding draws any pixels. Require
+                // the icon's bright region inside the preview body, not merely the labeled node.
+                if (waitForImage && (image.height * 2 / 5 until image.height * 3 / 4 step 8).none { y ->
+                        (image.width / 5 until image.width * 4 / 5 step 8).any { x ->
+                            android.graphics.Color.red(image.getPixel(x, y)) >= 150
+                        }
+                    }) return false
+                File(instrumentation.targetContext.cacheDir, "viewer-capture/$name.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+                return true
+            } finally { image.recycle() }
+        }
+        if (waitForImage) compose.waitUntil(10_000) { takeFrame() } else check(takeFrame())
+    }
 
     private fun inlineEditor(v2: Boolean) {
         val fixture = Fixture(v2)
@@ -265,14 +600,14 @@ class WorkspaceFolderLinkNavigationTest {
             compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.entries.any { it.name == "README.md" } }
             compose.onNodeWithText("README.md").performClick()
             compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "README.md" && !model.uiState.value.isLoading }
-            compose.onNodeWithContentDescription(fixture.context.getString(R.string.more_options)).performClick()
+            val edit = compose.onNodeWithContentDescription(fixture.context.getString(R.string.workspace_edit_file))
             if (!v2) {
-                compose.onNodeWithText(fixture.context.getString(R.string.workspace_edit_file)).assertDoesNotExist()
+                edit.assertIsDisplayed().assertIsNotEnabled()
                 compose.onNodeWithTag("workspaceEditorPage").assertDoesNotExist()
                 fixture.endpoint.assertHealthy()
                 return
             }
-            compose.onNodeWithText(fixture.context.getString(R.string.workspace_edit_file)).performClick()
+            edit.assertIsEnabled().performClick()
             compose.onNodeWithTag("workspaceEditorPage").assertIsDisplayed()
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("Open external guide").assertDoesNotExist()
@@ -282,8 +617,7 @@ class WorkspaceFolderLinkNavigationTest {
             compose.onNodeWithTag("workspaceEditorPage").assertDoesNotExist()
             compose.onNodeWithText("Open external guide").assertIsDisplayed()
             compose.runOnIdle { assertEquals(0, exits); assertEquals("README.md", model.uiState.value.preview?.node?.name) }
-            compose.onNodeWithContentDescription(fixture.context.getString(R.string.more_options)).performClick()
-            compose.onNodeWithText(fixture.context.getString(R.string.workspace_edit_file)).performClick()
+            edit.performClick()
             compose.onNodeWithTag("workspaceEditorText").assertTextEquals(draft)
             fixture.endpoint.assertHealthy()
         } finally {
@@ -292,9 +626,13 @@ class WorkspaceFolderLinkNavigationTest {
         }
     }
 
-    private class Fixture(v2: Boolean, sameUrlProfiles: Boolean = false) : AutoCloseable {
+    private class Fixture(
+        v2: Boolean, sameUrlProfiles: Boolean = false, viewerFixtures: Boolean = false,
+        private val screenshotCapture: Boolean = false,
+        private val identityCapture: Boolean = false,
+    ) : AutoCloseable {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val endpoint = FolderLinkHttpEndpoint(v2)
+        val endpoint = FolderLinkHttpEndpoint(v2, viewerFixtures, screenshotCapture, identityCapture)
         private val json = NetworkModule.provideJson()
         private val client = NetworkModule.provideHttpClient(json)
         private val preferences = object : DataStore<Preferences> {
@@ -344,7 +682,13 @@ class WorkspaceFolderLinkNavigationTest {
         private fun state(entry: NavBackStackEntry?, link: String = "") = SavedStateHandle(
             entry?.arguments?.let { args -> listOf("serverUrl", "username", "password", "directory", "filePath", "serverId", "workspaceId")
                 .associateWith { args.getString(it) } } ?: mapOf(
-                "serverUrl" to server.url, "serverId" to server.id, "directory" to FolderLinkHttpEndpoint.ROOT, "filePath" to link,
+                "serverUrl" to server.url, "serverId" to server.id,
+                "directory" to when {
+                    identityCapture -> FolderLinkHttpEndpoint.CAPTURE_IDENTITY_PARENT
+                    screenshotCapture -> FolderLinkHttpEndpoint.CAPTURE_ROOT
+                    else -> FolderLinkHttpEndpoint.ROOT
+                },
+                "filePath" to link,
                 "username" to server.username, "password" to server.password.orEmpty(),
             ),
         )
