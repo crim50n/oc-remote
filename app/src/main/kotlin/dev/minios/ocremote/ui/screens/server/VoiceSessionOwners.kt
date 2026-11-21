@@ -27,6 +27,7 @@ internal fun sameActiveVoiceCall(
 internal data class VoiceInAppPresentation(
     val state: StateFlow<VoiceUiState>,
     val audioLevels: StateFlow<dev.minios.ocremote.data.voice.VoiceAudioLevels>,
+    val orbPlacement: VoiceOrbPlacement,
 )
 
 /** Process-only owner registry. Never persists keys, calls, recording intent or a "last session". */
@@ -55,7 +56,9 @@ class VoiceSessionOwners @Inject constructor(
         if (!sameActiveVoiceCall(snapshot, runtime.state.value)) return null
         return entries.values.firstOrNull { entry ->
             entry.owner.ownsCall(snapshot) && entry.owner.retainingCall
-        }?.owner?.controller?.let { VoiceInAppPresentation(it.state, it.audioLevels) }
+        }?.owner?.let { owner ->
+            VoiceInAppPresentation(owner.controller.state, owner.controller.audioLevels, owner.overlayOrbPlacement)
+        }
     }
 
     /** Same active FGS call as the notification controls; stale UI cannot affect a newer call. */

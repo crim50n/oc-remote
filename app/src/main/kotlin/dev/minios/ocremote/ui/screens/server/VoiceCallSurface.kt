@@ -70,13 +70,15 @@ internal fun VoiceCallSurface(
     audioLevels: StateFlow<VoiceAudioLevels>? = null,
     showBackendAnswers: Boolean = false,
     onShowBackendAnswers: (Boolean) -> Unit = {},
+    orbPlacement: VoiceOrbPlacement? = null,
 ) {
     // A new linked session or call cannot inherit another conversation's presentation.
     key(setup.launch, setup.scope, setup.scopeServerId, state.callGeneration) {
+        val placement = orbPlacement ?: rememberSaveable(saver = VoiceOrbPlacement.Saver) { VoiceOrbPlacement() }
         VoiceCallSurfaceContent(state, setup, pendingStart, attempted, canStart, onClose, onSetup,
             onMute, onEnd, onStart, onOpenSession, onSpeaker, onOpenCoding, onTextChanged, onSendText,
             readingAutoHide, readingHideStatus, readingHideNavigation, fontSize, compactMessages, audioLevels,
-            showBackendAnswers, onShowBackendAnswers)
+            showBackendAnswers, onShowBackendAnswers, placement)
     }
 }
 
@@ -94,10 +96,11 @@ private fun VoiceCallSurfaceContent(
     audioLevels: StateFlow<VoiceAudioLevels>? = null,
     showBackendAnswers: Boolean = false,
     onShowBackendAnswers: (Boolean) -> Unit = {},
+    orbPlacement: VoiceOrbPlacement,
 ) {
-    var reveal by rememberSaveable { mutableFloatStateOf(0f) }
+    var reveal by orbPlacement.reveal
     var revealAnimation by remember { mutableStateOf<Job?>(null) }
-    var manuallyPlaced by rememberSaveable { mutableStateOf(false) }
+    var manuallyPlaced by orbPlacement.manuallyPlaced
     // Migrate an old saved lower-dock position without suppressing the first actual dialogue.
     LaunchedEffect(Unit) {
         if (reveal < 0f) { reveal = 0f; manuallyPlaced = false }
@@ -307,19 +310,26 @@ private fun VoiceCallSurfaceContent(
                 val p = reveal.coerceIn(0f, 1f)
                 val extent = p
                 val orbSize = lerp(large, small, extent)
-                // Dock the small orb just beneath the top panel, above the first visible turns.
-                // Previous 32%-of-screen positioning misplaced it near the middle on tall phones.
-                // It still floats in the same layer over the full-width transcript.
+                // The small sphere starts beneath the top panel and may be moved in both
+                // axes. Its center never descends below the original large sphere's center.
                 val upperY = (small / 2f + 16.dp).coerceAtMost(height / 2f)
-                val centerX = width / 2f
-                val centerY = lerp(height / 2f, upperY, extent)
+                val floatingBounds = with(density) {
+                    VoiceOrbDragBounds.inside(width.toPx(), height.toPx(), small.toPx(), 8.dp.toPx(),
+                        maxCenterY = height.toPx() / 2f)
+                }
+                val floatingCenter = orbPlacement.center(floatingBounds, with(density) {
+                    Offset(width.toPx() / 2f, upperY.toPx())
+                })
+                val centerX = lerp(width / 2f, with(density) { floatingCenter.x.toDp() }, extent)
+                val centerY = lerp(height / 2f, with(density) { floatingCenter.y.toDp() }, extent)
                 val revealTravel = with(density) {
-                    maxOf(height / 2f - upperY, 48.dp).toPx()
+                    maxOf(height.toPx() / 2f - floatingCenter.y, 48.dp.toPx())
                 }
                 val geometry = rememberUpdatedState(Triple(with(density) { centerX.toPx() },
                     with(density) { centerY.toPx() }, with(density) { orbSize.toPx() * 0.52f }))
                 val travelNow = rememberUpdatedState(revealTravel)
-                Box(Modifier.fillMaxSize().testTag("voiceOrbGestureSurface").pointerInput(Unit) {
+                val boundsNow = rememberUpdatedState(floatingBounds)
+                Box(Modifier.fillMaxSize().testTag("voiceOrbGestureSurface").pointerInput(orbPlacement) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val (x, y, radius) = geometry.value
@@ -328,6 +338,8 @@ private fun VoiceCallSurfaceContent(
                         down.consume()
                         val tracker = VelocityTracker()
                         tracker.addPosition(down.uptimeMillis, down.position)
+                        val floating = reveal >= 0.999f
+                        val origin = Offset(x, y)
                         var previous = down.position
                         var dragging = false
                         var released = false
@@ -336,13 +348,18 @@ private fun VoiceCallSurfaceContent(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             tracker.addPosition(change.uptimeMillis, change.position)
-                            if (!dragging && abs(change.position.y - down.position.y) > viewConfiguration.touchSlop) {
+                            val delta = change.position - down.position
+                            val distance = if (floating) delta.getDistance() else abs(delta.y)
+                            if (!dragging && distance > viewConfiguration.touchSlop) {
                                 dragging = true
                                 revealAnimation?.cancel()
                                 readingAnimation?.cancel(); readingProgress = 0f
                                 focus.clearFocus()
                             }
-                            if (dragging) {
+                            if (dragging && floating) {
+                                reveal = 1f
+                                orbPlacement.moveTo(origin + delta, boundsNow.value)
+                            } else if (dragging) {
                                 val next = voiceRevealFraction(reveal, change.position.y - previous.y, travelNow.value)
                                 if (next != reveal.coerceIn(0f, 1f)) manuallyPlaced = true
                                 reveal = next
@@ -352,12 +369,14 @@ private fun VoiceCallSurfaceContent(
                             if (!change.pressed) { released = true; break }
                         } while (true)
                         } finally {
-                            // A canceled gesture must not strand the UI halfway between modes.
-                            // The composition-owned scope can settle even if this pointer coroutine retires.
-                            if (dragging) {
+                            // Free placement stays where released, including on cancellation.
+                            // A canceled hero reveal settles synchronously before its surface leaves.
+                            if (dragging && !floating) {
                                 val velocity = if (released) tracker.calculateVelocity().y else 0f
-                                revealTo(voiceRevealTarget(reveal, velocity), -velocity / travelNow.value)
-                            } else if (released) { manuallyPlaced = true; revealTo(1f) }
+                                val target = voiceRevealTarget(reveal, velocity)
+                                if (released) revealTo(target, -velocity / travelNow.value)
+                                else reveal = target
+                            } else if (!dragging && released) { manuallyPlaced = true; revealTo(1f) }
                         }
                     }
                 }) {

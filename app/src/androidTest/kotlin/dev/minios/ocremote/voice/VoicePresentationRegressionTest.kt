@@ -99,7 +99,7 @@ class VoicePresentationRegressionTest {
         settle()
         assertHero()
     }
-    @Test fun downwardDragCannotMoveOrShrinkHeroAndReverseDragOnlyReturnsToCenter() {
+    @Test fun downwardHeroDragIsBlockedAndSmallOrbCannotDescendBelowHeroCenter() {
         compose.mainClock.autoAdvance = false
         compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(360.dp, 740.dp)) {
             VoiceCallSurface(VoiceUiState(selected = "gpt-live-1"), setup)
@@ -118,7 +118,12 @@ class VoicePresentationRegressionTest {
         surface.performTouchInput { down(center()); moveBy(Offset(0f, -600f), 400); up() }; settle()
         assertTrue(orb.getUnclippedBoundsInRoot().right - orb.getUnclippedBoundsInRoot().left <= 81.dp)
         surface.performTouchInput { down(center()); moveBy(Offset(0f, 800f), 450); up() }; settle()
-        assertEquals("Reverse travel ends at the large center", original, orb.getUnclippedBoundsInRoot())
+        val moved = orb.getUnclippedBoundsInRoot()
+        assertTrue("Free small orb remains small", moved.right - moved.left <= 81.dp)
+        assertTrue("Free placement cannot descend below the original hero center",
+            (moved.top + moved.bottom) / 2f <= (original.top + original.bottom) / 2f + 1.dp)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(); assertHero()
         capture("no-downward-dock.png")
     }
 
@@ -148,9 +153,8 @@ class VoicePresentationRegressionTest {
             VoiceTranscriptMessage(4, VoiceTranscriptRole.ASSISTANT, "Готово.")) }
         settle(); assertEquals(expanded, orb.getUnclippedBoundsInRoot())
         capture("voice-manually-revealed.png")
-        val surface = compose.onNodeWithTag("voiceOrbGestureSurface")
-        val center = orb.fetchSemanticsNode().boundsInRoot.center - surface.fetchSemanticsNode().boundsInRoot.topLeft
-        surface.performTouchInput { down(center); moveBy(Offset(0f, 800f), 450); up() }; settle(); assertHero()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(); assertHero()
         compose.runOnIdle { state.value = state.value.copy(transcript = state.value.transcript +
             VoiceTranscriptMessage(5, VoiceTranscriptRole.USER, "Продолжим голосом")) }
         settle(); assertHero()

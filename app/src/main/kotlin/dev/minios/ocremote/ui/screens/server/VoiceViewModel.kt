@@ -40,6 +40,7 @@ class VoiceViewModel @Inject constructor(
     val controller = owner.controller
     val connected = owner.connected
     val phoneState = owner.phoneState
+    internal val transcriptOrbPlacement = owner.transcriptOrbPlacement
     fun setShowVoiceBackendAnswers(enabled: Boolean) {
         viewModelScope.launch { settings?.setShowVoiceBackendAnswers(enabled) }
     }

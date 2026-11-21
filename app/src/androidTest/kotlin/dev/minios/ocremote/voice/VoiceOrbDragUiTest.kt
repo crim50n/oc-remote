@@ -1,0 +1,159 @@
+package dev.minios.ocremote.voice
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import dev.minios.ocremote.data.voice.*
+import dev.minios.ocremote.ui.screens.server.*
+import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import kotlin.math.abs
+
+/** Real pointer hit paths over an application sibling; no call, network or microphone is created. */
+class VoiceOrbDragUiTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private fun settle() { compose.mainClock.advanceTimeBy(1200); compose.waitForIdle() }
+    private fun rootPoint(point: Offset) = point - compose.onRoot().fetchSemanticsNode().boundsInRoot.topLeft
+    private fun orbCenter(tag: String = "voiceInAppOverlay") =
+        rootPoint(compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.center)
+    private fun dragTo(target: Offset, tag: String = "voiceInAppOverlay") {
+        val start = orbCenter(tag)
+        compose.onRoot().performTouchInput { down(start); moveTo(target, 300); up() }
+        settle()
+    }
+    private fun capture(name: String) {
+        val directory = File(compose.activity.cacheDir, "voice-orb-drag").also { it.mkdirs() }
+        File(directory, name).outputStream().use {
+            assertTrue(compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    @Test fun floatingDragDoesNotClickAndOutsideCircleKeepsApplicationTapAndScroll() {
+        compose.mainClock.autoAdvance = false
+        val position = VoiceOrbPlacement().apply { bind("call-a") }
+        val scroll = ScrollState(0)
+        var appTaps = 0
+        var opens = 0
+        compose.setContent { OpenCodeTheme { Box(Modifier.size(400.dp, 740.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).testTag("underlyingApp")) {
+                repeat(40) { row ->
+                    Box(Modifier.fillMaxWidth().height(56.dp).clickable { appTaps++ }) { Text("Application row $row") }
+                }
+            }
+            VoiceFloatingOrb(VoiceUiState(phase = VoicePhase.ACTIVE), position, null, { opens++ })
+        } } }
+        settle()
+        compose.onNodeWithTag("underlyingApp").performTouchInput { click(Offset(12f, 100f)) }
+        compose.runOnIdle { assertEquals(1, appTaps); assertEquals(0, opens) }
+        compose.onNodeWithTag("underlyingApp").performTouchInput {
+            swipe(Offset(12f, height * 0.7f), Offset(12f, height * 0.3f), 400)
+        }
+        settle()
+        compose.runOnIdle { assertTrue(scroll.value > 0) }
+        val before = compose.onNodeWithTag("voiceInAppOverlay").fetchSemanticsNode().boundsInRoot
+        val start = orbCenter()
+        compose.onRoot().performTouchInput { down(start); moveBy(Offset(-60f, -70f), 140) }
+        compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()
+        compose.onRoot().performTouchInput { moveBy(Offset(-30f, -40f), 140); up() }
+        settle()
+        val after = compose.onNodeWithTag("voiceInAppOverlay").fetchSemanticsNode().boundsInRoot
+        assertEquals(before.center.x - 90f, after.center.x, 3f)
+        assertEquals(before.center.y - 110f, after.center.y, 3f)
+        compose.runOnIdle { assertEquals(1, appTaps); assertEquals(0, opens) }
+        val movedCenter = orbCenter()
+        compose.onRoot().performTouchInput { click(movedCenter) }
+        compose.runOnIdle { assertEquals(1, opens); assertEquals(1, appTaps) }
+        val outsideCircle = rootPoint(after.topLeft + Offset(2f, 2f))
+        compose.onRoot().performTouchInput { click(outsideCircle) }
+        compose.runOnIdle { assertEquals("The clipped square corner belongs to the app", 2, appTaps); assertEquals(1, opens) }
+        capture("floating-drag-over-app.png")
+    }
+
+    @Test fun floatingPositionSurvivesReattachmentAndWindowShrinkInsideSafeBounds() {
+        compose.mainClock.autoAdvance = false
+        val position = VoiceOrbPlacement().apply { bind("call-a") }
+        val compact = mutableStateOf(false)
+        val visible = mutableStateOf(true)
+        compose.setContent { OpenCodeTheme { Box(Modifier.size(
+            if (compact.value) 320.dp else 400.dp, if (compact.value) 420.dp else 740.dp)) {
+            if (visible.value) VoiceFloatingOrb(VoiceUiState(phase = VoicePhase.ACTIVE), position, null, {})
+        } } }
+        settle()
+        dragTo(Offset(1f, 1f))
+        compose.runOnIdle { assertEquals(Offset.Zero, position.normalized) }
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        dragTo(Offset(root.width - 1f, root.height - 1f))
+        compose.runOnIdle { assertEquals(Offset(1f, 1f), position.normalized) }
+        dragTo(orbCenter() + Offset(-100f, -150f))
+        val stored = position.normalized
+        val before = compose.onNodeWithTag("voiceInAppOverlay").fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { visible.value = false }
+        settle()
+        compose.onNodeWithTag("voiceInAppOverlay").assertDoesNotExist()
+        compose.runOnIdle { visible.value = true }
+        settle()
+        assertEquals(before, compose.onNodeWithTag("voiceInAppOverlay").fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { compact.value = true }
+        settle()
+        val shrunk = compose.onNodeWithTag("voiceInAppOverlay").fetchSemanticsNode().boundsInRoot
+        val surface = compose.onNodeWithTag("voiceFloatingOrbSurface").fetchSemanticsNode().boundsInRoot
+        assertTrue(shrunk.left >= surface.left - 1f && shrunk.right <= surface.right + 1f)
+        assertTrue(shrunk.top >= surface.top - 1f && shrunk.bottom <= surface.bottom + 1f)
+        assertTrue(shrunk.center.y < before.center.y)
+        compose.runOnIdle { assertEquals(stored, position.normalized); compact.value = false }
+        settle()
+        val restored = compose.onNodeWithTag("voiceInAppOverlay").fetchSemanticsNode().boundsInRoot
+        assertTrue(abs(restored.center.x - before.center.x) <= 1f)
+        assertTrue(abs(restored.center.y - before.center.y) <= 1f)
+        capture("floating-position-restored.png")
+    }
+
+    @Test fun smallTranscriptOrbMovesInBothAxesAndNewAnswersKeepItsPlacement() {
+        compose.mainClock.autoAdvance = false
+        val position = VoiceOrbPlacement().apply { bind("call-a") }
+        val state = mutableStateOf(VoiceUiState(selected = "gpt-live-1", phase = VoicePhase.ACTIVE))
+        val setup = VoiceSetupState(preferencesLoaded = true, preferredModel = "gpt-live-1")
+        compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(400.dp, 740.dp)) {
+            VoiceCallSurface(state.value, setup, orbPlacement = position)
+        } } }
+        settle()
+        val hero = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("voiceOrbPosition").performClick()
+        settle()
+        val small = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
+        dragTo(orbCenter("voiceOrbPosition") + Offset(90f, 100f), "voiceOrbPosition")
+        val moved = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
+        assertTrue(moved.center.x > small.center.x + 20f)
+        assertTrue(moved.center.y > small.center.y + 20f)
+        assertEquals(small.width, moved.width, 1f)
+        compose.runOnIdle {
+            state.value = state.value.copy(textSentCount = 1, transcript = listOf(
+                VoiceTranscriptMessage(1, VoiceTranscriptRole.USER, "Keep this sphere position", VoiceTranscriptOrigin.TEXT),
+                VoiceTranscriptMessage(2, VoiceTranscriptRole.ASSISTANT, "The conversation continues.")))
+        }
+        settle()
+        assertEquals(moved, compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot)
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        dragTo(Offset(root.width - 1f, root.height - 1f), "voiceOrbPosition")
+        val bounded = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
+        assertTrue(bounded.center.y <= hero.center.y + 1f)
+        assertEquals(small.width, bounded.width, 1f)
+        compose.onNodeWithTag("voiceTextInput").assertIsEnabled()
+        capture("transcript-orb-moved.png")
+    }
+}

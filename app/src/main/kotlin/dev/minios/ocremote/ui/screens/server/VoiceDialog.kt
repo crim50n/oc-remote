@@ -60,6 +60,9 @@ fun VoiceScreen(
     val chatFontSize by viewModel.chatFontSize.collectAsState(initial = "medium")
     val compactMessages by viewModel.compactMessages.collectAsState(initial = false)
     val showVoiceBackendAnswers by viewModel.showVoiceBackendAnswers.collectAsState(initial = false)
+    val orbPlacement = viewModel.transcriptOrbPlacement
+    val callId = viewModel.controller.activeCallIdentity()?.id
+    remember(orbPlacement, callId) { orbPlacement.bind(callId) }
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var permissionToken by remember { mutableStateOf<Long?>(null) }
@@ -117,6 +120,7 @@ fun VoiceScreen(
             showBackendAnswers = showVoiceBackendAnswers,
             onShowBackendAnswers = viewModel::setShowVoiceBackendAnswers,
             audioLevels = viewModel.controller.audioLevels,
+            orbPlacement = orbPlacement,
             onClose = ::close,
             onSetup = { permissionToken = null; viewModel.changeSetup() },
             onMute = viewModel.controller::mute,

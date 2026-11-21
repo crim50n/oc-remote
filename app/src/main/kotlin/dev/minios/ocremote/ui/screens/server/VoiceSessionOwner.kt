@@ -66,6 +66,8 @@ internal class VoiceSessionOwner(
     private val appTools: dev.minios.ocremote.data.voice.VoiceAppTools? = null,
 ) {
     private val viewModelScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val overlayOrbPlacement = VoiceOrbPlacement()
+    internal val transcriptOrbPlacement = VoiceOrbPlacement()
     @Volatile private var liveViewSnapshot: dev.minios.ocremote.data.voice.VoiceAppLocation? = null
 
     private fun voiceViewContext(): dev.minios.ocremote.data.voice.VoiceAppLocation? {
