@@ -90,6 +90,7 @@ fun SettingsScreen(
     val hideToolDetails by viewModel.hideToolDetails.collectAsState()
     val expandReasoning by viewModel.expandReasoning.collectAsState()
     val showTurnDividers by viewModel.showTurnDividers.collectAsState()
+    val showVoiceBackendAnswers by viewModel.showVoiceBackendAnswers.collectAsState()
     val hapticFeedback by viewModel.hapticFeedback.collectAsState()
     val hapticDurationMillis by viewModel.hapticDurationMillis.collectAsState()
     val hapticAmplitude by viewModel.hapticAmplitude.collectAsState()
@@ -526,6 +527,20 @@ fun SettingsScreen(
                     )
                 },
                 modifier = Modifier.clickable { viewModel.setShowTurnDividers(!showTurnDividers) },
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_show_voice_backend_answers)) },
+                supportingContent = { Text(stringResource(R.string.settings_show_voice_backend_answers_desc)) },
+                leadingContent = { Icon(Lucide.MessageSquare, contentDescription = null) },
+                trailingContent = {
+                    Switch(
+                        checked = showVoiceBackendAnswers,
+                        onCheckedChange = viewModel::setShowVoiceBackendAnswers,
+                        colors = switchColors,
+                    )
+                },
+                modifier = Modifier.clickable { viewModel.setShowVoiceBackendAnswers(!showVoiceBackendAnswers) },
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))

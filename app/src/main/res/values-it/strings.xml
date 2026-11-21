@@ -2101,4 +2101,8 @@ Area di lavoro: %2$s</string>
     <string name="voice_screenshot_description">Anteprima dello screenshot dell’app</string>
     <string name="voice_created_message_not_submitted">Sessione creata. Il messaggio non è stato inviato; il testo è stato salvato come bozza in questa chat.</string>
     <string name="voice_created_message_unconfirmed">Sessione creata. La consegna del messaggio non è confermata. Il testo è stato salvato come bozza in questa chat; controlla la conversazione prima di inviarlo nuovamente.</string>
+    <string name="settings_show_voice_backend_answers">Mostra le risposte del modello di testo</string>
+    <string name="settings_show_voice_backend_answers_desc">Mostra le risposte finali espandibili del modello di testo nelle conversazioni vocali.</string>
+    <string name="voice_backend_answer">Risposta del modello di testo</string>
+    <string name="voice_backend_answer_request">Richiesta: %1$s</string>
 </resources>

@@ -41,6 +41,7 @@ data class VoiceUiState(
     val speaker: Boolean = false,
     val phase: VoicePhase = VoicePhase.IDLE,
     val transcript: List<dev.minios.ocremote.data.voice.VoiceTranscriptMessage> = emptyList(),
+    val backendAnswers: List<dev.minios.ocremote.data.voice.VoiceBackendAnswerDisplay> = emptyList(),
     val permissionDenied: Boolean = false,
     val error: VoiceFailure.Reason? = null,
     val executionRequested: Boolean = false,
@@ -107,6 +108,7 @@ class VoiceController(
     internal var textSender: ((VoiceCallIdentity, String, String) -> Boolean)? = null
     private var textRequestId: String? = null
     private var appendTranscript: ((VoiceTranscriptUpdate) -> Unit)? = null
+    @Volatile private var appendBackend: Pair<VoiceCallIdentity, (dev.minios.ocremote.data.voice.VoiceBackendAnswer) -> Unit>? = null
 
     fun textDraft(value: String) {
         if (_state.value.phase == VoicePhase.ACTIVE &&
@@ -140,9 +142,15 @@ class VoiceController(
         if (identity != activeIdentity || result.id != textRequestId) return
         textRequestId = null
         val problem = (result as? dev.minios.ocremote.data.voice.VoiceTextResult.Failed)?.problem
-        // This is internal reasoning, already returned to the conversational model by the
-        // media coordinator. Only that model's real transcript is user-visible (no duplicate).
+        // Typed input completion is independent of optional backend-answer display.
+        // Final text never becomes a fabricated voice transcript message.
         _state.update { it.copy(textSending = false, textProblem = problem) }
+    }
+
+    internal fun backendAnswer(identity: VoiceCallIdentity, event: dev.minios.ocremote.data.voice.VoiceBackendAnswer) {
+        val callback = appendBackend?.takeIf { it.first == identity } ?: return
+        if (identity != activeIdentity) return
+        callback.second(event) // Captured old-call closure cannot cross into a replacement call.
     }
 
     /** Call identity and mute gate telemetry independently of transcript/model content. */
@@ -215,6 +223,7 @@ class VoiceController(
         _audioLevels.value = dev.minios.ocremote.data.voice.VoiceAudioLevels()
         textRequestId = null
         appendTranscript = null
+        appendBackend = null
         _state.update { it.copy(assistantWorking = false, textSending = false, textProblem =
             if (it.textSending) dev.minios.ocremote.data.voice.VoiceTextProblem.UNCERTAIN else it.textProblem) }
         _muted.value = false
@@ -343,7 +352,8 @@ class VoiceController(
         fun current() = activeIdentity == identity && generation == token && revision() == config &&
             connected() && _state.value.visible
         _muted.value = false
-        _state.update { it.copy(phase = VoicePhase.CONNECTING, transcript = emptyList(), error = null, codingProblem = null,
+        _state.update { it.copy(phase = VoicePhase.CONNECTING, transcript = emptyList(), backendAnswers = emptyList(),
+            error = null, codingProblem = null,
             callGeneration = token, textSentCount = 0,
             playbackLimited = false, textSending = false, textProblem = null, assistantWorking = false,
             muted = false, speakerAvailable = false, headphones = false) }
@@ -381,11 +391,21 @@ class VoiceController(
                             synchronized(history) {
                                 if (current()) {
                                     val messages = history.accept(update)
-                                    _state.update { if (current()) it.copy(transcript = messages) else it }
+                                    val backend = history.backendAnswers()
+                                    _state.update { if (current()) it.copy(transcript = messages, backendAnswers = backend) else it }
                                 }
                             }
                         }
                         appendTranscript = transcript
+                        appendBackend = identity to { event: dev.minios.ocremote.data.voice.VoiceBackendAnswer ->
+                            synchronized(history) {
+                                if (current()) {
+                                    history.acceptBackend(event)
+                                    val backend = history.backendAnswers()
+                                    _state.update { if (current()) it.copy(backendAnswers = backend) else it }
+                                }
+                            }
+                        }
                         if (target == null) {
                             call(model, state.transport, state.instructions, state.speaker, ::current, ready, transcript)
                         } else {
@@ -414,6 +434,7 @@ class VoiceController(
                     _audioLevels.value = dev.minios.ocremote.data.voice.VoiceAudioLevels()
                     textRequestId = null
                     appendTranscript = null
+                    appendBackend = null
                     job = null
                     _muted.value = false
                     _state.update { it.copy(phase = VoicePhase.IDLE, muted = false, speaker = preCallSpeaker, speakerAvailable = false, headphones = false,

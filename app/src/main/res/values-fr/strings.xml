@@ -2100,4 +2100,8 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="voice_screenshot_description">Aperçu de la capture d’écran de l’application</string>
     <string name="voice_created_message_not_submitted">Session créée. Le message n’a pas été envoyé ; son texte est conservé comme brouillon dans cette discussion.</string>
     <string name="voice_created_message_unconfirmed">Session créée. L’envoi du message n’est pas confirmé. Son texte est conservé comme brouillon dans cette discussion ; vérifiez la conversation avant de le renvoyer.</string>
+    <string name="settings_show_voice_backend_answers">Afficher les réponses du modèle texte</string>
+    <string name="settings_show_voice_backend_answers_desc">Afficher les réponses finales extensibles du modèle texte dans les conversations vocales.</string>
+    <string name="voice_backend_answer">Réponse du modèle texte</string>
+    <string name="voice_backend_answer_request">Demande : %1$s</string>
 </resources>

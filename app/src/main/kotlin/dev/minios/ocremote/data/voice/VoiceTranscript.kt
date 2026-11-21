@@ -31,7 +31,12 @@ data class VoiceTranscriptMessage(val id: Long, val role: VoiceTranscriptRole, v
  * adjacent same-role deltas are display segments, not an assertion that an ASR turn is complete.
  * The time-gap heuristic affects layout ONLY, never task selection or permission decisions.
  */
-internal class VoiceTranscript(private val maxCharacters: Int = 32 * 1024, private val maxMessages: Int = 128) {
+internal class VoiceTranscript(
+    private val maxCharacters: Int = 32 * 1024,
+    private val maxMessages: Int = 128,
+    private val maxBackendCharacters: Int = 64 * 1024,
+    private val maxBackendAnswers: Int = 32,
+) {
     private data class Key(val role: VoiceTranscriptRole, val id: String, val part: Int)
     private data class EventKey(val role: VoiceTranscriptRole, val id: String, val change: VoiceTranscriptChange, val part: Int)
     private class Entry(val id: Long, val role: VoiceTranscriptRole, val key: Key?, val origin: VoiceTranscriptOrigin) {
@@ -40,11 +45,45 @@ internal class VoiceTranscript(private val maxCharacters: Int = 32 * 1024, priva
         var startMs: Long? = null
         var endMs: Long? = null
     }
+    private class BackendEntry(val answer: VoiceBackendAnswer, val inputId: Long?) {
+        val characters get() = answer.requestId.length + answer.modelLabel.length +
+            answer.requestText.length + answer.text.length
+    }
+    private val backend = ArrayDeque<BackendEntry>()
+    private val seenBackend = linkedSetOf<String>()
     private val entries = ArrayDeque<Entry>()
     private val seen = linkedSetOf<EventKey>()
     private val retired = linkedSetOf<Key>()
     private var nextId = 0L
-    init { require(maxCharacters > 1 && maxMessages > 0) }
+    init { require(maxCharacters > 1 && maxMessages > 0 && maxBackendCharacters > 0 && maxBackendAnswers > 0) }
+
+    /** Whole-record eviction keeps copied text exact. Audio deltas never choose the owner. */
+    fun acceptBackend(answer: VoiceBackendAnswer) {
+        if (answer.requestId.isBlank() || answer.text.isBlank() || !seenBackend.add(answer.requestId)) return
+        while (seenBackend.size > 256) seenBackend.remove(seenBackend.first())
+        val record = BackendEntry(answer, inputAnchor(answer)?.id)
+        if (record.characters > maxBackendCharacters) return
+        backend += record
+        while (backend.size > maxBackendAnswers || backend.sumOf { it.characters } > maxBackendCharacters)
+            backend.removeFirst()
+    }
+
+    fun backendAnswers(): List<VoiceBackendAnswerDisplay> = backend.map {
+        VoiceBackendAnswerDisplay(it.answer.requestId, it.answer.modelLabel, it.answer.requestText,
+            it.answer.text, it.inputId)
+    }
+
+    private fun inputAnchor(answer: VoiceBackendAnswer): Entry? {
+        answer.typedItemId?.let { id -> return entries.singleOrNull {
+            it.role == VoiceTranscriptRole.USER && it.origin == VoiceTranscriptOrigin.TEXT && it.key?.id == id
+        } }
+        val start = answer.inputStartMs ?: return null
+        val end = answer.inputEndMs ?: return null
+        return entries.singleOrNull {
+            it.role == VoiceTranscriptRole.USER && it.origin == VoiceTranscriptOrigin.VOICE &&
+                it.startMs?.let { first -> first >= start } == true && it.endMs?.let { last -> last <= end } == true
+        }
+    }
 
     fun accept(update: VoiceTranscriptUpdate): List<VoiceTranscriptMessage> {
         val key = update.itemId?.let { Key(update.role, it, update.partIndex) }
@@ -96,7 +135,9 @@ internal class VoiceTranscript(private val maxCharacters: Int = 32 * 1024, priva
     }
 
     private fun removeFirst() {
-        entries.removeFirst().key?.let { retired += it }
+        val entry = entries.removeFirst()
+        entry.key?.let { retired += it }
+        backend.removeAll { it.inputId == entry.id }
         while (retired.size > 256) retired.remove(retired.first())
     }
     private fun snapshot() = entries.filter { it.text.isNotBlank() }

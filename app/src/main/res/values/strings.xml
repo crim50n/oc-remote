@@ -833,6 +833,8 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="settings_expand_reasoning_desc">Show the thinking process by default; tap its header to toggle</string>
     <string name="settings_turn_dividers">Turn dividers</string>
     <string name="settings_turn_dividers_desc">Show dividers between messages in the same response</string>
+    <string name="settings_show_voice_backend_answers">Show text model answers</string>
+    <string name="settings_show_voice_backend_answers_desc">Show expandable final answers from the text model in voice conversations.</string>
     <string name="chat_reasoning_active">Thinking…</string>
     <string name="chat_reasoning_complete">Thought for %1$s</string>
     <string name="chat_message_queued">Queued</string>
@@ -1489,6 +1491,8 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_transcript_title">Transcript</string>
     <string name="voice_transcript_user">You</string>
     <string name="voice_transcript_assistant">Assistant</string>
+    <string name="voice_backend_answer">Text model answer</string>
+    <string name="voice_backend_answer_request">Request: %1$s</string>
     <string name="voice_access">Voice access</string>
     <string name="voice_source_server">Connected server</string>
     <string name="voice_source_phone">API key on this device</string>

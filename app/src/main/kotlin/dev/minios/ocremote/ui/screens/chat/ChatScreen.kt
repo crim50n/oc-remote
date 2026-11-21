@@ -5633,16 +5633,29 @@ private fun PartContent(
  * Renders markdown content using mikepenz markdown renderer with code syntax highlighting.
  */
 @Composable
-private fun MarkdownContent(
+internal fun MarkdownContent(
     markdown: String,
     textColor: Color,
-    isUser: Boolean
+    isUser: Boolean,
+    allowServerFileLinks: Boolean = true,
+    allowImageSaving: Boolean = true,
 ) {
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     val requestSaveImage = LocalImageSaveRequest.current
     val coroutineScope = rememberCoroutineScope()
     val normalizedMarkdown = remember(markdown) {
         normalizeTaskListMarkers(preserveRawHtmlPayload(markdown))
+    }
+    val externalUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val uriHandler = remember(externalUriHandler, allowServerFileLinks) {
+        if (allowServerFileLinks) externalUriHandler else object : androidx.compose.ui.platform.UriHandler {
+            override fun openUri(uri: String) {
+                // Reference links and autolinks also pass here, after the renderer resolves their destination.
+                if (dev.minios.ocremote.data.api.parseServerFileLink(uri) != null ||
+                    uri.startsWith("file:", ignoreCase = true)) return
+                externalUriHandler.openUri(uri)
+            }
+        }
     }
     val isAmoled = isAmoledTheme()
 
@@ -5747,8 +5760,10 @@ private fun MarkdownContent(
         codeBlock = safeHighlightedCodeBlock,
         codeFence = safeHighlightedCodeFence,
         image = { model ->
-            val imageUrl = remember(model.content, model.node) {
-                markdownImageUrl(model.content, model.node)
+            val imageUrl = remember(model.content, model.node, allowServerFileLinks) {
+                markdownImageUrl(model.content, model.node)?.takeIf {
+                    allowServerFileLinks || it.startsWith("https://", true) || it.startsWith("http://", true)
+                }
             }
             Box(
                 modifier = Modifier.clickable(enabled = imageUrl != null) {
@@ -5782,10 +5797,11 @@ private fun MarkdownContent(
         },
         table = horizontallyScrollableMarkdownTable,
     )
-    val clickableImageTransformer = remember {
+    val clickableImageTransformer = remember(allowServerFileLinks) {
         object : ImageTransformer by Coil2ImageTransformerImpl {
             @Composable
             override fun transform(link: String): ImageData? {
+                if (!allowServerFileLinks && !link.startsWith("https://", true) && !link.startsWith("http://", true)) return null
                 val image = Coil2ImageTransformerImpl.transform(link) ?: return null
                 return image.copy(
                     modifier = image.modifier.clickable { previewImageUrl = link },
@@ -5794,18 +5810,21 @@ private fun MarkdownContent(
         }
     }
 
-    SelectionContainer {
-        Markdown(
-            content = normalizedMarkdown,
-            colors = colors,
-            typography = typography,
-            flavour = ChatMarkdownFlavour,
-            annotator = dev.minios.ocremote.ui.components.rememberInteractiveMarkdownLinks(ChatMarkdownAnnotator,
-                if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary),
-            components = components,
-            imageTransformer = clickableImageTransformer,
-            modifier = Modifier.fillMaxWidth()
-        )
+    CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides uriHandler) {
+        SelectionContainer {
+            Markdown(
+                content = normalizedMarkdown,
+                colors = colors,
+                typography = typography,
+                flavour = ChatMarkdownFlavour,
+                annotator = dev.minios.ocremote.ui.components.rememberInteractiveMarkdownLinks(ChatMarkdownAnnotator,
+                    if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                    allowServerFileLinks = allowServerFileLinks),
+                components = components,
+                imageTransformer = clickableImageTransformer,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 
     previewImageUrl?.let { imageUrl ->
@@ -5813,13 +5832,13 @@ private fun MarkdownContent(
             imageModel = imageUrl,
             contentDescription = null,
             onDismiss = { previewImageUrl = null },
-            onSave = {
+            onSave = if (allowImageSaving) ({
                 coroutineScope.launch {
                     downloadMarkdownImage(imageUrl)?.let { image ->
                         requestSaveImage(image.bytes, image.mime, image.filename)
                     }
                 }
-            },
+            }) else null,
         )
     }
 }

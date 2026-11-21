@@ -2101,4 +2101,8 @@ Workspace: %2$s</string>
     <string name="voice_screenshot_description">Vorschau des App-Screenshots</string>
     <string name="voice_created_message_not_submitted">Sitzung erstellt. Die Nachricht wurde nicht gesendet; ihr Text bleibt als Entwurf in diesem Chat gespeichert.</string>
     <string name="voice_created_message_unconfirmed">Sitzung erstellt. Die Zustellung der Nachricht ist unbestätigt. Ihr Text bleibt als Entwurf in diesem Chat gespeichert; überprüfe das Gespräch, bevor du sie erneut sendest.</string>
+    <string name="settings_show_voice_backend_answers">Textmodell-Antworten anzeigen</string>
+    <string name="settings_show_voice_backend_answers_desc">Erweiterbare Endantworten des Textmodells in Sprachunterhaltungen anzeigen.</string>
+    <string name="voice_backend_answer">Textmodell-Antwort</string>
+    <string name="voice_backend_answer_request">Anfrage: %1$s</string>
 </resources>

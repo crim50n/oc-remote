@@ -2101,4 +2101,8 @@
     <string name="voice_screenshot_description">应用截图预览</string>
     <string name="voice_created_message_not_submitted">会话已创建。消息未发送，其内容已作为草稿保存在此聊天中。</string>
     <string name="voice_created_message_unconfirmed">会话已创建。消息发送状态未确认，其内容已作为草稿保存在此聊天中；请在再次发送前检查对话。</string>
+    <string name="settings_show_voice_backend_answers">显示文本模型答案</string>
+    <string name="settings_show_voice_backend_answers_desc">在语音对话中显示可展开的文本模型最终答案。</string>
+    <string name="voice_backend_answer">文本模型答案</string>
+    <string name="voice_backend_answer_request">请求：%1$s</string>
 </resources>

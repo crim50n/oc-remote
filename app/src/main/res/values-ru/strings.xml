@@ -2103,4 +2103,8 @@
     <string name="voice_screenshot_description">Предпросмотр скриншота приложения</string>
     <string name="voice_created_message_not_submitted">Сессия создана. Сообщение не отправлено; его текст сохранён как черновик в этом чате.</string>
     <string name="voice_created_message_unconfirmed">Сессия создана. Доставка сообщения не подтверждена. Его текст сохранён как черновик в этом чате; проверьте переписку перед повторной отправкой.</string>
+    <string name="settings_show_voice_backend_answers">Показать текстовые ответы модели</string>
+    <string name="settings_show_voice_backend_answers_desc">Показывать разворачиваемые финальные ответы текстовой модели в голосовых беседах.</string>
+    <string name="voice_backend_answer">Ответ текстовой модели</string>
+    <string name="voice_backend_answer_request">Запрос: %1$s</string>
 </resources>

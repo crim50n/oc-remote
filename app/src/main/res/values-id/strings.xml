@@ -2109,4 +2109,8 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="voice_screenshot_description">Pratinjau tangkapan layar aplikasi</string>
     <string name="voice_created_message_not_submitted">Sesi dibuat. Pesan belum terkirim; teksnya disimpan sebagai draf di chat ini.</string>
     <string name="voice_created_message_unconfirmed">Sesi dibuat. Pengiriman pesan belum terkonfirmasi. Teksnya disimpan sebagai draf di chat ini; periksa percakapan sebelum mengirimkannya lagi.</string>
+    <string name="settings_show_voice_backend_answers">Tampilkan jawaban model teks</string>
+    <string name="settings_show_voice_backend_answers_desc">Tampilkan jawaban akhir yang dapat diperluas dari model teks dalam percakapan suara.</string>
+    <string name="voice_backend_answer">Jawaban model teks</string>
+    <string name="voice_backend_answer_request">Permintaan: %1$s</string>
 </resources>

@@ -2101,4 +2101,8 @@
     <string name="voice_screenshot_description">앱 스크린샷 미리보기</string>
     <string name="voice_created_message_not_submitted">세션이 생성되었습니다. 메시지가 전송되지 않았으며, 해당 내용은 이 채팅의 임시 저장됨으로 남아 있습니다.</string>
     <string name="voice_created_message_unconfirmed">세션이 생성되었습니다. 메시지 전송이 확인되지 않았습니다. 해당 내용은 이 채팅의 임시 저장됨으로 남아 있으니, 다시 보내기 전에 대화를 확인하세요.</string>
+    <string name="settings_show_voice_backend_answers">텍스트 모델 답변 보기</string>
+    <string name="settings_show_voice_backend_answers_desc">음성 대화에서 텍스트 모델의 확장 가능한 최종 답변을 표시합니다.</string>
+    <string name="voice_backend_answer">텍스트 모델 답변</string>
+    <string name="voice_backend_answer_request">요청: %1$s</string>
 </resources>

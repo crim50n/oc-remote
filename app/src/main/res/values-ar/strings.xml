@@ -2103,4 +2103,8 @@
     <string name="voice_screenshot_description">معاينة لقطة شاشة التطبيق</string>
     <string name="voice_created_message_not_submitted">تم إنشاء الجلسة. لم يتم إرسال الرسالة؛ تم حفظ نصها كمسودة في هذه المحادثة.</string>
     <string name="voice_created_message_unconfirmed">تم إنشاء الجلسة. لم يتم التأكد من تسليم الرسالة. تم حفظ نصها كمسودة في هذه المحادثة؛ يرجى مراجعة المحادثة قبل إعادة الإرسال.</string>
+    <string name="settings_show_voice_backend_answers">عرض إجابات نموذج النص</string>
+    <string name="settings_show_voice_backend_answers_desc">عرض الإجابات النهائية القابلة للتوسيع من نموذج النص في المحادثات الصوتية.</string>
+    <string name="voice_backend_answer">إجابة نموذج النص</string>
+    <string name="voice_backend_answer_request">طلب: %1$s</string>
 </resources>

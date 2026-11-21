@@ -23,6 +23,8 @@ internal class VoiceLiveClientCoordinator(
     private val codingCurrent: () -> Boolean = { true },
     private val continueReasoning: ((String, suspend () -> VoiceReasoningDecision) -> Unit)? = null,
     private val typedResult: (VoiceTextResult) -> Unit = {},
+    private val backendModelLabel: String = "",
+    private val backendAnswer: (VoiceBackendAnswer) -> Unit = {},
 ) : AutoCloseable {
     enum class Phase { SETTLING, REASONING, DISPATCHED, QUEUED, SENT, ACCEPTED, REJECTED, UNCERTAIN, SUPERSEDED }
     private class Request(val id: String, val offset: Long, val created: Long, val typedText: String? = null) {
@@ -39,6 +41,10 @@ internal class VoiceLiveClientCoordinator(
         var sentAt = 0L
         var codingResult = false
         var typedReported = false
+        var inputText: String? = typedText
+        var inputStartMs: Long? = null
+        var finalAnswer: String? = null
+        var backendReported = false
     }
     private val requests = linkedMapOf<String, Request>()
     private val transcripts = ArrayDeque<VoiceLiveClientProtocol.Event.Transcript>()
@@ -211,6 +217,8 @@ internal class VoiceLiveClientCoordinator(
                     VoiceDelegationDialect.LIVE_CLIENT_APPEND, delegationId = request.id)
                 if (!claim(preparation)) protocolFailure()
                 request.phase = Phase.REASONING
+                request.inputText = utterance
+                request.inputStartMs = candidates.first().start
                 val conversation = transcripts.filter { it.start >= frontier && it.end <= request.offset }
                     .sortedWith(compareBy({ it.start }, { it.end }))
                 VoiceRouteTrace.record(VoiceRouteStage.INPUT_RECEIVED, VoiceRouteOutcome.ACCEPTED, request = request.id)
@@ -238,9 +246,10 @@ internal class VoiceLiveClientCoordinator(
             }
             is VoiceReasoningDecision.Answer -> {
                 request.codingResult = request.codingResult || decision.sessionBound
-                if (!request.codingResult || codingCurrent())
+                if (!request.codingResult || codingCurrent()) {
                     reportTyped(request, VoiceTextResult.Answer(id, decision.text))
-                else reportTyped(request, VoiceTextResult.Failed(id, VoiceTextProblem.SUPERSEDED))
+                    request.finalAnswer = decision.text.takeIf { decision.fromBackend }
+                } else reportTyped(request, VoiceTextResult.Failed(id, VoiceTextProblem.SUPERSEDED))
                 queue(request, decision.text, false, reasoning = true)
             }
             is VoiceReasoningDecision.Delegate -> {
@@ -322,6 +331,7 @@ internal class VoiceLiveClientCoordinator(
             if (!live()) return
             if (request.codingResult && !codingCurrent()) {
                 request.pending = null
+                request.finalAnswer = null
                 request.phase = Phase.REJECTED
                 return@forEach
             }
@@ -337,8 +347,12 @@ internal class VoiceLiveClientCoordinator(
                 }
             } catch (error: Exception) {
                 request.phase = Phase.UNCERTAIN
+                // The backend did answer, even when delivery to the voice model is uncertain.
+                // Keep its exact final text as a request-labelled supplemental result.
+                reportBackend(request)
                 throw error
             }
+            reportBackend(request)
         }
     }
 
@@ -360,7 +374,7 @@ internal class VoiceLiveClientCoordinator(
         transcripts.clear()
         // This helper has no cancellation/abort capability. The owning bridge invalidates only
         // observation/delivery; admitted coding continues in its immutable OpenCode session.
-        requests.values.forEach { it.pending = null; it.resume = null; retireReasoning(it.id) }
+        requests.values.forEach { it.pending = null; it.resume = null; it.finalAnswer = null; retireReasoning(it.id) }
     }
 
     private fun queue(request: Request, text: String, thinking: Boolean, reasoning: Boolean = false) {
@@ -395,6 +409,21 @@ internal class VoiceLiveClientCoordinator(
             request.typedReported = true
             typedResult(result)
         }
+    }
+
+    private fun reportBackend(request: Request) {
+        val text = request.finalAnswer ?: return
+        request.finalAnswer = null
+        if (request.backendReported || !live() || request.codingResult && !codingCurrent()) return
+        val original = request.inputText ?: return
+        request.backendReported = true
+        // Local delivery success/failure does not change the final text's exact request owner.
+        // No ACK or subsequent audio delta is treated as evidence of a matching spoken reply.
+        backendAnswer(VoiceBackendAnswer(
+            requestId = request.id, modelLabel = backendModelLabel, requestText = original, text = text,
+            typedItemId = request.id.takeIf { request.typed }, inputStartMs = request.inputStartMs,
+            inputEndMs = request.offset.takeIf { it >= 0 },
+        ))
     }
 
     /** Capture a value, never the actor-owned mutable request map, for IO/MCP callbacks. */

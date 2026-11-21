@@ -2103,4 +2103,8 @@
     <string name="voice_screenshot_description">Попередній перегляд скріншоту застосунку</string>
     <string name="voice_created_message_not_submitted">Сесію створено. Повідомлення не надіслано; його текст збережено як чернетку в цьому чаті.</string>
     <string name="voice_created_message_unconfirmed">Сесію створено. Доставку повідомлення не підтверджено. Його текст збережено як чернетку в цьому чаті; перевірте розмову перед повторним надсиланням.</string>
+    <string name="settings_show_voice_backend_answers">Показати текстові відповіді моделі</string>
+    <string name="settings_show_voice_backend_answers_desc">Показувати розгорнуті фінальні відповіді текстової моделі у голосових розмовах.</string>
+    <string name="voice_backend_answer">Відповідь текстової моделі</string>
+    <string name="voice_backend_answer_request">Запит: %1$s</string>
 </resources>

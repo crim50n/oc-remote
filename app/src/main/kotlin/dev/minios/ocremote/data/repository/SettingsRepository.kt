@@ -65,6 +65,7 @@ class SettingsRepository @Inject constructor(
         private val HIDE_TOOL_DETAILS_KEY = booleanPreferencesKey("hide_tool_details")
         private val EXPAND_REASONING_KEY = booleanPreferencesKey("expand_reasoning")
         private val SHOW_TURN_DIVIDERS_KEY = booleanPreferencesKey("show_turn_dividers")
+        private val SHOW_VOICE_BACKEND_ANSWERS_KEY = booleanPreferencesKey("show_voice_backend_answers")
         private val GROUP_SESSIONS_BY_PROJECT_KEY = booleanPreferencesKey("group_sessions_by_project")
         private val FAVORITES_ENABLED_KEY = booleanPreferencesKey("favorites_enabled")
         private val CATEGORIES_ENABLED_KEY = booleanPreferencesKey("categories_enabled")
@@ -556,6 +557,15 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setShowTurnDividers(enabled: Boolean) {
         dataStore.edit { preferences -> preferences[SHOW_TURN_DIVIDERS_KEY] = enabled }
+    }
+
+    /** Local display preference only; changing it does not alter voice routing or call lifetime. */
+    val showVoiceBackendAnswers: Flow<Boolean> = dataStore.data.map { preferences ->
+        preferences[SHOW_VOICE_BACKEND_ANSWERS_KEY] ?: false
+    }
+
+    suspend fun setShowVoiceBackendAnswers(enabled: Boolean) {
+        dataStore.edit { it[SHOW_VOICE_BACKEND_ANSWERS_KEY] = enabled }
     }
 
     val sessionFeatures: Flow<dev.minios.ocremote.domain.model.SessionFeatures> = dataStore.data.map {

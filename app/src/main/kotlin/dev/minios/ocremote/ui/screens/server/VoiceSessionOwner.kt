@@ -761,6 +761,24 @@ internal class VoiceSessionOwner(
 
     private fun controllerStop(current: () -> Boolean) { viewModelScope.launch { if (current()) controller.stop() } }
 
+    /** Resolve once from the frozen choice; a later catalog/account change cannot relabel an answer. */
+    private fun backendModelLabel(selection: VoiceReasoningSelection): String {
+        val setup = _setup.value
+        return when (selection.source) {
+            VoiceReasoningSource.SERVER_MODEL ->
+                reasoningModel(setup.reasoningModels.providers, selection.serverProvider, selection.serverModel)
+                    ?.modelName ?: selection.serverModel
+            VoiceReasoningSource.PHONE_RESPONSES ->
+                reasoningModel(setup.reasoningModels.providers, "openai", selection.phoneModel)
+                    ?.modelName ?: selection.phoneModel
+            VoiceReasoningSource.PHONE_SUBSCRIPTION ->
+                setup.subscription.takeIf { it.catalogAccount == selection.subscriptionAccount }?.models
+                    ?.singleOrNull { it.slug == selection.subscriptionModel }?.displayName?.takeIf { it.isNotBlank() }
+                    ?: selection.subscriptionModel
+            VoiceReasoningSource.UNSELECTED -> ""
+        }
+    }
+
     /** App/server calls own their scope; a session is optional and never fabricated for routing. */
     private suspend fun runIndependentMedia(
         model: VoiceModel, transport: String, instructions: String, speaker: Boolean,
@@ -770,6 +788,7 @@ internal class VoiceSessionOwner(
         val grant = requireNotNull(pendingGrant)
         val picked = launch?.takeIf { grant.allowsSession(it.serverId, it.sessionId) }
         val selection = _setup.value.reasoning
+        val modelLabel = backendModelLabel(selection)
         val serverScope = pendingServerScope
         val defaultServer = grant.serverId ?: picked?.serverId ?: _setup.value.scopeServerId
         val originalServer = picked?.let { selected -> servers.singleOrNull { it.id == selected.serverId } }
@@ -812,7 +831,9 @@ internal class VoiceSessionOwner(
                     resolveTarget = resolver?.let { resolve ->
                         suspend { resolve().also { coding.preflight(it, requireIdle = false) } }
                     }, codingCurrent = { picked != null && currentTargetProblem() == null },
-                    textResult = { result -> viewModelScope.launch { controller.textResult(identity, result) } })
+                    textResult = { result -> viewModelScope.launch { controller.textResult(identity, result) } },
+                    backendModelLabel = modelLabel,
+                    backendAnswer = { answer -> controller.backendAnswer(identity, answer) })
                 runSourceMedia(model, transport, instructions, speaker, ::live, ready, transcript, bound,
                     selectedSource = selectedSource, selectedBroker = selectedBroker,
                     backgroundNotices = reasoner.backgroundNotices)
@@ -834,6 +855,7 @@ internal class VoiceSessionOwner(
     ) {
         fun currentCall() = serviceCurrent() && call.current()
         val engine = requireNotNull(VoiceEngine.of(call.model.model))
+        val modelLabel = backendModelLabel(reasoningChoice)
         var audioKey: dev.minios.ocremote.data.voice.PhoneVoiceKey? = null
         var reasoningKey: dev.minios.ocremote.data.voice.PhoneVoiceKey? = null
         var reasoner: VoiceReasoningLease? = null
@@ -860,7 +882,9 @@ internal class VoiceSessionOwner(
             val bound = voiceStage(VoiceStage.DELEGATION_MEDIA) {
                 media.attach(call.identity, call.target, engine, call.transport, ::currentCall, call.input, call.end,
                     reasoning = reasoner?.agent,
-                    textResult = { result -> viewModelScope.launch { controller.textResult(call.identity, result) } })
+                    textResult = { result -> viewModelScope.launch { controller.textResult(call.identity, result) } },
+                    backendModelLabel = modelLabel,
+                    backendAnswer = { answer -> controller.backendAnswer(call.identity, answer) })
             }
             attachment = bound
             fun current() = currentCall() && currentTargetProblem() == null && bound.isCurrent

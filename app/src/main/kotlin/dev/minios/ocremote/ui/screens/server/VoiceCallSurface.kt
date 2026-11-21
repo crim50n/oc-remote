@@ -65,12 +65,13 @@ internal fun VoiceCallSurface(
     readingAutoHide: Boolean = true, readingHideStatus: Boolean = true, readingHideNavigation: Boolean = false,
     fontSize: String = "medium", compactMessages: Boolean = false,
     audioLevels: StateFlow<VoiceAudioLevels>? = null,
+    showBackendAnswers: Boolean = false,
 ) {
     // A new linked session or call cannot inherit another conversation's presentation.
     key(setup.launch, setup.scope, setup.scopeServerId, state.callGeneration) {
         VoiceCallSurfaceContent(state, setup, pendingStart, attempted, canStart, onClose, onSetup,
             onMute, onEnd, onStart, onOpenSession, onSpeaker, onOpenCoding, onTextChanged, onSendText,
-            readingAutoHide, readingHideStatus, readingHideNavigation, fontSize, compactMessages, audioLevels)
+            readingAutoHide, readingHideStatus, readingHideNavigation, fontSize, compactMessages, audioLevels, showBackendAnswers)
     }
 }
 
@@ -86,6 +87,7 @@ private fun VoiceCallSurfaceContent(
     readingAutoHide: Boolean = true, readingHideStatus: Boolean = true, readingHideNavigation: Boolean = false,
     fontSize: String = "medium", compactMessages: Boolean = false,
     audioLevels: StateFlow<VoiceAudioLevels>? = null,
+    showBackendAnswers: Boolean = false,
 ) {
     var reveal by rememberSaveable { mutableFloatStateOf(0f) }
     var revealAnimation by remember { mutableStateOf<Job?>(null) }
@@ -112,6 +114,9 @@ private fun VoiceCallSurfaceContent(
     val active = state.phase == VoicePhase.ACTIVE
     val inCall = state.phase in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)
     val messages = remember(state.transcript) { visibleVoiceTranscript(state.transcript) }
+    val hasConversation = messages.isNotEmpty() || showBackendAnswers && state.backendAnswers.any {
+        it.text.isNotBlank()
+    }
     val problem = setup.targetProblem ?: state.codingProblem
         ?: VoiceCodingProblem.UNSUPPORTED.takeIf { state.loaded && state.selected != null &&
             state.phase != VoicePhase.LOADING && !state.capabilities.delegation }
@@ -126,8 +131,8 @@ private fun VoiceCallSurfaceContent(
         observedTextSentCount = state.textSentCount
         if (active && sent) revealTo(1f)
     }
-    LaunchedEffect(active, messages.isEmpty()) {
-        if (!active && messages.isEmpty() && !manuallyPlaced) revealTo(0f)
+    LaunchedEffect(active, hasConversation) {
+        if (!active && !hasConversation && !manuallyPlaced) revealTo(0f)
     }
     val status = stringResource(when {
         pendingStart -> R.string.voice_start_pending
@@ -144,7 +149,7 @@ private fun VoiceCallSurfaceContent(
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val touchExploration = rememberTouchExplorationEnabled()
-    val readingAllowed = readingAutoHide && reveal > 0.95f && messages.isNotEmpty() && !imeVisible && !composerFocused &&
+    val readingAllowed = readingAutoHide && reveal > 0.95f && hasConversation && !imeVisible && !composerFocused &&
         !touchExploration && !pendingStart && state.textProblem == null && !requiresAttention &&
         state.phase in setOf(VoicePhase.ACTIVE, VoicePhase.IDLE)
     val currentAllowed by rememberUpdatedState(readingAllowed)
@@ -328,7 +333,8 @@ private fun VoiceCallSurfaceContent(
                     if (p > 0f) Box(Modifier.offset(y = lerp(height, 0.dp, p))
                         .fillMaxWidth().height(viewportHeight).graphicsLayer { alpha = p }) {
                         VoiceCallMessages(state, setup, canStart, inCall, pendingStart, onSetup, onOpenSession,
-                            fontSize, compactMessages, Modifier.fillMaxSize().nestedScroll(readingScroll), footerHeight)
+                            fontSize, compactMessages, Modifier.fillMaxSize().nestedScroll(readingScroll), footerHeight,
+                            showBackendAnswers)
                     }
                     // Coordinates are stable in the parent during dragging; the sphere follows the finger continuously.
                     val revealLabel = stringResource(R.string.voice_transcript_title)
@@ -417,22 +423,28 @@ private fun VoiceCallMessages(
     state: VoiceUiState, setup: VoiceSetupState, canStart: Boolean, inCall: Boolean, pendingStart: Boolean,
     onSetup: () -> Unit, onOpenSession: () -> Unit, fontSize: String, compactMessages: Boolean,
     modifier: Modifier = Modifier, bottomInset: Dp = 0.dp,
+    showBackendAnswers: Boolean = false,
 ) {
     val messages = remember(state.transcript) { visibleVoiceTranscript(state.transcript) }
     val scroll = rememberScrollState()
     var following by remember { mutableStateOf(true) }
+    var observedTextSentCount by remember { mutableLongStateOf(state.textSentCount) }
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.isScrollInProgress to scroll.canScrollForward }.collect { (scrolling, forward) ->
             if (scrolling) following = !forward
         }
     }
     LaunchedEffect(messages.lastOrNull()?.text, state.textSentCount, scroll.maxValue) {
-        if (!scroll.isScrollInProgress && (following || state.textSending)) scroll.scrollTo(scroll.maxValue)
+        if (state.textSentCount > observedTextSentCount) following = true
+        observedTextSentCount = state.textSentCount
+        if (!scroll.isScrollInProgress && following) scroll.scrollTo(scroll.maxValue)
     }
     Column(modifier.testTag("voiceTranscriptViewport")
         .verticalScroll(scroll).padding(top = 8.dp, bottom = bottomInset + 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        VoiceTranscriptMessages(messages, fontSize = fontSize, compact = compactMessages)
+        VoiceTranscriptMessages(messages, fontSize = fontSize, compact = compactMessages,
+            backendAnswers = state.backendAnswers, showBackendAnswers = showBackendAnswers,
+            onAnswerInteraction = { following = false })
     }
 }
 

@@ -60,6 +60,7 @@ fun VoiceScreen(
     val readingHideNavigation by viewModel.readingHideNavigation.collectAsState(initial = false)
     val chatFontSize by viewModel.chatFontSize.collectAsState(initial = "medium")
     val compactMessages by viewModel.compactMessages.collectAsState(initial = false)
+    val showVoiceBackendAnswers by viewModel.showVoiceBackendAnswers.collectAsState(initial = false)
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var permissionToken by remember { mutableStateOf<Long?>(null) }
@@ -120,6 +121,7 @@ fun VoiceScreen(
             canStart = viewModel.canStart() && !setup.targetLoading && permissionToken == null,
             readingAutoHide = readingAutoHide, readingHideStatus = readingHideStatus,
             readingHideNavigation = readingHideNavigation, fontSize = chatFontSize, compactMessages = compactMessages,
+            showBackendAnswers = showVoiceBackendAnswers,
             audioLevels = viewModel.controller.audioLevels,
             onClose = ::close,
             onSetup = { permissionToken = null; viewModel.changeSetup() },

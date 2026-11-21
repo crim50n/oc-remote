@@ -2101,4 +2101,8 @@ Workspace: %2$s</string>
     <string name="voice_screenshot_description">Prévia da captura de tela do app</string>
     <string name="voice_created_message_not_submitted">Sessão criada. A mensagem não foi enviada; seu texto foi salvo como rascunho nesta conversa.</string>
     <string name="voice_created_message_unconfirmed">Sessão criada. O envio da mensagem não foi confirmado. O texto foi salvo como rascunho nesta conversa; verifique a conversa antes de enviá-la novamente.</string>
+    <string name="settings_show_voice_backend_answers">Mostrar respostas do modelo de texto</string>
+    <string name="settings_show_voice_backend_answers_desc">Mostrar respostas finais expansíveis do modelo de texto em conversas por voz.</string>
+    <string name="voice_backend_answer">Resposta do modelo de texto</string>
+    <string name="voice_backend_answer_request">Solicitação: %1$s</string>
 </resources>

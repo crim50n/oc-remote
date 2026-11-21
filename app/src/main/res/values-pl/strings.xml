@@ -2103,4 +2103,8 @@ Odświeżenie listy nie testuje połączenia. Połączenia testowe mogą wiąza�
     <string name="voice_screenshot_description">Podgląd zrzutu ekranu aplikacji</string>
     <string name="voice_created_message_not_submitted">Sesja utworzona. Wiadomość nie została wysłana; jej treść została zachowana jako wersja robocza w tym czacie.</string>
     <string name="voice_created_message_unconfirmed">Sesja utworzona. Dostarczenie wiadomości nie zostało potwierdzone. Jej treść została zachowana jako wersja robocza w tym czacie; sprawdź rozmowę przed ponownym wysłaniem.</string>
+    <string name="settings_show_voice_backend_answers">Pokaż odpowiedzi modelu tekstowego</string>
+    <string name="settings_show_voice_backend_answers_desc">Wyświetl rozwijane odpowiedzi końcowe z modelu tekstowego w rozmowach głosowych.</string>
+    <string name="voice_backend_answer">Odpowiedź modelu tekstowego</string>
+    <string name="voice_backend_answer_request">Żądanie: %1$s</string>
 </resources>

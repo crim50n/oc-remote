@@ -2103,4 +2103,8 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="voice_screenshot_description">Uygulama ekran görüntüsünün önizlemesi</string>
     <string name="voice_created_message_not_submitted">Oturum oluşturuldu. Mesaj gönderilmedi; metni bu sohbette taslak olarak kaydedildi.</string>
     <string name="voice_created_message_unconfirmed">Oturum oluşturuldu. Mesajın iletildiği onaylanmadı. Metni bu sohbette taslak olarak kaydedildi; tekrar göndermeden önce konuşmayı kontrol edin.</string>
+    <string name="settings_show_voice_backend_answers">Metin modeli yanıtlarını göster</string>
+    <string name="settings_show_voice_backend_answers_desc">Sesli görüşmelerde metin modelinden genişletilebilir son yanıtları göster.</string>
+    <string name="voice_backend_answer">Metin modeli yanıtı</string>
+    <string name="voice_backend_answer_request">İstek: %1$s</string>
 </resources>

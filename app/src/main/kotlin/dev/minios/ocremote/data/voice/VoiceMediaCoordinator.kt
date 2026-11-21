@@ -45,6 +45,8 @@ internal class VoiceMediaCoordinator(
         resolveTarget: (suspend () -> VoiceCodingTarget)? = null,
         codingCurrent: () -> Boolean = { true },
         textResult: (VoiceTextResult) -> Unit = {},
+        backendModelLabel: String = "",
+        backendAnswer: (VoiceBackendAnswer) -> Unit = {},
     ): VoiceMediaAttachment {
         if (!voiceRouteCapabilities(engine, transport).delegation)
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
@@ -78,6 +80,8 @@ internal class VoiceMediaCoordinator(
             resolveTarget = resolveTarget,
             codingCurrent = codingCurrent,
             textResult = textResult,
+            backendModelLabel = backendModelLabel,
+            backendAnswer = backendAnswer,
         ).also { active.set(it) }
     }
 
@@ -114,6 +118,8 @@ internal class VoiceMediaAttachment internal constructor(
     private val resolveTarget: (suspend () -> VoiceCodingTarget)? = null,
     private val codingCurrent: () -> Boolean = { true },
     private val textResult: (VoiceTextResult) -> Unit = {},
+    private val backendModelLabel: String = "",
+    private val backendAnswer: (VoiceBackendAnswer) -> Unit = {},
 ) : AutoCloseable {
     private sealed interface Command {
         class Raw(val root: JsonObject, val rejection: VoiceClientRejection?) : Command
@@ -233,7 +239,8 @@ internal class VoiceMediaAttachment internal constructor(
         continueReasoning = { id, run ->
             if (!commands.trySend(Command.Resume(id, run)).isSuccess)
                 throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.CAPACITY)
-        }, typedResult = ::completeText) else null
+        }, typedResult = ::completeText, backendModelLabel = backendModelLabel,
+        backendAnswer = backendAnswer) else null
     private var userFragments = 0
     private var assistantFragments = 0
     private var clientDelegations = 0
@@ -350,7 +357,8 @@ internal class VoiceMediaAttachment internal constructor(
                         if (reasoningJobs.size >= 8) {
                             report("Voice assistant queue full; no request submitted")
                             synchronized(writes) { client?.reasoned(id, VoiceReasoningDecision.Answer(
-                                "The assistant is still handling earlier requests. This request was not submitted. Please wait for the pending result.")) }
+                                "The assistant is still handling earlier requests. This request was not submitted. Please wait for the pending result.",
+                                fromBackend = false)) }
                             continue
                         }
                         synchronized(writes) { traceClient(if (command is Command.Reason) "assistant_started" else "assistant_resumed") }

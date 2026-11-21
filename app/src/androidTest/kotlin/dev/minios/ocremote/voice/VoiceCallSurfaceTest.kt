@@ -235,7 +235,7 @@ class VoiceCallSurfaceTest {
         compose.onNodeWithContentDescription(context.getString(R.string.voice_end)).assertIsDisplayed().assertIsEnabled()
     }
 
-    @Test fun settingsConfigurationNeverOffersACallOrArbitraryTargetSelector() {
+    @Test fun settingsConfigurationRequiresExplicitScopeWithoutCallOrSessionPicker() {
         compose.setContent {
             MaterialTheme {
                 VoiceSetupSurface(VoiceUiState(), VoiceSetupState(preferencesLoaded = true),
@@ -243,12 +243,13 @@ class VoiceCallSurfaceTest {
                     onRefresh = {}, onKey = { _ -> }, onDeleteKey = {}, onDone = {})
             }
         }
-        text(R.string.voice_session_setup_hint).assertIsDisplayed()
+        text(R.string.voice_data_flow_hint).assertIsDisplayed()
+        text(R.string.voice_scope_application).performScrollTo().assertIsDisplayed()
+        text(R.string.voice_scope_server_select).performScrollTo().assertIsDisplayed()
         text(R.string.voice_start).assertDoesNotExist()
-        text(R.string.voice_choose_server).assertDoesNotExist()
         text(R.string.voice_choose_session).assertDoesNotExist()
         text(R.string.voice_coding_choice).assertDoesNotExist()
-        text(R.string.voice_setup_done).assertIsEnabled()
+        text(R.string.voice_setup_done).assertIsNotEnabled()
     }
 
     @Test fun phoneSetupDoneWaitsForAutomaticSavedKeyAndModelReadinessWithoutManualUseStep() {

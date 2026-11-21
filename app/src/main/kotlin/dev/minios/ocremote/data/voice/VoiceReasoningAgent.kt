@@ -7,7 +7,12 @@ import java.io.StringReader
 
 /** Text and tool invocations are disjoint. No prose, history or partial stream can invoke coding. */
 internal sealed interface VoiceReasoningDecision {
-    class Answer(val text: String, val sessionBound: Boolean = false) : VoiceReasoningDecision
+    class Answer(
+        val text: String,
+        val sessionBound: Boolean = false,
+        /** Local queue/failure notices may be spoken, but are not answers from the selected model. */
+        val fromBackend: Boolean = true,
+    ) : VoiceReasoningDecision
     class Delegate(val text: String, val resume: (suspend (String) -> VoiceReasoningDecision)? = null) : VoiceReasoningDecision
 }
 

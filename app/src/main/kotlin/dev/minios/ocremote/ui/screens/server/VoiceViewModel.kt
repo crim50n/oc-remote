@@ -34,6 +34,7 @@ class VoiceViewModel @Inject constructor(
     val readingHideNavigation = settings?.readingHideNavigation ?: kotlinx.coroutines.flow.flowOf(false)
     val chatFontSize = settings?.chatFontSize ?: kotlinx.coroutines.flow.flowOf("medium")
     val compactMessages = settings?.compactMessages ?: kotlinx.coroutines.flow.flowOf(false)
+    val showVoiceBackendAnswers = settings?.showVoiceBackendAnswers ?: kotlinx.coroutines.flow.flowOf(false)
     val setup = owner.setup
     val controller = owner.controller
     val connected = owner.connected

@@ -2103,4 +2103,8 @@
     <string name="voice_screenshot_description">アプリのスクリーンショットのプレビュー</string>
     <string name="voice_created_message_not_submitted">セッションが作成されました。メッセージは送信されていません。内容はこのチャットの下書きとして保存されています。</string>
     <string name="voice_created_message_unconfirmed">セッションが作成されました。メッセージの配信は未確認です。内容はこのチャットの下書きとして保存されています。再送信する前に会話内容を確認してください。</string>
+    <string name="settings_show_voice_backend_answers">テキストモデルの回答を表示</string>
+    <string name="settings_show_voice_backend_answers_desc">音声会話でテキストモデルの展開可能な最終回答を表示します。</string>
+    <string name="voice_backend_answer">テキストモデルの回答</string>
+    <string name="voice_backend_answer_request">リクエスト：%1$s</string>
 </resources>
