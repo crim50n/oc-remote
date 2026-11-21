@@ -145,7 +145,7 @@ internal fun ChatSessionMenu(
             actions.forEach { Item(it) }
             if (section == SessionMenuSection.APP) AppDropdownMenuItem(
                 text = { Text(stringResource(R.string.downloads_title)) },
-                leadingIcon = { Icon(Lucide.Download, null) },
+                leadingIcon = { Icon(Lucide.FolderDown, null) },
                 onClick = { onDismiss(); openDownloads() })
         }
     }

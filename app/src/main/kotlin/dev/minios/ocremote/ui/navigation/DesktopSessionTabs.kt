@@ -163,7 +163,7 @@ internal fun DesktopSessionTabs(
                     }
                     AppDropdownMenu(globalMenu, { globalMenu = false }) {
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
-                            leadingIcon = { Icon(Lucide.Download, null) }, onClick = { globalMenu = false; openDownloads() })
+                            leadingIcon = { Icon(Lucide.FolderDown, null) }, onClick = { globalMenu = false; openDownloads() })
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.menu_servers_sessions)) },
                             leadingIcon = { Icon(Lucide.Server, null) }, onClick = { globalMenu = false; onServers() })
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.home_add_server)) },

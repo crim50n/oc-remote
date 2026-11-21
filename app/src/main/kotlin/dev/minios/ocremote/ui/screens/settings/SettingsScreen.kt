@@ -240,7 +240,7 @@ fun SettingsScreen(
             ListItem(
                 headlineContent = { Text(stringResource(R.string.global_transfers_channel)) },
                 supportingContent = { Text(stringResource(R.string.global_transfers_settings_desc)) },
-                leadingContent = { Icon(Lucide.Download, contentDescription = null) },
+                leadingContent = { Icon(Lucide.FolderDown, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = openFileTransfers),
             )
 

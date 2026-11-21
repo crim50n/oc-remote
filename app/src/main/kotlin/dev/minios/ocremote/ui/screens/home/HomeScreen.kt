@@ -269,20 +269,24 @@ fun HomeScreen(
             onInstall = { (uiState.updateState as? UpdateState.ReadyToInstall)?.let { launchInstaller(it.apkPath) } }) },
         topBar = {
             if (!desktopMode) TopAppBar(
-                title = { Text(stringResource(R.string.home_title)) },
+                title = { Text(stringResource(R.string.sync_conflict_area_servers), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
-                    IconButton(onClick = openDownloads) {
-                        Icon(Lucide.Download, contentDescription = stringResource(R.string.downloads_title))
-                    }
-                    if (!desktopMode) dev.minios.ocremote.ui.components.SessionTabsButton(openTabCount, onOpenTabs)
-                    IconButton(onClick = { viewModel.showAddServerDialog() }) {
-                        Icon(Lucide.Plus, contentDescription = stringResource(R.string.home_add_server))
-                    }
-                    if (!desktopMode) IconButton(onClick = onNavigateToSettings) {
-                        Icon(Lucide.Settings, contentDescription = stringResource(R.string.settings_title))
-                    }
-                    IconButton(onClick = onNavigateToAbout) {
-                        Icon(Lucide.Info, contentDescription = stringResource(R.string.about_title))
+                    dev.minios.ocremote.ui.components.SessionTabsButton(openTabCount, onOpenTabs)
+                    var expanded by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { expanded = true }) {
+                            Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options))
+                        }
+                        DropdownMenu(expanded, { expanded = false }) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.home_add_server)) },
+                                leadingIcon = { Icon(Lucide.Plus, null) }, onClick = { expanded = false; viewModel.showAddServerDialog() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
+                                leadingIcon = { Icon(Lucide.FolderDown, null) }, onClick = { expanded = false; openDownloads() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.settings_title)) },
+                                leadingIcon = { Icon(Lucide.Settings, null) }, onClick = { expanded = false; onNavigateToSettings() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.about_title)) },
+                                leadingIcon = { Icon(Lucide.Info, null) }, onClick = { expanded = false; onNavigateToAbout() })
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
