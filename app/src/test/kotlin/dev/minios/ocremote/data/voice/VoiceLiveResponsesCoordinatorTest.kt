@@ -30,13 +30,19 @@ class VoiceLiveResponsesCoordinatorTest {
         put("type", "session.input_transcript.delta"); put("event_id", id); put("delta", text)
         put("start_ms", start); put("end_ms", end)
     }
-    private fun delegation(id: String, offset: Long = 300) = buildJsonObject {
+    private fun delegation(id: String, offset: Long = 300, response: String? = null,
+        client: String? = null) = buildJsonObject {
         put("type", "session.delegation.created"); put("event_id", "event_$id"); put("offset_ms", offset)
-        putJsonObject("delegation") { put("type", "delegation"); put("target", "responses"); put("id", id) }
+        client?.let { put("client_event_id", it) }
+        putJsonObject("delegation") {
+            put("type", "delegation"); put("target", "responses"); put("id", id)
+            response?.let { put("response_id", it) }
+        }
     }
     private fun event(type: String, response: String, delegation: String? = null, item: JsonObject? = null,
-        output: JsonArray? = null) = buildJsonObject {
+        output: JsonArray? = null, client: String? = null) = buildJsonObject {
         put("type", "response.event"); put("delegation_id", delegation?.let(::JsonPrimitive) ?: JsonNull)
+        client?.let { put("client_event_id", it) }
         putJsonObject("event") {
             put("type", type)
             if (type == "response.output_item.done") { put("response_id", response); put("item", requireNotNull(item)) }
@@ -160,6 +166,202 @@ class VoiceLiveResponsesCoordinatorTest {
         h.coordinator.receive(event("response.completed", "r3"))
         assertEquals("typed1", h.answers.single().typedItemId)
         assertEquals("Read the other session", h.answers.single().requestText)
+    }
+
+    @Test fun typedProviderDelegationKeepsExactOwnerAcrossToolRoundsAndNextSubmission() {
+        val h = Harness()
+        val text = "Покажи три последние сессии Local OpenCode.\nСохрани точный текст запроса."
+        assertTrue(h.coordinator.typed("typed1", text)); h.flush()
+        assertTrue(h.typed.isEmpty()) // Sending is not provider acceptance.
+        h.coordinator.receive(delegation("provider1"))
+        h.function("servers", "r1", "provider1", "list_servers")
+        h.coordinator.receive(event("response.completed", "r1", "provider1"))
+        val first = h.rounds.single()
+        assertEquals("typed1", first.requestId)
+        assertEquals("typed1", first.input.requestId)
+        assertEquals(text, first.input.utterance)
+        assertTrue(first.input.typed)
+        h.coordinator.completed(first, listOf("""{"servers":[{"id":"local"}]}""")); h.flush()
+
+        h.function("sessions", "r2", "provider1", "list_sessions", """{"server_id":"local"}""")
+        h.coordinator.receive(event("response.completed", "r2", "provider1"))
+        val second = h.rounds.last()
+        assertEquals("typed1", second.requestId)
+        assertSame(first.input, second.input)
+        h.coordinator.completed(second, listOf("""{"sessions":["One","Two","Three"]}""")); h.flush()
+        val final = message("answer1", "One\nTwo\nThree")
+        h.coordinator.receive(event("response.output_item.done", "r3", "provider1", final))
+        h.coordinator.receive(event("response.completed", "r3", "provider1", output = JsonArray(listOf(final))))
+        h.coordinator.receive(event("response.completed", "r3", "provider1")); h.flush()
+        val answer = h.answers.single()
+        assertEquals("typed1", answer.requestId)
+        assertEquals("typed1", answer.typedItemId)
+        assertEquals(text, answer.requestText)
+        assertEquals("One\nTwo\nThree", answer.text)
+        assertEquals("typed1", (h.typed.single() as VoiceTextResult.Accepted).id)
+        assertFalse(h.coordinator.working)
+        assertEquals(3, h.sent.size)
+        assertTrue(h.sent.all { batch -> batch.count { it["type"] == JsonPrimitive("response.create") } == 1 })
+
+        assertTrue(h.coordinator.typed("typed2", "Теперь прочитай первую")); h.flush()
+        h.coordinator.receive(delegation("provider2", 600))
+        h.coordinator.receive(event("response.output_item.done", "r4", "provider2", message("answer2", "First session")))
+        h.coordinator.receive(event("response.completed", "r4", "provider2")); h.flush()
+        assertEquals(listOf("typed1", "typed2"), h.answers.map { it.typedItemId })
+        assertEquals("Теперь прочитай первую", h.answers.last().requestText)
+        assertEquals(listOf("typed1", "typed2"), h.typed.map { it.id })
+        assertTrue(h.typed.all { it is VoiceTextResult.Accepted })
+        assertFalse(h.coordinator.working)
+        assertEquals(4, h.sent.size)
+    }
+
+    @Test fun initialClientMarkerOnEitherEnvelopeAuthorizesOnlyItsTypedOwner() {
+        for (onDelegation in listOf(true, false)) {
+            val h = Harness()
+            h.coordinator.typed("typed", "Rename the selected session"); h.flush()
+            h.coordinator.receive(delegation("provider", response = "r1",
+                client = "response_typed".takeIf { onDelegation }))
+            h.coordinator.receive(event("response.created", "r1", "provider",
+                client = "response_typed".takeUnless { onDelegation }))
+            h.function("rename", "r1", "provider", "rename_session")
+            h.coordinator.receive(event("response.completed", "r1", "provider"))
+            val first = h.rounds.single()
+            assertEquals("typed", first.requestId)
+            assertEquals("Rename the selected session", first.input.utterance)
+            assertTrue(first.input.typed)
+            assertTrue(first.input.admissionCurrent())
+            h.coordinator.completed(first, listOf("{}")); h.flush()
+            val continuation = h.sent.last().last()["event_id"]!!.jsonPrimitive.content
+            h.coordinator.receive(delegation("provider_next", response = "r2", client = continuation))
+            h.function("read", "r2", "provider_next", "read_session")
+            h.coordinator.receive(event("response.completed", "r2", "provider_next"))
+            assertSame(first.input, h.rounds.last().input)
+            assertTrue(h.rounds.last().input.admissionCurrent())
+            h.coordinator.receive(transcript("later_audio", "Stop now", 400, 500))
+            assertFalse(first.input.admissionCurrent())
+        }
+    }
+
+    @Test fun inferredTypedOwnershipNeverGainsMutationAuthorityFromToolContinuation() {
+        val h = Harness()
+        h.coordinator.typed("typed", "Modify the selected session"); h.flush()
+        h.coordinator.receive(delegation("provider", response = "r1"))
+        h.function("first", "r1", "provider", "delegate")
+        h.coordinator.receive(event("response.completed", "r1", "provider"))
+        val first = h.rounds.single()
+        assertEquals("typed", first.requestId)
+        assertFalse(first.input.admissionCurrent())
+        h.coordinator.completed(first, listOf("{}")); h.flush()
+        val continuation = h.sent.last().last()["event_id"]!!.jsonPrimitive.content
+        h.coordinator.receive(delegation("provider_next", response = "r2", client = continuation))
+        h.function("second", "r2", "provider_next", "delegate")
+        h.coordinator.receive(event("response.completed", "r2", "provider_next"))
+        assertSame(first.input, h.rounds.last().input)
+        assertFalse(h.rounds.last().input.admissionCurrent())
+    }
+
+    @Test fun responseBeforeDelegationAndLateMetadataKeepExactRequestOwnership() {
+        for (tagged in listOf(true, false)) {
+            val h = Harness()
+            h.coordinator.typed("typed1", "Read the first session"); h.flush()
+            h.coordinator.receive(event("response.created", "r1", "provider1".takeIf { tagged },
+                client = "response_typed1"))
+            h.coordinator.receive(delegation("provider1", response = "r1"))
+            h.coordinator.receive(event("response.output_item.done", "r1", "provider1", message("m1", "First")))
+            h.coordinator.receive(event("response.completed", "r1", "provider1"))
+            assertEquals("typed1", h.answers.single().typedItemId)
+            assertFalse(h.coordinator.working)
+
+            h.coordinator.typed("typed2", "Read the second session"); h.flush()
+            h.coordinator.receive(delegation("provider1", response = "r1", client = "response_typed1"))
+            h.coordinator.receive(event("response.completed", "r1", "provider1"))
+            assertEquals(1, h.typed.size)
+            assertTrue(h.coordinator.working)
+            h.coordinator.receive(delegation("provider2", response = "r2", client = "response_typed2"))
+            h.coordinator.receive(event("response.output_item.done", "r2", "provider2", message("m2", "Second")))
+            h.coordinator.receive(event("response.completed", "r2", "provider2"))
+            assertEquals(listOf("typed1", "typed2"), h.answers.map { it.typedItemId })
+            assertEquals("Read the second session", h.answers.last().requestText)
+            assertFalse(h.coordinator.working)
+        }
+    }
+
+    @Test fun lateAudioBeforeOrAfterInferredDelegationCannotBorrowTypedAuthorityOrAnchor() {
+        for (beforeDelegation in listOf(true, false)) {
+            val h = Harness()
+            h.coordinator.typed("typed", "Modify session A"); h.flush()
+            if (beforeDelegation) h.coordinator.receive(transcript("late", "Modify session B"))
+            h.coordinator.receive(delegation("provider", response = "r1"))
+            if (!beforeDelegation) h.coordinator.receive(transcript("late", "Modify session B"))
+            h.function("mutate", "r1", "provider", "delegate")
+            h.coordinator.receive(event("response.completed", "r1", "provider"))
+            assertFalse(h.rounds.single().input.admissionCurrent())
+            assertEquals(VoiceTextProblem.UNCERTAIN, (h.typed.single() as VoiceTextResult.Failed).problem)
+            h.coordinator.completed(h.rounds.single(), listOf("{}")); h.flush()
+            h.coordinator.receive(event("response.output_item.done", "r2", "provider", message("m", "Unattributed")))
+            h.coordinator.receive(event("response.completed", "r2", "provider"))
+            assertTrue(h.answers.isEmpty())
+            assertFalse(h.coordinator.working)
+        }
+    }
+
+    @Test fun competingProviderDelegationsInvalidateEveryInferredRequest() {
+        val h = Harness()
+        h.coordinator.typed("typed", "Modify the selected session"); h.flush()
+        h.coordinator.receive(delegation("provider1", response = "r1"))
+        h.coordinator.receive(delegation("provider2", 600, response = "r2"))
+        h.function("f1", "r1", "provider1", "delegate")
+        h.coordinator.receive(event("response.completed", "r1", "provider1"))
+        h.function("f2", "r2", "provider2", "delegate")
+        h.coordinator.receive(event("response.completed", "r2", "provider2"))
+        assertEquals(listOf("typed", "provider2"), h.rounds.map { it.requestId })
+        assertTrue(h.rounds.none { it.input.admissionCurrent() })
+        assertEquals(VoiceTextProblem.UNCERTAIN, (h.typed.single() as VoiceTextResult.Failed).problem)
+        h.rounds.forEach { h.coordinator.completed(it, listOf("{}")) }; h.flush()
+        h.coordinator.receive(event("response.output_item.done", "r3", "provider1", message("m1", "Unknown first")))
+        h.coordinator.receive(event("response.completed", "r3", "provider1"))
+        h.coordinator.receive(event("response.output_item.done", "r4", "provider2", message("m2", "Unknown second")))
+        h.coordinator.receive(event("response.completed", "r4", "provider2"))
+        assertTrue(h.answers.isEmpty())
+        assertFalse(h.coordinator.working)
+    }
+
+    @Test fun queuedTypedInputCannotOwnDelegationBeforeItsCreateWasSent() {
+        val h = Harness(); h.voice("voice1")
+        h.coordinator.typed("typed", "Read a typed request"); h.flush()
+        h.coordinator.receive(transcript("other_audio", "Read another voice session", 400, 500))
+        h.coordinator.receive(delegation("voice2", 600, response = "r2"))
+        h.function("read", "r2", "voice2")
+        h.coordinator.receive(event("response.completed", "r2", "voice2"))
+        assertEquals("voice2", h.rounds.single().requestId)
+        assertFalse(h.rounds.single().input.typed)
+        assertTrue(h.typed.isEmpty())
+        assertTrue(h.sent.isEmpty())
+        h.coordinator.completed(h.rounds.single(), listOf("{}")); h.flush()
+        h.coordinator.receive(event("response.completed", "r3", "voice2"))
+        h.coordinator.receive(event("response.completed", "r1", "voice1")); h.flush()
+        assertEquals("Read a typed request", h.sent.last().first()["item"]!!.jsonObject["content"]!!
+            .jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun rejectedTypedCommandKeepsItsLateProviderIdsRetired() {
+        val h = Harness()
+        h.coordinator.typed("typed", "Modify this session"); h.flush()
+        val rejection = voiceClientRejection(VoiceEngine.LIVE, buildJsonObject {
+            put("type", "error")
+            putJsonObject("error") {
+                put("type", "invalid_request_error"); put("code", "invalid_value")
+                put("client_event_id", "response_typed")
+            }
+        }, true)!!
+        assertTrue(h.coordinator.reject(rejection))
+        h.coordinator.receive(delegation("late_provider", response = "late_response", client = "response_typed"))
+        h.function("late_tool", "late_response", "late_provider", "delegate")
+        h.coordinator.receive(event("response.completed", "late_response", "late_provider"))
+        assertTrue(h.rounds.isEmpty())
+        assertTrue(h.answers.isEmpty())
+        assertFalse(h.coordinator.working)
+        assertTrue(h.typed.single() is VoiceTextResult.Failed)
     }
 
     @Test fun exactTypedRejectionIsSpentAndDoesNotReplayAfterLaterEvents() {
@@ -354,6 +556,74 @@ class VoiceLiveResponsesCoordinatorTest {
         }, true)!!
         assertTrue(h.coordinator.reject(rejection))
         assertFalse(runningInput.admissionCurrent())
+    }
+
+    @Test fun supersededCreateRejectionCannotRetireTheNextNativeRound() {
+        val h = Harness(); h.voice(); h.function()
+        h.coordinator.receive(event("response.completed", "r1", "d1"))
+        h.coordinator.completed(h.rounds.last(), listOf("{}")); h.flush()
+        val oldCreate = h.sent.last().last()["event_id"]!!.jsonPrimitive.content
+        h.function("second", "r2", "d1")
+        h.coordinator.receive(event("response.completed", "r2", "d1"))
+        h.coordinator.completed(h.rounds.last(), listOf("{}")); h.flush()
+        h.function("third", "r3", "d1")
+        h.coordinator.receive(event("response.completed", "r3", "d1"))
+        val current = h.rounds.last().input
+        val rejection = voiceClientRejection(VoiceEngine.LIVE, buildJsonObject {
+            put("type", "error")
+            putJsonObject("error") {
+                put("type", "invalid_request_error"); put("code", "invalid_value")
+                put("client_event_id", oldCreate)
+            }
+        }, true)!!
+        assertFalse(h.coordinator.reject(rejection))
+        assertTrue(current.admissionCurrent())
+        assertTrue(h.coordinator.working)
+    }
+
+    @Test fun actualMediaPumpReleasesProviderTaggedTypedInputForNextSubmission() = runTest {
+        val repository = object : VoiceDelegationRepository {
+            override fun isCurrent(target: VoiceCodingTarget) = error("No fixed coding target")
+            override suspend fun preflight(target: VoiceCodingTarget, requireIdle: Boolean) = error("No coding preflight")
+            override suspend fun pending(target: VoiceCodingTarget): VoicePendingRequests = error("No coding reads")
+            override suspend fun admit(target: VoiceCodingTarget, promptId: String, text: String): VoicePromptAdmission =
+                error("No implicit coding admission")
+            override suspend fun reply(target: VoiceCodingTarget, promptId: String): VoiceCodingReply = error("No coding backend")
+        }
+        val executed = mutableListOf<String>()
+        val sent = mutableListOf<List<JsonObject>>()
+        val results = mutableListOf<VoiceTextResult>()
+        val answers = mutableListOf<VoiceBackendAnswer>()
+        val config = VoiceLiveResponsesConfig({ "Scope APPLICATION" }, JsonArray(emptyList())) { _, _, input ->
+            assertTrue(input.typed); assertEquals("List sessions", input.utterance)
+            executed += requireNotNull(input.requestId)
+            """{"sessions":[]}"""
+        }
+        val media = VoiceMediaCoordinator(this, repository, VoiceDelegationProtocol(json),
+            now = { testScheduler.currentTime }, report = {})
+        val identity = VoiceCallIdentity("typed_embedded", 1)
+        val attachment = media.attach(identity, null, VoiceEngine.LIVE, "webrtc", { true }, {}, {},
+            textResult = { results += it }, embeddedResponses = config, backendAnswer = { answers += it })
+        val pump = launch { attachment.pump { sent += it; true } }; runCurrent()
+        assertTrue(media.submitText(identity, "typed1", "List sessions")); runCurrent()
+        attachment.receive(delegation("provider1", response = "r1"))
+        attachment.receive(event("response.output_item.done", "r1", "provider1", tool("f1", "list_sessions")))
+        attachment.receive(event("response.completed", "r1", "provider1")); runCurrent()
+        assertEquals(listOf("typed1"), executed)
+        attachment.receive(event("response.output_item.done", "r2", "provider1", message("m1", "No sessions")))
+        attachment.receive(event("response.completed", "r2", "provider1")); runCurrent()
+        assertEquals("typed1", (results.single() as VoiceTextResult.Accepted).id)
+        assertEquals("List sessions", answers.single().requestText)
+        assertEquals("typed1", answers.single().typedItemId)
+        assertTrue(media.submitText(identity, "typed2", "Thanks")); runCurrent()
+        attachment.receive(delegation("provider2", 600, response = "r3"))
+        attachment.receive(event("response.output_item.done", "r3", "provider2", message("m2", "Welcome")))
+        attachment.receive(event("response.completed", "r3", "provider2")); runCurrent()
+        assertEquals(listOf("typed1", "typed2"), results.map { it.id })
+        assertEquals(listOf("typed1", "typed2"), answers.map { it.typedItemId })
+        assertEquals(3, sent.size)
+        media.close(); pump.join()
+        assertTrue(results.all { it is VoiceTextResult.Accepted })
     }
 
     @Test fun actualMediaPumpRunsNativeToolsWithoutTargetOrClientReasoningAndKeepsFinalObservation() = runTest {

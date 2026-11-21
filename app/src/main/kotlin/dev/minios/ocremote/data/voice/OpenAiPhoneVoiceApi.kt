@@ -22,12 +22,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Phone-owned OpenAI key -> short-lived Realtime credential -> existing media ticket.
@@ -46,10 +44,16 @@ class OpenAiPhoneVoiceApi internal constructor(
     private val json: Json,
     engineFactory: HttpClientEngineFactory<*> = OkHttp,
     private val now: () -> Long = System::currentTimeMillis,
-    private val reportLiveCleanup: (VoiceDiagnostic?) -> Unit = { failure ->
-        if (failure == null) dev.minios.ocremote.logging.AppLogger.d("Voice", "Direct Live session closure confirmed")
-        else dev.minios.ocremote.logging.AppLogger.e("Voice",
-            "Direct Live session closure unconfirmed " + failure.fields())
+    private val reportLiveCleanup: (VoiceLiveCleanupResult) -> Unit = { result ->
+        when (result.outcome) {
+            VoiceLiveCleanupOutcome.SESSION_CLOSED -> dev.minios.ocremote.logging.AppLogger.i("Voice",
+                "Direct Live session closure confirmed " + result.fields())
+            VoiceLiveCleanupOutcome.HANGUP_ACCEPTED, VoiceLiveCleanupOutcome.ALREADY_ABSENT ->
+                dev.minios.ocremote.logging.AppLogger.i("Voice",
+                    "Direct Live hangup acknowledged; finalization unconfirmed " + result.fields())
+            VoiceLiveCleanupOutcome.UNCONFIRMED -> dev.minios.ocremote.logging.AppLogger.e("Voice",
+                "Direct Live session closure unconfirmed " + result.fields())
+        }
     },
     network: VoiceProxyRepository? = null,
 ) : AutoCloseable {
@@ -57,6 +61,21 @@ class OpenAiPhoneVoiceApi internal constructor(
         this(json, engineFactory, now, network = null)
 
     private val clients = VoiceProviderClients(engineFactory, network)
+    private val liveClientLock = Any()
+    private var liveOwners = 0
+    private var closing = false
+
+    /** Owner disposal cannot tear down the HTTP pool before its captured Live cleanup finishes. */
+    private fun retainLiveClient(): () -> Unit {
+        synchronized(liveClientLock) { check(!closing); liveOwners++ }
+        val released = AtomicBoolean()
+        return {
+            if (released.compareAndSet(false, true)) synchronized(liveClientLock) {
+                liveOwners--
+                if (closing && liveOwners == 0) clients.close()
+            }
+        }
+    }
 
     suspend fun session(
         key: PhoneVoiceKey,
@@ -68,6 +87,7 @@ class OpenAiPhoneVoiceApi internal constructor(
     ): VoiceTicket {
         var stage = VoiceStage.CREDENTIAL
         try {
+            synchronized(liveClientLock) { check(!closing) }
             if (model == "gpt-live-1") return liveSession(key, model, session, transport, sdp, current)
             if (!supportedRealtimePhoneModel(model) || transport !in setOf("webrtc", "websocket"))
                 throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
@@ -165,6 +185,8 @@ class OpenAiPhoneVoiceApi internal constructor(
         }
         require(session["type"] == null && session["tools"] == null)
         checkCurrent(current)
+        val releaseClient = retainLiveClient()
+        var ticketOwnsClient = false
         var ownedId: String? = null
         try {
             val root = clients.current().preparePost(LIVE_SESSIONS) {
@@ -198,32 +220,31 @@ class OpenAiPhoneVoiceApi internal constructor(
             val text = answer.getValue("sdp").jsonPrimitive.content
             require(validSdp(text))
             checkCurrent(current)
-            return VoiceTicket("webrtc", sdp = text, release = { hangupLive(key, id) })
+            val cleanup = liveCleanup(key, id)
+            val ticket = VoiceTicket("webrtc", sdp = text,
+                release = { try { reportLiveCleanup(cleanup.close()) } finally { releaseClient() } },
+                providerClosed = cleanup::confirmFinalized)
+            ticketOwnsClient = true
+            return ticket
         } catch (e: Exception) {
-            ownedId?.let { hangupLive(key, it) }
+            ownedId?.let { reportLiveCleanup(liveCleanup(key, it).close()) }
             throw e
+        } finally {
+            if (!ticketOwnsClient) releaseClient()
         }
     }
 
-    private suspend fun hangupLive(key: PhoneVoiceKey, id: String) = withContext(NonCancellable) {
-        val failure = try {
-            withTimeout(5000) {
-                clients.current().preparePost("$LIVE_SESSIONS/$id/hangup") {
-                    header(HttpHeaders.Authorization, key.authorization())
-                    header(HttpHeaders.CacheControl, "no-store")
-                }.execute { response ->
-                    // A previously closed owned session is an idempotent successful cleanup.
-                    if (!response.status.isSuccess() && response.status.value != 404)
-                        throw voiceHttpFailure(response, VoiceStage.CLEANUP, json)
-                }
+    private fun liveCleanup(key: PhoneVoiceKey, id: String) = VoiceLiveCleanup {
+        clients.current().preparePost("$LIVE_SESSIONS/$id/hangup") {
+            header(HttpHeaders.Authorization, key.authorization())
+            header(HttpHeaders.CacheControl, "no-store")
+        }.execute { response ->
+            when {
+                response.status.isSuccess() -> VoiceLiveHangupResult.ACCEPTED
+                response.status.value == 404 -> VoiceLiveHangupResult.ALREADY_ABSENT
+                else -> throw voiceHttpFailure(response, VoiceStage.CLEANUP, json)
             }
-            null
-        } catch (error: Exception) {
-            // Reuse the closed diagnostic vocabulary; neither response bodies nor key values escape.
-            if (error is TimeoutCancellationException) VoiceDiagnostic(VoiceStage.CLEANUP, VoiceFault.TIMEOUT)
-            else voiceDiagnostic(error, VoiceStage.CLEANUP).copy(stage = VoiceStage.CLEANUP)
         }
-        reportLiveCleanup(failure)
     }
 
     private fun parseCredential(root: JsonObject, model: String): Credential {
@@ -259,7 +280,10 @@ class OpenAiPhoneVoiceApi internal constructor(
         throw voiceHttpFailure(response, stage, json)
     }
 
-    override fun close() = clients.close()
+    override fun close() = synchronized(liveClientLock) {
+        closing = true
+        if (liveOwners == 0) clients.close()
+    }
 
     companion object {
         private const val LIVE_SESSIONS = "https://api.openai.com/v1/live/sessions"

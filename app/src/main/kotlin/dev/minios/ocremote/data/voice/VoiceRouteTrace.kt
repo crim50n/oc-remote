@@ -9,13 +9,17 @@ import kotlin.coroutines.CoroutineContext
 
 /** Bounded, content-free diagnostics, retained only while DEBUG logging is selected. */
 internal enum class VoiceRouteStage {
-    CALL_START, CALL_READY, CALL_END, INPUT_RECEIVED, ASSISTANT_STARTED, MODEL_REQUEST,
+    CALL_START, CALL_READY, CALL_END, INPUT_RECEIVED, TYPED_SENT, TYPED_RESULT, RESPONSES_BOUND,
+    ASSISTANT_STARTED, MODEL_REQUEST,
     MODEL_RESPONSE, MODEL_TOOL_SELECTED, MODEL_ANSWER, TOOL_STARTED, TOOL_COMPLETED,
     TOOL_REJECTED, CODING_TARGET, CODING_QUEUED, CODING_PREFLIGHT, CODING_ADMIT,
     CODING_ACK, CODING_WAIT, CODING_INPUT_REQUIRED, CODING_FINISHED,
     CODING_RESULT_DELIVERY, BACKEND_CONNECTED, MCP_REQUEST, MCP_RESULT, TURN_FINISHED,
 }
 internal enum class VoiceRouteOutcome { STARTED, ACCEPTED, COMPLETED, WAITING, REJECTED, FAILED, CANCELLED }
+internal enum class VoiceResponsesCorrelation {
+    EXACT_CLIENT, EXACT_RESPONSE, DELEGATION, SERIAL_INFERENCE, AMBIGUOUS,
+}
 
 /**
  * Requests and call identities are hashed independently, not persisted verbatim. The raw
@@ -43,6 +47,9 @@ internal object VoiceRouteTrace {
         source: VoiceReasoningSource? = null,
         reason: VoiceDelegationFailure.Reason? = null,
         argumentReason: VoiceToolArgumentReason? = null,
+        delegation: String? = null,
+        response: String? = null,
+        correlation: VoiceResponsesCorrelation? = null,
     ): DiagnosticLogEntry {
         val fields = linkedMapOf<String, String>()
         if (request != null) fields["request"] = fingerprint(request)
@@ -51,6 +58,9 @@ internal object VoiceRouteTrace {
         if (server != null) fields["server"] = fingerprint(server)
         if (session != null) fields["session"] = fingerprint(session)
         if (model != null) fields["model"] = fingerprint(model)
+        if (delegation != null) fields["delegation"] = fingerprint(delegation)
+        if (response != null) fields["response"] = fingerprint(response)
+        if (correlation != null) fields["correlation"] = correlation.name
         if (tool != null) fields["tool"] = when (tool) {
             "delegate", "read_session", "session_status", "list_sessions", "search_sessions" -> tool
             else -> "other"
@@ -80,8 +90,11 @@ internal object VoiceRouteTrace {
         source: VoiceReasoningSource? = null,
         reason: VoiceDelegationFailure.Reason? = null,
         argumentReason: VoiceToolArgumentReason? = null,
+        delegation: String? = null,
+        response: String? = null,
+        correlation: VoiceResponsesCorrelation? = null,
     ) = AppLogger.voiceRoute(entry(stage, outcome, request, call, prompt, server, session, model, tool,
-        source, reason, argumentReason))
+        source, reason, argumentReason, delegation, response, correlation))
 }
 
 /** Existing suspension points inherit the same opaque turn identifier, even after resumption. */

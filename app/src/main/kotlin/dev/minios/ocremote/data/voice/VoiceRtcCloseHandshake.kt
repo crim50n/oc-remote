@@ -13,16 +13,22 @@ import java.util.concurrent.atomic.AtomicBoolean
  * stop media first, then accept only the close acknowledgement or transport loss until release.
  * The transport owner retains its callbacks for this bounded handshake, even after End.
  */
-internal class VoiceRtcCloseHandshake(private val json: Json) {
+internal class VoiceRtcCloseHandshake(
+    private val json: Json,
+    private val confirmed: () -> Unit = {},
+) {
     enum class Message { FORWARD, CLOSED, IGNORED }
 
     private val started = AtomicBoolean()
     private val closing = AtomicBoolean()
+    private val finalized = AtomicBoolean()
     private val ended = CompletableDeferred<Unit>()
 
     fun receive(raw: String, active: Boolean): Message {
         val type = voiceEnvelope(json, raw)["type"]?.jsonPrimitive?.content
         if (type == "session.closed") {
+            // Transport loss ends the local wait, but only this provider event confirms finalization.
+            if (finalized.compareAndSet(false, true)) confirmed()
             ended.complete(Unit)
             return Message.CLOSED
         }

@@ -131,9 +131,14 @@ object AppLogger {
     internal fun voiceRoute(entry: DiagnosticLogEntry) {
         require(entry.category == "VoiceRoute" && entry.level == "DEBUG")
         require(entry.message.matches(Regex("[A-Z_]+:[A-Z_]+")))
-        require(entry.details.size <= 9 && entry.details.all { (key, value) ->
-            key in setOf("request", "prompt", "call", "server", "session", "model", "tool", "source", "reason") &&
-                value.matches(Regex("[A-Za-z0-9_:-]{1,40}"))
+        require(entry.details.size <= 12 && entry.details.all { (key, value) ->
+            when (key) {
+                "delegation", "response" -> value.matches(Regex("[0-9a-f]{16}"))
+                "correlation" -> value in setOf(
+                    "EXACT_CLIENT", "EXACT_RESPONSE", "DELEGATION", "SERIAL_INFERENCE", "AMBIGUOUS")
+                else -> key in setOf("request", "prompt", "call", "server", "session", "model",
+                    "tool", "source", "reason") && value.matches(Regex("[A-Za-z0-9_:-]{1,40}"))
+            }
         })
         if (shouldPersist("DEBUG")) queue.trySend(WriterCommand.Entry(entry))
     }

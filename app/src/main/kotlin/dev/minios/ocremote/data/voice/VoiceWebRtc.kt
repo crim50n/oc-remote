@@ -33,7 +33,8 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
         val gathered = CompletableDeferred<Unit>()
         val connected = CompletableDeferred<Unit>()
         val dataOpen = CompletableDeferred<Unit>()
-        val closeHandshake = VoiceRtcCloseHandshake(json)
+        val cleanupTicket = java.util.concurrent.atomic.AtomicReference<VoiceTicket?>()
+        val closeHandshake = VoiceRtcCloseHandshake(json) { cleanupTicket.get()?.confirmProviderClosed() }
         val disposing = java.util.concurrent.atomic.AtomicBoolean()
         val meter = VoiceAudioMeter()
         var metering: Job? = null
@@ -195,7 +196,7 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
             }
             val handshake = VoiceRtcHandshake(rtcPeer, json, engine, signaling, model, session, ::live)
             mediaGate.set(VoiceRtcMediaGate(rtcPeer, ::live) { handshake.configured })
-            handshake.connect(broker)
+            handshake.connect { offer -> broker(offer).also { cleanupTicket.set(it) } }
             attachment?.let {
                 mediaScope.launch(VoiceTrace(VoiceStage.DELEGATION_MEDIA)) {
                     voiceStage(VoiceStage.DELEGATION_MEDIA) { it.pump { batch -> batch.all(rtcPeer::send) } }

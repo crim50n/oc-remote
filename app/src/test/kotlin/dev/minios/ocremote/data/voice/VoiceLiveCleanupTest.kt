@@ -25,7 +25,7 @@ class VoiceLiveCleanupTest {
     }
 
     @Test fun cancelledMediaOwnsItsKeyUntilOneAuthenticatedHangupFinishes() = runBlocking {
-        val reports = mutableListOf<VoiceDiagnostic?>()
+        val reports = mutableListOf<VoiceLiveCleanupResult>()
         val access = VoicePhoneAccess(this, { PhoneVoiceKeyRead.Available(key()) }, {}, {}, {})
         access.inspect(useSaved = true); yield()
         val mediaKey = access.acquireForMedia { true }
@@ -53,13 +53,13 @@ class VoiceLiveCleanupTest {
                 closed(mediaKey)
             }
             assertEquals(2, engine.requests.size)
-            assertEquals(listOf<VoiceDiagnostic?>(null), reports)
+            assertEquals(VoiceLiveCleanupOutcome.HANGUP_ACCEPTED, reports.single().outcome)
         } finally { access.close(); mediaKey.close() }
     }
 
-    @Test fun successfulAndAlreadyAbsentSessionsAreClosedOnceWithoutReadingResponseBodies() = runBlocking {
+    @Test fun acceptedAndAlreadyAbsentHangupsDoNotClaimFinalizationOrReadResponseBodies() = runBlocking {
         for (status in listOf(204, 404)) {
-            val reports = mutableListOf<VoiceDiagnostic?>()
+            val reports = mutableListOf<VoiceLiveCleanupResult>()
             val engine = FixtureEngine { request ->
                 if (request.url.encodedPath.endsWith("/hangup"))
                     FixtureResponse("private provider payload must not be needed", status)
@@ -72,13 +72,15 @@ class VoiceLiveCleanupTest {
                 }
             }
             assertEquals(2, engine.requests.size)
-            assertEquals(listOf<VoiceDiagnostic?>(null), reports)
+            assertEquals(if (status == 404) VoiceLiveCleanupOutcome.ALREADY_ABSENT
+                else VoiceLiveCleanupOutcome.HANGUP_ACCEPTED, reports.single().outcome)
+            assertEquals(1, reports.single().attempts)
         }
     }
 
-    @Test fun httpFailuresExposeStatusAndSafeClassificationWithoutRetryOrProviderContent() = runBlocking {
-        for (status in listOf(401, 403, 429, 503)) {
-            val reports = mutableListOf<VoiceDiagnostic?>()
+    @Test fun permanentHttpFailuresExposeStatusWithoutRetryOrProviderContent() = runBlocking {
+        for (status in listOf(400, 401, 403, 405, 501)) {
+            val reports = mutableListOf<VoiceLiveCleanupResult>()
             val engine = FixtureEngine { request ->
                 if (request.url.encodedPath.endsWith("/hangup"))
                     FixtureResponse("""{"error":{"code":"invalid_api_key","message":"fixture-voice-key-only sess_cleanup_fixture https://private.example"}}""", status)
@@ -91,7 +93,7 @@ class VoiceLiveCleanupTest {
                 }
             }
             assertEquals(2, engine.requests.size)
-            val diagnostic = requireNotNull(reports.single())
+            val diagnostic = requireNotNull(reports.single().diagnostic)
             assertEquals(VoiceStage.CLEANUP, diagnostic.stage)
             assertEquals(status, diagnostic.httpStatus)
             for (secret in listOf("fixture-voice-key-only", "sess_cleanup_fixture", "private.example")) {
@@ -102,7 +104,7 @@ class VoiceLiveCleanupTest {
     }
 
     @Test fun prematureKeyErasureIsDiagnosedLocallyWithoutSendingAnUnauthenticatedRequest() = runBlocking {
-        val reports = mutableListOf<VoiceDiagnostic?>()
+        val reports = mutableListOf<VoiceLiveCleanupResult>()
         val engine = FixtureEngine { FixtureResponse(created()) }
         OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine), reportLiveCleanup = reports::add).use { api ->
             key().use { key ->
@@ -112,7 +114,7 @@ class VoiceLiveCleanupTest {
             }
         }
         assertEquals(1, engine.requests.size)
-        val diagnostic = requireNotNull(reports.single())
+        val diagnostic = requireNotNull(reports.single().diagnostic)
         assertEquals(VoiceStage.CLEANUP, diagnostic.stage)
         assertEquals(VoiceFault.AUTH, diagnostic.fault)
         assertNull(diagnostic.httpStatus)
@@ -121,7 +123,7 @@ class VoiceLiveCleanupTest {
 
     @Test fun networkAndTimeoutFailuresUseExistingSafeDiagnostics() = runBlocking {
         for (timeout in listOf(false, true)) {
-            val reports = mutableListOf<VoiceDiagnostic?>()
+            val reports = mutableListOf<VoiceLiveCleanupResult>()
             val engine = FixtureEngine { request ->
                 if (request.url.encodedPath.endsWith("/hangup")) {
                     if (timeout) withTimeout(1) { awaitCancellation() }
@@ -134,8 +136,10 @@ class VoiceLiveCleanupTest {
                     ticket.close()
                 }
             }
-            assertEquals(2, engine.requests.size)
-            val diagnostic = requireNotNull(reports.single())
+            assertEquals(3, engine.requests.size)
+            assertEquals(VoiceLiveCleanupOutcome.UNCONFIRMED, reports.single().outcome)
+            assertEquals(2, reports.single().attempts)
+            val diagnostic = requireNotNull(reports.single().diagnostic)
             assertEquals(VoiceStage.CLEANUP, diagnostic.stage)
             assertEquals(if (timeout) VoiceFault.TIMEOUT else VoiceFault.NETWORK, diagnostic.fault)
             assertFalse(diagnostic.fields().contains("private.example"))
@@ -144,7 +148,7 @@ class VoiceLiveCleanupTest {
     }
 
     @Test fun cancellationAfterCreatingOwnedSessionStillClosesItWithTheCapturedKey() = runBlocking {
-        val reports = mutableListOf<VoiceDiagnostic?>()
+        val reports = mutableListOf<VoiceLiveCleanupResult>()
         var current = true
         val engine = FixtureEngine { request ->
             if (request.url.encodedPath.endsWith("/hangup")) {
@@ -162,6 +166,71 @@ class VoiceLiveCleanupTest {
             }
         }
         assertEquals(2, engine.requests.size)
-        assertEquals(listOf<VoiceDiagnostic?>(null), reports)
+        assertEquals(VoiceLiveCleanupOutcome.HANGUP_ACCEPTED, reports.single().outcome)
+    }
+
+    @Test fun transientFailureRetriesOnlyTheSameOwnedHangupWithTheCapturedKey() = runBlocking {
+        val reports = mutableListOf<VoiceLiveCleanupResult>()
+        var hangups = 0
+        val engine = FixtureEngine { request ->
+            assertEquals("api.openai.com", request.url.host)
+            assertEquals("Bearer fixture-voice-key-only", request.headers[HttpHeaders.Authorization])
+            when (request.url.encodedPath) {
+                "/v1/live/sessions" -> FixtureResponse(created())
+                "/v1/live/sessions/sess_cleanup_fixture/hangup" -> {
+                    hangups++
+                    if (hangups == 1) FixtureResponse("""{"error":{"code":"server_error"}}""", status = 503)
+                    else FixtureResponse("", status = 204)
+                }
+                else -> error("Cleanup must not create a replacement or query invented status")
+            }
+        }
+        OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine), reportLiveCleanup = reports::add).use { api ->
+            key().use { key ->
+                val ticket = api.session(key, "gpt-live-1", config, "webrtc", sdp) { true }
+                ticket.close(); ticket.close()
+            }
+        }
+        assertEquals(3, engine.requests.size)
+        assertEquals(2, hangups)
+        assertEquals(VoiceLiveCleanupOutcome.HANGUP_ACCEPTED, reports.single().outcome)
+        assertEquals(2, reports.single().attempts)
+    }
+
+    @Test fun observedSessionClosedSkipsHttpAndIsTheOnlyFinalizationConfirmation() = runBlocking {
+        val reports = mutableListOf<VoiceLiveCleanupResult>()
+        val engine = FixtureEngine { request ->
+            assertEquals("/v1/live/sessions", request.url.encodedPath)
+            FixtureResponse(created())
+        }
+        OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine), reportLiveCleanup = reports::add).use { api ->
+            key().use { key ->
+                val ticket = api.session(key, "gpt-live-1", config, "webrtc", sdp) { true }
+                val handshake = VoiceRtcCloseHandshake(json, ticket::confirmProviderClosed)
+                handshake.receive("""{"type":"session.closed"}""", active = false)
+                handshake.transportClosed()
+                ticket.close(); ticket.close()
+            }
+        }
+        assertEquals(1, engine.requests.size)
+        assertEquals(VoiceLiveCleanupOutcome.SESSION_CLOSED, reports.single().outcome)
+        assertEquals(0, reports.single().attempts)
+    }
+
+    @Test fun disposingApiRetainsItsPoolUntilCapturedTicketCleanupFinishes() = runBlocking {
+        val reports = mutableListOf<VoiceLiveCleanupResult>()
+        val engine = FixtureEngine { request ->
+            if (request.url.encodedPath.endsWith("/hangup")) FixtureResponse("", status = 204)
+            else FixtureResponse(created())
+        }
+        val api = OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine), reportLiveCleanup = reports::add)
+        key().use { key ->
+            val ticket = api.session(key, "gpt-live-1", config, "webrtc", sdp) { true }
+            api.close()
+            ticket.close()
+            assertEquals(VoiceLiveCleanupOutcome.HANGUP_ACCEPTED, reports.single().outcome)
+        }
+        api.close()
+        assertEquals(2, engine.requests.size)
     }
 }

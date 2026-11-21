@@ -21,6 +21,9 @@ import kotlinx.serialization.json.*
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @Serializable
 data class VoiceModel(
@@ -44,9 +47,18 @@ class VoiceTicket internal constructor(
     val token: String? = null,
     val expiresAt: Long? = null,
     private val release: (suspend () -> Unit)? = null,
+    private val providerClosed: (() -> Unit)? = null,
 ) {
-    private val released = java.util.concurrent.atomic.AtomicBoolean()
-    suspend fun close() { if (released.compareAndSet(false, true)) release?.invoke() }
+    private val releaseLock = Mutex()
+    private var released = false
+    internal fun confirmProviderClosed() { providerClosed?.invoke() }
+    // Every closer waits for the same bounded release before its owner may erase the key.
+    // A cancelled owner must not skip cleanup or race another closer's in-flight hangup.
+    suspend fun close() = withContext(NonCancellable) {
+        releaseLock.withLock {
+            if (!released) { released = true; release?.invoke() }
+        }
+    }
     override fun toString() = "VoiceTicket(redacted)"
 }
 

@@ -98,4 +98,16 @@ class VoiceRtcCloseHandshakeTest {
         assertTrue(released)
         assertEquals(0L, currentTime)
     }
+
+    @Test fun onlySessionClosedConfirmsFinalizationAndItsConfirmationSurvivesTransportLoss() = runTest {
+        var confirmations = 0
+        val handshake = VoiceRtcCloseHandshake(Json) { confirmations++ }
+        handshake.receive("""{"type":"session.started"}""", active = true)
+        handshake.transportClosed()
+        assertEquals(0, confirmations)
+        handshake.receive("""{"type":"session.closed"}""", active = false)
+        handshake.receive("""{"type":"session.closed"}""", active = false)
+        handshake.transportClosed()
+        assertEquals(1, confirmations)
+    }
 }
