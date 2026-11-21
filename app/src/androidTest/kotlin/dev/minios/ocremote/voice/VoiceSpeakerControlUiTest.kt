@@ -38,7 +38,7 @@ class VoiceSpeakerControlUiTest {
             }
         }
         speaker(R.string.voice_speaker_on).assertIsDisplayed().assertIsEnabled()
-            .assertIsOff().assertIsNotSelected().assertWidthIsEqualTo(64.dp).assertHeightIsEqualTo(64.dp)
+            .assertIsOff().assertIsNotSelected().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
             .performClick()
         compose.runOnIdle { assertEquals(1, speakers) }
         // Clicking requests a route. Only the platform observation changes the selected state.
@@ -99,7 +99,7 @@ class VoiceSpeakerControlUiTest {
         compose.runOnIdle { assertEquals(1, starts); assertEquals(true, startWithSpeaker) }
     }
 
-    @Test fun connectedStatusIsIconOnlyButTransitionsErrorsAndAccessibilityStayAvailable() {
+    @Test fun compactStatusShowsListeningMuteAndErrorsWithoutLosingAccessibility() {
         val config = android.content.res.Configuration(context.resources.configuration).apply {
             setLocale(java.util.Locale.forLanguageTag("ru"))
         }
@@ -116,11 +116,11 @@ class VoiceSpeakerControlUiTest {
             } } }
         }
         compose.onNodeWithText(label(R.string.voice_active)).assertDoesNotExist()
-        compose.onNodeWithTag("voiceCallStatus").assertDoesNotExist()
+        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
         compose.onNodeWithContentDescription(label(R.string.voice_mute)).assertIsEnabled()
         compose.runOnIdle { state.value = state.value.copy(muted = true) }
-        compose.onNodeWithText(label(R.string.voice_muted)).assertDoesNotExist()
-        compose.onNodeWithTag("voiceCallStatus").assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_muted)).assertIsDisplayed()
+        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
         compose.onNodeWithContentDescription(label(R.string.voice_unmute)).assertIsEnabled()
         compose.onNodeWithContentDescription(label(R.string.voice_end)).assert(
             SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
@@ -131,8 +131,10 @@ class VoiceSpeakerControlUiTest {
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.CONNECTING) }
         compose.onNodeWithText(label(R.string.voice_connecting)).assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.ACTIVE, playbackLimited = true) }
-        compose.onNodeWithText(label(R.string.voice_playback_limited)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("voiceCallStatus").assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.voice_playback_limited_short)).assertIsDisplayed()
+        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
+        compose.onNodeWithTag("voiceCallErrorSummary").performClick()
+        compose.onNodeWithText(label(R.string.voice_playback_limited)).assertIsDisplayed()
     }
 
     private fun capture(name: String) {

@@ -99,10 +99,13 @@ class VoiceAssistantTest {
         }
     }
 
-    @Test fun interruptSessionIsExplicitlyScopedAndRequiresNativeConfirmation() {
+    @Test fun interruptSessionIsExplicitlyScopedWithoutExtraConfirmation() {
         val tools = VoiceAssistantProtocol.tools.associateBy { it["name"]!!.jsonPrimitive.content }
         val interrupt = tools.getValue("interrupt_session")
-        assertTrue(interrupt["description"]!!.jsonPrimitive.content.contains("native app"))
+        val description = interrupt["description"]!!.jsonPrimitive.content
+        assertTrue(description.contains("explicit user intent"))
+        assertTrue(description.contains("exact server/session IDs"))
+        assertFalse(description.contains("confirmation"))
         VoiceAssistantProtocol.validate("interrupt_session", buildJsonObject {
             put("server_id", "server_one"); put("session_id", "ses_target")
         })

@@ -32,13 +32,14 @@ class VoicePresentationRegressionTest {
         val image = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, name).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
-    private fun assertHero() {
-        val orb = compose.onNodeWithTag("voiceOrbPosition").getUnclippedBoundsInRoot()
-        assertTrue("Untouched initial sphere must be large: $orb", orb.right - orb.left > 200.dp)
+    private fun assertCompact() {
+        compose.onNodeWithTag("voiceCompactOrb").assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
         compose.onNodeWithTag("voiceTranscriptViewport").assertDoesNotExist()
+        compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
+        compose.onNodeWithTag("voiceOrbGestureSurface").assertDoesNotExist()
     }
 
-    @Test fun transientInitializationProblemCannotCollapseAnUntouchedIdleOrb() {
+    @Test fun transientInitializationProblemKeepsCompactControlsWithoutText() {
         compose.mainClock.autoAdvance = false
         val state = mutableStateOf(VoiceUiState(loaded = true, phase = VoicePhase.LOADING))
         compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(360.dp, 740.dp)) {
@@ -48,7 +49,7 @@ class VoicePresentationRegressionTest {
         compose.runOnIdle { state.value = state.value.copy(selected = "gpt-live-1", phase = VoicePhase.IDLE) }
         settle()
         capture("fresh-idle.png")
-        assertHero()
+        assertCompact()
         compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
     }
 
@@ -59,7 +60,7 @@ class VoicePresentationRegressionTest {
                 transcript = listOf(VoiceTranscriptMessage(1, VoiceTranscriptRole.USER, "Previous typed question", VoiceTranscriptOrigin.TEXT))), setup)
         } } }
         settle()
-        assertHero()
+        assertCompact()
     }
 
     @Test fun idleOrbAnimatesWithoutStartingAudio() {
@@ -81,7 +82,7 @@ class VoicePresentationRegressionTest {
         assertNotEquals("The visible sphere must keep a quiet internal animation before Start", first, points())
     }
 
-    @Test fun newSessionCannotInheritAnotherSessionsExpandedOrb() {
+    @Test fun newSessionCannotInheritAnotherSessionsExpandedTextMode() {
         compose.mainClock.autoAdvance = false
         val scope = mutableStateOf(setup)
         val state = mutableStateOf(VoiceUiState(selected = "gpt-live-1", phase = VoicePhase.ACTIVE,
@@ -89,42 +90,32 @@ class VoicePresentationRegressionTest {
         compose.setContent { OpenCodeTheme { Box(Modifier.size(360.dp, 740.dp)) {
             VoiceCallSurface(state.value, scope.value)
         } } }
-        settle(); assertHero()
-        compose.onNodeWithTag("voiceOrbPosition").performClick(); settle()
+        settle(); assertCompact()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick(); settle()
         compose.onNodeWithTag("voiceTranscriptViewport").assertIsDisplayed()
         compose.runOnIdle {
             scope.value = setup.copy(launch = setup.launch!!.copy(sessionId = "second"))
             state.value = VoiceUiState(selected = "gpt-live-1")
         }
         settle()
-        assertHero()
+        assertCompact()
     }
-    @Test fun downwardHeroDragIsBlockedAndSmallOrbCannotDescendBelowHeroCenter() {
-        compose.mainClock.autoAdvance = false
-        compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(360.dp, 740.dp)) {
-            VoiceCallSurface(VoiceUiState(selected = "gpt-live-1"), setup)
+    @Test fun textExpansionAndMinimizeNeverInvokeMediaActions() {
+        var closes = 0
+        var media = 0
+        compose.setContent { OpenCodeTheme { Box(Modifier.size(360.dp, 640.dp)) {
+            VoiceCallSurface(VoiceUiState(phase = VoicePhase.ACTIVE), setup,
+                onClose = { closes++ }, onEnd = { media++ }, onMute = { media++ }, onStart = { media++ })
         } } }
-        settle()
-        val orb = compose.onNodeWithTag("voiceOrbPosition")
-        val original = orb.getUnclippedBoundsInRoot()
-        val surface = compose.onNodeWithTag("voiceOrbGestureSurface")
-        fun center() = orb.fetchSemanticsNode().boundsInRoot.center - surface.fetchSemanticsNode().boundsInRoot.topLeft
-        surface.performTouchInput { down(center()); moveBy(Offset(0f, 100f), 80) }
-        compose.mainClock.advanceTimeByFrame()
-        assertEquals("No downward travel even while held", original, orb.getUnclippedBoundsInRoot())
-        surface.performTouchInput { moveBy(Offset(0f, 600f), 300); up() }; settle()
-        assertEquals(original, orb.getUnclippedBoundsInRoot())
-        compose.onNodeWithTag("voiceTranscriptViewport").assertDoesNotExist()
-        surface.performTouchInput { down(center()); moveBy(Offset(0f, -600f), 400); up() }; settle()
-        assertTrue(orb.getUnclippedBoundsInRoot().right - orb.getUnclippedBoundsInRoot().left <= 81.dp)
-        surface.performTouchInput { down(center()); moveBy(Offset(0f, 800f), 450); up() }; settle()
-        val moved = orb.getUnclippedBoundsInRoot()
-        assertTrue("Free small orb remains small", moved.right - moved.left <= 81.dp)
-        assertTrue("Free placement cannot descend below the original hero center",
-            (moved.top + moved.bottom) / 2f <= (original.top + original.bottom) / 2f + 1.dp)
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        settle(); assertHero()
-        capture("no-downward-dock.png")
+        assertCompact()
+        val controls = compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        compose.onNodeWithTag("voiceTextInput").assertIsDisplayed()
+        assertEquals(controls, compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot())
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        assertCompact()
+        compose.onNodeWithTag("voiceCompactCollapse").performClick()
+        compose.runOnIdle { assertEquals(1, closes); assertEquals(0, media) }
     }
 
     @Test fun voiceTurnsPreservePlacementAndOnlySentTextRevealsAutomatically() {
@@ -133,31 +124,31 @@ class VoicePresentationRegressionTest {
         compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(360.dp, 740.dp)) {
             VoiceCallSurface(state.value, setup)
         } } }
-        settle(); assertHero()
+        settle(); assertCompact()
         compose.runOnIdle { state.value = state.value.copy(transcript = listOf(
             VoiceTranscriptMessage(1, VoiceTranscriptRole.ASSISTANT, "Private reasoning", VoiceTranscriptOrigin.TEXT))) }
-        settle(); assertHero()
+        settle(); assertCompact()
         compose.runOnIdle { state.value = state.value.copy(transcript = state.value.transcript +
             VoiceTranscriptMessage(2, VoiceTranscriptRole.USER, "Проверь проект")) }
-        settle(); assertHero()
+        settle(); assertCompact()
         compose.runOnIdle { state.value = state.value.copy(transcript = state.value.transcript +
             VoiceTranscriptMessage(3, VoiceTranscriptRole.ASSISTANT, "Проверяю текущую сессию.")) }
-        settle(); assertHero()
-        compose.onNodeWithTag("voiceOrbPosition").performClick(); settle()
+        settle(); assertCompact()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick(); settle()
         compose.onAllNodesWithTag("voiceTranscriptViewport").assertCountEquals(1)
         compose.onNodeWithText("Private reasoning").assertDoesNotExist()
         compose.onNodeWithText("Проверь проект").assertIsDisplayed()
-        val orb = compose.onNodeWithTag("voiceOrbPosition")
+        val orb = compose.onNodeWithTag("voiceCompactOrb")
         val expanded = orb.getUnclippedBoundsInRoot()
         compose.runOnIdle { state.value = state.value.copy(transcript = state.value.transcript +
             VoiceTranscriptMessage(4, VoiceTranscriptRole.ASSISTANT, "Готово.")) }
         settle(); assertEquals(expanded, orb.getUnclippedBoundsInRoot())
         capture("voice-manually-revealed.png")
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        settle(); assertHero()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        settle(); assertCompact()
         compose.runOnIdle { state.value = state.value.copy(transcript = state.value.transcript +
             VoiceTranscriptMessage(5, VoiceTranscriptRole.USER, "Продолжим голосом")) }
-        settle(); assertHero()
+        settle(); assertCompact()
         compose.runOnIdle { state.value = state.value.copy(textSentCount = 1, transcript = state.value.transcript +
             VoiceTranscriptMessage(6, VoiceTranscriptRole.USER, "Теперь текстом", VoiceTranscriptOrigin.TEXT)) }
         settle()
@@ -168,33 +159,34 @@ class VoicePresentationRegressionTest {
 
     @Test fun newCallGenerationResetsPreviousPresentationWithoutChangingInputPermissions() {
         compose.mainClock.autoAdvance = false
-        val state = mutableStateOf(VoiceUiState(selected = "gpt-live-1"))
+        val state = mutableStateOf(VoiceUiState(selected = "gpt-live-1", phase = VoicePhase.ACTIVE))
         compose.setContent { OpenCodeTheme { Box(Modifier.size(360.dp, 740.dp)) {
             VoiceCallSurface(state.value, setup)
         } } }
         settle()
-        compose.onNodeWithTag("voiceOrbPosition").performClick(); settle()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick(); settle()
         compose.onNodeWithTag("voiceTranscriptViewport").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.CONNECTING, callGeneration = 1) }
-        settle(); assertHero()
+        settle(); assertCompact()
         compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.ACTIVE) }
-        settle(); assertHero()
+        settle(); assertCompact()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick(); settle()
         compose.onNodeWithTag("voiceTextInput").assertIsEnabled()
     }
 
-    @Test fun visibleErrorDoesNotReplaceTheHeroWithAnEmptyConversation() {
+    @Test fun visibleErrorKeepsCompactControlsWithoutAnEmptyConversation() {
         compose.mainClock.autoAdvance = false
         val state = mutableStateOf(VoiceUiState(selected = "gpt-live-1", error = VoiceFailure.Reason.CONNECTION))
         compose.setContent { OpenCodeTheme { Box(Modifier.size(360.dp, 740.dp)) {
             VoiceCallSurface(state.value, setup)
         } } }
         settle()
-        assertHero()
-        compose.onNodeWithTag("voiceCallNotice").assertIsDisplayed()
+        assertCompact()
+        compose.onNodeWithTag("voiceCallErrorSummary").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(error = null) }
-        settle(); assertHero()
-        compose.onNodeWithTag("voiceCallNotice").assertDoesNotExist()
+        settle(); assertCompact()
+        compose.onNodeWithTag("voiceCallErrorSummary").assertDoesNotExist()
     }
 
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import dev.minios.ocremote.data.voice.*
 import dev.minios.ocremote.ui.screens.server.*
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
@@ -123,37 +124,35 @@ class VoiceOrbDragUiTest {
         capture("floating-position-restored.png")
     }
 
-    @Test fun smallTranscriptOrbMovesInBothAxesAndNewAnswersKeepItsPlacement() {
+    @Test fun floatingPositionSurvivesOpeningAndClosingExpandedTextControls() {
         compose.mainClock.autoAdvance = false
         val position = VoiceOrbPlacement().apply { bind("call-a") }
+        val expanded = mutableStateOf(false)
         val state = mutableStateOf(VoiceUiState(selected = "gpt-live-1", phase = VoicePhase.ACTIVE))
         val setup = VoiceSetupState(preferencesLoaded = true, preferredModel = "gpt-live-1")
         compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(400.dp, 740.dp)) {
-            VoiceCallSurface(state.value, setup, orbPlacement = position)
+            if (!expanded.value) VoiceFloatingOrb(state.value, position, null, { expanded.value = true })
+            if (expanded.value) Dialog(onDismissRequest = { expanded.value = false }) {
+                VoiceModalFrame { VoiceCallSurface(state.value, setup, onClose = { expanded.value = false }) }
+            }
         } } }
         settle()
-        val hero = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
+        dragTo(orbCenter() + Offset(-110f, -160f))
+        val moved = compose.onNodeWithTag("voiceInAppOverlay").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
         settle()
-        val small = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
-        dragTo(orbCenter("voiceOrbPosition") + Offset(90f, 100f), "voiceOrbPosition")
-        val moved = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
-        assertTrue(moved.center.x > small.center.x + 20f)
-        assertTrue(moved.center.y > small.center.y + 20f)
-        assertEquals(small.width, moved.width, 1f)
+        compose.onNodeWithTag("voiceModalPanel").assertIsDisplayed()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick(); settle()
+        compose.onNodeWithTag("voiceTextInput").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = state.value.copy(textSentCount = 1, transcript = listOf(
-                VoiceTranscriptMessage(1, VoiceTranscriptRole.USER, "Keep this sphere position", VoiceTranscriptOrigin.TEXT),
-                VoiceTranscriptMessage(2, VoiceTranscriptRole.ASSISTANT, "The conversation continues.")))
+            state.value = state.value.copy(transcript = listOf(
+                VoiceTranscriptMessage(1, VoiceTranscriptRole.ASSISTANT, "The conversation continues.")))
         }
         settle()
-        assertEquals(moved, compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot)
-        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        dragTo(Offset(root.width - 1f, root.height - 1f), "voiceOrbPosition")
-        val bounded = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
-        assertTrue(bounded.center.y <= hero.center.y + 1f)
-        assertEquals(small.width, bounded.width, 1f)
-        compose.onNodeWithTag("voiceTextInput").assertIsEnabled()
-        capture("transcript-orb-moved.png")
+        compose.onNodeWithTag("voiceCompactCollapse").performClick(); settle()
+        assertEquals(moved, compose.onNodeWithTag("voiceInAppOverlay").fetchSemanticsNode().boundsInRoot)
+        capture("floating-after-text-modal.png")
     }
+
+
 }

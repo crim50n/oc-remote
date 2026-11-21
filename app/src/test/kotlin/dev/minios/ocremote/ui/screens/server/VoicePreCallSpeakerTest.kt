@@ -26,7 +26,7 @@ class VoicePreCallSpeakerTest {
         val loaded = CompletableDeferred<Unit>()
         var calls = 0
         val controller = VoiceController(this, { loaded.await(); catalog },
-            { _, _, _, _, _, _, _ -> calls++ }, { true }, { 1 })
+            { _, _, _, _, _, _, _ -> calls++ }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         try {
             assertEquals(VoicePhase.LOADING, controller.state.value.phase)
@@ -46,7 +46,7 @@ class VoicePreCallSpeakerTest {
     @Test fun permissionDenialRetainsChoiceAndConnectingDoesNotEraseItBeforeAudioBinds() = runTest {
         val received = mutableListOf<Boolean>()
         val controller = VoiceController(this, { catalog },
-            { _, _, _, speaker, _, _, _ -> received += speaker; awaitCancellation() }, { true }, { 1 })
+            { _, _, _, speaker, _, _, _ -> received += speaker; awaitCancellation() }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         try {
             controller.toggleSpeaker()
@@ -67,7 +67,7 @@ class VoicePreCallSpeakerTest {
     @Test fun turningPreselectionOffBeforePermissionResultKeepsDefaultRouting() = runTest {
         val received = mutableListOf<Boolean>()
         val controller = VoiceController(this, { catalog },
-            { _, _, _, speaker, _, ready, _ -> received += speaker; ready(); awaitCancellation() }, { true }, { 1 })
+            { _, _, _, speaker, _, ready, _ -> received += speaker; ready(); awaitCancellation() }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         try {
             controller.toggleSpeaker()
@@ -96,7 +96,7 @@ class VoicePreCallSpeakerTest {
                     if (speaker) controller.audioRoutes.speaker(true)
                     ready(); awaitCancellation()
                 } finally { binding.close() }
-            }, { true }, { 1 })
+            }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         try {
             controller.toggleSpeaker()
@@ -117,7 +117,7 @@ class VoicePreCallSpeakerTest {
         val target = VoiceCodingTarget("server", ServerConnection("https://fixture.invalid", "Bearer FIXTURE"),
             ServerConnectionSnapshot(true, true, 1, 1), "session", VoiceCodingIdentity("/repo", "project", 1, "build", null))
         val controller = VoiceController(this, { catalog },
-            { _, _, _, _, _, _, _ -> error("Must stay on the selected execution route") }, { true }, { 1 })
+            { _, _, _, _, _, _, _ -> error("Must stay on the selected execution route") }, { true }, { 1 }).apply { credentialReady(true) }
         controller.executionRunner(object : VoiceExecutionRunner {
             override fun isCurrent(target: VoiceCodingTarget) = true
             override fun invalidate() = Unit

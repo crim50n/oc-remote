@@ -31,7 +31,7 @@ class VoiceModelChoicesTest {
         assertFalse(VoiceModelCallStatus.CONNECTED.blocked())
     }
     @Test fun deniedModelCannotStartFromSavedSelectionButNetworkFailureStillAllowsExplicitRetry() {
-        val initial = VoiceUiState(visible = true, loaded = true, selected = "gpt-live-1", models = listOf(model("gpt-live-1")))
+        val initial = VoiceUiState(visible = true, loaded = true, credentialReady = true, selected = "gpt-live-1", models = listOf(model("gpt-live-1")))
         assertTrue(initial.canStart)
         assertFalse(initial.copy(modelCallStatus = mapOf("gpt-live-1" to VoiceModelCallStatus.ACCESS_DENIED)).canStart)
         assertTrue(initial.copy(modelCallStatus = mapOf("gpt-live-1" to VoiceModelCallStatus.FAILED)).canStart)

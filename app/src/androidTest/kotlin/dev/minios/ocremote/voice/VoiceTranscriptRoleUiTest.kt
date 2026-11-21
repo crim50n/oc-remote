@@ -38,11 +38,11 @@ class VoiceTranscriptRoleUiTest {
         compose.onAllNodesWithTag("voiceTranscriptMessage-1").assertCountEquals(1)
         compose.onAllNodesWithText(context.getString(R.string.voice_transcript_user)).assertCountEquals(1)
     }
-    @Test fun realCallSurfaceOverlaysOrbOnRoleMessagesWithoutRedundantStatus() {
+    @Test fun compactCallSurfaceKeepsRoleMessagesBelowItsControls() {
         compose.mainClock.autoAdvance = false
         val messages = listOf(
             VoiceTranscriptMessage(1, VoiceTranscriptRole.USER, "Расскажи о текущей сессии."),
-            VoiceTranscriptMessage(2, VoiceTranscriptRole.ASSISTANT, "Это работа над Android-клиентом OC Remote. Настраиваем голосовую модель и отдельного текстового помощника."),
+            VoiceTranscriptMessage(2, VoiceTranscriptRole.ASSISTANT, "Это работа над Android-клиентом OC Remote. Настраиваем голосовой и текстовый режимы одного помощника."),
             VoiceTranscriptMessage(3, VoiceTranscriptRole.USER, "Попроси агента проверить тесты, не меняя файлы."),
             VoiceTranscriptMessage(4, VoiceTranscriptRole.ASSISTANT, "Передаю запрос выбранному помощнику."))
         val setup = VoiceSetupState(sessionTitle = "OC Remote", preferredModel = "gpt-live-1",
@@ -51,10 +51,10 @@ class VoiceTranscriptRoleUiTest {
             VoiceCallSurface(VoiceUiState(phase = VoicePhase.ACTIVE, selected = "gpt-live-1", transcript = messages), setup)
         } }
         compose.mainClock.advanceTimeBy(32)
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.mainClock.advanceTimeBy(600)
         compose.onAllNodesWithText(context.getString(R.string.voice_transcript_user)).assertCountEquals(2)
-        compose.onNodeWithTag("voiceCallStatus").assertDoesNotExist()
+        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
         val orb = compose.onNodeWithTag("voiceCallOrb", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val list = compose.onNodeWithTag("voiceTranscriptViewport")
         val scroll = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
@@ -65,13 +65,14 @@ class VoiceTranscriptRoleUiTest {
         assertEquals(0f, list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value(), 0.5f)
         val viewport = list.getUnclippedBoundsInRoot()
         val first = compose.onNodeWithTag("voiceTranscriptMessage-1").getUnclippedBoundsInRoot()
-        assertTrue("The transcript extends behind the orb", viewport.top <= orb.top && viewport.bottom > orb.bottom &&
-            viewport.left < orb.left && viewport.right > orb.right)
-        assertTrue("The first role message starts above the floating orb", first.top < orb.top)
-        assertTrue("Role messages continue behind the orb", messages.any { message ->
-            val bubble = compose.onNodeWithTag("voiceTranscriptMessage-${message.id}").getUnclippedBoundsInRoot()
-            bubble.top < orb.bottom && bubble.bottom > orb.top && bubble.left < orb.left && bubble.right > orb.right
-        })
+        val controls = compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot()
+        assertTrue("Role messages begin in their own scroll region below compact controls",
+            viewport.top >= controls.bottom && first.top >= viewport.top && orb.bottom <= viewport.top)
+        val originalControls = controls
+        list.performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(originalControls, compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot())
+        compose.onNodeWithTag("voiceCompactCollapse").assertIsDisplayed()
         val image = compose.onRoot().captureToImage().asAndroidBitmap()
         val dir = File(context.cacheDir, "voice-settings-verification").also { it.mkdirs() }
         File(dir, "call-transcript-roles.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }

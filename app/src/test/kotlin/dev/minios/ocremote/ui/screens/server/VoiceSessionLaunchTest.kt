@@ -52,7 +52,7 @@ class VoiceSessionLaunchTest {
 
     @Test fun setupHandoffRetainsExactLaunchAndReturnsToReadyWithoutAudioOrAnotherOptIn() {
         val setup = VoiceSetupState(launch = launch, editing = true, preferencesLoaded = true, preferredModel = "gpt-live")
-        val state = VoiceUiState(loaded = true, selected = "gpt-live", executionRequested = true,
+        val state = VoiceUiState(loaded = true, credentialReady = true, selected = "gpt-live", executionRequested = true,
             models = listOf(VoiceModel("gpt-live", "fixture", listOf("webrtc"), true)))
         assertTrue(voiceShowsSetup(setup, state, attempted = false))
         val resumed = setup.copy(editing = false)
@@ -63,7 +63,7 @@ class VoiceSessionLaunchTest {
         assertTrue(state.executionRequested)
         assertFalse(state.visible)
         assertEquals(VoicePhase.IDLE, state.phase) // Setup/resume alone never starts a call.
-        assertTrue(voiceShowsSetup(resumed.copy(launch = null), state, attempted = true))
+        assertFalse(voiceShowsSetup(resumed.copy(launch = null), state, attempted = true))
     }
 
     @Test fun missingArchivedMovedAndConfigurationAbaRetireTargetWithoutAutomaticRecovery() {

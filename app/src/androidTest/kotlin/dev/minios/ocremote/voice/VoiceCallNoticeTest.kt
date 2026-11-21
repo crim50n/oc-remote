@@ -159,6 +159,7 @@ class VoiceCallNoticeTest {
                 }
             }
         }
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertIsEnabled()
         compose.onAllNodesWithTag("voiceCallErrorSummary").assertCountEquals(1)
         compose.onNodeWithText(label(R.string.voice_text_failed)).assertDoesNotExist()

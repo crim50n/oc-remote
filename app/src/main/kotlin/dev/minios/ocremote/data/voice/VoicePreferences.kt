@@ -19,24 +19,23 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
     @Inject constructor(@ApplicationContext context: Context) : this(context.voicePreferencesStore)
 
     suspend fun read(): VoicePreferenceSelection {
-        val values = store.data.first()
-        val savedSource = values[SOURCE]
-        val source = savedSource?.let { saved -> VoiceCredentialSource.entries.firstOrNull { it.name == saved } }
-        return VoicePreferenceSelection(
-            source = source ?: VoiceCredentialSource.SERVER_BROKER,
-            serverModel = values[SERVER_MODEL],
-            phoneModel = values[PHONE_MODEL],
-            requiresSourceChoice = savedSource != null && source == null,
-        )
+        val saved = store.data.first()
+        // Audio is API-only. Retire old routing choices without substituting their server model
+        // for the user's API model, and without reading or activating a credential.
+        val values = if (saved[SOURCE] != null || saved[SERVER_MODEL] != null) store.edit {
+            it.remove(SOURCE)
+            it.remove(SERVER_MODEL)
+        } else saved
+        return VoicePreferenceSelection(phoneModel = values[PHONE_MODEL])
     }
 
-    suspend fun source(value: VoiceCredentialSource) {
-        store.edit { it[SOURCE] = value.name }
-    }
-
-    suspend fun model(source: VoiceCredentialSource, value: String) {
+    suspend fun model(value: String) {
         require(value.isNotBlank() && value.length <= 256)
-        store.edit { it[if (source == VoiceCredentialSource.PHONE_OPENAI_KEY) PHONE_MODEL else SERVER_MODEL] = value }
+        store.edit {
+            it[PHONE_MODEL] = value
+            it.remove(SOURCE)
+            it.remove(SERVER_MODEL)
+        }
     }
 
     suspend fun reasoning(): VoiceReasoningSelection {
@@ -94,12 +93,4 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
     }
 }
 
-data class VoicePreferenceSelection(
-    val source: VoiceCredentialSource = VoiceCredentialSource.SERVER_BROKER,
-    val serverModel: String? = null,
-    val phoneModel: String? = null,
-    val requiresSourceChoice: Boolean = false,
-) {
-    fun model(source: VoiceCredentialSource) =
-        if (source == VoiceCredentialSource.PHONE_OPENAI_KEY) phoneModel else serverModel
-}
+data class VoicePreferenceSelection(val phoneModel: String? = null)

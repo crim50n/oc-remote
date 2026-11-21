@@ -1,0 +1,597 @@
+package dev.minios.ocremote.voice
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.RectF
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.FloatingWindow
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.espresso.Espresso
+import dev.minios.ocremote.data.api.MessageImageCache
+import dev.minios.ocremote.data.api.OpenCodeApi
+import dev.minios.ocremote.data.repository.*
+import dev.minios.ocremote.data.voice.*
+import dev.minios.ocremote.di.NetworkModule
+import dev.minios.ocremote.domain.model.Session
+import dev.minios.ocremote.ui.navigation.Screen
+import dev.minios.ocremote.ui.navigation.voiceDialogDestination
+import dev.minios.ocremote.ui.navigation.voiceRouteForRequest
+import dev.minios.ocremote.ui.screens.server.*
+import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.*
+import org.junit.After
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+/** Real navigation dialogs + retained registry/controller; only FGS and media I/O are fakes. */
+class VoiceModalNavigationUiTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private lateinit var nav: NavHostController
+    private var dialogView: View? = null
+    private var clearDialogFocus: () -> Unit = {}
+    private var underlyingDisposals = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val nativeWorker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "voice-modal-test-native").apply { isDaemon = true }
+    }
+    private val evidenceDirectory by lazy { File(compose.activity.cacheDir, "voice-modal-ui").also { it.mkdirs() } }
+
+    @After fun stopNativeWorker() { nativeWorker.shutdownNow() }
+
+    @Test fun sessionStaysUnderModalAndMinimizeBackAndReopenRetainOneAdmittedCall() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = true) }
+        try {
+            host(call, "session")
+            compose.onNodeWithTag("openVoice").performClick()
+            assertModalOver("session")
+            compose.onNodeWithTag("voiceCompactOrb").assertWidthIsEqualTo(56.dp)
+            compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            compose.onNodeWithTag("voiceTextInput").performTextInput("Retained draft")
+            compose.onNodeWithTag("voiceTextInput").assertTextContains("Retained draft")
+            hideKeyboard()
+            screenshot("session-expanded.png")
+            compose.onNodeWithTag("voiceCompactCollapse").performClick()
+            compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
+            call.assertRetained()
+            compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
+            assertModalOver("session")
+            compose.onNodeWithTag("voiceTextInput").assertTextContains("Retained draft")
+            // Dialog has its own dispatcher. The Activity's dispatcher would bypass the
+            // focused dialog and can finish this one-destination test Activity instead.
+            Espresso.pressBack()
+            compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
+            compose.onNodeWithTag("session").assertIsDisplayed()
+            compose.runOnUiThread { assertFalse(compose.activity.isFinishing) }
+            call.assertRetained()
+            // Same entry route used by notification resume, including its frozen launch.
+            compose.runOnUiThread { nav.navigate(voiceRouteForRequest(call.runtime.state.value)) { launchSingleTop = true } }
+            assertModalOver("session")
+            compose.onNodeWithTag("voiceTextInput").assertTextContains("Retained draft")
+            compose.runOnIdle {
+                assertEquals(0, underlyingDisposals)
+                assertTrue(call.attachments.size >= 3)
+                assertTrue(call.attachments.all { it.controller === call.controller })
+            }
+            screenshot("session-reopened.png")
+        } finally { close(call) }
+    }
+
+    @Test fun globalCallKeepsHomeVisibleAndOutsideDismissDoesNotEndIt() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false) }
+        try {
+            host(call, "home")
+            compose.onNodeWithTag("openVoice").performClick()
+            assertModalOver("home")
+            val compactHeight = compose.onNodeWithTag("voiceModalPanel").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            compose.onNodeWithTag("voiceCompactEnd").assertIsDisplayed()
+            compose.onNodeWithTag("voiceTextSend").assertIsDisplayed()
+            val expandedHeight = compose.onNodeWithTag("voiceModalPanel").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+            assertTrue(expandedHeight >= compactHeight)
+            showKeyboardAndEnterDraft("A global draft")
+            screenshot("home-text-keyboard.png")
+            hideKeyboard()
+            stage("post-IME Compose assertions: before")
+            bounded("post-IME Compose assertions", 10_000) {
+                compose.onNodeWithTag("voiceTextInput").assertTextContains("A global draft")
+                compose.onNodeWithTag("voiceCompactEnd").assertIsDisplayed()
+                compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsEnabled()
+            }
+            stage("post-IME Compose assertions: after")
+            // A native touch outside the actual dialog content, not a direct dismiss callback.
+            tapOutsideDialog()
+            compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
+            compose.onNodeWithTag("home").assertIsDisplayed()
+            call.assertRetained()
+            compose.runOnIdle {
+                assertNull(call.runtime.state.value?.launch)
+                assertEquals(Screen.Voice.createRoute(), voiceRouteForRequest(call.runtime.state.value,
+                    VoiceSessionLaunch("different", "ses_other", "/other", null, 0, 0)))
+                assertEquals(0, underlyingDisposals)
+            }
+            screenshot("home-dismissed.png")
+        } finally { close(call) }
+    }
+
+    @Test fun shortWideModalAndResizedTextModeKeepNativeControlsAndComposerInsideTheCard() {
+        val height = mutableStateOf(360.dp)
+        val state = mutableStateOf(VoiceUiState(phase = VoicePhase.ACTIVE,
+            textDraft = "Long draft\n".repeat(12), transcript = (1..20).map {
+                VoiceTranscriptMessage(it.toLong(), VoiceTranscriptRole.ASSISTANT, "A readable reply $it. ".repeat(5))
+            }))
+        compose.setContent {
+            OpenCodeTheme(darkTheme = true) {
+                nav = rememberNavController()
+                NavHost(nav, startDestination = "session") {
+                    composable("session") { Text("Underlying session", Modifier.testTag("session")) }
+                    voiceDialogDestination {
+                        CompositionLocalProvider(LocalDensity provides Density(1f, 1.3f)) {
+                            Box(Modifier.width(560.dp).height(height.value)) {
+                                VoiceModalFrame { VoiceCallSurface(state.value, VoiceSetupState(), onClose = { nav.popBackStack() }) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.runOnUiThread { nav.navigate(Screen.Voice.createRoute()) }
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        for (available in listOf(360.dp, 280.dp, 360.dp)) {
+            compose.runOnIdle { height.value = available }
+            compose.waitForIdle()
+            val panel = compose.onNodeWithTag("voiceModalPanel").getUnclippedBoundsInRoot()
+            val controls = compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot()
+            val input = compose.onNodeWithTag("voiceTextInput").getUnclippedBoundsInRoot()
+            assertTrue(panel.bottom - panel.top < available)
+            assertTrue(controls.top >= panel.top && controls.bottom <= input.top)
+            assertTrue(input.bottom <= panel.bottom)
+            compose.onNodeWithTag("voiceCompactCollapse").assertIsDisplayed()
+            compose.onNodeWithTag("voiceCompactEnd").assertIsDisplayed()
+            compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithTag("voiceOrbGestureSurface").assertDoesNotExist()
+        }
+        screenshot("short-wide-resized.png")
+    }
+
+    private fun host(call: RetainedModalCall, base: String) {
+        underlyingDisposals = 0
+        compose.setContent {
+            OpenCodeTheme(darkTheme = true) {
+                nav = rememberNavController()
+                val active by call.runtime.state.collectAsState()
+                val entry by nav.currentBackStackEntryAsState()
+                Box(Modifier.fillMaxSize()) {
+                    NavHost(nav, startDestination = base) {
+                        composable(base) {
+                            DisposableEffect(Unit) { onDispose { underlyingDisposals++ } }
+                            Column(Modifier.fillMaxSize().background(Color(0xFF253A45)).testTag(base)
+                                .padding(20.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                                Text(if (base == "session") "Current coding session" else "Application home")
+                                Text("The current page remains under the voice card.")
+                                Button(onClick = { nav.navigate(voiceRouteForRequest(active)) { launchSingleTop = true } },
+                                    modifier = Modifier.testTag("openVoice")) { Text("Voice") }
+                            }
+                        }
+                        voiceDialogDestination { backStackEntry ->
+                            val factory = remember(backStackEntry) {
+                                object : ViewModelProvider.Factory {
+                                    @Suppress("UNCHECKED_CAST")
+                                    override fun <T : ViewModel> create(modelClass: Class<T>): T = call.attach() as T
+                                }
+                            }
+                            val model: VoiceViewModel = viewModel(viewModelStoreOwner = backStackEntry, factory = factory)
+                            val view = LocalView.current
+                            val focus = LocalFocusManager.current
+                            DisposableEffect(view) {
+                                dialogView = view
+                                clearDialogFocus = { focus.clearFocus() }
+                                onDispose { if (dialogView === view) dialogView = null }
+                            }
+                            VoiceScreen(onNavigateBack = { nav.popBackStack() }, onOpenSession = { nav.popBackStack() },
+                                viewModel = model, callSnapshot = active)
+                        }
+                    }
+                    if (entry?.destination?.route != Screen.Voice.routePattern) VoiceInAppOverlay(
+                        active, call.registry, onOpen = { nav.navigate(voiceRouteForRequest(it)) { launchSingleTop = true } })
+                }
+            }
+        }
+    }
+
+    private fun assertModalOver(base: String) {
+        compose.onNode(isDialog()).assertExists()
+        compose.onNodeWithTag(base).assertIsDisplayed()
+        compose.onNodeWithTag("voiceModalPanel").assertIsDisplayed()
+        compose.onNodeWithTag("voiceOrbGestureSurface").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(nav.currentDestination is FloatingWindow); assertEquals(0, underlyingDisposals) }
+        val panel = compose.onNodeWithTag("voiceModalPanel").getUnclippedBoundsInRoot()
+        val page = compose.onNodeWithTag(base).getUnclippedBoundsInRoot()
+        assertTrue("The session must remain visible around the card", panel.bottom - panel.top < (page.bottom - page.top) * 0.96f)
+    }
+
+    private fun showKeyboardAndEnterDraft(draft: String) {
+        // Capture the owner before showing the IME. Its fresh semantic nodes can be read on
+        // the main thread without Espresso's idle loop while Android is resizing the window.
+        val owner = bounded("capture dialog semantics", 10_000) {
+            requireNotNull(compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().root).semanticsOwner
+        }
+        try {
+            val initial = onMainWithin("read editor touch point") { nativeLayout(owner) }
+            val editor = initial.nodes.getValue("voiceTextInput")
+            nativeTap(editor.centerX(), editor.centerY(), "focus editor")
+            onMainWithin("request native IME") {
+                requireNotNull(ViewCompat.getWindowInsetsController(requireNotNull(dialogView)))
+                    .show(WindowInsetsCompat.Type.ime())
+            }
+            val opened = awaitNativeLayout("IME visible and focused", owner) {
+                it.imeVisible && it.imeBottom > 0 && it.editorFocused
+            }
+            assertFitsNativeViewport(opened)
+            onMainWithin("enter draft in focused editor") {
+                val input = owner.getAllSemanticsNodes(mergingEnabled = true)
+                    .single { it.config.getOrNull(SemanticsProperties.TestTag) == "voiceTextInput" }
+                assertTrue(requireNotNull(input.config.getOrNull(SemanticsActions.SetText)?.action)(AnnotatedString(draft)))
+            }
+            val typed = awaitNativeLayout("typed draft with IME", owner) {
+                it.imeVisible && it.imeBottom > 0 && it.editorFocused && it.editorText == draft
+            }
+            assertFitsNativeViewport(typed)
+            assertTrue("Send stays enabled with a focused draft", typed.sendEnabled)
+            stage("IME acceptance passed: $typed")
+        } catch (error: Throwable) {
+            stage("IME acceptance failed: ${error.javaClass.simpleName}: ${error.message}")
+            runCatching { screenshot("home-ime-failure.png") }
+            throw error
+        }
+    }
+
+    private data class NativeLayout(
+        val viewport: Rect,
+        val window: Rect,
+        val imeVisible: Boolean,
+        val imeBottom: Int,
+        val nodes: Map<String, RectF>,
+        val editorFocused: Boolean,
+        val editorText: String?,
+        val sendEnabled: Boolean,
+    )
+
+    /** Runs on main; all coordinates are physical screen pixels, including native window pan. */
+    private fun nativeLayout(owner: SemanticsOwner? = null): NativeLayout {
+        val view = requireNotNull(dialogView)
+        val window = requireNotNull(generateSequence(view as View?) { it.parent as? View }
+            .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window)
+        val rootInsets = ViewCompat.getRootWindowInsets(view)
+        val bounds: Rect
+        val insets: WindowInsetsCompat
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = window.windowManager.currentWindowMetrics
+            bounds = Rect(metrics.bounds)
+            insets = WindowInsetsCompat.toWindowInsetsCompat(metrics.windowInsets)
+        } else {
+            bounds = Rect(0, 0, view.resources.displayMetrics.widthPixels, view.resources.displayMetrics.heightPixels)
+            insets = requireNotNull(rootInsets)
+        }
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val ime = WindowInsetsCompat.Type.ime()
+        val imeBottom = maxOf(insets.getInsets(ime).bottom, rootInsets?.getInsets(ime)?.bottom ?: 0)
+        val viewport = Rect(bounds.left + bars.left, bounds.top + bars.top,
+            bounds.right - bars.right, bounds.bottom - maxOf(bars.bottom, imeBottom))
+        val decor = window.decorView
+        val location = IntArray(2).also { decor.getLocationOnScreen(it) }
+        val nativeWindow = Rect(location[0], location[1], location[0] + decor.width, location[1] + decor.height)
+        val rootLocation = IntArray(2).also { view.getLocationOnScreen(it) }
+        val allNodes = owner?.getAllSemanticsNodes(mergingEnabled = false).orEmpty()
+        val tags = setOf("voiceModalPanel", "voiceTopPanel", "voiceCallControls", "voiceTextInput", "voiceTextSend", "voiceCompactEnd")
+        val nodes = allNodes.mapNotNull { node ->
+            val tag = node.config.getOrNull(SemanticsProperties.TestTag)?.takeIf { it in tags } ?: return@mapNotNull null
+            val rect = node.boundsInRoot
+            tag to RectF(rootLocation[0] + rect.left, rootLocation[1] + rect.top,
+                rootLocation[0] + rect.right, rootLocation[1] + rect.bottom)
+        }.toMap()
+        val mergedNodes = owner?.getAllSemanticsNodes(mergingEnabled = true).orEmpty()
+        val input = mergedNodes.singleOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "voiceTextInput" }
+        val send = mergedNodes.singleOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "voiceTextSend" }
+        return NativeLayout(viewport, nativeWindow, insets.isVisible(ime) || rootInsets?.isVisible(ime) == true,
+            imeBottom, nodes, input?.config?.getOrNull(SemanticsProperties.Focused) == true,
+            input?.config?.getOrNull(SemanticsProperties.EditableText)?.text,
+            send != null && !send.config.contains(SemanticsProperties.Disabled))
+    }
+
+    private fun assertFitsNativeViewport(layout: NativeLayout) {
+        assertTrue("Actual IME must occupy screen space: $layout", layout.imeVisible && layout.imeBottom > 0)
+        val viewport = RectF(layout.viewport)
+        fun inside(name: String, rect: RectF) {
+            assertTrue("$name must have nonzero native bounds: $layout", rect.width() > 0f && rect.height() > 0f)
+            assertTrue("$name must fit above IME and below system bars: bounds=$rect viewport=$viewport; $layout",
+                rect.left >= viewport.left - 1f && rect.top >= viewport.top - 1f &&
+                    rect.right <= viewport.right + 1f && rect.bottom <= viewport.bottom + 1f)
+        }
+        inside("native dialog window", RectF(layout.window))
+        for (tag in listOf("voiceModalPanel", "voiceTopPanel", "voiceCallControls", "voiceTextInput", "voiceTextSend", "voiceCompactEnd")) {
+            inside(tag, layout.nodes.getValue(tag))
+        }
+        assertTrue("Header remains above the editor: $layout",
+            layout.nodes.getValue("voiceTopPanel").bottom <= layout.nodes.getValue("voiceTextInput").top)
+    }
+
+    private fun awaitNativeLayout(
+        label: String,
+        owner: SemanticsOwner? = null,
+        ready: (NativeLayout) -> Boolean,
+    ): NativeLayout {
+        val deadline = SystemClock.uptimeMillis() + 10_000L
+        var previous: NativeLayout? = null
+        var stableSince = 0L
+        stage("$label: polling begins")
+        while (SystemClock.uptimeMillis() < deadline) {
+            // Explicit bounded frame advancement allows Compose remeasurement without waiting
+            // indefinitely for the whole floating window/IME interaction to become Espresso-idle.
+            bounded("$label frame") { compose.mainClock.advanceTimeByFrame() }
+            val current = onMainWithin("$label native bounds") { nativeLayout(owner) }
+            val now = SystemClock.uptimeMillis()
+            if (!ready(current)) stableSince = 0L
+            else if (current != previous || stableSince == 0L) stableSince = now
+            else if (now - stableSince >= 350L) {
+                stage("$label: settled $current")
+                return current
+            }
+            previous = current
+            SystemClock.sleep(40L)
+        }
+        throw AssertionError("$label did not settle within 10 seconds; last=$previous")
+    }
+
+    private fun hideKeyboard() {
+        onMainWithin("hide native IME") {
+            clearDialogFocus()
+            dialogView?.let { ViewCompat.getWindowInsetsController(it)?.hide(WindowInsetsCompat.Type.ime()) }
+        }
+        awaitNativeLayout("IME hidden and window settled") { !it.imeVisible && it.imeBottom == 0 }
+    }
+
+    private fun stage(message: String) {
+        val line = "${SystemClock.uptimeMillis()} $message"
+        Log.i("VoiceModalUiTest", line)
+        File(evidenceDirectory, "modal-ime-stages.log").appendText(line + "\n")
+    }
+
+    private fun <T> onMainWithin(label: String, action: () -> T): T {
+        stage("$label: before main dispatch")
+        val task = FutureTask(Callable(action))
+        mainHandler.post(task)
+        return awaitBounded(label, task, 3_000L)
+    }
+
+    private fun <T> bounded(label: String, timeoutMs: Long = 5_000L, action: () -> T): T {
+        stage("$label: before worker dispatch")
+        return awaitBounded(label, nativeWorker.submit(Callable(action)), timeoutMs)
+    }
+
+    private fun <T> awaitBounded(label: String, task: Future<T>, timeoutMs: Long): T = try {
+        task.get(timeoutMs, TimeUnit.MILLISECONDS).also { stage("$label: complete") }
+    } catch (error: TimeoutException) {
+        task.cancel(false)
+        stage("$label: TIMEOUT after $timeoutMs ms")
+        throw AssertionError("$label exceeded $timeoutMs ms; see modal-ime-stages.log", error)
+    } catch (error: ExecutionException) {
+        stage("$label: failed ${error.cause}")
+        throw (error.cause ?: error)
+    }
+
+    private fun nativeTap(x: Float, y: Float, label: String) {
+        bounded(label) {
+            val downTime = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+                    .apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+                try { assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.injectInputEvent(event, true)) }
+                finally { event.recycle() }
+            }
+        }
+    }
+
+    private fun tapOutsideDialog() {
+        val point = onMainWithin("outside dismiss point") {
+            val view = requireNotNull(dialogView)
+            val window = requireNotNull(generateSequence(view as View?) { it.parent as? View }
+                .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window)
+            val decor = window.decorView
+            val location = IntArray(2).also { decor.getLocationOnScreen(it) }
+            val left = location[0].toFloat()
+            val top = location[1].toFloat()
+            val right = left + decor.width
+            val bottom = top + decor.height
+            val visible = Rect().also { compose.activity.window.decorView.getWindowVisibleDisplayFrame(it) }
+            val slop = ViewConfiguration.get(decor.context).scaledWindowTouchSlop.toFloat()
+            // A point just outside the card can still be inside Android's native window
+            // touch slop. Choose exposed app content beyond the actual dialog window + slop,
+            // away from the system's edge gesture region and outside the status/navigation bars.
+            val candidates = listOf(
+                (left + right) / 2f to top - slop - 8f,
+                (left + right) / 2f to bottom + slop + 8f,
+                left - slop - 8f to (top + bottom) / 2f,
+                right + slop + 8f to (top + bottom) / 2f,
+            )
+            val outside = requireNotNull(candidates.firstOrNull { (x, y) ->
+                x > visible.left && x < visible.right && y > visible.top && y < visible.bottom
+            }) { "No exposed app point outside dialog bounds and touch slop: $left,$top,$right,$bottom slop=$slop visible=$visible" }
+            assertTrue(outside.first < left - slop || outside.first > right + slop ||
+                outside.second < top - slop || outside.second > bottom + slop)
+            outside
+        }
+        nativeTap(point.first, point.second, "outside dismiss tap")
+        bounded("outside dismiss Compose settle", 10_000) { compose.waitForIdle() }
+    }
+
+    private fun screenshot(name: String) {
+        bounded("screenshot $name") {
+            val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            try { File(evidenceDirectory, name).outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
+            finally { bitmap.recycle() }
+        }
+    }
+
+    private fun close(call: RetainedModalCall) {
+        onMainWithin("dismiss fixture dialog") { if (nav.currentDestination is FloatingWindow) nav.popBackStack() }
+        bounded("close retained call fixture") { runBlocking { call.close() } }
+    }
+}
+
+private class RetainedModalCall private constructor(
+    val runtime: VoiceCallRuntime,
+    val registry: VoiceSessionOwners,
+    private val factory: () -> VoiceViewModel,
+    val controller: VoiceController,
+    private val promotions: () -> Int,
+    private val mediaStarts: () -> Int,
+    private val cleanup: suspend () -> Unit,
+) {
+    val attachments = mutableListOf<VoiceViewModel>()
+    fun attach(): VoiceViewModel = factory().also { attachments += it }
+    fun assertRetained() = runBlocking {
+        withContext(Dispatchers.Main.immediate) {
+            val snapshot = requireNotNull(runtime.state.value)
+            assertTrue(runtime.isAdmitted(snapshot.id))
+            assertEquals(VoicePhase.ACTIVE, controller.state.value.phase)
+            assertEquals(1, promotions())
+            assertEquals(1, mediaStarts())
+        }
+    }
+    suspend fun close() = cleanup()
+
+    companion object {
+        suspend fun create(context: Context, linked: Boolean): RetainedModalCall = withContext(Dispatchers.Main.immediate) {
+            val json = NetworkModule.provideJson()
+            val data = object : DataStore<Preferences> {
+                override val data = MutableStateFlow(emptyPreferences())
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences) =
+                    transform(data.value).also { data.value = it }
+            }
+            val settings = SettingsRepository(data, json, context)
+            val client = NetworkModule.provideHttpClient(json)
+            val api = OpenCodeApi(client, json, settings, MessageImageCache(context))
+            val servers = ServerRepository(data, api, json)
+            val server = servers.addServer("https://modal-fixture.invalid", username = "")
+            val connections = ServerConnectionStateRepository().apply { updateConfigurations(listOf(server)) }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            val events = ServerEventStore(scope)
+            val launch = if (linked) VoiceSessionLaunch(server.id, "ses_modal", "/project", null,
+                connections.configurationRevision(server.id), 0, VoiceLaunchProcess.identity, 1, "project") else null
+            if (launch != null) events.setSessions(server.id, listOf(Session(launch.sessionId, projectId = "project",
+                directory = "/project", time = Session.Time(1, 1), serverId = server.id)))
+            var promotions = 0
+            var mediaStarts = 0
+            val foreground = object : VoiceCallForeground {
+                override fun start(id: String) { promotions++ }
+                override suspend fun awaitReady(id: String) = Unit
+                override fun finished(id: String) = Unit
+            }
+            val runtime = VoiceCallRuntime(foreground, scope) { "modal-call" }
+            val preferences = VoicePreferences(data)
+            val location = VoiceAppLocationHub()
+            val appTools = VoiceAppTools(servers, events, settings, location, VoiceAppNavigation(),
+                VoiceAppReadTools(api, servers, events, connections))
+            val registry = VoiceSessionOwners(json, connections, context, servers, events, preferences, runtime, location, appTools)
+            fun handle() = SavedStateHandle(mapOf(
+                "serverId" to launch?.serverId.orEmpty(), "sessionId" to launch?.sessionId.orEmpty(),
+                "directory" to launch?.directory.orEmpty(), "workspaceId" to launch?.workspaceId.orEmpty(),
+                "configurationRevision" to (launch?.configurationRevision ?: -1L),
+                "locationRevision" to (launch?.locationRevision ?: -1L),
+                "launchProcess" to launch?.processIdentity.orEmpty(),
+                "sessionCreatedAt" to (launch?.sessionCreatedAt ?: -1L), "sessionProjectId" to launch?.sessionProjectId.orEmpty(),
+            ))
+            fun attachment() = VoiceViewModel(json, connections, handle(), context, servers, events, preferences, registry, settings)
+            val bootstrapStore = ViewModelStore()
+            val original = attachment().also { bootstrapStore.put("voice", it) }
+            withTimeout(2_000) { original.setup.first { it.preferencesLoaded } }
+            val model = VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)
+            val models: suspend (() -> Boolean) -> VoiceModels = { VoiceModels(listOf(model), model.model) }
+            val media: suspend (VoiceModel, String, String, Boolean, () -> Boolean, () -> Unit,
+                (VoiceTranscriptUpdate) -> Unit) -> Unit = { _, _, _, _, current, ready, _ ->
+                mediaStarts++
+                assertTrue(current())
+                val identity = requireNotNull(original.controller.activeCallIdentity())
+                runtime.run(launch, MutableStateFlow(VoiceCallStatus(VoiceCallPhase.ACTIVE)),
+                    original.controller::stop, { true }, ownerCallId = identity.id) { ready(); awaitCancellation() }
+            }
+            VoiceController::class.java.getDeclaredField("models").apply { isAccessible = true }.set(original.controller, models)
+            VoiceController::class.java.getDeclaredField("call").apply { isAccessible = true }.set(original.controller, media)
+            original.controller.executionMode(false)
+            original.controller.open()
+            withTimeout(2_000) { original.controller.state.first { it.loaded && it.phase == VoicePhase.IDLE } }
+            original.controller.credentialReady(true)
+            original.controller.permissionResult(requireNotNull(original.controller.permissionRequest()), true)
+            withTimeout(2_000) { original.controller.state.first { it.phase == VoicePhase.ACTIVE } }
+            bootstrapStore.clear()
+            RetainedModalCall(runtime, registry, ::attachment, original.controller, { promotions }, { mediaStarts }) {
+                withContext(Dispatchers.Main.immediate) {
+                    runtime.state.value?.let { runtime.end(it.id) }
+                    withTimeout(2_000) { runtime.state.first { it == null } }
+                    bootstrapStore.clear()
+                    scope.cancel()
+                    client.close()
+                }
+            }
+        }
+    }
+}

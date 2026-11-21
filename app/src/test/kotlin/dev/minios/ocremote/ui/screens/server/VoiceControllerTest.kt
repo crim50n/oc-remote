@@ -26,11 +26,27 @@ class VoiceControllerTest {
     private val model = VoiceModel("gpt-realtime-2.1", "openai", listOf("webrtc", "websocket"), true)
     private val catalog = VoiceModels(listOf(model), model.model)
 
+    @Test fun defaultApiRouteCannotStartUntilCredentialReadinessIsExplicit() = runTest {
+        var calls = 0
+        val controller = VoiceController(this, { catalog },
+            { _, _, _, _, _, _, _ -> calls++ }, { true }, { 1 })
+        assertEquals(dev.minios.ocremote.data.voice.VoiceCredentialSource.PHONE_OPENAI_KEY,
+            controller.state.value.credentialSource)
+        controller.open(); runCurrent()
+        assertTrue(controller.state.value.loaded)
+        assertFalse(controller.state.value.canStart)
+        assertNull(controller.permissionRequest())
+        assertEquals(0, calls)
+        controller.credentialReady(true)
+        assertTrue(controller.state.value.canStart)
+        controller.close(); runCurrent()
+    }
+
     @Test fun transcriptKeepsRolesWhileDetachedAndResetsForANewCall() = runTest {
         lateinit var text: (VoiceTranscriptUpdate) -> Unit
         val controller = VoiceController(this, { catalog }, { _, _, _, _, _, ready, update ->
             text = update; ready(); awaitCancellation()
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         text(VoiceTranscriptUpdate(VoiceTranscriptRole.USER, "Привет"))
@@ -48,7 +64,7 @@ class VoiceControllerTest {
         var calls = 0
         val controller = VoiceController(this, { catalog }, { _, _, _, _, _, ready, _ ->
             calls++; ready(); awaitCancellation()
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         controller.playbackLimited()
@@ -67,7 +83,7 @@ class VoiceControllerTest {
         var starts = 0
         val controller = VoiceController(this, { catalog }, { _, _, _, _, _, ready, _ ->
             starts++; ready(); awaitCancellation()
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         val call = requireNotNull(controller.activeCallIdentity())
@@ -97,7 +113,7 @@ class VoiceControllerTest {
                 assertEquals(live, chosen)
                 ready()
                 throw VoiceFailure(VoiceFailure.Reason.MODEL_ACCESS_DENIED)
-            }, { true }, { 1 })
+            }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         assertEquals(VoicePhase.IDLE, controller.state.value.phase)
@@ -113,7 +129,7 @@ class VoiceControllerTest {
         lateinit var ready: () -> Unit
         val controller = VoiceController(this, { catalog }, { _, _, _, _, _, onReady, _ ->
             calls++; ready = onReady; awaitCancellation()
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         assertEquals(0, calls)
         val denied = controller.permissionRequest()!!
@@ -133,7 +149,7 @@ class VoiceControllerTest {
     @Test fun closeOrConfigurationAbaInvalidatesPendingPermission() = runTest {
         var calls = 0
         var revision = 1L
-        val controller = VoiceController(this, { catalog }, { _, _, _, _, _, _, _ -> calls++ }, { true }, { revision })
+        val controller = VoiceController(this, { catalog }, { _, _, _, _, _, _, _ -> calls++ }, { true }, { revision }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         val token = controller.permissionRequest()!!
         revision += 2
@@ -156,7 +172,7 @@ class VoiceControllerTest {
         val controller = VoiceController(this, { catalog }, { _, _, _, _, _, onReady, onText ->
             calls++; ready = onReady; text = onText
             try { awaitCancellation() } finally { withContext(NonCancellable) { release.await() } }
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         controller.stop(); runCurrent()
@@ -177,7 +193,7 @@ class VoiceControllerTest {
         val controller = VoiceController(this, { catalog }, { _, _, _, _, _, ready, _ ->
             calls++; ready()
             try { awaitCancellation() } finally { released++ }
-        }, { true }, { revision })
+        }, { true }, { revision }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         revision += 2
@@ -194,7 +210,7 @@ class VoiceControllerTest {
         var calls = 0
         val controller = VoiceController(immediate, { catalog }, { _, _, _, _, _, ready, _ ->
             calls++; ready(); awaitCancellation()
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open()
         assertTrue(controller.state.value.loaded)
         repeat(2) {
@@ -230,7 +246,7 @@ class VoiceControllerTest {
             } else {
                 awaitCancellation()
             }
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         controller.mute()
@@ -268,7 +284,7 @@ class VoiceControllerTest {
             ready()
             try { awaitCancellation() }
             finally { if (first) withContext(NonCancellable) { release.await() } }
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         controller.mute()
@@ -297,11 +313,11 @@ class VoiceControllerTest {
         var calls = 0
         val controller = VoiceController(this, { VoiceModels(listOf(model.copy(available = false),
             VoiceModel("future-engine", "provider", listOf("websocket"), true))) },
-            { _, _, _, _, _, _, _ -> calls++ }, { true }, { 1 })
+            { _, _, _, _, _, _, _ -> calls++ }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         assertNull(controller.permissionRequest())
         assertEquals(0, calls)
-        val stalled = VoiceController(this, { catalog }, { _, _, _, _, _, _, _ -> awaitCancellation() }, { true }, { 1 })
+        val stalled = VoiceController(this, { catalog }, { _, _, _, _, _, _, _ -> awaitCancellation() }, { true }, { 1 }).apply { credentialReady(true) }
         stalled.open(); runCurrent()
         stalled.permissionResult(stalled.permissionRequest()!!, true); runCurrent()
         advanceTimeBy(60_001); runCurrent()
@@ -322,7 +338,7 @@ class VoiceControllerTest {
         val runner = Runner()
         val controller = VoiceController(this, { catalog }, { _, _, _, _, _, _, _ ->
             standalone++; awaitCancellation()
-        }, { true }, { 1 })
+        }, { true }, { 1 }).apply { credentialReady(true) }
         controller.executionRunner(runner)
         controller.open(); runCurrent()
         assertFalse(controller.state.value.executionRequested)
@@ -343,7 +359,7 @@ class VoiceControllerTest {
 
     @Test fun pendingInputIsStateOnlyAndLateInputReadyTextOrEndCannotAffectReplacementCall() = runTest {
         val runner = Runner()
-        val controller = VoiceController(this, { catalog }, { _, _, _, _, _, _, _ -> fail("No fallback") }, { true }, { 1 })
+        val controller = VoiceController(this, { catalog }, { _, _, _, _, _, _, _ -> fail("No fallback") }, { true }, { 1 }).apply { credentialReady(true) }
         controller.executionRunner(runner)
         val target = target()
         controller.executionTarget(target)
@@ -370,7 +386,7 @@ class VoiceControllerTest {
         val grok = VoiceModel("grok-voice-3.0", "xai", listOf("websocket"), true)
         var standalone = 0
         val controller = VoiceController(this, { VoiceModels(listOf(grok), grok.model) },
-            { _, _, _, _, _, _, _ -> standalone++ }, { true }, { 1 })
+            { _, _, _, _, _, _, _ -> standalone++ }, { true }, { 1 }).apply { credentialReady(true) }
         controller.executionRunner(Runner())
         controller.executionTarget(target())
         controller.open(); runCurrent()

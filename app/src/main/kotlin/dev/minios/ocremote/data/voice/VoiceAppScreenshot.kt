@@ -18,7 +18,7 @@ import javax.inject.Singleton
 internal const val VOICE_SCREENSHOT_MAX_BYTES = 2 * 1024 * 1024
 internal const val VOICE_SCREENSHOT_MAX_SIDE = 1440
 
-/** Pixels stay in memory until the user approves this exact masked preview. */
+/** Masked pixels stay in memory only while their originating capture request is current. */
 internal class VoiceScreenshotImage(val png: ByteArray, val width: Int, val height: Int) : AutoCloseable {
     init {
         require(width in 1..VOICE_SCREENSHOT_MAX_SIDE && height in 1..VOICE_SCREENSHOT_MAX_SIDE)
@@ -41,7 +41,7 @@ internal sealed interface VoiceScreenshotResult {
     data class Failed(val reason: String) : VoiceScreenshotResult
 }
 
-internal enum class VoiceScreenshotPhase { CONSENT, CAPTURING, PREVIEW }
+internal enum class VoiceScreenshotPhase { CAPTURING, READY }
 
 internal data class VoiceScreenshotRequest(
     val id: String,
@@ -49,19 +49,19 @@ internal data class VoiceScreenshotRequest(
     val sessionId: String,
     val destinationLabel: String,
     val feedback: String,
-    val phase: VoiceScreenshotPhase = VoiceScreenshotPhase.CONSENT,
+    val phase: VoiceScreenshotPhase = VoiceScreenshotPhase.CAPTURING,
     val image: VoiceScreenshotImage? = null,
 ) {
     override fun toString() = "VoiceScreenshotRequest(phase=$phase)"
 }
 
-/** Activity-owned consent state. Neither the model nor a background component can accept a preview. */
+/** One explicit assistant request owns a foreground capture; no background capture or replay. */
 internal class VoiceScreenshotRequests(
     private val location: () -> VoiceAppLocation,
     private val timeoutMs: Long = 90_000,
 ) {
     private sealed interface Decision {
-        data object Attach : Decision
+        data object Ready : Decision
         data class Reject(val reason: String) : Decision
     }
     private class Record(
@@ -134,15 +134,15 @@ internal class VoiceScreenshotRequests(
         }
         return try {
             when (val decision = withTimeoutOrNull(timeoutMs) { record.decision.await() }) {
-                null -> VoiceScreenshotResult.Failed("confirmation_timeout")
+                null -> VoiceScreenshotResult.Failed("capture_timeout")
                 is Decision.Reject -> VoiceScreenshotResult.Failed(decision.reason)
-                Decision.Attach -> {
+                Decision.Ready -> {
                     val image = synchronized(lock) {
-                        if (!valid(record)) return VoiceScreenshotResult.Failed("screen_changed")
-                        _pending.value?.takeIf { it.id == record.request.id && it.phase == VoiceScreenshotPhase.PREVIEW }?.image
+                        invalidReason(record)?.let { return VoiceScreenshotResult.Failed(it) }
+                        _pending.value?.takeIf { it.id == record.request.id && it.phase == VoiceScreenshotPhase.READY }?.image
                     } ?: return VoiceScreenshotResult.Failed("capture_failed")
                     val data = withContext(Dispatchers.Default) { Base64.getEncoder().encodeToString(image.png) }
-                    if (!synchronized(lock) { valid(record) }) return VoiceScreenshotResult.Failed("screen_changed")
+                    synchronized(lock) { invalidReason(record) }?.let { return VoiceScreenshotResult.Failed(it) }
                     VoiceScreenshotResult.Ready(PromptPart(
                         type = "file", mime = "image/png",
                         url = "data:image/png;base64,$data",
@@ -162,14 +162,6 @@ internal class VoiceScreenshotRequests(
         }
     }
 
-    /** The visible native consent button is the sole caller of this operation. */
-    fun approveCapture(id: String) = synchronized(lock) {
-        val record = active?.takeIf { it.request.id == id } ?: return@synchronized
-        if (!valid(record)) { record.decision.complete(Decision.Reject("screen_changed")); return@synchronized }
-        if (!record.decision.isCompleted && _pending.value?.phase == VoiceScreenshotPhase.CONSENT)
-            _pending.value = record.request.copy(phase = VoiceScreenshotPhase.CAPTURING)
-    }
-
     fun captureCurrent(id: String): Boolean = synchronized(lock) {
         val record = active?.takeIf { it.request.id == id } ?: return@synchronized false
         !record.decision.isCompleted && valid(record) && _pending.value?.phase == VoiceScreenshotPhase.CAPTURING
@@ -183,33 +175,33 @@ internal class VoiceScreenshotRequests(
             record?.decision?.complete(Decision.Reject("screen_changed"))
             return@synchronized
         }
-        _pending.value = record.request.copy(phase = VoiceScreenshotPhase.PREVIEW, image = image)
+        _pending.value = record.request.copy(phase = VoiceScreenshotPhase.READY, image = image)
+        record.decision.complete(Decision.Ready)
     }
 
-    /** Confirmation refers to the immutable target and exact image currently displayed. */
-    fun approveAttachment(id: String) = synchronized(lock) {
-        val record = active?.takeIf { it.request.id == id } ?: return@synchronized
-        if (!valid(record)) { record.decision.complete(Decision.Reject("screen_changed")); return@synchronized }
-        if (_pending.value?.phase == VoiceScreenshotPhase.PREVIEW && _pending.value?.image != null)
-            record.decision.complete(Decision.Attach)
-    }
-
-    fun reject(id: String, reason: String = "user_declined") = synchronized(lock) {
+    fun reject(id: String, reason: String = "capture_failed") = synchronized(lock) {
         active?.takeIf { it.request.id == id }?.decision?.complete(Decision.Reject(
             reason.takeIf { it in setOf("user_declined", "capture_failed", "screen_changed", "screen_not_supported") }
                 ?: "capture_failed"))
     }
 
-    private fun valid(record: Record) = active === record && foreground && developerEnabled &&
-        uiOwner == record.uiOwner && record.current() && location().let {
-            supported(it) && it.revision == record.source.revision && it.visibleSession == record.source.visibleSession
-        }
+    private fun valid(record: Record) = invalidReason(record) == null
+
+    private fun invalidReason(record: Record): String? = when {
+        active !== record || uiOwner != record.uiOwner -> "screen_changed"
+        !foreground -> "not_foreground"
+        !developerEnabled -> "developer_mode_required"
+        !record.current() -> "screen_changed"
+        location().let { !supported(it) || it.revision != record.source.revision ||
+            it.visibleSession != record.source.visibleSession } -> "screen_changed"
+        else -> null
+    }
 
     private fun supported(source: VoiceAppLocation) =
         source.page == VoiceAppPage.CHAT && source.visibleSession != null
 }
 
-/** Optional developer tool; the host must additionally obtain two explicit native UI decisions. */
+/** Optional developer tool; foreground ownership and the exact request gate every capture. */
 @Singleton
 class VoiceAppScreenshotHub @Inject constructor(
     diagnostics: DiagnosticLogRepository,

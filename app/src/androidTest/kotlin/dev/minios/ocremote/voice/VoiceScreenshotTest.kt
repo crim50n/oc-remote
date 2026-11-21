@@ -11,20 +11,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.minios.ocremote.data.voice.VoiceScreenshotImage
 import dev.minios.ocremote.data.voice.VoiceScreenshotPhase
 import dev.minios.ocremote.data.voice.VoiceScreenshotRequest
 import dev.minios.ocremote.ui.screens.server.VoiceScreenshotCaptureFailure
-import dev.minios.ocremote.ui.screens.server.VoiceScreenshotDialog
+import dev.minios.ocremote.ui.screens.server.VoiceScreenshotCaptureEffect
 import dev.minios.ocremote.ui.screens.server.captureVoiceAppWindow
 import dev.minios.ocremote.ui.screens.server.maskVoiceScreenshot
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -45,47 +44,58 @@ class VoiceScreenshotTest {
         return VoiceScreenshotImage(bytes, 10, 10)
     }
 
-    @Test fun consentAndExactPreviewNeedSeparateUserActions() {
+    @Test fun explicitCaptureRequestRunsOnceWithoutConsentOrPreviewDialog() {
         val image = image()
-        val state = mutableStateOf(VoiceScreenshotRequest("id", "server", "session", "Selected session", "Please inspect this status"))
+        val state = mutableStateOf<VoiceScreenshotRequest?>(null)
         var captures = 0
         var attachments = 0
-        var cancellations = 0
+        var failures = 0
         compose.setContent {
             OpenCodeTheme {
-                VoiceScreenshotDialog(state.value,
-                    onCapture = { captures++; state.value = state.value.copy(phase = VoiceScreenshotPhase.PREVIEW, image = image) },
-                    onAttach = { attachments++ },
-                    onCancel = { cancellations++ })
+                VoiceScreenshotCaptureEffect(state.value,
+                    capture = { captures++; image },
+                    onImage = { id, captured ->
+                        assertEquals("id", id)
+                        assertSame(image, captured)
+                        attachments++
+                        state.value = state.value?.copy(phase = VoiceScreenshotPhase.READY, image = captured)
+                    },
+                    onFailure = { _, _ -> failures++ })
             }
         }
-        compose.onNodeWithTag("voiceScreenshotConsent").assertIsDisplayed()
-        assertEquals(0, captures)
-        assertEquals(0, attachments)
-        compose.onNodeWithTag("voiceScreenshotCapture").performClick()
-        compose.onNodeWithTag("voiceScreenshotPreview").assertIsDisplayed()
-        compose.onNodeWithTag("voiceScreenshotImage").assertIsDisplayed()
-        assertEquals(1, captures)
-        assertEquals(0, attachments)
-        compose.onNodeWithTag("voiceScreenshotAttach").performClick()
-        compose.runOnIdle { assertEquals(1, attachments); assertEquals(0, cancellations) }
+        compose.runOnIdle { assertEquals(0, captures) }
+        compose.runOnIdle {
+            state.value = VoiceScreenshotRequest("id", "server", "ses_session",
+                "Selected session", "Please inspect this status")
+        }
+        compose.waitUntil(5_000) { attachments == 1 }
+        compose.onNodeWithTag("voiceScreenshotConsent").assertDoesNotExist()
+        compose.onNodeWithTag("voiceScreenshotPreview").assertDoesNotExist()
+        compose.onNodeWithTag("voiceScreenshotAttach").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value?.copy(destinationLabel = "Same request")
+        }
+        compose.runOnIdle { assertEquals(1, captures); assertEquals(1, attachments); assertEquals(0, failures) }
         image.close()
     }
 
-    @Test fun cancellingPreviewNeverInvokesAttachment() {
-        val image = image()
+    @Test fun removingCaptureRequestCancelsWithoutReturningAnAttachment() {
+        val state = mutableStateOf<VoiceScreenshotRequest?>(VoiceScreenshotRequest(
+            "id", "server", "ses_session", "Selected session", "Please inspect this status"))
+        var captures = 0
         var attachments = 0
-        var cancellations = 0
-        val request = VoiceScreenshotRequest("id", "server", "session", "Selected session",
-            "Please inspect this status", VoiceScreenshotPhase.PREVIEW, image)
+        var failures = 0
         compose.setContent {
             OpenCodeTheme {
-                VoiceScreenshotDialog(request, {}, { attachments++ }, { cancellations++ })
+                VoiceScreenshotCaptureEffect(state.value,
+                    capture = { captures++; awaitCancellation() },
+                    onImage = { _, image -> attachments++; image.close() },
+                    onFailure = { _, _ -> failures++ })
             }
         }
-        compose.onNodeWithTag("voiceScreenshotCancel").performClick()
-        compose.runOnIdle { assertEquals(0, attachments); assertEquals(1, cancellations) }
-        image.close()
+        compose.waitUntil(5_000) { captures == 1 }
+        compose.runOnIdle { state.value = null }
+        compose.runOnIdle { assertEquals(0, attachments); assertEquals(0, failures) }
     }
 
     @Test fun redactionMapsWindowCoordinatesIntoScaledImageAndKeepsOtherPixels() {

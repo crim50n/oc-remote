@@ -490,7 +490,7 @@ class VoiceDiagnosticsTest {
         val controller = VoiceController(this, { VoiceModels(listOf(model), model.model) },
             { _, _, _, _, _, _, _ ->
                 voiceStage(VoiceStage.RTC_REMOTE_SDP) { throw IOException(secrets.joinToString(" ")) }
-            }, { true }, { 1 }, logs::add)
+            }, { true }, { 1 }, logs::add).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         assertEquals(VoicePhase.IDLE, controller.state.value.phase)
@@ -498,7 +498,7 @@ class VoiceDiagnosticsTest {
         assertEquals(1, logs.size)
         val log = logs.single()
         assertTrue(log.contains("stage=RTC_REMOTE_SDP fault=NETWORK"))
-        assertTrue(log.contains("source=SERVER_BROKER engine=LIVE transport=webrtc coding=false"))
+        assertTrue(log.contains("source=PHONE_OPENAI_KEY engine=LIVE transport=webrtc coding=false"))
         assertTrue(log.contains("types=java.io.IOException"))
         assertRedacted(log)
         controller.close()
@@ -509,7 +509,7 @@ class VoiceDiagnosticsTest {
         val model = VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)
         val controller = VoiceController(this, { VoiceModels(listOf(model), model.model) },
             { _, _, _, _, _, _, _ -> voiceStage(VoiceStage.BROKER_SESSION) { awaitCancellation() } },
-            { true }, { 1 }, logs::add)
+            { true }, { 1 }, logs::add).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         advanceTimeBy(60_001); runCurrent()

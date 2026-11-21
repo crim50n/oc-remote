@@ -59,12 +59,13 @@ class VoiceComposerDesktopTest {
         var calls = 0
         compose.setContent { MaterialTheme { VoiceCallSurface(active, setup,
             onOpenSession = { opens++ }, onStart = { calls++ }, onEnd = { calls++ }) } }
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.onNodeWithText(text(R.string.voice_message_session)).assertDoesNotExist()
         compose.onNodeWithTag("voiceTextInput").assertIsDisplayed()
         compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithTag("voiceOpenCodingSession").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, opens); assertEquals(0, calls) }
-        compose.onNodeWithTag("voiceCallStatus").assertDoesNotExist()
+        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
     }
 
     @Test fun exactTypedMessageUsesAssistantSendOnlyAndSecondClickCannotDuplicateIt() {
@@ -79,6 +80,7 @@ class VoiceComposerDesktopTest {
                     state.value = state.value.copy(textDraft = "", textSending = true)
                 }
             }, onOpenSession = { otherActions++ }, onMute = { otherActions++ }, onStart = { otherActions++ }) } }
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         val exact = "Inspect A0042. Do not edit."
         compose.onNodeWithTag("voiceTextInput").performTextInput(exact)
         compose.onNodeWithTag("voiceTextSend").assertIsEnabled().performClick()
@@ -110,6 +112,7 @@ class VoiceComposerDesktopTest {
             assertEquals(0, starts); assertEquals(0, sends)
             state.value = state.value.copy(phase = VoicePhase.ACTIVE)
         }
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.onNodeWithTag("voiceTextInput").assertIsEnabled().performTextInput("Active draft")
         compose.onNodeWithTag("voiceTextSend").assertIsEnabled()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.STOPPING) }
@@ -123,34 +126,26 @@ class VoiceComposerDesktopTest {
         compose.onNodeWithTag("voiceTextInput").assertTextContains("Active draft")
     }
 
-    @Test fun composerRisesFromBelowAfterConnectWithoutReservingPreCallHeight() {
-        compose.mainClock.autoAdvance = false
+    @Test fun textModeReservesNoSpaceUntilExplicitExpansionAndReleasesItOnCollapse() {
         val state = mutableStateOf(VoiceUiState())
-        compose.setContent { MaterialTheme { Box(Modifier.size(360.dp, 740.dp)) {
+        compose.setContent { MaterialTheme { Box(Modifier.size(360.dp, 640.dp)) {
             VoiceCallSurface(state.value, setup)
         } } }
-        compose.mainClock.advanceTimeBy(400)
-        val panel = compose.onNodeWithTag("voiceBottomPanel")
-        val before = panel.getUnclippedBoundsInRoot()
+        val panel = compose.onNodeWithTag("voiceCompactCallPanel")
+        val compact = panel.getUnclippedBoundsInRoot()
         compose.onNodeWithTag("voiceTextComposer").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.ACTIVE) }
-        compose.mainClock.advanceTimeBy(80)
-        val entering = compose.onNodeWithTag("voiceTextComposer").getUnclippedBoundsInRoot()
-        val opening = panel.getUnclippedBoundsInRoot()
-        compose.mainClock.advanceTimeBy(400)
-        val entered = compose.onNodeWithTag("voiceTextComposer").getUnclippedBoundsInRoot()
-        val after = panel.getUnclippedBoundsInRoot()
-        assertTrue("Composer rises towards its final position", entering.top > entered.top)
-        assertTrue("No pre-call slot is reserved", before.bottom - before.top < opening.bottom - opening.top)
-        assertTrue("Panel height opens continuously", opening.bottom - opening.top < after.bottom - after.top)
-        compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertIsEnabled()
-        compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.IDLE) }
-        compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithTag("voiceTextComposer").assertDoesNotExist()
-        assertEquals("Inactive footer releases all composer space", before, panel.getUnclippedBoundsInRoot())
+        assertEquals(compact, panel.getUnclippedBoundsInRoot())
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertIsEnabled()
+        assertTrue(panel.getUnclippedBoundsInRoot().bottom > compact.bottom)
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        compose.onNodeWithTag("voiceTextComposer").assertDoesNotExist()
+        assertEquals(compact, panel.getUnclippedBoundsInRoot())
     }
 
-    @Test fun widePreCallControlsAreCenteredWithoutAnEmptyComposerColumn() {
+    @Test fun widePreCallStaysCompactWithoutAnEmptyComposerColumn() {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 MaterialTheme { Box(Modifier.fillMaxWidth().height(400.dp)) {
@@ -158,9 +153,8 @@ class VoiceComposerDesktopTest {
                 } }
             }
         }
-        compose.onNodeWithTag("voiceWideLayout").assertIsDisplayed()
         compose.onNodeWithTag("voiceTextComposer").assertDoesNotExist()
-        val panel = compose.onNodeWithTag("voiceBottomPanel").getUnclippedBoundsInRoot()
+        val panel = compose.onNodeWithTag("voiceCompactCallPanel").getUnclippedBoundsInRoot()
         val controls = compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot()
         assertEquals((panel.left + panel.right) / 2f, (controls.left + controls.right) / 2f)
     }
@@ -257,7 +251,7 @@ class VoiceComposerDesktopTest {
         compose.waitForIdle()
     }
 
-    @Test fun wideShortLayoutHasAFloatingOrbAndFullWidthConversation() {
+    @Test fun wideShortLayoutKeepsConversationBetweenCompactControlsAndComposer() {
         compose.mainClock.autoAdvance = false
         val messages = listOf(VoiceTranscriptMessage(1, VoiceTranscriptRole.USER, "Inspect the selected session", VoiceTranscriptOrigin.TEXT),
             VoiceTranscriptMessage(2, VoiceTranscriptRole.ASSISTANT, "Hidden backend result", VoiceTranscriptOrigin.TEXT),
@@ -272,15 +266,14 @@ class VoiceComposerDesktopTest {
             }
         }
         compose.mainClock.advanceTimeBy(1200)
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.mainClock.advanceTimeBy(1200)
-        compose.onNodeWithTag("voiceWideLayout").assertIsDisplayed()
         val orb = compose.onNodeWithTag("voiceCallOrb", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val transcript = compose.onNodeWithTag("voiceTranscriptViewport").getUnclippedBoundsInRoot()
         val composer = compose.onNodeWithTag("voiceTextComposer").getUnclippedBoundsInRoot()
-        assertTrue("Conversation uses a compact floating orb", orb.right - orb.left in 48.dp..81.dp)
-        assertTrue("Text scrolls behind the orb", transcript.left < orb.left && transcript.right > orb.right &&
-            transcript.top < orb.top && transcript.bottom > orb.bottom)
+        assertEquals("The call keeps its compact orb", 56.dp, orb.right - orb.left)
+        assertTrue("The transcript has its own bounded region below the controls", transcript.top >= orb.bottom &&
+            transcript.bottom <= composer.top)
         compose.onNodeWithText("The conversational assistant replies.").performScrollTo().assertIsDisplayed()
         val reply = compose.onNodeWithText("The conversational assistant replies.").getUnclippedBoundsInRoot()
         assertTrue("Scrollable bottom inset keeps actual messages above the composer", reply.bottom <= composer.top)
@@ -296,7 +289,7 @@ class VoiceComposerDesktopTest {
             VoiceTranscriptMessage(2, VoiceTranscriptRole.ASSISTANT, "Hidden backend answer", VoiceTranscriptOrigin.TEXT),
             VoiceTranscriptMessage(3, VoiceTranscriptRole.ASSISTANT, "Actual conversational answer"))
         compose.setContent { MaterialTheme { VoiceCallSurface(active.copy(transcript = messages, textSentCount = 1), setup) } }
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.onNodeWithText("Exact typed question").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Hidden backend answer").assertDoesNotExist()
         compose.onNodeWithText("Actual conversational answer").performScrollTo().assertIsDisplayed()

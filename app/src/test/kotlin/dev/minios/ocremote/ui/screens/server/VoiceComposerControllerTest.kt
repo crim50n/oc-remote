@@ -18,7 +18,7 @@ class VoiceComposerControllerTest {
     private fun controller(scope: TestScope, started: () -> Unit = {}): VoiceController {
         val model = VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)
         return VoiceController(scope, { VoiceModels(listOf(model), model.model) },
-            { _, _, _, _, _, ready, _ -> started(); ready(); awaitCancellation() }, { true }, { 1 })
+            { _, _, _, _, _, ready, _ -> started(); ready(); awaitCancellation() }, { true }, { 1 }).apply { credentialReady(true) }
     }
     @Test fun draftDoesNotStartAudioAndIsSentOnlyToCurrentCallWithOneSubmission() = runTest {
         var calls = 0
@@ -79,7 +79,7 @@ class VoiceComposerControllerTest {
         var revision = 1L
         val model = VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)
         val controller = VoiceController(this, { VoiceModels(listOf(model), model.model) },
-            { _, _, _, _, _, ready, _ -> ready(); awaitCancellation() }, { true }, { revision })
+            { _, _, _, _, _, ready, _ -> ready(); awaitCancellation() }, { true }, { revision }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         assertEquals(VoiceModelCallStatus.CONNECTED, controller.state.value.modelCallStatus[model.model])

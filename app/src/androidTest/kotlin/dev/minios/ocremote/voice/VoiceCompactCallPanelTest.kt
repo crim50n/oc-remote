@@ -56,11 +56,11 @@ class VoiceCompactCallPanelTest {
         destination.outputStream().use { stream ->
             assert(screenshot.compress(Bitmap.CompressFormat.PNG, 100, stream))
         }
-        compose.onNodeWithTag("voiceCompactSessionTitle").assertTextEquals("First session")
+        compose.onNodeWithTag("voiceCompactSessionTitle", useUnmergedTree = true).assertTextEquals("First session")
         compose.onNodeWithText("02:05").assertExists()
         compose.onNodeWithTag("voiceCompactMute").assertIsEnabled().performClick()
         compose.runOnIdle { name.value = "Second session" }
-        compose.onNodeWithTag("voiceCompactSessionTitle").assertTextEquals("Second session")
+        compose.onNodeWithTag("voiceCompactSessionTitle", useUnmergedTree = true).assertTextEquals("Second session")
         compose.onNodeWithText("02:05").assertExists()
         compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.onNodeWithTag("voiceCompactCollapse").performClick()

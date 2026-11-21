@@ -16,6 +16,9 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoicePreferences
+import dev.minios.ocremote.data.voice.VoiceModel
+import dev.minios.ocremote.data.voice.VoiceModels
+import dev.minios.ocremote.ui.screens.server.VoiceController
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
@@ -34,17 +37,15 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
 
-/** Production ViewModel/local stores and phone catalog only; no microphone/provider/model calls. */
+/** Production ViewModel/local stores; catalog I/O is a fixture. No microphone/provider calls. */
 @RunWith(AndroidJUnit4::class)
 class VoiceSessionSetupTest {
     @Test fun setupResumeAndReentryKeepPreferencesButNeverReusePreviousServerOrSession(): Unit = runBlocking {
         val fixture = Fixture()
         try {
-            fixture.preferences.model(VoiceCredentialSource.SERVER_BROKER, "gpt-live")
-            fixture.preferences.source(VoiceCredentialSource.PHONE_OPENAI_KEY)
-            fixture.preferences.model(VoiceCredentialSource.PHONE_OPENAI_KEY, "gpt-realtime-mini")
+            fixture.preferences.model("gpt-live-1")
             val first = fixture.create(fixture.left)
-            assertTrue(first.controller.state.value.executionRequested) // Session-menu action is authorization.
+            assertFalse(first.controller.state.value.executionRequested) // Entry supplies context; app-wide tools resolve targets per request.
             assertEquals(fixture.left.id to "ses_imported", withContext(Dispatchers.Main.immediate) { first.requestSession() })
             val resumed = CompletableDeferred<Unit>()
             withContext(Dispatchers.Main.immediate) {
@@ -66,12 +67,38 @@ class VoiceSessionSetupTest {
             fixture.clear()
 
             val second = fixture.create(fixture.right)
-            assertEquals("gpt-realtime-mini", second.setup.value.preferredModel)
+            assertEquals("gpt-live-1", second.setup.value.preferredModel)
             assertEquals(fixture.right.id, second.setup.value.launch?.serverId)
             assertEquals(fixture.right.id to "ses_imported", withContext(Dispatchers.Main.immediate) { second.requestSession() })
             assertEquals("Right server", second.setup.value.mediaServerName)
             assertEquals(VoicePhase.IDLE, second.controller.state.value.phase)
             assertFalse(second.controller.state.value.visible)
+        } finally { fixture.close() }
+    }
+
+    @Test fun apiAssistantCanStartWithTheEntryServerDisconnectedWithoutRetargetingIt(): Unit = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.preferences.model("gpt-live-1")
+            val vm = fixture.create(fixture.left)
+            withContext(Dispatchers.Main.immediate) {
+                vm.useKey("fixture-saved-key".toCharArray())
+                vm.controller.open()
+            }
+            withTimeout(5_000) {
+                vm.controller.state.first { it.loaded && it.credentialReady && it.phase == VoicePhase.IDLE }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                fixture.disconnectAll()
+                assertNull(vm.requestSession()) // Returning to an offline session is unavailable.
+                assertTrue(vm.canStart()) // API audio and application tools remain available.
+                var permissions = 0
+                vm.requestStart { permissions++ }
+                assertEquals(1, permissions)
+                assertEquals(VoicePhase.IDLE, vm.controller.state.value.phase) // No microphone grant or real call.
+                assertEquals(fixture.left.id, vm.setup.value.launch?.serverId)
+                vm.end()
+            }
         } finally { fixture.close() }
     }
 
@@ -100,8 +127,7 @@ class VoiceSessionSetupTest {
     @Test fun productionDoneWaitsForPhoneReadinessThenReturnsSameSessionWithoutStartingAudio(): Unit = runBlocking {
         val fixture = Fixture()
         try {
-            fixture.preferences.source(VoiceCredentialSource.PHONE_OPENAI_KEY)
-            fixture.preferences.model(VoiceCredentialSource.PHONE_OPENAI_KEY, "gpt-realtime-mini")
+            fixture.preferences.model("gpt-live-1")
             val vm = fixture.create(fixture.left)
             withContext(Dispatchers.Main.immediate) { vm.changeSetup(); vm.open() }
             withTimeout(5_000) {
@@ -126,7 +152,7 @@ class VoiceSessionSetupTest {
                 assertFalse(vm.setup.value.editing)
                 assertFalse(voiceShowsSetup(vm.setup.value, vm.controller.state.value, false))
                 assertEquals(fixture.left.id to "ses_imported", vm.requestSession())
-                assertEquals("gpt-realtime-mini", vm.controller.state.value.selected)
+                assertEquals("gpt-live-1", vm.controller.state.value.selected)
                 assertEquals(VoicePhase.IDLE, vm.controller.state.value.phase)
                 assertTrue(vm.phoneState.value.useSaved) // Done did not acquire/consume or start audio.
             }
@@ -137,8 +163,7 @@ class VoiceSessionSetupTest {
         val gate = CompletableDeferred<Unit>()
         val fixture = Fixture(gate)
         try {
-            fixture.preferences.source(VoiceCredentialSource.PHONE_OPENAI_KEY)
-            fixture.preferences.model(VoiceCredentialSource.PHONE_OPENAI_KEY, "gpt-realtime-mini")
+            fixture.preferences.model("gpt-live-1")
             val vm = fixture.create(fixture.left, awaitLoaded = false)
             withContext(Dispatchers.Main.immediate) {
                 vm.open()
@@ -153,7 +178,7 @@ class VoiceSessionSetupTest {
             }
             withContext(Dispatchers.Main.immediate) {
                 assertEquals(VoiceCredentialSource.PHONE_OPENAI_KEY, vm.controller.state.value.credentialSource)
-                assertEquals("gpt-realtime-mini", vm.controller.state.value.selected)
+                assertEquals("gpt-live-1", vm.controller.state.value.selected)
                 assertEquals(fixture.left.id to "ses_imported", vm.requestSession())
                 assertEquals(VoicePhase.IDLE, vm.controller.state.value.phase)
                 assertFalse(vm.phoneState.value.useSaved)
@@ -210,11 +235,24 @@ class VoiceSessionSetupTest {
                     "launchProcess" to VoiceLaunchProcess.identity,
                     "sessionCreatedAt" to reducer.sessions.value.single().time.created,
                     "sessionProjectId" to reducer.sessions.value.single().projectId,
-                )), context, servers, events, preferences).also { store.put("voice", it) }
+                )), context, servers, events, preferences).also { vm ->
+                    // Replace only catalog I/O: the production path now fetches /models with the
+                    // saved API key. This lifecycle test uses a non-provider fixture key, while
+                    // actual Android Keystore storage and credential readiness remain in use.
+                    val catalog: suspend (() -> Boolean) -> VoiceModels = { current ->
+                        check(current())
+                        VoiceModels(listOf(VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)))
+                    }
+                    VoiceController::class.java.getDeclaredField("models").apply { isAccessible = true }
+                        .set(vm.controller, catalog)
+                    store.put("voice", vm)
+                }
             }
             if (awaitLoaded) withTimeout(5_000) { vm.setup.first { it.preferencesLoaded && it.mediaServerName != null } }
             return vm
         }
+
+        fun disconnectAll() = connections.updateConnectedServerIds(emptySet())
 
         suspend fun clear() = withContext(Dispatchers.Main.immediate) { store.clear() }
         suspend fun close() {

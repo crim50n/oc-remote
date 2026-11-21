@@ -89,74 +89,40 @@ class VoiceLiquidUiTest {
         })
     }
 
-    @Test fun upwardDragContinuouslyMovesAndShrinksTheSameOrbBeforeRelease() {
+    @Test fun explicitExpansionKeepsTheCompactOrbAndCallActionsInPlace() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(360.dp,620.dp)) {
-            VoiceCallSurface(active,setup)
+        compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(360.dp, 620.dp)) {
+            VoiceCallSurface(active, setup)
         } } }
         settle()
-        val position = compose.onNodeWithTag("voiceOrbPosition")
-        val before = position.getUnclippedBoundsInRoot()
-        val body = compose.onNodeWithTag("voicePortraitLayout").getUnclippedBoundsInRoot()
-        assertEquals(body.left.value + (body.right-body.left).value / 2f,
-            before.left.value + (before.right-before.left).value/2f, 2f)
-        assertTrue(before.right-before.left > 200.dp)
+        val orb = compose.onNodeWithTag("voiceCompactOrb")
+        val controls = compose.onNodeWithTag("voiceCallControls")
+        val before = orb.getUnclippedBoundsInRoot()
+        val actions = controls.getUnclippedBoundsInRoot()
+        assertEquals(56.dp, before.right - before.left)
         compose.onNodeWithTag("voiceTranscriptViewport").assertDoesNotExist()
-        shot("portrait-collapsed.png")
-        // Parent-space pointer coordinates do not change when the orb itself moves.
-        val surface = compose.onNodeWithTag("voiceOrbGestureSurface")
-        val node = position.fetchSemanticsNode().boundsInRoot
-        val parent = surface.fetchSemanticsNode().boundsInRoot
-        val center = node.center - parent.topLeft
-        surface.performTouchInput {
-            down(center)
-            moveBy(Offset(0f,-30f),16)
-            moveBy(Offset(0f,-40f),32)
-        }
-        compose.mainClock.advanceTimeByFrame()
-        val during = position.getUnclippedBoundsInRoot()
-        // Shrinking can lower the upper edge even while the circle's center follows the finger upward.
-        assertTrue("The orb follows the finger before UP",
-            (during.top + during.bottom) / 2f < (before.top + before.bottom) / 2f)
-        assertTrue("Continuous deformation of layout, not a final toggle", during.right-during.left < before.right-before.left)
-        assertTrue("A partial drag is not already the small endpoint", during.right-during.left > 85.dp)
-        surface.performTouchInput { moveBy(Offset(0f,-250f),180); up() }
-        settle()
-        assertTrue(position.getUnclippedBoundsInRoot().right-position.getUnclippedBoundsInRoot().left <= 81.dp)
-        compose.onAllNodesWithTag("voiceTranscriptViewport").assertCountEquals(1)
-        compose.onNodeWithText("Internal tool result").assertDoesNotExist()
-        compose.onNodeWithText(messages[2].text).assertIsDisplayed()
-        val expanded = position.getUnclippedBoundsInRoot()
-        val transcript = compose.onNodeWithTag("voiceTranscriptViewport").getUnclippedBoundsInRoot()
-        assertTrue("The orb overlays the transcript", expanded.left >= transcript.left && expanded.right <= transcript.right &&
-            expanded.top < transcript.bottom && expanded.bottom > transcript.top)
-        assertEquals("Overlay is centered over the conversation", (transcript.left+transcript.right).value/2f,
-            (expanded.left+expanded.right).value/2f, 2f)
-        shot("portrait-expanded.png")
-        val expandedNode = position.fetchSemanticsNode().boundsInRoot
-        val currentParent = surface.fetchSemanticsNode().boundsInRoot
-        surface.performTouchInput {
-            down(expandedNode.center-currentParent.topLeft)
-            moveBy(Offset(0f,80f),48)
-            moveBy(Offset(0f,180f),160)
-            up()
-        }
-        settle()
-        assertTrue("The top overlay receives downward drag above the scrollable text",
-            position.getUnclippedBoundsInRoot().right-position.getUnclippedBoundsInRoot().left > 200.dp)
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick(); settle()
+        compose.onNodeWithTag("voiceTranscriptViewport").assertIsDisplayed()
+        compose.onNodeWithTag("voiceTextInput").assertIsDisplayed()
+        assertEquals(before, orb.getUnclippedBoundsInRoot())
+        assertEquals(actions, controls.getUnclippedBoundsInRoot())
+        compose.onNodeWithTag("voiceOrbGestureSurface").assertDoesNotExist()
+        shot("compact-expanded.png")
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick(); settle()
+        compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
         compose.onNodeWithTag("voiceTranscriptViewport").assertDoesNotExist()
-        shot("portrait-recollapsed.png")
+        assertEquals(before, orb.getUnclippedBoundsInRoot())
     }
 
-    @Test fun onlyTextSendRevealsConversationAndClosingCallRemovesBothEditingAndSend() {
+    @Test fun textModeSendsToTheSameConversationAndHangupRemovesEditing() {
         val state = mutableStateOf(active)
         compose.setContent { OpenCodeTheme { VoiceCallSurface(state.value,setup,
             onTextChanged = { state.value=state.value.copy(textDraft=it) },
             onSendText = { state.value=state.value.copy(textDraft="", textSentCount=state.value.textSentCount+1) }) } }
-        compose.onNodeWithTag("voiceTextInput").performClick()
-        compose.onNodeWithTag("voiceTranscriptViewport").assertDoesNotExist()
+        compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        compose.onNodeWithTag("voiceTranscriptViewport").assertIsDisplayed()
         compose.onNodeWithTag("voiceTextInput").performTextInput("Проверь тесты")
-        compose.onNodeWithTag("voiceTranscriptViewport").assertDoesNotExist()
         compose.onNodeWithTag("voiceTextSend").assertIsEnabled().performClick()
         compose.onAllNodesWithTag("voiceTranscriptViewport").assertCountEquals(1)
         compose.runOnIdle { state.value=state.value.copy(phase=VoicePhase.IDLE) }
@@ -167,36 +133,27 @@ class VoiceLiquidUiTest {
         compose.onNodeWithText(compose.activity.getString(dev.minios.ocremote.R.string.voice_transcript_title)).assertDoesNotExist()
     }
 
-    @Test fun sessionStylePanelsHideOnUpScrollAndReturnOnDownScroll() {
-        compose.setContent { OpenCodeTheme(darkTheme=true) { Box(Modifier.size(360.dp,620.dp)) {
-            VoiceCallSurface(active.copy(transcript=(1..30).map {
-                VoiceTranscriptMessage(it.toLong(),if (it%2==0) VoiceTranscriptRole.ASSISTANT else VoiceTranscriptRole.USER,
-                    "Реплика $it. ".repeat(12)) }),setup,readingHideStatus=false,readingHideNavigation=false)
+    @Test fun scrollingTextNeverHidesModalDismissOrCallControls() {
+        compose.setContent { OpenCodeTheme(darkTheme = true) { Box(Modifier.size(360.dp, 620.dp)) {
+            VoiceCallSurface(active.copy(transcript = (1..30).map {
+                VoiceTranscriptMessage(it.toLong(), if (it % 2 == 0) VoiceTranscriptRole.ASSISTANT else VoiceTranscriptRole.USER,
+                    "Реплика $it. ".repeat(12)) }), setup)
         } } }
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
-        val top=compose.onNodeWithTag("voiceTopPanel")
-        val bottom=compose.onNodeWithTag("voiceBottomPanel")
-        top.assertIsDisplayed();bottom.assertIsDisplayed()
-        val viewport=compose.onNodeWithTag("voiceTranscriptViewport")
-        // The transcript extends behind both panels. Start on visible text, not the overlaid composer.
-        val bounds = viewport.fetchSemanticsNode().boundsInRoot
-        val visibleTop = maxOf(bounds.top, top.fetchSemanticsNode().boundsInRoot.bottom) - bounds.top
-        val visibleBottom = minOf(bounds.bottom, bottom.fetchSemanticsNode().boundsInRoot.top) - bounds.top
-        val visibleHeight = visibleBottom - visibleTop
-        val swipeX = bounds.width * 0.25f
-        val orb = compose.onNodeWithTag("voiceOrbPosition").fetchSemanticsNode().boundsInRoot
-        assertTrue("The scroll begins in an unobstructed transcript area", visibleHeight > 0f)
-        assertTrue("The scroll path stays outside the floating orb",
-            bounds.left + swipeX < orb.left || bounds.left + swipeX > orb.right)
-        viewport.performTouchInput {
-            swipe(Offset(swipeX, visibleTop + visibleHeight * 0.8f),
-                Offset(swipeX, visibleTop + visibleHeight * 0.2f), durationMillis=600)
-        }
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        val top = compose.onNodeWithTag("voiceTopPanel")
+        val controls = compose.onNodeWithTag("voiceCallControls")
+        val topBounds = top.getUnclippedBoundsInRoot()
+        val controlsBounds = controls.getUnclippedBoundsInRoot()
+        val viewport = compose.onNodeWithTag("voiceTranscriptViewport")
+        viewport.performTouchInput { swipeDown(durationMillis = 600) }
         compose.waitForIdle()
-        top.assertIsNotDisplayed();bottom.assertIsNotDisplayed()
-        viewport.performTouchInput { swipe(Offset(width*0.25f,height*0.2f), Offset(width*0.25f,height*0.8f), durationMillis=600) }
+        viewport.performTouchInput { swipeUp(durationMillis = 600) }
         compose.waitForIdle()
-        top.assertIsDisplayed();bottom.assertIsDisplayed()
+        assertEquals(topBounds, top.getUnclippedBoundsInRoot())
+        assertEquals(controlsBounds, controls.getUnclippedBoundsInRoot())
+        compose.onNodeWithTag("voiceCompactCollapse").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("voiceCompactEnd").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("voiceTextInput").assertIsDisplayed()
     }
 
     @Test fun shaderCompilesAndAgentLightNeverChangesMaskWhileUserSpeechDoes() {
@@ -334,7 +291,7 @@ class VoiceLiquidUiTest {
         }
     }
 
-    @Test fun renderingAcrossThemesAndSmallWideWindowKeepsComposerAboveControls() {
+    @Test fun renderingAcrossThemesAndSmallWideWindowKeepsTextBetweenControlsAndComposer() {
         compose.mainClock.autoAdvance=false
         val mode=mutableIntStateOf(0)
         compose.setContent {
@@ -346,20 +303,18 @@ class VoiceLiquidUiTest {
                 }
             }
         }
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         for (m in 0..2) {
             compose.runOnIdle { mode.intValue=m };settle()
-            compose.onNodeWithTag("voiceWideLayout").assertIsDisplayed()
             compose.onNodeWithTag("voiceTextInput").assertIsDisplayed()
             compose.onNodeWithTag("voiceCallControls").assertIsDisplayed()
             compose.onNodeWithText(messages[2].text).performScrollTo().assertIsDisplayed()
-            val orb=compose.onNodeWithTag("voiceOrbPosition").getUnclippedBoundsInRoot()
+            val orb=compose.onNodeWithTag("voiceCompactOrb").getUnclippedBoundsInRoot()
             val list=compose.onNodeWithTag("voiceTranscriptViewport").getUnclippedBoundsInRoot()
-            assertTrue("Wide conversation spans behind the small orb", orb.left >= list.left && orb.right <= list.right &&
-                orb.top < list.bottom && orb.bottom > list.top)
-            assertTrue("Expanded wide orb remains compact", orb.right-orb.left <= 81.dp)
-            assertEquals("Wide overlay is centered over the conversation", (list.left+list.right).value/2f,
-                (orb.left+orb.right).value/2f, 2f)
+            val composer = compose.onNodeWithTag("voiceTextComposer").getUnclippedBoundsInRoot()
+            assertEquals(56.dp, orb.right - orb.left)
+            assertTrue("The bounded transcript does not cover either controls or composer",
+                list.top >= orb.bottom && list.bottom <= composer.top)
             shot("wide-theme-$m.png")
         }
     }
@@ -395,36 +350,38 @@ class VoiceLiquidUiTest {
                 }
             }
         }
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         settle()
         val window=compose.onNodeWithTag("shortWindow").getUnclippedBoundsInRoot()
         val input=compose.onNodeWithTag("voiceTextInput").getUnclippedBoundsInRoot()
         val controls=compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot()
-        assertTrue("Input stays above call actions",input.bottom<=controls.top)
+        assertTrue("Input stays below call actions",input.top>=controls.bottom)
+        assertTrue("Input stays in short window",input.bottom<=window.bottom)
         assertTrue("Call actions stay in short window",controls.bottom<=window.bottom)
         compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsEnabled()
         shot("short-portrait.png")
     }
 
-    @Test fun canceledOrbGestureSettlesInsteadOfLeavingAnIntermediateLayout() {
-        compose.mainClock.autoAdvance=false
-        val state=mutableStateOf(active)
-        compose.setContent { OpenCodeTheme { Box(Modifier.size(360.dp,620.dp)) {
-            VoiceCallSurface(state.value,setup)
+    @Test fun canceledFloatingDragKeepsReleasePositionAndNeverOpensControls() {
+        compose.mainClock.autoAdvance = false
+        val placement = VoiceOrbPlacement().apply { bind("call") }
+        var opens = 0
+        compose.setContent { OpenCodeTheme { Box(Modifier.size(360.dp, 620.dp)) {
+            VoiceFloatingOrb(active, placement, null, { opens++ })
         } } }
         settle()
-        val orb=compose.onNodeWithTag("voiceOrbPosition")
-        val original=orb.getUnclippedBoundsInRoot()
-        val surface=compose.onNodeWithTag("voiceOrbGestureSurface")
-        val o=orb.fetchSemanticsNode().boundsInRoot
-        val parent=surface.fetchSemanticsNode().boundsInRoot
-        surface.performTouchInput { down(o.center-parent.topLeft);moveBy(Offset(0f,-80f),60) }
+        val orb = compose.onNodeWithTag("voiceInAppOverlay")
+        val before = orb.fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        compose.onRoot().performTouchInput { down(before.center - root.topLeft); moveBy(Offset(-60f, -80f), 100) }
         compose.mainClock.advanceTimeByFrame()
-        compose.runOnIdle { state.value=state.value.copy(phase=VoicePhase.IDLE) }
-        surface.performTouchInput { cancel() }
+        compose.onRoot().performTouchInput { cancel() }
         settle()
-        val after=orb.getUnclippedBoundsInRoot()
-        assertTrue("Gesture cancellation reaches a complete endpoint",
-            abs((after.right-after.left).value-(original.right-original.left).value)<1f || after.right-after.left<=81.dp)
+        val after = orb.fetchSemanticsNode().boundsInRoot
+        assertTrue(after.center.x < before.center.x && after.center.y < before.center.y)
+        assertEquals(before.width, after.width, 1f)
+        compose.runOnIdle { assertEquals(0, opens) }
     }
+
 
 }

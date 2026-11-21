@@ -25,8 +25,7 @@ class VoiceScreenshotRequestsTest {
         fun id() = requireNotNull(requests.pending.value).id
         fun image() = VoiceScreenshotImage(Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLCsAAAAASUVORK5CYII="), 1, 1)
-        fun preview(image: VoiceScreenshotImage = image()): VoiceScreenshotImage {
-            requests.approveCapture(id())
+        fun capture(image: VoiceScreenshotImage = image()): VoiceScreenshotImage {
             requests.present(id(), image)
             return image
         }
@@ -52,23 +51,19 @@ class VoiceScreenshotRequestsTest {
         }
     }
 
-    @Test fun onlyTwoExplicitNativeDecisionsCanReturnThePreviewedImage() = runTest {
+    @Test fun requestedCaptureReturnsItsExactImageWithoutExtraApproval() = runTest {
         val h = Harness()
         val result = async { h.request() }
         runCurrent()
         val request = requireNotNull(h.requests.pending.value)
         assertEquals("server", request.serverId)
         assertEquals("ses_feedback", request.sessionId)
-        assertEquals(VoiceScreenshotPhase.CONSENT, request.phase)
-        assertFalse(h.requests.captureCurrent(request.id))
-        h.requests.approveAttachment(request.id)
-        runCurrent()
-        assertFalse(result.isCompleted)
-        val image = h.preview()
+        assertEquals(VoiceScreenshotPhase.CAPTURING, request.phase)
+        assertTrue(h.requests.captureCurrent(request.id))
+        val image = h.capture()
         val expected = image.png.copyOf()
-        assertEquals(VoiceScreenshotPhase.PREVIEW, h.requests.pending.value?.phase)
-        assertFalse(result.isCompleted)
-        h.requests.approveAttachment(request.id)
+        assertEquals(VoiceScreenshotPhase.READY, h.requests.pending.value?.phase)
+        assertFalse(h.requests.captureCurrent(request.id))
         val ready = result.await() as VoiceScreenshotResult.Ready
         assertEquals("file", ready.part.type)
         assertEquals("image/png", ready.part.mime)
@@ -79,62 +74,73 @@ class VoiceScreenshotRequestsTest {
         assertNull(h.requests.pending.value)
     }
 
-    @Test fun imageProvidedBeforeCaptureConsentIsDiscardedAndCannotBeAttached() = runTest {
+    @Test fun unsolicitedImageIsDiscardedWithoutCreatingARequest() = runTest {
         val h = Harness()
-        val result = async { h.request() }
-        runCurrent()
         val image = h.image()
-        h.requests.present(h.id(), image)
+        h.requests.present("unsolicited", image)
         assertTrue(image.png.all { it == 0.toByte() })
-        assertEquals("screen_changed", (result.await() as VoiceScreenshotResult.Failed).reason)
         assertNull(h.requests.pending.value)
     }
 
-    @Test fun onlyOneRequestCanOwnUiAndForeignDecisionIdsHaveNoEffect() = runTest {
+    @Test fun duplicateImageCannotReplaceTheFirstCompletedCapture() = runTest {
+        val h = Harness()
+        val result = async { h.request() }
+        runCurrent()
+        val first = h.capture()
+        val expected = first.png.copyOf()
+        val duplicate = h.image()
+        h.requests.present(h.id(), duplicate)
+        assertTrue(duplicate.png.all { it == 0.toByte() })
+        val ready = result.await() as VoiceScreenshotResult.Ready
+        assertArrayEquals(expected, Base64.getDecoder().decode(ready.part.url!!.substringAfter(',')))
+        assertTrue(first.png.all { it == 0.toByte() })
+    }
+
+    @Test fun onlyOneRequestCanOwnCaptureAndForeignResultIdsHaveNoEffect() = runTest {
         val h = Harness()
         val first = async { h.request() }
         runCurrent()
         val id = h.id()
         assertEquals("capture_busy", (h.request() as VoiceScreenshotResult.Failed).reason)
-        h.requests.approveCapture("wrong")
-        h.requests.approveAttachment("wrong")
+        val foreign = h.image()
+        h.requests.present("wrong", foreign)
+        assertTrue(foreign.png.all { it == 0.toByte() })
         h.requests.reject("wrong")
-        assertEquals(VoiceScreenshotPhase.CONSENT, h.requests.pending.value?.phase)
+        assertEquals(VoiceScreenshotPhase.CAPTURING, h.requests.pending.value?.phase)
         assertFalse(first.isCompleted)
         h.requests.reject(id)
-        assertEquals("user_declined", (first.await() as VoiceScreenshotResult.Failed).reason)
+        assertEquals("capture_failed", (first.await() as VoiceScreenshotResult.Failed).reason)
     }
 
-    @Test fun backgroundingErasesPreviewAndNeverReturnsAnAttachment() = runTest {
+    @Test fun backgroundingErasesCapturedImageAndNeverReturnsAnAttachment() = runTest {
         val h = Harness()
         val result = async { h.request() }
         runCurrent()
-        val image = h.preview()
+        val image = h.capture()
         h.requests.foreground("activity", false)
         assertEquals("not_foreground", (result.await() as VoiceScreenshotResult.Failed).reason)
         assertTrue(image.png.all { it == 0.toByte() })
         assertNull(h.requests.pending.value)
     }
 
-    @Test fun navigationChangeOrClosedCallInvalidatesTheExactPreview() = runTest {
+    @Test fun navigationChangeOrClosedCallInvalidatesTheExactCapture() = runTest {
         for (navigate in listOf(true, false)) {
             val h = Harness()
             val result = async { h.request() }
             runCurrent()
-            val image = h.preview()
+            val image = h.capture()
             if (navigate) h.location = h.location.copy(revision = h.location.revision + 1)
             else h.current = false
-            h.requests.approveAttachment(h.id())
             assertEquals("screen_changed", (result.await() as VoiceScreenshotResult.Failed).reason)
             assertTrue(image.png.all { it == 0.toByte() })
         }
     }
 
-    @Test fun developerOptOutInvalidatesAnExistingPreview() = runTest {
+    @Test fun developerOptOutInvalidatesAnExistingCapture() = runTest {
         val h = Harness()
         val result = async { h.request() }
         runCurrent()
-        val image = h.preview()
+        val image = h.capture()
         h.requests.developerEnabled("activity", false)
         assertEquals("developer_mode_required", (result.await() as VoiceScreenshotResult.Failed).reason)
         assertTrue(image.png.all { it == 0.toByte() })
@@ -145,7 +151,6 @@ class VoiceScreenshotRequestsTest {
         val first = async { h.request() }
         runCurrent()
         val old = h.id()
-        h.requests.approveCapture(old)
         first.cancel()
         runCurrent()
         assertNull(h.requests.pending.value)
@@ -154,23 +159,24 @@ class VoiceScreenshotRequestsTest {
         val current = h.id()
         val late = h.image()
         h.requests.present(old, late)
-        h.requests.approveAttachment(old)
         assertTrue(late.png.all { it == 0.toByte() })
         assertEquals(current, h.id())
-        assertEquals(VoiceScreenshotPhase.CONSENT, h.requests.pending.value?.phase)
+        assertEquals(VoiceScreenshotPhase.CAPTURING, h.requests.pending.value?.phase)
         h.requests.reject(current)
         second.await()
     }
 
-    @Test fun timeoutAndActivityReplacementEraseAnyUnsentPreview() = runTest {
+    @Test fun timeoutAndActivityReplacementDropPendingCaptures() = runTest {
         val h = Harness()
         val timed = async { h.request() }
         runCurrent()
-        val image = h.preview()
+        val old = h.id()
         advanceTimeBy(1001)
         runCurrent()
-        assertEquals("confirmation_timeout", (timed.await() as VoiceScreenshotResult.Failed).reason)
-        assertTrue(image.png.all { it == 0.toByte() })
+        assertEquals("capture_timeout", (timed.await() as VoiceScreenshotResult.Failed).reason)
+        val late = h.image()
+        h.requests.present(old, late)
+        assertTrue(late.png.all { it == 0.toByte() })
         val replaced = async { h.request() }
         runCurrent()
         h.requests.attachUi("replacement", true)

@@ -40,7 +40,7 @@ class VoiceSpeakerControlTest {
                 assertFalse(initialSpeaker)
                 binding = controller.audioRoutes.attach(backend, current)
                 try { ready(); awaitCancellation() } finally { binding.close() }
-            }, { true }, { 1 })
+            }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         assertTrue(backend.requests.isEmpty())
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
@@ -87,7 +87,7 @@ class VoiceSpeakerControlTest {
                     withContext(NonCancellable) { release.await() }
                     binding.close()
                 }
-            }, { true }, { 1 })
+            }, { true }, { 1 }).apply { credentialReady(true) }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         controller.toggleSpeaker()

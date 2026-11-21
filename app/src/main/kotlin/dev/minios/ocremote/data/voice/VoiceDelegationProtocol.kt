@@ -238,7 +238,7 @@ internal class VoiceDelegationProtocol(private val json: Json) {
             - session_status: check that chat's current state and coding model.
             - delegate: send an explicit coding task to that same chat and wait for its actual result.
             - end_call: close this voice conversation only, without interrupting coding work.
-            - send_call_log: request native approval and show Android's diagnostic share sheet.
+            - send_call_log: show Android's diagnostic share sheet at the user's explicit request.
             - search_sessions, list_sessions and send_message: choose another named coding session,
               preserving its exact server/session identity and requested queue/steer delivery.
             The independently selected text assistant runs these tools through the application.

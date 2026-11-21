@@ -94,7 +94,7 @@ class VoiceCallSurfaceTest {
         var mediaActions = 0
         compose.setContent {
             MaterialTheme {
-                VoiceCallSurface(state.value, setup, readingAutoHide = false,
+                VoiceCallSurface(state.value, setup,
                     showBackendAnswers = shown.value,
                     onShowBackendAnswers = { shown.value = it; toggles++ },
                     onSetup = { setupRequests++ },
@@ -160,12 +160,10 @@ class VoiceCallSurfaceTest {
         compose.runOnIdle { assertEquals(2, setupRequests) }
     }
 
-    @Test fun expandedLongTranscriptCannotScrollTheOrbOutOfView() {
+    @Test fun expandedLongTranscriptScrollsBelowFixedCompactCallControls() {
         val dark = mutableStateOf(false)
         val reply = (1..18).joinToString("\n\n") { section ->
-            "Раздел $section. Проверяю структуру проекта и текущее состояние сессии. " +
-                "Сначала посмотрю изменения и результаты проверок, затем отмечу то, что требует внимания.\n" +
-                "Файлы останутся доступными в переписке, а выводы будут привязаны к результатам проверки."
+            "Раздел $section. Проверяю структуру проекта и текущее состояние сессии. ".repeat(4)
         }
         val messages = listOf(
             VoiceTranscriptMessage(1, VoiceTranscriptRole.USER, "Расскажи о текущей сессии и плане проверки."),
@@ -175,65 +173,38 @@ class VoiceCallSurfaceTest {
                 else androidx.compose.material3.lightColorScheme()) {
                 Box(Modifier.size(360.dp, 640.dp)) {
                     VoiceCallSurface(VoiceUiState(selected = "gpt-live-1", phase = VoicePhase.ACTIVE,
-                        transcript = messages), setup, readingAutoHide = false)
+                        transcript = messages), setup)
                 }
             }
         }
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
-        compose.waitForIdle()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         val orb = compose.onNodeWithTag("voiceCallOrb", useUnmergedTree = true)
-        orb.assertIsDisplayed()
-        val before = orb.getUnclippedBoundsInRoot()
         val viewport = compose.onNodeWithTag("voiceTranscriptViewport")
-        val viewportBounds = viewport.getUnclippedBoundsInRoot()
-        assertTrue("The full-width transcript extends behind the orb", viewportBounds.top <= before.top &&
-            viewportBounds.bottom > before.bottom && viewportBounds.left < before.left && viewportBounds.right > before.right)
+        val controls = compose.onNodeWithTag("voiceCallControls")
+        val fixedOrb = orb.getUnclippedBoundsInRoot()
+        val fixedControls = controls.getUnclippedBoundsInRoot()
+        assertEquals(56.dp, fixedOrb.right - fixedOrb.left)
+        assertTrue(viewport.getUnclippedBoundsInRoot().top >= fixedControls.bottom)
         fun axis() = viewport.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         fun scrollTo(position: Float) {
             val delta = position - axis().value()
-            if (abs(delta) >= 1f) viewport.performSemanticsAction(SemanticsActions.ScrollBy) {
-                assertTrue(it(0f, delta))
-            }
+            if (abs(delta) >= 1f) viewport.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, delta)) }
             compose.waitUntil(5_000) { abs(axis().value() - position) < 1f }
-            compose.waitForIdle()
-        }
-        fun capture(name: String) {
-            val image = compose.onRoot().captureToImage().asAndroidBitmap()
-            val dir = java.io.File(context.cacheDir, "voice-ui-verification").also { it.mkdirs() }
-            java.io.File(dir, name).outputStream().use {
-                assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
-            }
         }
         for (isDark in listOf(false, true)) {
             compose.runOnIdle { dark.value = isDark }
             compose.waitForIdle()
-            val theme = if (isDark) "dark" else "light"
-            assertTrue("Fixture must actually scroll", axis().maxValue().isFinite() && axis().maxValue() > 0f)
+            assertTrue("The fixture must really scroll", axis().maxValue().isFinite() && axis().maxValue() > 0f)
             scrollTo(0f)
-            assertEquals("First message is at the beginning", 0f, axis().value(), 0.5f)
-            val first = compose.onNodeWithTag("voiceTranscriptMessage-1").getUnclippedBoundsInRoot()
-            assertTrue("The first message starts above the floating orb without a reserved header",
-                first.top < before.top && first.top >= viewportBounds.top &&
-                    first.top - viewportBounds.top < (before.bottom - before.top) / 4)
-            val replyAtStart = compose.onNodeWithTag("voiceTranscriptMessage-2").getUnclippedBoundsInRoot()
-            assertTrue("The reply is drawn behind the floating orb", replyAtStart.top < before.bottom &&
-                replyAtStart.bottom > before.top && replyAtStart.left < before.left && replyAtStart.right > before.right)
-            capture("expanded-overlay-$theme-start.png")
-
+            compose.onNodeWithTag("voiceTranscriptMessage-1").assertIsDisplayed()
             scrollTo(axis().maxValue() / 2f)
-            assertTrue("A nonzero interior scroll position is required", axis().value() > 0f &&
-                axis().value() < axis().maxValue())
-            val movedFirst = compose.onNodeWithTag("voiceTranscriptMessage-1").getUnclippedBoundsInRoot()
-            val movedReply = compose.onNodeWithTag("voiceTranscriptMessage-2").getUnclippedBoundsInRoot()
-            assertTrue("The first message scrolls past the stationary orb", movedFirst.bottom < before.top)
-            assertTrue("The following reply scrolls behind the orb", movedReply.top < before.top &&
-                movedReply.bottom > before.bottom)
-            assertEquals(before, orb.getUnclippedBoundsInRoot())
-            compose.onNodeWithContentDescription(context.getString(R.string.voice_end)).assertIsDisplayed()
-            compose.onNodeWithTag("voiceOpenCodingSession").assertIsDisplayed()
-            capture("expanded-overlay-$theme-scrolled.png")
+            assertTrue(axis().value() > 0f && axis().value() < axis().maxValue())
+            assertEquals(fixedOrb, orb.getUnclippedBoundsInRoot())
+            assertEquals(fixedControls, controls.getUnclippedBoundsInRoot())
+            compose.onNodeWithTag("voiceCompactEnd").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithTag("voiceCompactCollapse").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithTag("voiceTextInput").assertIsDisplayed()
         }
-        capture("expanded.png")
     }
 
     @Test fun visibleOrbKeepsMovingBeforeDuringAndAfterTheCall() {
@@ -274,7 +245,7 @@ class VoiceCallSurfaceTest {
         }
     }
 
-    @Test fun activeCallHasSessionHeaderLargeControlsAndCollapsedTranscriptWithoutSetupClutter() {
+    @Test fun activeCallHasCompactControlsAndExplicitTextExpansionWithoutSetupClutter() {
         var ends = 0
         compose.setContent {
             MaterialTheme {
@@ -288,7 +259,7 @@ class VoiceCallSurfaceTest {
         text(R.string.voice_data_flow_hint).assertDoesNotExist()
         text(R.string.voice_coding_choice).assertDoesNotExist()
         compose.onNodeWithText("Private transcript fixture").assertDoesNotExist()
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.onNodeWithText("Private transcript fixture").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription(context.getString(R.string.voice_mute)).assertIsEnabled().assertHeightIsAtLeast(48.dp)
         compose.onNodeWithContentDescription(context.getString(R.string.voice_end)).assertIsEnabled().assertHeightIsAtLeast(48.dp).performClick()
@@ -310,18 +281,18 @@ class VoiceCallSurfaceTest {
         compose.onNodeWithContentDescription(context.getString(R.string.voice_end)).assertIsDisplayed().assertIsEnabled()
     }
 
-    @Test fun settingsConfigurationRequiresExplicitScopeWithoutCallOrSessionPicker() {
+    @Test fun settingsConfigurationHasNoScopeOrServerCredentialPicker() {
         compose.setContent {
             MaterialTheme {
                 VoiceSetupSurface(VoiceUiState(), VoiceSetupState(preferencesLoaded = true),
-                    VoicePhoneAccessState(), connected = false, onClose = {}, onSource = {}, onModel = {},
+                    VoicePhoneAccessState(), onClose = {}, onModel = {},
                     onRefresh = {}, onKey = { _ -> }, onDeleteKey = {}, onDone = {})
             }
         }
         text(R.string.voice_data_flow_hint).assertDoesNotExist()
         text(R.string.voice_reasoning_choose_source).assertDoesNotExist()
-        text(R.string.voice_scope_application).performScrollTo().assertIsDisplayed()
-        text(R.string.voice_scope_server_select).performScrollTo().assertIsDisplayed()
+        text(R.string.voice_scope_application).assertDoesNotExist()
+        text(R.string.voice_scope_server_select).assertDoesNotExist()
         text(R.string.voice_start).assertDoesNotExist()
         text(R.string.voice_choose_session).assertDoesNotExist()
         text(R.string.voice_coding_choice).assertDoesNotExist()
@@ -336,7 +307,7 @@ class VoiceCallSurfaceTest {
     }
 
     @Test fun phoneSetupDoneWaitsForAutomaticSavedKeyAndModelReadinessWithoutManualUseStep() {
-        val model = VoiceModel("gpt-realtime-mini", "openai", listOf("webrtc"), true)
+        val model = VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)
         val state = mutableStateOf(VoiceUiState(loaded = true, selected = model.model,
             models = listOf(model), transport = "webrtc", credentialReady = false,
             credentialSource = VoiceCredentialSource.PHONE_OPENAI_KEY))
@@ -344,8 +315,8 @@ class VoiceCallSurfaceTest {
         var done = 0
         compose.setContent {
             MaterialTheme {
-                VoiceSetupSurface(state.value, setup.copy(preferredModel = model.model), phone.value, true,
-                    onClose = {}, onSource = {}, onModel = {}, onRefresh = {}, onKey = { _ -> },
+                VoiceSetupSurface(state.value, setup.copy(preferredModel = model.model), phone.value,
+                    onClose = {}, onModel = {}, onRefresh = {}, onKey = { _ -> },
                     onDeleteKey = {}, onDone = { done++ })
             }
         }

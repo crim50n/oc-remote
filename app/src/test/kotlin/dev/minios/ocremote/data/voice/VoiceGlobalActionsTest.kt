@@ -46,8 +46,7 @@ class VoiceGlobalActionsTest {
     private fun reason(result: String) = json(result)["reason"]!!.jsonPrimitive.content
     private fun args(id: String) = buildJsonObject { put("server_id", id) }
     private fun empty() = buildJsonObject { }
-    private fun actions(fake: Fake, approved: Boolean = true) =
-        VoiceGlobalActions(fake, { _,_,_ -> approved }, { fake.live })
+    private fun actions(fake: Fake) = VoiceGlobalActions(fake) { fake.live }
 
     @Test fun nativeConnectionIsObservedAndCannotBeResubmitted() = runBlocking {
         val backend = Fake()
@@ -70,16 +69,16 @@ class VoiceGlobalActionsTest {
         assertEquals("server_unhealthy", reason(a.execute("connect_server", args("server-a"))))
         assertEquals(0, backend.connectCalls)
     }
-    @Test fun nativeDisconnectRequiresExplicitUserConfirmation() = runBlocking {
+    @Test fun nativeDisconnectAndReconnectRunDirectlyThroughService() = runBlocking {
         val backend = Fake().apply { servers["server-a"] = servers.getValue("server-a").copy(connected = true) }
-        val denied = actions(backend, approved = false)
-        assertEquals("user_confirmation_missing_or_denied",
-            reason(denied.execute("disconnect_server", args("server-a"))))
-        assertEquals(0, backend.disconnectCalls)
+        val actions = actions(backend)
         assertEquals("disconnected",
-            json(actions(backend).execute("disconnect_server", args("server-a")))
-                ["state"]!!.jsonPrimitive.content)
+            json(actions.execute("disconnect_server", args("server-a")))["state"]!!.jsonPrimitive.content)
         assertEquals(1, backend.disconnectCalls)
+        assertEquals("connected",
+            json(actions.execute("reconnect_server", args("server-a")))["state"]!!.jsonPrimitive.content)
+        assertEquals(2, backend.disconnectCalls)
+        assertEquals(1, backend.connectCalls)
     }
     @Test fun disconnectFailureNeverStartsReconnectOrRetries() = runBlocking {
         val backend = Fake().apply {
@@ -106,14 +105,14 @@ class VoiceGlobalActionsTest {
         assertEquals("already_stopped", again["state"]!!.jsonPrimitive.content)
         assertEquals(2, backend.stopCalls)
     }
-    @Test fun stoppedOrUnavailableRuntimeNeverStartsWithoutApproval() = runBlocking {
+    @Test fun installedRuntimeStartsDirectlyAndUnavailableRuntimeCannotStart() = runBlocking {
         val backend = Fake()
-        val a = actions(backend, approved = false)
-        assertEquals("user_confirmation_missing_or_denied",
-            reason(a.execute("start_local_server", empty())))
-        assertEquals(0, backend.startCalls)
+        val a = actions(backend)
+        assertEquals("running", json(a.execute("start_local_server", empty()))["state"]!!.jsonPrimitive.content)
+        assertEquals(1, backend.startCalls)
         backend.runtime = backend.runtime.copy(supported = false)
         assertEquals("unavailable_in_play", reason(a.execute("start_local_server", empty())))
+        assertEquals(1, backend.startCalls)
     }
     @Test fun closedCallCannotControlServerOrRuntime() = runBlocking {
         val backend = Fake().apply { live = false }

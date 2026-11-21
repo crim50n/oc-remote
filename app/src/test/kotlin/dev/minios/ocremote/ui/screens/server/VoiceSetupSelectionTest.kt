@@ -65,6 +65,7 @@ class VoiceSetupSelectionTest {
         assertNull(controller.permissionRequest())
         assertEquals(0, sends)
         controller.executionMode(false)
+        controller.credentialReady(true)
         assertTrue(controller.state.value.canStart)
         controller.close()
     }
@@ -106,7 +107,7 @@ class VoiceSetupSelectionTest {
     @Test fun restoredPhoneSourceAutoReadyEnablesDoneButNeverStartsOrChangesTarget() = runTest {
         val launch = VoiceSessionLaunch("server", "ses_session", "/repo", null, 1, 1,
             sessionCreatedAt = 1, sessionProjectId = "project")
-        val setup = VoiceSetupState(launch = launch, preferencesLoaded = true, preferredModel = "gpt-realtime-mini")
+        val setup = VoiceSetupState(launch = launch, preferencesLoaded = true, preferredModel = "gpt-live-1")
         var calls = 0
         val controller = VoiceController(this, { phoneModels() },
             { _, _, _, _, _, _, _ -> calls++ }, { true }, { 1 })
@@ -123,7 +124,7 @@ class VoiceSetupSelectionTest {
         runCurrent()
         assertTrue(voiceCanFinishSetup(setup, controller.state.value, phone.state.value))
         assertFalse(voiceShowsSetup(setup, controller.state.value, false))
-        assertEquals("gpt-realtime-mini", controller.state.value.selected)
+        assertEquals("gpt-live-1", controller.state.value.selected)
         assertEquals("server", setup.launch?.serverId)
         assertEquals("ses_session", setup.launch?.sessionId)
         assertEquals(0, calls)
@@ -131,7 +132,7 @@ class VoiceSetupSelectionTest {
     }
 
     @Test fun doneRequiresLoadedMatchingModelAndReadableKeyWithoutFallback() {
-        val model = phoneModels().models.first { it.model == "gpt-realtime-mini" }
+        val model = phoneModels().models.first { it.model == "gpt-live-1" }
         val setup = VoiceSetupState(launch = VoiceSessionLaunch("server", "ses_session", "/repo", null, 1, 1),
             preferencesLoaded = true, preferredModel = model.model)
         val state = VoiceUiState(loaded = true, selected = model.model, models = listOf(model),
@@ -145,6 +146,7 @@ class VoiceSetupSelectionTest {
         assertFalse(voiceCanFinishSetup(setup, state.copy(loaded = false), ready))
         assertFalse(voiceCanFinishSetup(setup, state.copy(selected = "gpt-realtime-2.1"), ready))
         assertFalse(voiceCanFinishSetup(setup, state.copy(credentialReady = false), ready))
+        assertFalse(voiceCanFinishSetup(setup, state.copy(credentialSource = VoiceCredentialSource.SERVER_BROKER), ready))
         assertFalse(voiceCanFinishSetup(VoiceSetupState(preferencesLoaded = true), VoiceUiState(), VoicePhoneAccessState()))
     }
 }

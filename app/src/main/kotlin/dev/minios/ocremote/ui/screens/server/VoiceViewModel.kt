@@ -9,7 +9,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
-import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoicePreferences
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -48,9 +47,6 @@ class VoiceViewModel @Inject constructor(
     fun close() = owner.close()
     fun foregroundStarted() = owner.foregroundStarted()
     fun foregroundStopped() = owner.foregroundStopped()
-    fun source(value: VoiceCredentialSource) = owner.source(value)
-    fun scope(value: dev.minios.ocremote.data.voice.VoiceAssistantScope) = owner.scope(value)
-    fun scopeServer(id: String) = owner.scopeServer(id)
     fun canStart() = owner.canStart()
     fun selectModel(model: String) = owner.selectModel(model)
     fun useKey(input: CharArray) = owner.useKey(input)

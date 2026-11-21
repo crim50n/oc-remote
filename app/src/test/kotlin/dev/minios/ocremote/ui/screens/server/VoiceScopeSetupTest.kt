@@ -7,31 +7,21 @@ import org.junit.Test
 class VoiceScopeSetupTest {
     private val launch = VoiceSessionLaunch("original", "ses_original", "/repo", null, 1, 1,
         sessionCreatedAt = 1, sessionProjectId = "project")
-    private val audio = VoiceModel("gpt-live", "fixture", listOf("webrtc"), true)
+    private val audio = VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)
     private val state = VoiceUiState(loaded = true, selected = audio.model, models = listOf(audio),
-        transport = "webrtc", credentialSource = VoiceCredentialSource.SERVER_BROKER)
+        credentialSource = VoiceCredentialSource.PHONE_OPENAI_KEY, credentialReady = true)
     private val ready = VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true)
-    private fun application() = VoiceSetupState(
-        preferencesLoaded = true, preferredModel = audio.model, scopeServerId = "broker",
-        availableServers = listOf(VoiceScopeServer("broker", "Broker", true)))
+    private fun application() = VoiceSetupState(preferencesLoaded = true, preferredModel = audio.model)
 
-    @Test fun defaultsFollowEntryButGlobalHasNoInventedSessionOrServer() {
-        val global = VoiceSetupState()
-        assertEquals(VoiceAssistantScope.APPLICATION, global.scope)
-        assertNull(global.launch)
-        assertNull(global.scopeServerId)
-        assertEquals(VoiceAssistantGrant(VoiceAssistantScope.APPLICATION), voiceSetupGrant(global))
-        val session = VoiceSetupState(launch = launch)
-        assertEquals(VoiceAssistantScope.SESSION, session.scope)
-        assertEquals(VoiceAssistantGrant(VoiceAssistantScope.SESSION, "original", "ses_original"), voiceSetupGrant(session))
-    }
-
-    @Test fun globalSetupCanFinishAndShowCallWithoutAnOriginalSession() {
-        val setup = application()
-        assertTrue(voiceCanFinishSetup(setup, state, VoicePhoneAccessState()))
-        assertFalse(voiceShowsSetup(setup, state, attempted = false))
-        assertFalse(voiceCanFinishSetup(setup.copy(scopeServerId = null), state, VoicePhoneAccessState()))
-        assertFalse(voiceCanFinishSetup(setup.copy(availableServers = emptyList()), state, VoicePhoneAccessState()))
+    @Test fun bothGlobalAndSessionEntryStartTheApplicationAssistantWithOnlyAnApiKey() {
+        for (setup in listOf(application(), application().copy(launch = launch))) {
+            assertTrue(voiceCanFinishSetup(setup, state, ready))
+            assertFalse(voiceShowsSetup(setup, state, attempted = false))
+            assertEquals(VoiceAssistantScope.APPLICATION, voiceSetupGrant().scope)
+            assertTrue(voiceSetupGrant().allowsSession("another-server", "ses_another"))
+        }
+        assertNull(application().launch)
+        assertSame(launch, application().copy(launch = launch).launch)
     }
 
     @Test fun embeddedLiveReadinessIgnoresEveryLegacyTextRouteAndItsLoadingState() {
@@ -48,56 +38,34 @@ class VoiceScopeSetupTest {
             val setup = application().copy(reasoning = selection, reasoningLoaded = false,
                 reasoningModels = VoiceReasoningModels(),
                 subscription = PhoneSubscriptionState(busy = true, loadingModels = true))
-            assertTrue(voiceScopeReady(setup))
-            assertTrue(voiceCanFinishSetup(setup, state, VoicePhoneAccessState()))
+            assertTrue(voiceCanFinishSetup(setup, state, ready))
             assertEquals(selection, setup.reasoning)
         }
     }
 
-    @Test fun phoneLiveNeedsOnlyItsVoiceKeyWithoutAServerOrTextAccount() {
-        val setup = application().copy(scopeServerId = null, availableServers = emptyList(),
-            reasoning = VoiceReasoningSelection(source = VoiceReasoningSource.SERVER_MODEL))
-        val phone = state.copy(credentialSource = VoiceCredentialSource.PHONE_OPENAI_KEY)
-        assertTrue(voiceCanFinishSetup(setup, phone, ready))
-        assertFalse(voiceCanFinishSetup(setup, phone, VoicePhoneAccessState()))
-        assertFalse(voiceCanFinishSetup(setup, phone.copy(credentialReady = false), ready))
-        assertNull(setup.launch)
-        assertNull(setup.scopeServerId)
+    @Test fun serverAccessCannotReplaceTheApiCredential() {
+        assertFalse(voiceCanFinishSetup(application(), state, VoicePhoneAccessState()))
+        assertFalse(voiceCanFinishSetup(application(), state.copy(credentialReady = false), ready))
+        assertFalse(voiceCanFinishSetup(application(),
+            state.copy(credentialSource = VoiceCredentialSource.SERVER_BROKER), ready))
+        assertFalse(voiceCanFinishSetup(application(), state, ready.copy(saved = VoiceSavedKeyStatus.CORRUPT)))
     }
 
-    @Test fun serverAssistantRequiresAKnownServerWithoutAReasoningProjectOrSession() {
-        val setup = application().copy(scope = VoiceAssistantScope.SERVER,
-            reasoning = VoiceReasoningSelection(source = VoiceReasoningSource.SERVER_MODEL,
-                serverProvider = "old-provider", serverModel = "old-text-model"))
-        assertNull(setup.launch)
-        assertNull(setup.scopeDirectory)
-        assertTrue(setup.availableProjects.isEmpty())
-        assertTrue(voiceCanFinishSetup(setup, state, VoicePhoneAccessState()))
-        assertEquals(VoiceAssistantGrant(VoiceAssistantScope.SERVER, "broker"), voiceSetupGrant(setup))
-        assertTrue(voiceCanFinishSetup(setup.copy(scopeDirectory = "/retired-project"), state, VoicePhoneAccessState()))
-        assertFalse(voiceCanFinishSetup(setup.copy(scopeServerId = "unsaved"), state, VoicePhoneAccessState()))
-        assertNull(voiceSetupGrant(setup.copy(scopeServerId = "unsaved")))
+    @Test fun staleOriginalSessionDoesNotNarrowApplicationAccessOrBlockSetup() {
+        val setup = application().copy(launch = launch, targetProblem = VoiceCodingProblem.DELETED)
+        assertTrue(voiceCanFinishSetup(setup, state, ready))
+        val grant = voiceSetupGrant()
+        assertTrue(grant.allowsSession("original", "ses_other"))
+        assertTrue(grant.allowsSession("other", "ses_other"))
+        assertNull(grant.serverId)
+        assertNull(grant.sessionId)
     }
 
-    @Test fun capturedGrantCannotFollowSetupChangesOrBorrowAnotherLaunch() {
-        val setup = VoiceSetupState(launch = launch)
-        val captured = requireNotNull(voiceSetupGrant(setup))
-        val widened = setup.copy(scope = VoiceAssistantScope.APPLICATION)
-        assertEquals(VoiceAssistantScope.APPLICATION, voiceSetupGrant(widened)?.scope)
-        assertFalse(captured.allowsSession("other", "ses_original"))
-        assertFalse(captured.allowsSession("original", "ses_other"))
-        assertTrue(captured.allowsSession("original", "ses_original"))
-        assertNull(voiceSetupGrant(setup.copy(launch = null)))
-        assertNull(voiceSetupGrant(setup.copy(launch = launch.copy(sessionId = "malformed"))))
-    }
-
-    @Test fun broaderScopesCannotFinishWithAnEngineThatHasNoAppToolRoute() {
-        val model = VoiceModel("gpt-realtime", "fixture", listOf("webrtc"), true)
+    @Test fun enginesWithoutApplicationToolsCannotFinishSetupEvenFromASession() {
+        val model = VoiceModel("gpt-realtime", "openai", listOf("webrtc"), true)
         val realtime = state.copy(selected = model.model, models = listOf(model))
-        assertFalse(voiceCanFinishSetup(application().copy(preferredModel = model.model),
-            realtime, VoicePhoneAccessState()))
-        assertTrue(voiceCanFinishSetup(application().copy(launch = launch,
-            scope = VoiceAssistantScope.SESSION, preferredModel = model.model),
-            realtime, VoicePhoneAccessState()))
+        for (setup in listOf(application(), application().copy(launch = launch))) {
+            assertFalse(voiceCanFinishSetup(setup.copy(preferredModel = model.model), realtime, ready))
+        }
     }
 }

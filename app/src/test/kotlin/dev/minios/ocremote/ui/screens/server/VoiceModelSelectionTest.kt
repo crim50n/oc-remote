@@ -46,11 +46,9 @@ class VoiceModelSelectionTest {
             if (++reads == 1) phoneModels() else catalog.await()
         }, { _, _, _, _, _, _, _ -> error("No call before Done") }, { true }, { 1 })
         try {
-            preferences.source(phone)
-            preferences.model(phone, old)
-            preferences.model(broker, "gpt-live-1")
+            preferences.model(old)
             val saved = preferences.read()
-            first.credentialSource(saved.source, saved.model(saved.source))
+            first.credentialSource(phone, saved.phoneModel)
             first.open(); runCurrent()
             first.refresh(); runCurrent()
             // The already-open dropdown can deliver a click before the late catalog completes.
@@ -59,8 +57,7 @@ class VoiceModelSelectionTest {
             catalog.complete(phoneModels()); runCurrent()
             assertEquals(chosen, first.state.value.selected)
             // Done persists the controller's accepted selection, never an older preferred label.
-            preferences.source(phone)
-            preferences.model(phone, requireNotNull(first.state.value.selected))
+            preferences.model(requireNotNull(first.state.value.selected))
             first.close(); runCurrent()
         } finally {
             first.close()
@@ -74,7 +71,6 @@ class VoiceModelSelectionTest {
         try {
             val saved = VoicePreferences(reopenedStore).read()
             assertEquals(chosen, saved.phoneModel)
-            assertEquals("gpt-live-1", saved.serverModel)
             var requests = 0
             val fixture = FixtureEngine { request ->
                 requests++
@@ -100,7 +96,7 @@ class VoiceModelSelectionTest {
                             ready()
                             awaitCancellation()
                         }, { true }, { 1 })
-                    reopened.credentialSource(saved.source, saved.model(saved.source))
+                    reopened.credentialSource(phone, saved.phoneModel)
                     reopened.credentialReady(true)
                     reopened.open(); runCurrent()
                     assertEquals(chosen, reopened.state.value.selected)

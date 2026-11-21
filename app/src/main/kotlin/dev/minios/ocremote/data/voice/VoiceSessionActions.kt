@@ -67,7 +67,6 @@ internal class VoiceSessionActions(
     private val original: String?,
     private val alive: () -> Boolean,
     private val running: (VoiceAppReadTools.Scope) -> Boolean = { false },
-    private val confirmInterrupt: suspend (VoiceAppReadTools.Scope) -> Boolean = { false },
     private val resolveDraft: (suspend (String?, String?) -> VoiceSessionDraftLocation?)? = null,
     private val draftCurrent: (suspend (VoiceSessionDraftLocation) -> Boolean)? = null,
     private val showDraft: (suspend (String, VoiceSessionDraftLocation, String) -> Boolean)? = null,
@@ -439,7 +438,7 @@ internal class VoiceSessionActions(
         put("variant", variant?.let(::JsonPrimitive) ?: JsonNull)
     }.toString()
 
-    /** Native approval and a stable running-task identity prevent aborting later work by replay. */
+    /** A stable running-task identity prevents replay from aborting a later task. */
     private suspend fun interrupt(args: JsonObject): String {
         val serverId = args.getValue("server_id").jsonPrimitive.content
         val sessionId = args.getValue("session_id").jsonPrimitive.content
@@ -454,7 +453,6 @@ internal class VoiceSessionActions(
         if (previous != null && (!previous.confirmed || previous.task == null || task == null || previous.task == task))
             return failure("interrupt_already_attempted")
         if (!running(scope)) return failure("session_not_running")
-        if (!confirmInterrupt(scope)) return failure("confirmation_denied")
         if (closed || !alive() || !current(scope)) return failure("stale_scope")
         if (!running(scope)) return failure("session_not_running")
         if (activeTask(scope) != task) return failure("running_task_changed")

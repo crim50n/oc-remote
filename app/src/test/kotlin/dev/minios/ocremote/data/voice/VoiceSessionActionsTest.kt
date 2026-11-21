@@ -58,9 +58,8 @@ class VoiceSessionActionsTest {
     private var alive = true
     private var current = true
     private var busy = true
-    private var approval = true
     private var task: String? = "run_one"
-    private var afterApproval: () -> Unit = {}
+    private var afterRunningCheck: () -> Unit = {}
     private var favorites: Set<Pair<String, String>>? = null
     private var showSucceeds = true
     private var openSucceeds = true
@@ -87,7 +86,7 @@ class VoiceSessionActionsTest {
                 VoiceAppReadTools.Scope("server-one", it, conn,
                     ServerConnectionSnapshot(true, true, 1L, 1L))
             }
-        }, { afterCurrent(); current }, originalId, { alive }, { busy }, { afterApproval(); approval },
+        }, { afterCurrent(); current }, originalId, { alive }, { afterRunningCheck(); busy },
             resolveDraft = if (projectAccess) { server, directory ->
                 anotherProject.takeIf { (server == null || server == it.serverId) &&
                     (directory == null || directory == it.directory) }
@@ -187,7 +186,7 @@ class VoiceSessionActionsTest {
         assertEquals(1, api.switches)
     }
 
-    @Test fun interruptRequiresActiveSessionVisibleConfirmationAndExactServer() = runBlocking {
+    @Test fun interruptRunsDirectlyForActiveSessionAndExactServer() = runBlocking {
         val api = Gateway()
         val tool = fixture(api)
         val targetArgs = args("server_id" to JsonPrimitive("server-one"),
@@ -196,10 +195,8 @@ class VoiceSessionActionsTest {
             "server_id" to JsonPrimitive("wrong"), "session_id" to JsonPrimitive("ses_other")))))
         busy = false
         assertEquals("session_not_running", reason(tool.execute("interrupt_session", targetArgs)))
-        busy = true; approval = false
-        assertEquals("confirmation_denied", reason(tool.execute("interrupt_session", targetArgs)))
         assertEquals(0, api.aborts)
-        approval = true
+        busy = true
         val result = result(tool.execute("interrupt_session", targetArgs))
         assertEquals("interrupt_requested", result["status"]!!.jsonPrimitive.content)
         assertEquals(JsonPrimitive("ses_other"), result["session_id"])
@@ -410,9 +407,9 @@ class VoiceSessionActionsTest {
         assertEquals(1, api.aborts)
     }
 
-    @Test fun taskChangingDuringApprovalCannotInterruptItsReplacement() = runBlocking {
+    @Test fun taskChangingDuringValidationCannotInterruptItsReplacement() = runBlocking {
         val api = Gateway()
-        afterApproval = { task = "run_two" }
+        afterRunningCheck = { task = "run_two" }
         val tool = fixture(api)
         assertEquals("running_task_changed", reason(tool.execute("interrupt_session",
             args("server_id" to JsonPrimitive("server-one"), "session_id" to JsonPrimitive("ses_other")))))

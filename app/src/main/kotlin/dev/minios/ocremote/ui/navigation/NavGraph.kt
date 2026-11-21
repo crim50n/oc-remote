@@ -225,6 +225,10 @@ fun NavGraph(
     val workspace by sessionWorkspace.state.collectAsState()
     val openTabs = workspace.tabs
     val currentEntry by navController.currentBackStackEntryAsState()
+    fun openVoice(launch: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null) {
+        val active = voiceCallRuntime?.state?.value?.takeIf { voiceCallRuntime.isCurrent(it.id) }
+        navController.navigate(voiceRouteForRequest(active, launch)) { launchSingleTop = true }
+    }
     var showTabs by remember { mutableStateOf(false) }
     var openSessionPicker by remember { mutableStateOf(false) }
     var insertionAnchor by remember { mutableStateOf<String?>(null) }
@@ -892,7 +896,7 @@ fun NavGraph(
                 },
                 onNavigateToDiagnostics = { navController.navigate(Screen.Diagnostics.route) },
                 onNavigateToSync = { navController.navigate(Screen.SyncSettings.route) },
-                onNavigateToVoice = { navController.navigate(Screen.Voice.createRoute()) },
+                onNavigateToVoice = { openVoice() },
             )
         }
 
@@ -907,21 +911,10 @@ fun NavGraph(
             DiagnosticsScreen(onNavigateBack = { navController.popBackStack() })
         }
 
-        composable(
-            Screen.Voice.routePattern,
-            arguments = listOf(
-                navArgument("serverId") { type = NavType.StringType; defaultValue = "" },
-                navArgument("sessionId") { type = NavType.StringType; defaultValue = "" },
-                navArgument("directory") { type = NavType.StringType; defaultValue = "" },
-                navArgument("workspaceId") { type = NavType.StringType; defaultValue = "" },
-                navArgument("configurationRevision") { type = NavType.LongType; defaultValue = -1L },
-                navArgument("locationRevision") { type = NavType.LongType; defaultValue = -1L },
-                navArgument("launchProcess") { type = NavType.StringType; defaultValue = "" },
-                navArgument("sessionCreatedAt") { type = NavType.LongType; defaultValue = -1L },
-                navArgument("sessionProjectId") { type = NavType.StringType; defaultValue = "" },
-            ),
-        ) {
+        voiceDialogDestination {
             dev.minios.ocremote.ui.screens.server.VoiceScreen(
+                callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
+                confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
                 onNavigateBack = { navController.popBackStack() },
                 onOpenSession = { launch ->
                     val previous = navController.previousBackStackEntry
@@ -960,7 +953,7 @@ fun NavGraph(
             val serverName = it.arguments?.getString("serverName").orEmpty()
             val serverId = it.arguments?.getString("serverId").orEmpty()
             ServerSettingsScreen(
-                onOpenVoice = { navController.navigate(Screen.Voice.createRoute()) },
+                onOpenVoice = { openVoice() },
                 isServerConnected = serverId in connectedServerIds,
                 isServerConnecting = serverId in connectingServerIds,
                 onConnectServer = {
@@ -1252,7 +1245,7 @@ fun NavGraph(
                 onOpenAppSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } },
                 onVoiceControl = { target ->
                     if (navController.currentBackStackEntry?.id == backStackEntry.id)
-                        navController.navigate(Screen.Voice.createRoute(target))
+                        openVoice(target)
                 },
                 onOpenServers = { navController.navigate(Screen.Home.route) { popUpTo(Screen.Home.route); launchSingleTop = true } },
                 onOpenAbout = { navController.navigate(Screen.About.route) { launchSingleTop = true } },
@@ -1393,17 +1386,10 @@ fun NavGraph(
     // This surface has no media or tool ownership: opening it reattaches the existing call.
     val ongoingCall = voiceCallRuntime?.state?.collectAsState()?.value
     if (voiceOwners != null && currentEntry?.destination?.route != Screen.Voice.routePattern) {
-        val lastViewed = voiceAppLocation?.state?.collectAsState()?.value?.lastViewedSession
-        val presented = viewed ?: lastViewed
-        val currentTitle = presented?.title?.takeIf { it.isNotBlank() }
-            ?: presented?.sessionId
         dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay(
             snapshot = ongoingCall,
             owners = voiceOwners,
-            onOpen = { call ->
-                navController.navigate(Screen.Voice.createRoute(call.launch)) { launchSingleTop = true }
-            },
-            currentSessionTitle = currentTitle,
+            onOpen = { call -> openVoice(call.launch) },
             confirmationPending = approval != null,
         )
     }

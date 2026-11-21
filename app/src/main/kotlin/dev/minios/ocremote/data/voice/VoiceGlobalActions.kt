@@ -142,21 +142,16 @@ class OpenCodeVoiceGlobalGateway @Inject constructor(
     }
 }
 
-/** A phone-owned model gets app-global operations; OpenCode-backed reasoning never does. */
+/** App-global operations use the same native service and runtime controller as direct UI actions. */
 @Singleton
 class VoiceGlobalActionsFactory @Inject constructor(
     private val gateway: OpenCodeVoiceGlobalGateway,
-    private val approval: VoiceUserApproval,
 ) {
-    internal fun open(current: () -> Boolean) = VoiceGlobalActions(
-        gateway, { id, action, summary ->
-            approval.request(id, "global", "global_" + action, action, summary, current)
-        }, current)
+    internal fun open(current: () -> Boolean) = VoiceGlobalActions(gateway, current)
 }
 
 internal class VoiceGlobalActions(
     private val gateway: VoiceGlobalGateway,
-    private val approval: suspend (String, String, String) -> Boolean,
     private val current: () -> Boolean,
 ) {
     private val mutex = Mutex()
@@ -193,9 +188,6 @@ internal class VoiceGlobalActions(
         if (before.connecting) return failure("server_connecting")
         if (action == "connect_server" && before.connected) return result(serverId, "already_connected")
         if (action == "disconnect_server" && !before.connected) return result(serverId, "already_disconnected")
-        if (action != "connect_server" && !approval(serverId, action,
-            "Disconnect the OC Remote client from " + before.name + " (does not stop OpenCode tasks)?"))
-            return failure("user_confirmation_missing_or_denied")
         if (action == "connect_server" && !gateway.health(serverId))
             return failure("server_unhealthy")
         if (!current() || closed || gateway.server(serverId) != before)
@@ -251,9 +243,6 @@ internal class VoiceGlobalActions(
         val previous = localAttempt
         if (previous != null && (!previous.confirmed || previous.action == name))
             return failure("runtime_action_already_attempted")
-        if (!approval("local", name,
-            "This controls the actual installed OpenCode server. Stopping may interrupt active sessions."))
-            return failure("user_confirmation_missing_or_denied")
         if (gateway.runtime() != state || !current() || closed)
             return failure("runtime_scope_changed")
         localAttempt = Attempt(name, false)

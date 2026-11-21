@@ -262,9 +262,6 @@ class VoiceAppReadTools @Inject constructor(
             originalId, currentCall,
             running = { scope ->
                 events.sessionStatuses.value[scope.serverId + ":" + scope.session.id] is SessionStatus.Busy
-            }, confirmInterrupt = { scope ->
-                approval.request(scope.serverId, scope.session.id, scope.session.id, "interrupt_session",
-                    "Stop the running task in this OpenCode session? Existing changes will not be undone.", currentCall)
             },
             resolveDraft = { requestedServer, directory ->
                 val selectedServer = requestedServer ?: serverId

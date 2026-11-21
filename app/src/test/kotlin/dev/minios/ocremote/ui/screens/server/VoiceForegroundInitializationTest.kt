@@ -11,7 +11,7 @@ class VoiceForegroundInitializationTest {
         val hydrated = CompletableDeferred<Unit>()
         var calls = 0
         val controller = VoiceController(this, { phoneModels() },
-            { _, _, _, _, _, _, _ -> calls++ }, { true }, { 1 })
+            { _, _, _, _, _, _, _ -> calls++ }, { true }, { 1 }).apply { credentialReady(true) }
         val initialization = VoiceForegroundInitialization(this, { hydrated.await() }, {
             controller.credentialSource(dev.minios.ocremote.data.voice.VoiceCredentialSource.PHONE_OPENAI_KEY,
                 "gpt-realtime-mini")

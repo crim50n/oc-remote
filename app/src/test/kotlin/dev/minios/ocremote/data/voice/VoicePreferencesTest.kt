@@ -17,32 +17,38 @@ import org.junit.rules.TemporaryFolder
 class VoicePreferencesTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun sourceAndSeparateModelsSurviveReentryWithoutPersistingAnyCallTargetOrKey(): Unit = runBlocking {
+    @Test fun apiModelSurvivesReentryWithoutPersistingAnySourceTargetOrKey(): Unit = runBlocking {
         val file = temporary.root.resolve("voice.preferences_pb")
         suspend fun open(block: suspend (VoicePreferences) -> Unit) {
             val owner = SupervisorJob()
             val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) { file }
             try {
                 block(VoicePreferences(store))
-                assertTrue(store.data.first().asMap().keys.all { it.name in setOf("source", "server_model", "phone_model") })
+                assertTrue(store.data.first().asMap().keys.all { it.name == "phone_model" })
             } finally { owner.cancelAndJoin() }
         }
         open { assertEquals(VoicePreferenceSelection(), it.read()) }
-        open {
-            it.model(VoiceCredentialSource.SERVER_BROKER, "gpt-live")
-            it.source(VoiceCredentialSource.PHONE_OPENAI_KEY)
-            it.model(VoiceCredentialSource.PHONE_OPENAI_KEY, "gpt-realtime")
-        }
-        open {
-            val restored = it.read()
-            assertEquals(VoiceCredentialSource.PHONE_OPENAI_KEY, restored.source)
-            assertEquals("gpt-live", restored.model(VoiceCredentialSource.SERVER_BROKER))
-            assertEquals("gpt-realtime", restored.model(VoiceCredentialSource.PHONE_OPENAI_KEY))
-            it.source(VoiceCredentialSource.SERVER_BROKER)
-        }
-        open {
-            assertEquals(VoiceCredentialSource.SERVER_BROKER, it.read().source)
-            assertEquals("gpt-realtime", it.read().phoneModel)
+        open { it.model("gpt-live-1") }
+        open { assertEquals("gpt-live-1", it.read().phoneModel) }
+    }
+
+    @Test fun legacyAudioSourcesAreRetiredAndOnlyTheApiModelIsPreserved(): Unit = runBlocking {
+        for (source in listOf("SERVER_BROKER", "PHONE_OPENAI_KEY", "FUTURE_ACCOUNT")) {
+            val owner = SupervisorJob()
+            val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
+                temporary.root.resolve("$source.preferences_pb")
+            }
+            try {
+                store.edit {
+                    it[stringPreferencesKey("source")] = source
+                    it[stringPreferencesKey("server_model")] = "server-private-model"
+                    it[stringPreferencesKey("phone_model")] = "gpt-live-1"
+                }
+                val preferences = VoicePreferences(store)
+                assertEquals(VoicePreferenceSelection(phoneModel = "gpt-live-1"), preferences.read())
+                assertEquals(setOf("phone_model"), store.data.first().asMap().keys.map { it.name }.toSet())
+                assertEquals("gpt-live-1", preferences.read().phoneModel)
+            } finally { owner.cancelAndJoin() }
         }
     }
 
@@ -67,15 +73,18 @@ class VoicePreferencesTest {
         } finally { owner.cancelAndJoin() }
     }
 
-    @Test fun futureSourceDoesNotSilentlyActivatePhoneCredentials(): Unit = runBlocking {
+    @Test fun legacyServerModelNeverBecomesAnApiModel(): Unit = runBlocking {
         val owner = SupervisorJob()
         val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
-            temporary.root.resolve("future.preferences_pb")
+            temporary.root.resolve("server-only.preferences_pb")
         }
         try {
-            store.edit { it[stringPreferencesKey("source")] = "FUTURE_ACCOUNT" }
-            assertEquals(VoiceCredentialSource.SERVER_BROKER, VoicePreferences(store).read().source)
-            assertTrue(VoicePreferences(store).read().requiresSourceChoice)
+            store.edit {
+                it[stringPreferencesKey("source")] = "SERVER_BROKER"
+                it[stringPreferencesKey("server_model")] = "server-private-model"
+            }
+            assertEquals(VoicePreferenceSelection(), VoicePreferences(store).read())
+            assertTrue(store.data.first().asMap().isEmpty())
         } finally { owner.cancelAndJoin() }
     }
 
@@ -86,15 +95,13 @@ class VoicePreferencesTest {
         }
         try {
             val preferences = VoicePreferences(store)
-            preferences.source(VoiceCredentialSource.SERVER_BROKER)
-            preferences.model(VoiceCredentialSource.SERVER_BROKER, "gpt-live")
+            preferences.model("gpt-live-1")
             val selected = VoiceReasoningSelection(VoiceReasoningSource.PHONE_RESPONSES, "server-model",
                 "explicit-phone-model", "subscription-route")
             preferences.reasoning(selected)
             assertEquals(selected, VoicePreferences(store).reasoning())
-            assertEquals("gpt-live", preferences.read().serverModel)
-            assertEquals(VoiceCredentialSource.SERVER_BROKER, preferences.read().source)
-            assertEquals(setOf("source", "server_model", "reasoning_source", "reasoning_server_model",
+            assertEquals("gpt-live-1", preferences.read().phoneModel)
+            assertEquals(setOf("phone_model", "reasoning_source", "reasoning_server_model",
                 "reasoning_phone_model", "reasoning_server_provider", "reasoning_subscription_account"),
                 store.data.first().asMap().keys.map { it.name }.toSet())
             store.edit { it[stringPreferencesKey("reasoning_source")] = "FUTURE_AUTH" }
@@ -110,8 +117,7 @@ class VoicePreferencesTest {
         }
         try {
             val preferences = VoicePreferences(store)
-            preferences.source(VoiceCredentialSource.SERVER_BROKER)
-            preferences.model(VoiceCredentialSource.SERVER_BROKER, "gpt-live")
+            preferences.model("gpt-live-1")
             val original = VoiceReasoningSelection(VoiceReasoningSource.SERVER_MODEL,
                 serverProvider = "original-provider", serverModel = "original-server", phoneModel = "original-key-model")
             preferences.reasoning(original)
@@ -128,8 +134,7 @@ class VoicePreferencesTest {
             assertEquals("original-provider", server.serverProvider)
             assertEquals("original-key-model", server.phoneModel)
             assertEquals("slug-one", server.subscriptionModel)
-            assertEquals(VoiceCredentialSource.SERVER_BROKER, preferences.read().source)
-            assertEquals("gpt-live", preferences.read().serverModel)
+            assertEquals("gpt-live-1", preferences.read().phoneModel)
             assertTrue(store.data.first().asMap().keys.none {
                 it.name.contains("token") || it.name.contains("client_id") || it.name.contains("subject") || it.name.contains("host")
             })

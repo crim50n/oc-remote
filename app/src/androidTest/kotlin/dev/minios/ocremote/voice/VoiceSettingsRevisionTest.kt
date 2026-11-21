@@ -108,8 +108,9 @@ class VoiceSettingsRevisionTest {
         val setup = VoiceSetupState(launch = launch, sessionTitle = "OC Remote", preferredModel = "gpt-live-1",
             preferencesLoaded = true, reasoningLoaded = true, reasoning = first, subscription = subscription(), proxy = VoiceProxyStatus(loaded = true))
         compose.setContent { MaterialTheme(colorScheme = darkColorScheme()) {
-            VoiceSetupSurface(state, setup, VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true), true,
-                {}, {}, {}, {}, { input -> input.fill('\u0000') }, {}, {})
+            VoiceSetupSurface(state, setup, VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true),
+                onClose = {}, onModel = {}, onRefresh = {}, onKey = { input -> input.fill('\u0000') },
+                onDeleteKey = {}, onDone = {})
         } }
         compose.onNodeWithText(text(R.string.voice_setup_title)).assertIsDisplayed()
         capture("settings-voice.png")

@@ -20,21 +20,16 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * This tool prepares the same diagnostic export owned by OC Remote; Android's chooser,
- * under an explicit foreground approval, is the only channel by which it can leave the device.
+ * This tool prepares the same diagnostic export owned by OC Remote at the user's request.
+ * Android's chooser is the only channel by which it can leave the device.
  * A model/tool can never choose a recipient or send content over the network.
  */
 @Singleton
 class VoiceCallLogAction @Inject constructor(
     @ApplicationContext private val context: Context,
     private val diagnostics: DiagnosticLogRepository,
-    private val approval: VoiceUserApproval,
 ) {
     suspend fun share(current: () -> Boolean): String {
-        if (!current()) return failure("call_closed")
-        val confirmed = approval.request("device", "voice_call", "voice_call_log", "send_call_log",
-            context.getString(dev.minios.ocremote.R.string.voice_call_log_share_confirmation), current)
-        if (!confirmed) return failure("user_confirmation_required")
         if (!current()) return failure("call_closed")
         val report = try {
             withContext(Dispatchers.IO) { voiceCallLogText(diagnostics.entries.first()) }

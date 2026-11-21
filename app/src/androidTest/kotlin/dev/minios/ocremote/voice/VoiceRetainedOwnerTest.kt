@@ -97,6 +97,7 @@ class VoiceRetainedOwnerTest {
                 VoiceController::class.java.getDeclaredField("call").apply { isAccessible = true }
                     .set(original.controller, media)
                 original.controller.executionMode(false)
+                original.controller.credentialReady(true)
                 original.controller.open()
                 withTimeout(2_000) { original.controller.state.first { it.loaded && it.phase == VoicePhase.IDLE } }
                 original.controller.permissionResult(requireNotNull(original.controller.permissionRequest()), true)

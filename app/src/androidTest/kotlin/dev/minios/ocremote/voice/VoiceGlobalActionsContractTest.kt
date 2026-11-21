@@ -23,14 +23,10 @@ class VoiceGlobalActionsContractTest {
         override suspend fun stopLocal() = error("Never run local runtime on a fake")
     }
 
-    @Test fun appControlRequiresNativeConfirmationBeforeSendingServiceAction() = runBlocking {
+    @Test fun requestedAppControlUsesNativeServiceWithoutAnExtraConfirmation() = runBlocking {
         val fixture = Fixture()
-        val denied = VoiceGlobalActions(fixture, { _, _, _ -> false }, { true })
         val args = buildJsonObject { put("server_id", "server") }
-        val no = Json.parseToJsonElement(denied.execute("disconnect_server", args)).jsonObject
-        assertEquals("user_confirmation_missing_or_denied", no["reason"]!!.jsonPrimitive.content)
-        assertEquals(0, fixture.actions)
-        val accepted = VoiceGlobalActions(fixture, { _, _, _ -> true }, { true })
+        val accepted = VoiceGlobalActions(fixture) { true }
         val yes = Json.parseToJsonElement(accepted.execute("disconnect_server", args)).jsonObject
         assertEquals("disconnected", yes["state"]!!.jsonPrimitive.content)
         assertEquals(1, fixture.actions)
@@ -39,9 +35,9 @@ class VoiceGlobalActionsContractTest {
         assertEquals(2, fixture.actions)
     }
 
-    @Test fun serverModelRouteCanDenyGlobalOperationWithoutServiceActions() = runBlocking {
+    @Test fun closedCallCannotSendGlobalServiceActions() = runBlocking {
         val fixture = Fixture()
-        val actions = VoiceGlobalActions(fixture, { _, _, _ -> false }, { false })
+        val actions = VoiceGlobalActions(fixture) { false }
         val response = Json.parseToJsonElement(actions.execute("connect_server",
             buildJsonObject { put("server_id", "server") })).jsonObject
         assertEquals("call_closed", response["reason"]!!.jsonPrimitive.content)

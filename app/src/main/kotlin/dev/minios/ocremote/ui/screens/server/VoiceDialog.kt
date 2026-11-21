@@ -2,67 +2,76 @@ package dev.minios.ocremote.ui.screens.server
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Rect
+import android.os.Build
+import android.view.View
+import android.view.ViewTreeObserver
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
-import dev.minios.ocremote.data.voice.VoiceCredentialSource
+import dev.minios.ocremote.data.voice.VoiceCallSnapshot
 import dev.minios.ocremote.data.voice.VoiceEngine
 import dev.minios.ocremote.data.voice.VoiceFailure
 import dev.minios.ocremote.ui.components.AppDialog
-import dev.minios.ocremote.ui.components.AppDropdownMenu
-import dev.minios.ocremote.ui.components.AppDropdownMenuItem
-import dev.minios.ocremote.ui.components.readableContentWidth
+import dev.minios.ocremote.ui.components.AppDialogShape
+import dev.minios.ocremote.ui.components.appAmoledBorder
+import dev.minios.ocremote.ui.components.appDialogContainerColor
+import dev.minios.ocremote.ui.components.appDialogElevation
+import kotlinx.coroutines.delay
 
-/** Explicit Start captures the chosen application, server or session scope after setup. */
+/** Modal attachment to the retained application assistant; Start remains explicit. */
 @Composable
 fun VoiceScreen(
     onNavigateBack: () -> Unit,
     onOpenSession: (VoiceSessionLaunch) -> Boolean,
     viewModel: VoiceViewModel = hiltViewModel(),
+    callSnapshot: VoiceCallSnapshot? = null,
+    confirmationPending: Boolean = false,
 ) {
     val state by viewModel.controller.state.collectAsState()
     val setup by viewModel.setup.collectAsState()
     val phone by viewModel.phoneState.collectAsState()
-    val connected by viewModel.connected.collectAsState()
-    val readingAutoHide by viewModel.readingAutoHide.collectAsState(initial = true)
-    val readingHideStatus by viewModel.readingHideStatus.collectAsState(initial = true)
-    val readingHideNavigation by viewModel.readingHideNavigation.collectAsState(initial = false)
     val chatFontSize by viewModel.chatFontSize.collectAsState(initial = "medium")
     val compactMessages by viewModel.compactMessages.collectAsState(initial = false)
     val showVoiceBackendAnswers by viewModel.showVoiceBackendAnswers.collectAsState(initial = false)
     val orbPlacement = viewModel.transcriptOrbPlacement
     val callId = viewModel.controller.activeCallIdentity()?.id
     remember(orbPlacement, callId) { orbPlacement.bind(callId) }
+    val presentedCall = callSnapshot?.takeIf { it.ownerCallId == callId }
+    val elapsed by produceState(0L, presentedCall?.id, presentedCall?.startedMonotonicMs) {
+        if (presentedCall != null) while (true) {
+            value = voiceCallElapsedSeconds(presentedCall, System.nanoTime() / 1_000_000)
+            delay(1000)
+        }
+    }
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var permissionToken by remember { mutableStateOf<Long?>(null) }
@@ -100,61 +109,134 @@ fun VoiceScreen(
         onDispose { lifecycle.removeObserver(observer); viewModel.foregroundStopped() }
     }
     val configuring = voiceShowsSetup(setup, state, attempted)
-    if (configuring) {
-        VoiceSetupSurface(state, setup, phone, connected,
-            onClose = ::close, onSource = viewModel::source, onModel = viewModel::selectModel,
-            onRefresh = viewModel.controller::refresh,
-            onScope = viewModel::scope, onScopeServer = viewModel::scopeServer,
-            onKey = viewModel::useKey, onDeleteKey = viewModel::deleteKey,
-            showBackendAnswers = showVoiceBackendAnswers,
-            onShowBackendAnswers = viewModel::setShowVoiceBackendAnswers,
-            loadProxy = viewModel::loadProxy, saveProxy = viewModel::saveProxy,
-            onDone = {
-                viewModel.finishSetup()
-            })
-    } else {
-        VoiceCallSurface(state, setup, permissionToken != null || setup.targetLoading, attempted,
-            canStart = viewModel.canStart() && !setup.targetLoading && permissionToken == null,
-            readingAutoHide = readingAutoHide, readingHideStatus = readingHideStatus,
-            readingHideNavigation = readingHideNavigation, fontSize = chatFontSize, compactMessages = compactMessages,
-            showBackendAnswers = showVoiceBackendAnswers,
-            onShowBackendAnswers = viewModel::setShowVoiceBackendAnswers,
-            audioLevels = viewModel.controller.audioLevels,
-            orbPlacement = orbPlacement,
-            onClose = ::close,
-            onSetup = { permissionToken = null; viewModel.changeSetup() },
-            onMute = viewModel.controller::mute,
-            onSpeaker = viewModel.controller::toggleSpeaker,
-            onTextChanged = viewModel.controller::textDraft,
-            onSendText = { viewModel.controller.sendText() },
-            onEnd = { permissionToken = null; attempted = true; viewModel.end() },
-            onStart = {
-                viewModel.requestStart { token ->
-                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                        viewModel.foregroundStopped()
-                    } else {
-                        attempted = true
-                        if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context,
-                                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                            permissionToken = token
-                            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else microphonePermission(token)
+    VoiceModalFrame {
+        if (configuring) {
+            VoiceSetupSurface(state, setup, phone,
+                onClose = ::close, onModel = viewModel::selectModel,
+                onRefresh = viewModel.controller::refresh,
+                onKey = viewModel::useKey, onDeleteKey = viewModel::deleteKey,
+                showBackendAnswers = showVoiceBackendAnswers,
+                onShowBackendAnswers = viewModel::setShowVoiceBackendAnswers,
+                loadProxy = viewModel::loadProxy, saveProxy = viewModel::saveProxy,
+                onDone = {
+                    viewModel.finishSetup()
+                })
+        } else {
+            VoiceCallSurface(state, setup, permissionToken != null || setup.targetLoading, attempted,
+                canStart = viewModel.canStart() && !setup.targetLoading && permissionToken == null,
+                fontSize = chatFontSize, compactMessages = compactMessages,
+                showBackendAnswers = showVoiceBackendAnswers,
+                onShowBackendAnswers = viewModel::setShowVoiceBackendAnswers,
+                audioLevels = viewModel.controller.audioLevels,
+                orbPlacement = orbPlacement,
+                elapsedSeconds = elapsed,
+                confirmationPending = confirmationPending,
+                onClose = ::close,
+                onSetup = { permissionToken = null; viewModel.changeSetup() },
+                onMute = viewModel.controller::mute,
+                onSpeaker = viewModel.controller::toggleSpeaker,
+                onTextChanged = viewModel.controller::textDraft,
+                onSendText = { viewModel.controller.sendText() },
+                onEnd = { permissionToken = null; attempted = true; viewModel.end() },
+                onStart = {
+                    viewModel.requestStart { token ->
+                        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                            viewModel.foregroundStopped()
+                        } else {
+                            attempted = true
+                            if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context,
+                                    Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                permissionToken = token
+                                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else microphonePermission(token)
+                        }
                     }
-                }
-            },
-            onOpenSession = {
-                viewModel.requestSessionLaunch()?.let { launch ->
-                    viewModel.foregroundStopped()
-                    if (onOpenSession(launch)) viewModel.close()
-                    else viewModel.controller.executionProblem(VoiceCodingProblem.UNAVAILABLE)
-                }
-            })
+                },
+                onOpenSession = {
+                    viewModel.requestSessionLaunch()?.let { launch ->
+                        viewModel.foregroundStopped()
+                        if (onOpenSession(launch)) viewModel.close()
+                        else viewModel.controller.executionProblem(VoiceCodingProblem.UNAVAILABLE)
+                    }
+                })
+        }
     }
+}
+
+/** Sized content for Navigation's FloatingWindow. The dialog itself handles outside dismissal. */
+@Composable
+internal fun VoiceModalFrame(content: @Composable () -> Unit) {
+    val visibleWindow = rememberVoiceModalViewport()
+    // Wrap the actual card instead of filling the dialog window: a press on the exposed
+    // session stays outside this content and reaches Navigation's normal dismiss handler.
+    BoxWithConstraints(Modifier.widthIn(max = minOf(560.dp, visibleWindow.width)).fillMaxWidth(0.94f)) {
+        val availableHeight = minOf(maxHeight, visibleWindow.height)
+        val panelHeight = (availableHeight * 0.86f).coerceAtMost(720.dp)
+        Surface(Modifier.fillMaxWidth().heightIn(max = panelHeight).testTag("voiceModalPanel"),
+            shape = AppDialogShape, color = appDialogContainerColor(), border = appAmoledBorder(),
+            tonalElevation = appDialogElevation()) {
+            content()
+        }
+    }
+}
+
+
+/** Native task bounds stay independent of this wrap-content card's last measured height. */
+@Composable
+private fun rememberVoiceModalViewport(): DpSize {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    var size by remember(view) { mutableStateOf(voiceModalViewport(view)) }
+    DisposableEffect(view) {
+        val window = view.voiceDialogWindow()
+        val previousMode = window?.attributes?.softInputMode
+        if (window != null && previousMode != null) {
+            // Compose 1.7 keeps a floating window on API 31+ and otherwise defaults to pan.
+            // Its platform-width-disabled layout still measures configuration.screenHeightDp,
+            // so resize alone also needs the independent native viewport cap below.
+            window.setSoftInputMode((previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        val observer = view.viewTreeObserver
+        val listener = ViewTreeObserver.OnGlobalLayoutListener { size = voiceModalViewport(view) }
+        observer.addOnGlobalLayoutListener(listener)
+        size = voiceModalViewport(view)
+        onDispose {
+            if (observer.isAlive) observer.removeOnGlobalLayoutListener(listener)
+            if (window != null && previousMode != null) window.setSoftInputMode(previousMode)
+        }
+    }
+    return with(density) { DpSize(size.width.toDp(), size.height.toDp()) }
+}
+
+private fun View.voiceDialogWindow() = generateSequence(this) { it.parent as? View }
+    .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
+
+private fun voiceModalViewport(view: View): IntSize {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val manager = view.voiceDialogWindow()?.windowManager ?: view.context.getSystemService(WindowManager::class.java)
+        val metrics = manager.currentWindowMetrics
+        val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+            WindowInsetsCompat.Type.ime()
+        val nativeInsets = WindowInsetsCompat.toWindowInsetsCompat(metrics.windowInsets).getInsets(types)
+        val rootInsets = ViewCompat.getRootWindowInsets(view)?.getInsets(types)
+        // Insets overlap: IME already covers the bottom navigation bar. Never add both.
+        val left = maxOf(nativeInsets.left, rootInsets?.left ?: 0)
+        val top = maxOf(nativeInsets.top, rootInsets?.top ?: 0)
+        val right = maxOf(nativeInsets.right, rootInsets?.right ?: 0)
+        val bottom = maxOf(nativeInsets.bottom, rootInsets?.bottom ?: 0)
+        return IntSize((metrics.bounds.width() - left - right).coerceAtLeast(1),
+            (metrics.bounds.height() - top - bottom).coerceAtLeast(1))
+    }
+    // Older Android supplies the resized display frame once ADJUST_RESIZE is enabled.
+    val frame = Rect().also(view::getWindowVisibleDisplayFrame)
+    return IntSize(frame.width().takeIf { it > 0 } ?: view.resources.displayMetrics.widthPixels,
+        frame.height().takeIf { it > 0 } ?: view.resources.displayMetrics.heightPixels)
 }
 
 internal fun voiceShowsSetup(setup: VoiceSetupState, state: VoiceUiState, attempted: Boolean): Boolean =
     state.phase !in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING) &&
-    (voiceSetupGrant(setup) == null || setup.editing || !attempted && (
+    (setup.editing || !attempted && (
         !setup.preferencesLoaded || setup.preferredModel == null || !state.credentialReady ||
             state.loaded && state.models.none {
                 it.model == setup.preferredModel && it.available && VoiceEngine.of(it.model) != null

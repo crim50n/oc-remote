@@ -238,11 +238,11 @@ class VoiceBackendAnswerUiTest {
         compose.setContent {
             OpenCodeTheme(darkTheme = true) {
                 Box(Modifier.size(360.dp, 720.dp)) {
-                    VoiceCallSurface(state.value, VoiceSetupState(), readingAutoHide = false, showBackendAnswers = true)
+                    VoiceCallSurface(state.value, VoiceSetupState(), showBackendAnswers = true)
                 }
             }
         }
-        compose.onNodeWithTag("voiceOrbPosition").performClick()
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.waitForIdle()
         val viewport = compose.onNodeWithTag("voiceTranscriptViewport")
         fun axis() = viewport.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]

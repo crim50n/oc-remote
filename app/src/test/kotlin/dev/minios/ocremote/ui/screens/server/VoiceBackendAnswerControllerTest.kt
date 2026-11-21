@@ -20,7 +20,7 @@ class VoiceBackendAnswerControllerTest {
         val model = VoiceModel("gpt-realtime-2.1", "openai", listOf("webrtc"), true)
         val controller = VoiceController(this, { VoiceModels(listOf(model), model.model) },
             { _, _, _, _, _, ready, update -> transcript = update; ready(); awaitCancellation() },
-            { true }, { revision })
+            { true }, { revision }).apply { credentialReady(true) }
         controller.textSender = { _, id, _ -> sentId = id; true }
         controller.open(); runCurrent()
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()

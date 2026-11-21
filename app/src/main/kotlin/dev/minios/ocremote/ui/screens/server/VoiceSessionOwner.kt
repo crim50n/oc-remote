@@ -6,16 +6,12 @@ import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
-import dev.minios.ocremote.data.voice.VoiceApi
 import dev.minios.ocremote.data.voice.VoiceAudioFocus
 import dev.minios.ocremote.data.voice.VoiceTranscriptUpdate
 import dev.minios.ocremote.data.voice.VoiceEngine
 import dev.minios.ocremote.data.voice.VoiceWebRtc
 import dev.minios.ocremote.data.voice.VoiceWebSocket
 import dev.minios.ocremote.data.voice.VoiceCodingTarget
-import dev.minios.ocremote.data.voice.VoiceCodingContext
-import dev.minios.ocremote.data.voice.VoiceCredentialApi
-import dev.minios.ocremote.data.voice.VoiceCredentialRoute
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoiceDelegationProtocol
 import dev.minios.ocremote.data.voice.VoiceDelegationFailure
@@ -32,9 +28,7 @@ import dev.minios.ocremote.data.voice.OpenAiPhoneVoiceApi
 import dev.minios.ocremote.data.voice.voiceSession
 import dev.minios.ocremote.data.voice.voiceStage
 import dev.minios.ocremote.data.voice.VoiceStage
-import dev.minios.ocremote.data.voice.VoiceTrace
 import dev.minios.ocremote.data.voice.VoiceRejectionCapture
-import dev.minios.ocremote.data.voice.voiceFailureLog
 import dev.minios.ocremote.data.voice.VoiceMediaPlan
 import dev.minios.ocremote.data.voice.VoiceRtcSignaling
 import dev.minios.ocremote.data.voice.voiceMediaPlan
@@ -72,11 +66,10 @@ internal class VoiceSessionOwner(
 
     private fun voiceViewContext(): dev.minios.ocremote.data.voice.VoiceAppLocation? {
         val raw = appLocation?.state?.value ?: return null
-        val grant = pendingGrant ?: voiceSetupGrant(_setup.value) ?: return null
-        val originalCurrent = grant.scope != VoiceAssistantScope.SESSION || currentTargetProblem() == null
-        val view = dev.minios.ocremote.data.voice.scopedVoiceAppLocation(raw, grant, originalCurrent)
+        val grant = pendingGrant ?: voiceSetupGrant()
+        val view = dev.minios.ocremote.data.voice.scopedVoiceAppLocation(raw, grant, true)
         return liveViewSnapshot?.takeIf { it.revision == view.revision }
-            ?.let { dev.minios.ocremote.data.voice.scopedVoiceAppLocation(it, grant, originalCurrent) } ?: view
+            ?.let { dev.minios.ocremote.data.voice.scopedVoiceAppLocation(it, grant, true) } ?: view
     }
 
     private val launch = savedStateHandle.get<String>("sessionId")?.takeIf { it.isNotBlank() }?.let { session ->
@@ -92,26 +85,17 @@ internal class VoiceSessionOwner(
         )
     }
     private var servers = emptyList<ServerConfig>()
-    private var brokerServer: ServerConfig? = null
-    @Volatile private var source = VoiceCredentialSource.SERVER_BROKER
     @Volatile private var mediaRevision = 0L
-    private var observedBroker: dev.minios.ocremote.data.repository.ServerConnectionSnapshot? = null
-    private var target: VoiceCodingTarget? = null
-    private var targetGeneration = 0L
-    private var targetJob: Job? = null
     private var refreshJob: Job? = null
     private var pendingGrant: VoiceAssistantGrant? = null
     private val targetGuard = launch?.let(::VoiceSessionGuard)
     private var selection = VoicePreferenceSelection()
     private val _setup = MutableStateFlow(VoiceSetupState(launch = launch, editing = launch == null))
     val setup = _setup.asStateFlow()
-    private val _connected = MutableStateFlow(mediaConnected())
-    val connected = _connected.asStateFlow()
-    private val api = VoiceApi(json)
+    val connected = MutableStateFlow(true).asStateFlow()
     private val rejectionCapture = VoiceRejectionCapture({ context.noBackupFilesDir }, json)
     private val phoneApi = OpenAiPhoneVoiceApi(json, network = networkProxy)
     private val modelDiscovery = dev.minios.ocremote.data.voice.PhoneModelDiscovery(json, network = networkProxy)
-    private val credentials = VoiceCredentialApi(api, phoneApi)
     private val keyStore = PhoneVoiceKeyStore(context)
     private val phone = VoicePhoneAccess(viewModelScope, keyStore::read, keyStore::save, keyStore::delete, ::invalidateRoute)
     val phoneState = phone.state
@@ -120,25 +104,20 @@ internal class VoiceSessionOwner(
     private val media = VoiceMediaCoordinator(viewModelScope, coding, delegationProtocol)
     val controller: VoiceController = VoiceController(viewModelScope,
         models = { current ->
-            if (source != VoiceCredentialSource.PHONE_OPENAI_KEY)
-                api.models(requireNotNull(brokerServer).connection(), current)
-            else {
-                val stored = keyStore.read()
-                if (stored !is dev.minios.ocremote.data.voice.PhoneVoiceKeyRead.Available)
-                    VoiceModels(emptyList())
-                else stored.key.use { key ->
-                    val catalog = modelDiscovery.list(key, current = current)
-                    VoiceModels(catalog.filter { dev.minios.ocremote.data.voice.supportedPhoneVoiceModel(it.id) }
-                        .map { VoiceModel(it.id, "openai", listOf("webrtc"), true,
-                            dev.minios.ocremote.data.voice.VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE) })
-                }
+            val stored = keyStore.read()
+            if (stored !is dev.minios.ocremote.data.voice.PhoneVoiceKeyRead.Available)
+                VoiceModels(emptyList())
+            else stored.key.use { key ->
+                val catalog = modelDiscovery.list(key, current = current)
+                VoiceModels(catalog.filter { dev.minios.ocremote.data.voice.supportedPhoneVoiceModel(it.id) && VoiceEngine.of(it.id) == VoiceEngine.LIVE }
+                    .map { VoiceModel(it.id, "openai", listOf("webrtc"), true,
+                        dev.minios.ocremote.data.voice.VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE) })
             }
         },
         call = { model, transport, instructions, speaker, current, ready, transcript ->
-            if (unlinkedAssistant()) runIndependentMedia(model, transport, instructions, speaker, current, ready, transcript)
-            else runSourceMedia(model, transport, instructions, speaker, current, ready, transcript, null)
+            runIndependentMedia(model, transport, instructions, speaker, current, ready, transcript)
         },
-        connected = ::mediaConnected,
+        connected = { true },
         revision = { mediaRevision })
     private val initialization = VoiceForegroundInitialization(viewModelScope,
         awaitReady = {
@@ -146,7 +125,7 @@ internal class VoiceSessionOwner(
             controller.state.first { it.phase == VoicePhase.IDLE }
         },
         initialize = {
-            if (source == VoiceCredentialSource.PHONE_OPENAI_KEY) phone.inspect(useSaved = true)
+            phone.inspect(useSaved = true)
             if (!controller.state.value.visible) controller.open()
             else if (!controller.state.value.loaded) controller.refresh()
         })
@@ -160,13 +139,12 @@ internal class VoiceSessionOwner(
     fun foregroundStopped() {
         initialization.stop()
         refreshJob?.cancel()
-        targetGeneration++; targetJob?.cancel()
         // Only service-admitted calls survive screen detachment. A pending Start is canceled.
         if (!admittedCall()) {
             controller.stop()
             phone.close()
         }
-        _setup.update { it.copy(targetLoading = false, projectsLoading = false) }
+        _setup.update { it.copy(targetLoading = false) }
     }
     fun foregroundStarted() {
         initialization.start()
@@ -179,50 +157,6 @@ internal class VoiceSessionOwner(
     internal fun ownsCall(call: dev.minios.ocremote.data.voice.VoiceCallSnapshot): Boolean =
         call.launch == launch && call.ownerCallId != null &&
             call.ownerCallId == controller.activeCallIdentity()?.id
-    private fun scopeEditable() = _setup.value.preferencesLoaded && !_setup.value.targetLoading &&
-        controller.state.value.phase == VoicePhase.IDLE
-
-    fun scope(value: VoiceAssistantScope) {
-        if (!scopeEditable() || value == _setup.value.scope ||
-            value == VoiceAssistantScope.SESSION && launch == null) return
-        _setup.update { it.copy(scope = value,
-            scopeServerId = if (value == VoiceAssistantScope.SESSION) launch?.serverId else it.scopeServerId,
-            scopeDirectory = if (value == VoiceAssistantScope.SESSION) launch?.directory else it.scopeDirectory) }
-        brokerServer = servers.singleOrNull { it.id == _setup.value.scopeServerId }
-        observedBroker = brokerServer?.let { connections.connectionSnapshot(it.id, it.connection()) }
-        _setup.update { it.copy(mediaServerName = brokerServer?.voiceName(), targetProblem = null) }
-        controller.executionMode(!unlinkedAssistant() && launch != null)
-        invalidateRoute()
-    }
-
-    fun scopeServer(id: String) {
-        if (!scopeEditable() || _setup.value.scope == VoiceAssistantScope.SESSION ||
-            servers.none { it.id == id } || id == _setup.value.scopeServerId) return
-        _setup.update { it.copy(scopeServerId = id, scopeDirectory = null, availableProjects = emptyList()) }
-        brokerServer = servers.single { it.id == id }
-        observedBroker = connections.connectionSnapshot(id, requireNotNull(brokerServer).connection())
-        _setup.update { it.copy(mediaServerName = brokerServer?.voiceName()) }
-        invalidateRoute()
-    }
-
-    fun source(value: VoiceCredentialSource) {
-        if (!_setup.value.preferencesLoaded || _setup.value.targetLoading) return
-        if (source == value && !selection.requiresSourceChoice) return
-        targetGeneration++; targetJob?.cancel()
-        _setup.update { it.copy(targetLoading = false) }
-        controller.stop()
-        phone.close()
-        source = value
-        selection = selection.copy(source = value, requiresSourceChoice = false)
-        _setup.update { it.copy(preferredModel = selection.model(value)) }
-        mediaRevision++
-        controller.credentialSource(value, selection.model(value))
-        _connected.value = mediaConnected()
-        controller.environmentChanged()
-        if (value == VoiceCredentialSource.PHONE_OPENAI_KEY) phone.inspect(useSaved = true)
-        persistPreference { preferences.source(value) }
-        refreshAfterChange()
-    }
     fun useKey(input: CharArray) = phone.submit(input)
     fun deleteKey() = phone.remove()
 
@@ -239,15 +173,9 @@ internal class VoiceSessionOwner(
         catch (_: Exception) { Log.e("Voice", "Unable to save provider proxy settings"); false }
     }
 
-    private fun unlinkedAssistant() =
-        VoiceEngine.of(controller.state.value.selected.orEmpty()) == VoiceEngine.LIVE
-
     fun canStart(): Boolean {
         val state = controller.state.value
-        return modelReady() && mediaConnected() && voiceScopeReady(_setup.value) &&
-            (_setup.value.scope != VoiceAssistantScope.SESSION || unlinkedAssistant() ||
-                currentTargetProblem() == null) &&
-            (_setup.value.scope == VoiceAssistantScope.SESSION || VoiceEngine.of(state.selected.orEmpty()) == VoiceEngine.LIVE) &&
+        return modelReady() && VoiceEngine.of(state.selected.orEmpty()) == VoiceEngine.LIVE &&
             state.capabilities.delegation && state.copy(executionRequested = false).canStart
     }
 
@@ -256,32 +184,24 @@ internal class VoiceSessionOwner(
             controller.state.value.phase !in setOf(VoicePhase.IDLE, VoicePhase.LOADING)) return
         controller.select(model)
         if (controller.state.value.selected != model) return
-        selection = if (source == VoiceCredentialSource.PHONE_OPENAI_KEY) selection.copy(phoneModel = model)
-            else selection.copy(serverModel = model)
+        selection = selection.copy(phoneModel = model)
         _setup.update { it.copy(preferredModel = model) }
-        controller.executionMode(launch != null && !unlinkedAssistant())
-        val selectedSource = source
-        persistPreference { preferences.model(selectedSource, model) }
+        persistPreference { preferences.model(model) }
     }
 
     fun changeSetup() {
-        targetGeneration++; targetJob?.cancel()
         controller.stop()
         _setup.update { it.copy(editing = true, targetLoading = false) }
     }
 
     fun finishSetup(onFinished: () -> Unit = {}) {
         if (!voiceCanFinishSetup(_setup.value, controller.state.value, phone.state.value)) return
-        val selectedSource = source
         val model = controller.state.value.selected
         _setup.update { it.copy(targetLoading = true) }
         viewModelScope.launch {
             try {
-                preferences.source(selectedSource)
-                if (model != null) preferences.model(selectedSource, model)
-                selection = if (selectedSource == VoiceCredentialSource.PHONE_OPENAI_KEY)
-                    selection.copy(phoneModel = model) else selection.copy(serverModel = model)
-                selection = selection.copy(requiresSourceChoice = false)
+                if (model != null) preferences.model(model)
+                selection = selection.copy(phoneModel = model)
                 _setup.update { it.copy(editing = false, preferredModel = model, preferenceError = false) }
                 onFinished()
             } catch (e: CancellationException) { throw e }
@@ -293,77 +213,21 @@ internal class VoiceSessionOwner(
     }
 
     fun end() {
-        targetGeneration++; targetJob?.cancel()
         controller.stop()
         _setup.update { it.copy(targetLoading = false) }
     }
 
-    /** Only the Start button performs authoritative preflight; it cannot fall back to a conversation. */
+    /** Start authorizes the application assistant; tool targets are resolved per request. */
     fun requestStart(onPermission: (Long) -> Unit) {
         if (setup.value.targetLoading || !canStart()) return
-        val grant = voiceSetupGrant(_setup.value) ?: return
-        pendingGrant = grant
-        if (unlinkedAssistant()) {
-            // Embedded Live reasoning needs only the voice route. Coding targets are resolved
-            // by scoped native tools when requested, independently of the media connection.
-            controller.executionTarget(null)
-            controller.permissionRequest()?.let(onPermission)
-            return
-        }
-        val launch = launch ?: return
-        val problem = currentTargetProblem()
-        if (problem != null) { _setup.update { it.copy(targetProblem = problem) }; return }
-        val server = brokerServer ?: return
-        val state = controller.state.value
-        if (!state.copy(executionRequested = false).canStart) return
-        if (!state.capabilities.delegation) {
-            controller.executionProblem(VoiceCodingProblem.UNSUPPORTED)
-            return
-        }
-        // An eligible explicit Start also clears prior evidence if target preflight later fails.
-        rejectionCapture.start()
-        val token = ++targetGeneration
-        val revision = mediaRevision
-        _setup.update { it.copy(targetLoading = true, targetProblem = null) }
-        targetJob = viewModelScope.launch {
-            try {
-                val captured = voiceStage(VoiceStage.DELEGATION_PREFLIGHT) {
-                    coding.select(server.id, server.connection(), launch.directory, launch.sessionId).also {
-                        if (requireNotNull(targetGuard).checkSelected(it) != null)
-                            throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
-                        coding.preflight(it, requireIdle = false)
-                    }
-                }
-                ensureActive()
-                if (token != targetGeneration || revision != mediaRevision || currentTargetProblem() != null) return@launch
-                target = captured
-                controller.executionTarget(captured)
-                controller.executionLabel(_setup.value.sessionTitle ?: launch.sessionId)
-                controller.permissionRequest()?.let(onPermission)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                val problem = (e as? VoiceDelegationFailure)?.reason?.codingProblem() ?: VoiceCodingProblem.UNAVAILABLE
-                Log.e("Voice", voiceFailureLog(e, VoiceTrace(VoiceStage.DELEGATION_PREFLIGHT),
-                    java.util.UUID.randomUUID().toString(), source, null, "", true))
-                if (token == targetGeneration) {
-                    targetGuard?.retire(problem)
-                    controller.executionProblem(problem)
-                    _setup.update { it.copy(targetProblem = problem) }
-                }
-            } finally { if (token == targetGeneration) _setup.update { it.copy(targetLoading = false) } }
-        }
+        pendingGrant = voiceSetupGrant()
+        controller.executionTarget(null)
+        controller.permissionRequest()?.let(onPermission)
     }
 
     fun permissionResult(token: Long, granted: Boolean) {
-        if (pendingGrant == null || pendingGrant != voiceSetupGrant(_setup.value)) {
-            controller.stop()
-            return
-        }
-        val problem = if (unlinkedAssistant()) null else currentTargetProblem()
-        if (problem != null) {
-            controller.stop()
-            _setup.update { it.copy(targetProblem = problem) }
-        } else controller.permissionResult(token, granted)
+        if (pendingGrant != voiceSetupGrant()) controller.stop()
+        else controller.permissionResult(token, granted)
     }
 
     fun modelReady(): Boolean = setup.value.preferencesLoaded && controller.state.value.let { state ->
@@ -404,15 +268,10 @@ internal class VoiceSessionOwner(
         }
     }
 
-    private fun mediaConnected() = source == VoiceCredentialSource.PHONE_OPENAI_KEY ||
-        brokerServer?.let { connections.connectionSnapshot(it.id, it.connection()).let { s -> s.connected && s.matchesConfiguration } } == true
-
     private fun invalidateRoute() {
         pendingGrant = null
         controller.stop()
-        targetGeneration++; targetJob?.cancel()
         mediaRevision++
-        _connected.value = mediaConnected()
         controller.environmentChanged()
         refreshAfterChange()
     }
@@ -426,12 +285,9 @@ internal class VoiceSessionOwner(
         }
     }
 
-    private suspend fun runSourceMedia(
+    private suspend fun runPhoneMedia(
         model: VoiceModel, transport: String, instructions: String, speaker: Boolean,
         current: () -> Boolean, ready: () -> Unit, transcript: (VoiceTranscriptUpdate) -> Unit, attachment: VoiceMediaAttachment?,
-        codingContext: VoiceCodingContext? = null,
-        selectedSource: VoiceCredentialSource = source,
-        selectedBroker: ServerConnection? = brokerServer?.connection(),
         capturedAudioKey: dev.minios.ocremote.data.voice.PhoneVoiceKey? = null,
         backgroundNotices: kotlinx.coroutines.flow.Flow<dev.minios.ocremote.data.voice.VoiceBackgroundTaskNotice>? = null,
     ) {
@@ -446,11 +302,11 @@ internal class VoiceSessionOwner(
         var meterJob: Job? = null
         var viewContextJob: Job? = null
         var backgroundNoticeJob: Job? = null
-        val plan = voiceMediaPlan(selectedSource, model.model, transport)
+        val plan = voiceMediaPlan(VoiceCredentialSource.PHONE_OPENAI_KEY, model.model, transport)
         val privateEvidence = rejectionCapture.start()
-        val route = voiceStage(VoiceStage.CREDENTIAL) { if (selectedSource == VoiceCredentialSource.PHONE_OPENAI_KEY) {
-            VoiceCredentialRoute.PhoneOpenAi(capturedAudioKey ?: phone.acquireForMedia(current))
-        } else VoiceCredentialRoute.ServerBroker(selectedBroker ?: throw VoiceFailure(VoiceFailure.Reason.UNAVAILABLE)) }
+        val audioKey = voiceStage(VoiceStage.CREDENTIAL) {
+            capturedAudioKey ?: phone.acquireForMedia(current)
+        }
         var lease: VoiceAudioFocus? = null
         var mediaTicket: dev.minios.ocremote.data.voice.VoiceTicket? = null
         try {
@@ -511,12 +367,9 @@ internal class VoiceSessionOwner(
                 if (plan is VoiceMediaPlan.Rtc && plan.signaling == VoiceRtcSignaling.OPENAI_REALTIME)
                     voiceRealtimeRtcSession(it) else it
             }
-            // Live carries native tools and dynamic app context in its embedded Responses
-            // configuration. Realtime keeps its existing linked-session context builder.
+            // Live carries native tools and dynamic app context in its embedded Responses configuration.
             val session = if (attachment != null && engine == VoiceEngine.LIVE)
                 attachment.session(base)
-            else if (attachment != null && codingContext != null)
-                delegationProtocol.session(engine, base, codingContext, coding::isCurrent)
             else base
             voiceStage(VoiceStage.AUDIO_FOCUS) {
                 lease = VoiceAudioFocus(context, controller.audioRoutes, current) { controllerStop(current) }
@@ -527,30 +380,39 @@ internal class VoiceSessionOwner(
             if (!current()) throw CancellationException("Voice configuration changed")
             plan.dispatch(
                 rtc = { signaling -> VoiceWebRtc(context, json).run(engine, session,
-                    { offer -> credentials.session(route, model.model, session, transport, offer, current).also { mediaTicket = it } },
+                    { offer -> phoneApi.session(audioKey, model.model, session, transport, offer, current).also { mediaTicket = it } },
                     current, ready, transcript, attachment, controller.microphoneMuted, privateEvidence,
                     signaling = signaling, model = model.model, audioActivity = visualActivity) },
                 socket = {
-                    val ticket = credentials.session(route, model.model, session, transport, current = current)
+                    val ticket = phoneApi.session(audioKey, model.model, session, transport, current = current).also { mediaTicket = it }
                     VoiceWebSocket(json, networkProxy).run(engine, model.model, session, ticket, current, ready, transcript,
                         attachment, controller.microphoneMuted,
                         playbackLimited = { if (current()) controller.playbackLimited() }, audioActivity = visualActivity)
                 })
         } finally {
-            withContext(NonCancellable + Dispatchers.Main.immediate) {
-                activityJob?.cancel(); meterJob?.cancel(); viewContextJob?.cancel()
-                liveViewSnapshot = null
-                backgroundNoticeJob?.cancel()
-                if (identity != null) {
-                    controller.audioLevels(identity, dev.minios.ocremote.data.voice.VoiceAudioLevels())
-                    controller.assistantWorking(identity, false)
+            withContext(NonCancellable) {
+                try {
+                    withContext(Dispatchers.Main.immediate) {
+                        activityJob?.cancel(); meterJob?.cancel(); viewContextJob?.cancel()
+                        liveViewSnapshot = null
+                        backgroundNoticeJob?.cancel()
+                        attachment?.close()
+                        if (identity != null) {
+                            controller.audioLevels(identity, dev.minios.ocremote.data.voice.VoiceAudioLevels())
+                            controller.assistantWorking(identity, false)
+                        }
+                        // Release local audio immediately; remote closure may need a bounded retry.
+                        lease?.close()
+                    }
+                } finally {
+                    try { mediaTicket?.close() }
+                    finally {
+                        // The original API credential stays alive through the final hangup attempt.
+                        audioKey.close()
+                        phone.endCall()
+                    }
                 }
             }
-            mediaTicket?.close()
-            if (route is VoiceCredentialRoute.PhoneOpenAi) route.key.close()
-            phone.endCall()
-            attachment?.close()
-            withContext(NonCancellable + Dispatchers.Main.immediate) { lease?.close() }
         }
     }
 
@@ -564,10 +426,8 @@ internal class VoiceSessionOwner(
         val service = runtime ?: throw VoiceFailure(VoiceFailure.Reason.BACKGROUND_UNAVAILABLE)
         val grant = requireNotNull(pendingGrant)
         val picked = launch?.takeIf { grant.allowsSession(it.serverId, it.sessionId) }
-        val defaultServer = grant.serverId ?: picked?.serverId ?: _setup.value.scopeServerId
+        val defaultServer = picked?.serverId
         val originalServer = picked?.let { selected -> servers.singleOrNull { it.id == selected.serverId } }
-        val selectedSource = source
-        val selectedBroker = brokerServer?.connection()
         val identity = requireNotNull(controller.activeCallIdentity())
         suspend fun resolveOriginal(): VoiceCodingTarget {
             val original = picked ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
@@ -612,8 +472,7 @@ internal class VoiceSessionOwner(
                     textResult = { result -> viewModelScope.launch { controller.textResult(identity, result) } },
                     backendModelLabel = "GPT-6.1-Sol",
                     backendAnswer = { answer -> controller.backendAnswer(identity, answer) })
-                runSourceMedia(model, transport, instructions, speaker, ::live, ready, transcript, bound,
-                    selectedSource = selectedSource, selectedBroker = selectedBroker,
+                runPhoneMedia(model, transport, instructions, speaker, ::live, ready, transcript, bound,
                     backgroundNotices = tools.backgroundNotices)
             } finally { media.close(); tools.close() }
         }
@@ -623,75 +482,8 @@ internal class VoiceSessionOwner(
             VoiceFailure.Reason.NOTIFICATIONS_REQUIRED else VoiceFailure.Reason.BACKGROUND_UNAVAILABLE)
     }
 
-    /** Runs only after microphone-FGS acknowledgement. Every secret lease stays in this owner. */
-    private suspend fun runLinkedMedia(
-        call: VoiceExecutionCall,
-        selectedSource: VoiceCredentialSource,
-        selectedBroker: ServerConnection?,
-        serviceCurrent: () -> Boolean,
-    ) {
-        fun currentCall() = serviceCurrent() && call.current()
-        val engine = requireNotNull(VoiceEngine.of(call.model.model))
-        var audioKey: dev.minios.ocremote.data.voice.PhoneVoiceKey? = null
-        var attachment: VoiceMediaAttachment? = null
-        try {
-            // Retain the voice credential through media shutdown. Later key edits cannot
-            // retarget or invalidate cleanup of this already-started call.
-            if (selectedSource == VoiceCredentialSource.PHONE_OPENAI_KEY) audioKey = phone.acquireForMedia(::currentCall)
-            voiceStage(VoiceStage.DELEGATION_PREFLIGHT) { coding.preflight(call.target, requireIdle = false) }
-            // Realtime's linked-session route retains its existing bounded context snapshot.
-            val codingContext = if (engine == VoiceEngine.REALTIME)
-                voiceStage(VoiceStage.DELEGATION_PREFLIGHT) { coding.context(call.target) } else null
-            val bound = voiceStage(VoiceStage.DELEGATION_MEDIA) {
-                media.attach(call.identity, call.target, engine, call.transport, ::currentCall, call.input, call.end,
-                    textResult = { result -> viewModelScope.launch { controller.textResult(call.identity, result) } },
-                    backendAnswer = { answer -> controller.backendAnswer(call.identity, answer) })
-            }
-            attachment = bound
-            fun current() = currentCall() && currentTargetProblem() == null && bound.isCurrent
-            runSourceMedia(call.model, call.transport, call.instructions, call.speaker, ::current,
-                call.ready, call.transcript, bound, codingContext, selectedSource, selectedBroker, audioKey)
-        } finally {
-            attachment?.close()
-            audioKey?.close()
-            phone.endCall()
-        }
-    }
-
     init {
         controller.textSender = { identity, id, text -> media.submitText(identity, id, text) }
-        controller.executionRunner(object : VoiceExecutionRunner {
-            override fun isCurrent(target: VoiceCodingTarget) = currentTargetProblem() == null && media.isCurrent(target)
-            override fun invalidate() { media.close(); phone.endCall() }
-            override suspend fun run(call: VoiceExecutionCall) {
-                val service = runtime ?: throw VoiceFailure(VoiceFailure.Reason.BACKGROUND_UNAVAILABLE)
-                val capturedLaunch = requireNotNull(launch)
-                val capturedSource = source
-                val capturedBroker = brokerServer?.connection()
-                try {
-                    service.run(capturedLaunch,
-                        controller.state.map {
-                            dev.minios.ocremote.data.voice.VoiceCallStatus(
-                                when (it.phase) {
-                                    VoicePhase.ACTIVE -> dev.minios.ocremote.data.voice.VoiceCallPhase.ACTIVE
-                                    VoicePhase.STOPPING -> dev.minios.ocremote.data.voice.VoiceCallPhase.STOPPING
-                                    else -> dev.minios.ocremote.data.voice.VoiceCallPhase.CONNECTING
-                                }, it.muted)
-                        },
-                        onEnd = controller::stop,
-                        onMute = { desired ->
-                            if (controller.state.value.muted != desired) controller.mute()
-                            controller.state.value.muted
-                        }, ownerCallId = call.identity.id) { serviceCurrent ->
-                        runLinkedMedia(call, capturedSource, capturedBroker, serviceCurrent)
-                    }
-                } catch (e: dev.minios.ocremote.data.voice.VoiceCallStartFailure) {
-                    throw VoiceFailure(if (e.reason ==
-                        dev.minios.ocremote.data.voice.VoiceCallStartFailure.Reason.NOTIFICATION_UNAVAILABLE)
-                        VoiceFailure.Reason.NOTIFICATIONS_REQUIRED else VoiceFailure.Reason.BACKGROUND_UNAVAILABLE)
-                }
-            }
-        })
         networkProxy?.let { proxy ->
             viewModelScope.launch { proxy.inspect() }
             runtime?.let { calls -> viewModelScope.launch {
@@ -699,17 +491,13 @@ internal class VoiceSessionOwner(
             } }
             viewModelScope.launch { proxy.state.collect { status -> _setup.update { it.copy(proxy = status) } } }
         }
-        // Entering Voice control in this session menu is the explicit coding authorization.
-        controller.executionMode(launch != null)
+        // Entry context never narrows the assistant's application-wide authorization.
+        controller.executionMode(false)
         viewModelScope.launch {
             try {
                 selection = preferences.read()
-                source = selection.source
-                controller.credentialSource(source, selection.model(source))
-                _setup.update { it.copy(preferredModel = selection.model(source), preferencesLoaded = true,
-                    editing = it.editing || selection.requiresSourceChoice) }
-                if (unlinkedAssistant() || launch == null) controller.executionMode(false)
-                _connected.value = mediaConnected()
+                controller.credentialSource(VoiceCredentialSource.PHONE_OPENAI_KEY, selection.phoneModel)
+                _setup.update { it.copy(preferredModel = selection.phoneModel, preferencesLoaded = true) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 Log.e("Voice", "Unable to read voice preferences", e)
@@ -719,8 +507,8 @@ internal class VoiceSessionOwner(
         viewModelScope.launch {
             var lastReady: Boolean? = null
             phone.state.collect { state ->
-                controller.credentialReady(source != VoiceCredentialSource.PHONE_OPENAI_KEY || state.ready)
-                if (source == VoiceCredentialSource.PHONE_OPENAI_KEY && state.ready && lastReady != true &&
+                controller.credentialReady(state.ready)
+                if (state.ready && lastReady != true &&
                     controller.state.value.phase == VoicePhase.IDLE) controller.refresh()
                 lastReady = state.ready
             }
@@ -731,45 +519,14 @@ internal class VoiceSessionOwner(
         serverRepository?.let { repository ->
             viewModelScope.launch { repository.servers.collect { values ->
                 servers = values
-                _setup.update { it.copy(availableServers = values.map { server ->
-                    VoiceScopeServer(server.id, server.voiceName(),
-                        connections.connectionSnapshot(server.id, server.connection()).connected)
+                _setup.update { it.copy(mediaServerName = launch?.let { selected ->
+                    values.singleOrNull { server -> server.id == selected.serverId }?.voiceName()
                 }) }
-                // Only the explicit scope/audio server may initialize the broker.
-                if (brokerServer == null && _setup.value.scopeServerId != null) {
-                    brokerServer = values.firstOrNull { it.id == _setup.value.scopeServerId }
-                    observedBroker = brokerServer?.let { connections.connectionSnapshot(it.id, it.connection()) }
-                    _setup.update { it.copy(mediaServerName = brokerServer?.voiceName()) }
-                    if (brokerServer != null) invalidateRoute()
-                }
             } }
         }
         viewModelScope.launch {
-            var previousProblem: VoiceCodingProblem? = null
             while (isActive) {
-                val snapshot = brokerServer?.let { connections.connectionSnapshot(it.id, it.connection()) }
-                if (source == VoiceCredentialSource.SERVER_BROKER && snapshot != observedBroker) mediaRevision++
-                observedBroker = snapshot
-                _connected.value = mediaConnected()
-                _setup.update { it.copy(availableServers = servers.map { server ->
-                    VoiceScopeServer(server.id, server.voiceName(),
-                        connections.connectionSnapshot(server.id, server.connection()).connected)
-                }) }
                 controller.environmentChanged()
-                val problem = if (_setup.value.scope == VoiceAssistantScope.SESSION) currentTargetProblem() else null
-                if (problem != previousProblem) {
-                    if (problem != null) {
-                        targetGeneration++; targetJob?.cancel()
-                        if (!unlinkedAssistant()) {
-                            controller.stop()
-                            controller.executionProblem(problem)
-                        } else if (problem in setOf(VoiceCodingProblem.CHANGED, VoiceCodingProblem.DELETED)) {
-                            media.retireCoding()
-                        }
-                    } else controller.executionProblem(null)
-                    _setup.update { it.copy(targetProblem = problem, targetLoading = false) }
-                    previousProblem = problem
-                }
                 val originalSession = launch?.let { picked ->
                     eventStore?.forServer(picked.serverId)?.sessions?.value
                         ?.singleOrNull { it.id == picked.sessionId }
@@ -781,8 +538,8 @@ internal class VoiceSessionOwner(
     }
 
     fun dispose() {
-        controller.stop(); initialization.close(); refreshJob?.cancel(); targetJob?.cancel(); phone.close()
-        media.close(); coding.close(); api.close(); phoneApi.close(); modelDiscovery.close()
+        controller.stop(); initialization.close(); refreshJob?.cancel(); phone.close()
+        media.close(); coding.close(); phoneApi.close(); modelDiscovery.close()
         viewModelScope.cancel()
     }
 
