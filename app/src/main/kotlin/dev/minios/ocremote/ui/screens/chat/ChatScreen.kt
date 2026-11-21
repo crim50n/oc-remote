@@ -9007,13 +9007,17 @@ private fun ChatInputBar(
                             }
                         )
                 ) {
-                    if (dictationState.phase != DictationPhase.IDLE) {
-                        DictationRecordingBar(dictationState,
-                            onCancel = { dictation.controller.cancel() },
-                            onStop = { dictation.controller.stop() }, showStop = false)
-                    } else {
+                    DictationComposerSlot(
+                        recording = dictationState.phase != DictationPhase.IDLE,
+                        recordingBar = {
+                            DictationRecordingBar(dictationState,
+                                onCancel = { dictation.controller.cancel() },
+                                onStop = { dictation.controller.stop() }, showStop = false)
+                        },
+                    ) {
                     BasicTextField(
                         value = textFieldValue,
+                        enabled = dictationState.phase == DictationPhase.IDLE,
                         onValueChange = { value ->
                             // Retire synchronously before the parent converts "!…" to shell mode;
                             // do not wait for recomposition to disable a late recognition callback.

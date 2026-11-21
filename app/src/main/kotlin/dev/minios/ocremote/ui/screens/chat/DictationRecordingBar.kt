@@ -10,16 +10,43 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Constraints
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Square
 import com.composables.icons.lucide.X
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.rememberActivityPhase
 import kotlin.math.*
+
+/**
+ * The actual editor measures this shared slot in every phase, including multiline drafts and
+ * font/window changes. Recording replaces only placement, so its controls cannot resize the row.
+ * The caller disables its editor while recording; hidden editor semantics and hit targets are absent.
+ */
+@Composable
+internal fun DictationComposerSlot(
+    recording: Boolean,
+    modifier: Modifier = Modifier,
+    recordingBar: @Composable () -> Unit,
+    editor: @Composable BoxScope.() -> Unit,
+) {
+    Layout(content = {
+        Box(Modifier.fillMaxWidth().then(if (recording) Modifier.clearAndSetSemantics {} else Modifier),
+            propagateMinConstraints = true, content = editor)
+        if (recording) Box(propagateMinConstraints = true) { recordingBar() }
+    }, modifier = modifier) { measurables, constraints ->
+        val field = measurables[0].measure(constraints)
+        val overlay = if (recording) measurables[1].measure(Constraints.fixed(field.width, field.height)) else null
+        layout(field.width, field.height) {
+            if (overlay != null) overlay.placeRelative(0, 0) else field.placeRelative(0, 0)
+        }
+    }
+}
 
 /** Existing capture's RMS drives the ribbon; no extra recorder, recording, or automatic send. */
 @Composable
