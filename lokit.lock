@@ -1854,6 +1854,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -3960,6 +3986,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -6066,6 +6118,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -8172,6 +8250,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -10278,6 +10382,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -12384,6 +12514,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -14490,6 +14646,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -16596,6 +16778,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -18702,6 +18910,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -20808,6 +21042,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -22914,6 +23174,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -25020,6 +25306,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -27126,6 +27438,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133
@@ -29232,6 +29570,32 @@ checksums:
         voice_retry_call: 17b7a1d1c894248534ee62008f221bc9
         voice_review_permissions: 3d4dff72aee44bed545bf068c8142715
         voice_route_unavailable: e4a8d1794311fdd547370417b8fc841b
+        voice_sample_australian: 2053003e45e9a57d7421965a71d28f9a
+        voice_sample_brazilian: 4fd85ac0624f9b1c8cc554a137ab9525
+        voice_sample_british: 613b8ea9a7e88f03b857c48120ee9491
+        voice_sample_clear_direct: e0775299bccaf2cd6ea0174e920eebef
+        voice_sample_details_missing: ab10960240b39b24e12cd9041d40b3db
+        voice_sample_english: 4ee462906ac83df79270edaebb764846
+        voice_sample_expressive_bright: cbe97cadd5893a0cb7f0c8902ce08da2
+        voice_sample_feminine: a36d20b455b4ba3f57f40c2fc72096fc
+        voice_sample_filipino: 7bc388971c03090282d30cf44d3ab59a
+        voice_sample_french: b75839e0479d5312a492c79f6962a11a
+        voice_sample_generated: 50ccfef05f915c8cf7460ac7408088db
+        voice_sample_german: 0b8abb7dc8c020c95504536378601728
+        voice_sample_hindi: 12cee215d240c589e50fefce89d52fca
+        voice_sample_irish: 1f41af1d6c21bbc3f44d4c90295145da
+        voice_sample_japanese: 7512b2a3a1d7f74fff1add0597fa7e4d
+        voice_sample_korean: f1d56b3f8c331ad9f2f6b2241c5a833e
+        voice_sample_masculine: d7f8211d8f7eab73c5494ebe74d6fed2
+        voice_sample_natural: 936aa9385c5aa754dc85dc1c230305e4
+        voice_sample_north_american: fbdaa249e18a53b28f1338d12e0c1356
+        voice_sample_play: 3d8d1c092b0f0ced94967cc37e167b3c
+        voice_sample_playback_error: c47ce892c9bdcda10a55c104f8639bcc
+        voice_sample_portuguese: be14326b82269f1d0959153ea91a96b7
+        voice_sample_southern_us: 784537bc9344f53ef805537d6291d94a
+        voice_sample_stop: 575ed1f12a362d221b00777423b3bb18
+        voice_sample_unavailable: 6880f203c50eee7017c56c5c3c49069d
+        voice_sample_warm_conversational: 78e6f8d8ac888a1c4b0ff6360c61894d
         voice_save_key: aae3c4b35331b1f562c72c5d9f82b974
         voice_saved_available: eff95ecc641cc22f6d08ab37567edb4d
         voice_saved_corrupt: c5915e20f59b9807a10248ae0b571133

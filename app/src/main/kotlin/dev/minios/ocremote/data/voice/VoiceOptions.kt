@@ -33,4 +33,7 @@ data class VoiceOptions(
 }
 
 /** Voice names are provider proper names; wire identifiers stay lowercase and locale-independent. */
-data class VoiceOption(val id: String, val label: String)
+data class VoiceOption(val id: String, val label: String) {
+    internal val metadata: VoiceMetadata? get() = VoiceCatalogDetails.metadata[id]
+    internal val sampleUrl: String? get() = VoiceCatalogDetails.sampleUrl(id)
+}

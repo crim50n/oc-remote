@@ -99,18 +99,16 @@ private fun VoiceOutputSettings(
         editable, { expanded = true }, Modifier.testTag("voiceOutputVoiceField"))
     Text(stringResource(R.string.voice_output_voice_hint), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (expanded && editable) VoiceChoiceDialog(
-        title = stringResource(R.string.voice_output_voice_title),
-        onDismissRequest = { expanded = false },
-        selectedIndex = selectedIndex,
-    ) {
-        items(choices, key = { it.id }) { voice ->
-            VoiceChoiceRow(voice.label, selected = voice.id == options.voice, enabled = editable) {
-                expanded = false
-                onVoice(voice.id)
-            }
-        }
-    }
+    VoiceProfileDescription(choices[selectedIndex])
+    if (expanded && editable) VoicePreviewPicker(
+        selected = options.voice,
+        voices = choices,
+        onDismiss = { expanded = false },
+        onSelect = { voice ->
+            expanded = false
+            onVoice(voice)
+        },
+    )
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("voiceAutoStandbySwitch")
         .toggleable(value = options.standbyEnabled, enabled = editable, role = Role.Switch,
             onValueChange = onStandbyEnabled).padding(vertical = 4.dp),
