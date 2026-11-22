@@ -70,6 +70,9 @@ class VoiceOptionsSetupUiTest {
                 } },
                 modifier = Modifier.width(360.dp).height(560.dp))
         } }
+        // The main setup shows only the selected voice; descriptions belong in the picker.
+        compose.onAllNodes(hasText(compose.activity.getString(R.string.voice_sample_details_missing), substring = true))
+            .assertCountEquals(0)
         compose.onNodeWithTag("voiceOutputVoiceField").performScrollTo().assert(hasText("Marin")).performClick()
         choice("Marin").assertIsSelected().assertIsDisplayed()
         captureVoiceLive11UiScreenshot(compose, "voice-picker.png")
@@ -77,6 +80,9 @@ class VoiceOptionsSetupUiTest {
         choice("Willow").assertIsDisplayed().performClick()
         compose.onNodeWithTag("voiceSettingsDialog").assertDoesNotExist()
         compose.onNodeWithTag("voiceOutputVoiceField").assert(hasText("Willow"))
+        // Descriptions of the newly selected voice stay inside the chooser, not below the field.
+        compose.onAllNodes(hasText(compose.activity.getString(R.string.voice_sample_irish), substring = true))
+            .assertCountEquals(0)
         compose.onNodeWithTag("voiceAutoStandbySwitch").performScrollTo().assertIsOn().performClick().assertIsOff()
         compose.onNodeWithTag("voiceOutputVoiceField").assertIsDisplayed()
         compose.onNodeWithText(compose.activity.getString(R.string.voice_output_voice_hint)).assertIsDisplayed()

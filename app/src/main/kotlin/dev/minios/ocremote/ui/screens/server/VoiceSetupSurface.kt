@@ -99,7 +99,6 @@ private fun VoiceOutputSettings(
         editable, { expanded = true }, Modifier.testTag("voiceOutputVoiceField"))
     Text(stringResource(R.string.voice_output_voice_hint), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
-    VoiceProfileDescription(choices[selectedIndex])
     if (expanded && editable) VoicePreviewPicker(
         selected = options.voice,
         voices = choices,
