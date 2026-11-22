@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -46,7 +47,7 @@ class VoiceCallSurfaceTest {
     private val setup = VoiceSetupState(sessionTitle = "Calling session",
         launch = VoiceSessionLaunch("a", "ses_a", "/repo", null, 1, 0,
             sessionCreatedAt = 10, sessionProjectId = "project-a"),
-        preferencesLoaded = true, preferredModel = "gpt-live")
+        preferencesLoaded = true, preferredModel = "gpt-live", sessionNavigationAvailable = true)
     private fun text(id: Int) = compose.onNodeWithText(context.getString(id))
 
     @Test fun sessionNavigationIconIsAvailableIdleActiveAndEndedAndOnlyRequestsLinkedChat() {
@@ -83,6 +84,64 @@ class VoiceCallSurfaceTest {
             assertEquals(3, chatRequests)
             assertEquals(0, mediaActions)
         }
+    }
+
+    @Test fun inactiveControlsAreVisiblyDisabledAndCollapseIsSeparateFromClose() {
+        val state = mutableStateOf(VoiceUiState())
+        val target = mutableStateOf(setup.copy(sessionNavigationAvailable = false))
+        var mute = 0
+        var speaker = 0
+        var session = 0
+        var collapse = 0
+        var close = 0
+        var start = 0
+        compose.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
+                    VoiceCallSurface(state.value, target.value, canStart = true,
+                        onMute = { mute++ }, onSpeaker = { speaker++ }, onOpenSession = { session++ },
+                        onCollapse = { collapse++ }, onClose = { close++ }, onStart = { start++ })
+                }
+            }
+        }
+        fun brightestIcon(tag: String): Float {
+            val pixels = compose.onNodeWithTag(tag).captureToImage().toPixelMap()
+            var brightest = 0f
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                val pixel = pixels[x, y]
+                brightest = maxOf(brightest, pixel.red, pixel.green, pixel.blue)
+            }
+            return brightest
+        }
+        for (tag in listOf("voiceCompactMute", "voiceCompactSpeaker",
+            "voiceCompactOpenConversation", "voiceOpenCodingSession")) {
+            compose.onNodeWithTag(tag).assertIsDisplayed().assertIsNotEnabled()
+                .performTouchInput { click(center) }
+        }
+        val disabledExpansion = brightestIcon("voiceCompactOpenConversation")
+        compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
+        compose.onNodeWithTag("voiceCompactCollapse").assertIsEnabled().performClick()
+        compose.onNodeWithTag("voiceCompactClose").assertIsEnabled().performClick()
+        compose.onNodeWithTag("voiceCompactEnd").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(0, mute + speaker + session)
+            assertEquals(1, collapse)
+            assertEquals(1, close)
+            assertEquals(1, start)
+            state.value = state.value.copy(phase = VoicePhase.ACTIVE, speakerAvailable = true)
+            target.value = target.value.copy(sessionNavigationAvailable = true)
+        }
+        compose.onNodeWithTag("voiceCompactClose").assertDoesNotExist()
+        for (tag in listOf("voiceCompactMute", "voiceCompactSpeaker",
+            "voiceCompactOpenConversation", "voiceOpenCodingSession")) {
+            compose.onNodeWithTag(tag).assertIsEnabled()
+        }
+        assertTrue("Disabled conversation icon must be visibly dimmer than its enabled state",
+            disabledExpansion + 0.15f < brightestIcon("voiceCompactOpenConversation"))
+        compose.onNodeWithTag("voiceCompactMute").performClick()
+        compose.onNodeWithTag("voiceCompactSpeaker").performClick()
+        compose.onNodeWithTag("voiceOpenCodingSession").performClick()
+        compose.runOnIdle { assertEquals(1, mute); assertEquals(1, speaker); assertEquals(1, session) }
     }
 
     @Test fun activeCallSettingsTogglePreservesTheCallAndFullSetupRemainsExplicit() {

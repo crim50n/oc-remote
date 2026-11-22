@@ -2076,7 +2076,7 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="voice_text_superseded_short">Input baru mengubah permintaan ini.</string>
     <string name="voice_text_uncertain_short">Status permintaan belum dikonfirmasi.</string>
     <string name="voice_talking_in">Berbicara di</string>
-    <string name="voice_hide_controls">Sembunyikan kontrol panggilan</string>
+    <string name="voice_hide_controls">Minimalkan asisten</string>
     <string name="voice_listening_short">Mendengarkan</string>
     <string name="voice_speaking_short">Berbicara</string>
     <string name="voice_interrupt_warning">Hentikan tugas OpenCode yang sedang berjalan di sesi ini? Perubahan yang sudah ada tidak akan dikembalikan. Ini tidak menghapus permintaan yang sedang antre.</string>
@@ -2113,4 +2113,13 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="settings_show_voice_backend_answers_desc">Tampilkan jawaban akhir yang dapat diperluas dari model teks dalam percakapan suara.</string>
     <string name="voice_backend_answer">Jawaban model teks</string>
     <string name="voice_backend_answer_request">Permintaan: %1$s</string>
+    <string name="voice_output_voice_label">Suara</string>
+    <string name="voice_output_voice_title">Pilih suara</string>
+    <string name="voice_output_voice_hint">Suara yang dipilih akan digunakan untuk panggilan baru.</string>
+    <string name="voice_auto_standby_label">Siaga otomatis</string>
+    <string name="voice_auto_standby_description">Pemrosesan suara akan dijeda setelah %1$d detik tidak ada aktivitas. Panggilan tetap terhubung dan akan berlanjut saat Anda berbicara.</string>
+    <string name="voice_standby_short">Siaga</string>
+    <string name="voice_standby_waiting_for_speech">Bicara untuk memulai. Anda bisa mengetik setelah percakapan dimulai.</string>
+    <string name="voice_standby_ready">Bicara untuk melanjutkan percakapan. Teks tetap tersedia.</string>
+    <string name="voice_standby_muted">Aktifkan mikrofon dan bicara untuk melanjutkan percakapan.</string>
 </resources>

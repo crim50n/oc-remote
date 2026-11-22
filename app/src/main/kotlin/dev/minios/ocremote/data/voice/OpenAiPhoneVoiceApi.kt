@@ -28,7 +28,7 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Phone-owned OpenAI key -> short-lived Realtime credential -> existing media ticket.
+ * Phone-owned OpenAI key -> direct Live session or short-lived Realtime credential -> media ticket.
  * Fresh isolated no-redirect/no-auth-plugin client; no configured OpenCode URL or credentials accepted.
  *
  * Contract checked against official docs (2026-11-14), not inferred from APK URL strings:
@@ -38,7 +38,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * developers.openai.com/api/docs/guides/realtime-websocket (ephemeral credentials supported)
  *
  * Unlike a hosted application's backend key, this is the user's explicitly supplied BYOK secret.
- * It goes ONLY to OpenAI's client_secrets endpoint. Never to a broker, URL, media socket or key check.
+ * It goes only to OpenAI HTTPS APIs: Live creation/hangup or Realtime client_secrets.
+ * Never put it in a broker request, URL, media socket or diagnostic record.
  */
 class OpenAiPhoneVoiceApi internal constructor(
     private val json: Json,
@@ -88,7 +89,7 @@ class OpenAiPhoneVoiceApi internal constructor(
         var stage = VoiceStage.CREDENTIAL
         try {
             synchronized(liveClientLock) { check(!closing) }
-            if (model == "gpt-live-1") return liveSession(key, model, session, transport, sdp, current)
+            if (supportedLivePhoneModel(model)) return liveSession(key, model, session, transport, sdp, current)
             if (!supportedRealtimePhoneModel(model) || transport !in setOf("webrtc", "websocket"))
                 throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
             require(session["type"] == JsonPrimitive("realtime"))
@@ -184,6 +185,7 @@ class OpenAiPhoneVoiceApi internal constructor(
             require(responses["tools"] is JsonArray && responses["instructions"] is JsonPrimitive)
         }
         require(session["type"] == null && session["tools"] == null)
+        val requestedSession = voiceLiveRequestSession(model, session)
         checkCurrent(current)
         val releaseClient = retainLiveClient()
         var ticketOwnsClient = false
@@ -194,7 +196,7 @@ class OpenAiPhoneVoiceApi internal constructor(
                 header(HttpHeaders.CacheControl, "no-store")
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
-                    put("session", JsonObject(session + mapOf("model" to JsonPrimitive(model), "store" to JsonPrimitive(false))))
+                    put("session", requestedSession)
                     putJsonObject("transport") { put("type", "webrtc"); put("sdp", sdp) }
                 }.toString())
             }.execute { response ->
@@ -206,7 +208,8 @@ class OpenAiPhoneVoiceApi internal constructor(
                             readV2Response(json, voiceResponseReader(input, VoiceStage.PHONE_SDP), "voice",
                                 V2ResponseLimits(4096, 256 * 1024, 24, 128_000, rejectDuplicateKeys = true)).jsonObject
                                 .also { value ->
-                                    ownedId = (value["session"] as? JsonObject)?.get("id")?.jsonPrimitive?.content
+                                    ownedId = ((value["session"] as? JsonObject)?.get("id") as? JsonPrimitive)
+                                        ?.takeIf { it.isString }?.content
                                         ?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,256}")) }
                                 }
                         }
@@ -215,6 +218,9 @@ class OpenAiPhoneVoiceApi internal constructor(
             val id = requireNotNull(ownedId)
             val resolved = root.getValue("session").jsonObject
             require(resolved["model"] == null || resolved["model"] == JsonPrimitive(model))
+            resolved["delegation"]?.let {
+                require((it as? JsonObject)?.get("type") == delegation?.get("type"))
+            }
             val answer = root.getValue("transport").jsonObject
             require(answer["type"] == JsonPrimitive("webrtc"))
             val text = answer.getValue("sdp").jsonPrimitive.content
@@ -223,7 +229,8 @@ class OpenAiPhoneVoiceApi internal constructor(
             val cleanup = liveCleanup(key, id)
             val ticket = VoiceTicket("webrtc", sdp = text,
                 release = { try { reportLiveCleanup(cleanup.close()) } finally { releaseClient() } },
-                providerClosed = cleanup::confirmFinalized)
+                providerClosed = cleanup::confirmFinalized,
+                liveReceipt = VoiceLiveSessionReceipt.accepted(id, model, requestedSession, requireNotNull(sdp), text))
             ticketOwnsClient = true
             return ticket
         } catch (e: Exception) {

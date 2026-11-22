@@ -1,7 +1,9 @@
 package dev.minios.ocremote.data.voice
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +52,69 @@ class VoicePreferencesTest {
                 assertEquals("gpt-live-1", preferences.read().phoneModel)
             } finally { owner.cancelAndJoin() }
         }
+    }
+
+    @Test fun voiceAndStandbySurviveStoreReentryWithoutReplacingTheApiModel(): Unit = runBlocking {
+        val file = temporary.root.resolve("voice-options.preferences_pb")
+        suspend fun open(block: suspend (VoicePreferences) -> Unit) {
+            val owner = SupervisorJob()
+            val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) { file }
+            try { block(VoicePreferences(store)) } finally { owner.cancelAndJoin() }
+        }
+        val chosen = VoiceOptions(voice = "noeul", standbyEnabled = false, standbyIdleTimeoutSeconds = 60)
+        open {
+            assertEquals(VoiceOptions(), it.read().options)
+            it.model("gpt-live-1")
+            it.options(chosen)
+        }
+        open {
+            assertEquals(VoicePreferenceSelection("gpt-live-1", chosen), it.read())
+            it.model("gpt-live-1.1")
+            assertEquals(chosen, it.read().options)
+            it.options(chosen.copy(voice = "quartz", standbyEnabled = true))
+        }
+        open {
+            assertEquals(VoicePreferenceSelection("gpt-live-1.1", chosen.copy(voice = "quartz", standbyEnabled = true)), it.read())
+        }
+    }
+
+    @Test fun retiringLegacyAudioRoutingPreservesAllThreeVoiceOptions(): Unit = runBlocking {
+        val owner = SupervisorJob()
+        val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
+            temporary.root.resolve("voice-options-migration.preferences_pb")
+        }
+        try {
+            store.edit {
+                it[stringPreferencesKey("source")] = "SERVER_BROKER"
+                it[stringPreferencesKey("server_model")] = "old-server-model"
+                it[stringPreferencesKey("phone_model")] = "gpt-live-1.1"
+                it[stringPreferencesKey("voice")] = "sillage"
+                it[booleanPreferencesKey("standby_enabled")] = false
+                it[intPreferencesKey("standby_idle_timeout_seconds")] = 5
+            }
+            assertEquals(VoicePreferenceSelection("gpt-live-1.1", VoiceOptions("sillage", false, 5)), VoicePreferences(store).read())
+            assertEquals(setOf("phone_model", "voice", "standby_enabled", "standby_idle_timeout_seconds"),
+                store.data.first().asMap().keys.map { it.name }.toSet())
+        } finally { owner.cancelAndJoin() }
+    }
+
+    @Test fun unknownStoredVoiceAndInvalidIdleTimeoutUseDefaultsWithoutEnablingStandby(): Unit = runBlocking {
+        val owner = SupervisorJob()
+        val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
+            temporary.root.resolve("voice-options-invalid.preferences_pb")
+        }
+        try {
+            val preferences = VoicePreferences(store)
+            preferences.model("gpt-live-1.1")
+            for (idle in listOf(4, 61, Int.MIN_VALUE)) {
+                store.edit {
+                    it[stringPreferencesKey("voice")] = "unknown-future-voice"
+                    it[booleanPreferencesKey("standby_enabled")] = false
+                    it[intPreferencesKey("standby_idle_timeout_seconds")] = idle
+                }
+                assertEquals(VoicePreferenceSelection("gpt-live-1.1", VoiceOptions(standbyEnabled = false)), preferences.read())
+            }
+        } finally { owner.cancelAndJoin() }
     }
 
     @Test fun missingAndLegacySessionSourcesRequireAnExplicitChoice(): Unit = runBlocking {

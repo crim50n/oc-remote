@@ -84,6 +84,7 @@ internal class VoiceSessionOwner(
             savedStateHandle.get<String>("sessionProjectId")?.takeIf { it.isNotBlank() },
         )
     }
+    internal val presentationLaunch get() = launch
     private var servers = emptyList<ServerConfig>()
     @Volatile private var mediaRevision = 0L
     private var refreshJob: Job? = null
@@ -109,9 +110,10 @@ internal class VoiceSessionOwner(
                 VoiceModels(emptyList())
             else stored.key.use { key ->
                 val catalog = modelDiscovery.list(key, current = current)
-                VoiceModels(catalog.filter { dev.minios.ocremote.data.voice.supportedPhoneVoiceModel(it.id) && VoiceEngine.of(it.id) == VoiceEngine.LIVE }
+                val supported = catalog.filter { dev.minios.ocremote.data.voice.supportedLivePhoneModel(it.id) }
                     .map { VoiceModel(it.id, "openai", listOf("webrtc"), true,
-                        dev.minios.ocremote.data.voice.VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE) })
+                        dev.minios.ocremote.data.voice.VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE) }
+                VoiceModels(supported, default = supported.firstOrNull { it.model == "gpt-live-1.1" }?.model)
             }
         },
         call = { model, transport, instructions, speaker, current, ready, transcript ->
@@ -189,6 +191,20 @@ internal class VoiceSessionOwner(
         persistPreference { preferences.model(model) }
     }
 
+    fun selectVoice(voice: String) {
+        if (dev.minios.ocremote.data.voice.VoiceOptions.supportsVoice(voice))
+            updateVoiceOptions(selection.options.copy(voice = voice))
+    }
+
+    fun standbyEnabled(enabled: Boolean) = updateVoiceOptions(selection.options.copy(standbyEnabled = enabled))
+
+    private fun updateVoiceOptions(options: dev.minios.ocremote.data.voice.VoiceOptions) {
+        if (!_setup.value.preferencesLoaded || _setup.value.targetLoading || !controller.voiceOptionsChanged()) return
+        selection = selection.copy(options = options)
+        _setup.update { it.copy(voiceOptions = options) }
+        persistPreference { preferences.options(options) }
+    }
+
     fun changeSetup() {
         controller.stop()
         _setup.update { it.copy(editing = true, targetLoading = false) }
@@ -201,6 +217,7 @@ internal class VoiceSessionOwner(
         viewModelScope.launch {
             try {
                 if (model != null) preferences.model(model)
+                preferences.options(selection.options)
                 selection = selection.copy(phoneModel = model)
                 _setup.update { it.copy(editing = false, preferredModel = model, preferenceError = false) }
                 onFinished()
@@ -243,6 +260,14 @@ internal class VoiceSessionOwner(
     }
 
     fun requestSessionLaunch(): VoiceSessionLaunch? = launch?.takeIf { requestSession() != null }
+
+    private fun originalSessionAvailable(): Boolean {
+        val picked = launch ?: return false
+        // An empty reconnect cache is not evidence that the original session was deleted.
+        if (eventStore?.forServer(picked.serverId)?.sessions?.value
+                ?.none { it.id == picked.sessionId } != false) return false
+        return currentTargetProblem() == null
+    }
 
     private fun currentTargetProblem(): VoiceCodingProblem? {
         val picked = launch ?: return null
@@ -288,6 +313,7 @@ internal class VoiceSessionOwner(
     private suspend fun runPhoneMedia(
         model: VoiceModel, transport: String, instructions: String, speaker: Boolean,
         current: () -> Boolean, ready: () -> Unit, transcript: (VoiceTranscriptUpdate) -> Unit, attachment: VoiceMediaAttachment?,
+        options: dev.minios.ocremote.data.voice.VoiceOptions,
         capturedAudioKey: dev.minios.ocremote.data.voice.PhoneVoiceKey? = null,
         backgroundNotices: kotlinx.coroutines.flow.Flow<dev.minios.ocremote.data.voice.VoiceBackgroundTaskNotice>? = null,
     ) {
@@ -363,7 +389,7 @@ internal class VoiceSessionOwner(
                     }
                 }
             }
-            val base = voiceSession(engine, instructions).let {
+            val base = voiceSession(engine, instructions, options).let {
                 if (plan is VoiceMediaPlan.Rtc && plan.signaling == VoiceRtcSignaling.OPENAI_REALTIME)
                     voiceRealtimeRtcSession(it) else it
             }
@@ -382,7 +408,8 @@ internal class VoiceSessionOwner(
                 rtc = { signaling -> VoiceWebRtc(context, json).run(engine, session,
                     { offer -> phoneApi.session(audioKey, model.model, session, transport, offer, current).also { mediaTicket = it } },
                     current, ready, transcript, attachment, controller.microphoneMuted, privateEvidence,
-                    signaling = signaling, model = model.model, audioActivity = visualActivity) },
+                    signaling = signaling, model = model.model, audioActivity = visualActivity,
+                    inferenceState = { value -> if (current() && identity != null) controller.liveInferenceState(identity, value) }) },
                 socket = {
                     val ticket = phoneApi.session(audioKey, model.model, session, transport, current = current).also { mediaTicket = it }
                     VoiceWebSocket(json, networkProxy).run(engine, model.model, session, ticket, current, ready, transcript,
@@ -423,6 +450,7 @@ internal class VoiceSessionOwner(
         model: VoiceModel, transport: String, instructions: String, speaker: Boolean,
         current: () -> Boolean, ready: () -> Unit, transcript: (VoiceTranscriptUpdate) -> Unit,
     ): Unit = try {
+        val options = selection.options // Immutable voice and wake policy for this call.
         val service = runtime ?: throw VoiceFailure(VoiceFailure.Reason.BACKGROUND_UNAVAILABLE)
         val grant = requireNotNull(pendingGrant)
         val picked = launch?.takeIf { grant.allowsSession(it.serverId, it.sessionId) }
@@ -446,7 +474,7 @@ internal class VoiceSessionOwner(
                     VoicePhase.ACTIVE -> dev.minios.ocremote.data.voice.VoiceCallPhase.ACTIVE
                     VoicePhase.STOPPING -> dev.minios.ocremote.data.voice.VoiceCallPhase.STOPPING
                     else -> dev.minios.ocremote.data.voice.VoiceCallPhase.CONNECTING
-                }, it.muted)
+                }, it.muted, standby = it.liveStandby)
         }, onEnd = controller::stop, onMute = { desired ->
             if (controller.state.value.muted != desired) controller.mute()
             controller.state.value.muted
@@ -472,7 +500,7 @@ internal class VoiceSessionOwner(
                     textResult = { result -> viewModelScope.launch { controller.textResult(identity, result) } },
                     backendModelLabel = "GPT-6.1-Sol",
                     backendAnswer = { answer -> controller.backendAnswer(identity, answer) })
-                runPhoneMedia(model, transport, instructions, speaker, ::live, ready, transcript, bound,
+                runPhoneMedia(model, transport, instructions, speaker, ::live, ready, transcript, bound, options,
                     backgroundNotices = tools.backgroundNotices)
             } finally { media.close(); tools.close() }
         }
@@ -497,7 +525,7 @@ internal class VoiceSessionOwner(
             try {
                 selection = preferences.read()
                 controller.credentialSource(VoiceCredentialSource.PHONE_OPENAI_KEY, selection.phoneModel)
-                _setup.update { it.copy(preferredModel = selection.phoneModel, preferencesLoaded = true) }
+                _setup.update { it.copy(preferredModel = selection.phoneModel, voiceOptions = selection.options, preferencesLoaded = true) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 Log.e("Voice", "Unable to read voice preferences", e)
@@ -531,7 +559,8 @@ internal class VoiceSessionOwner(
                     eventStore?.forServer(picked.serverId)?.sessions?.value
                         ?.singleOrNull { it.id == picked.sessionId }
                 }
-                _setup.update { it.copy(sessionTitle = originalSession?.title) }
+                _setup.update { it.copy(sessionTitle = originalSession?.title,
+                    sessionNavigationAvailable = originalSessionAvailable()) }
                 delay(200)
             }
         }

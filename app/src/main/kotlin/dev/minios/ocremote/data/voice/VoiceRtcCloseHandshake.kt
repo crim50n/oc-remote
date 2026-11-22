@@ -37,6 +37,9 @@ internal class VoiceRtcCloseHandshake(
         return Message.FORWARD
     }
 
+    /** The exact HTTP session and first speech wake can establish readiness without session.started. */
+    fun sessionReady() { started.set(true) }
+
     fun transportClosed() { ended.complete(Unit) }
 
     suspend fun close(liveEngine: Boolean, channelOpen: Boolean, send: () -> Boolean) =

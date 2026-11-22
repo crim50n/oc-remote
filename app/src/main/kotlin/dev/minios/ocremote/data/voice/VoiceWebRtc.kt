@@ -25,6 +25,7 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
         signaling: VoiceRtcSignaling = VoiceRtcSignaling.BROKER_NEGOTIATED,
         model: String? = null,
         audioActivity: (VoiceAudioLevels) -> Unit = {},
+        inferenceState: (VoiceLiveInferenceState) -> Unit = {},
     ): Nothing = withContext(Dispatchers.Default) {
         val mediaScope = this
         fun live() = current() && attachment?.isCurrent != false
@@ -195,37 +196,53 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
                 }
             }
             val handshake = VoiceRtcHandshake(rtcPeer, json, engine, signaling, model, session, ::live)
-            mediaGate.set(VoiceRtcMediaGate(rtcPeer, ::live) { handshake.configured })
+            mediaGate.set(VoiceRtcMediaGate(rtcPeer, ::live) { handshake.captureReady })
             handshake.connect { offer -> broker(offer).also { cleanupTicket.set(it) } }
+            val gate = requireNotNull(mediaGate.get())
+            suspend fun activateMedia() {
+                if (!live()) throw CancellationException("Voice configuration changed")
+                voiceStage(VoiceStage.AUDIO_CAPTURE) { gate.start(muted?.value == true) }
+                muted?.let { flow ->
+                    mediaScope.launch {
+                        flow.collect { value -> if (!disposing.get()) gate.mute(value) }
+                    }
+                }
+                if (engine == VoiceEngine.LIVE) inferenceState(handshake.inferenceState)
+                ready()
+                metering = launch {
+                    while (isActive && live() && !disposing.get()) {
+                        audioActivity(meter.read(muted?.value == true))
+                        delay(50)
+                    }
+                }
+            }
+            // Speech wake needs a real microphone before inference starts. Silence is a valid
+            // connected state, so neither UI readiness nor capture waits for session.started.
+            if (handshake.waitsForSpeech) activateMedia()
+            handshake.configure({ events.receive() }, { attachment?.receive(it) }, rejectionCapture,
+                linked = attachment != null,
+                inferenceState = { state ->
+                    // Publish command readiness only once the validated session's writer is running.
+                    if (!state.commandsReady && live()) inferenceState(state)
+                },
+                transcript = { if (live()) transcript(it) })
+            if (!live()) throw CancellationException("Voice configuration changed")
+            if (engine == VoiceEngine.LIVE) closeHandshake.sessionReady()
             attachment?.let {
-                mediaScope.launch(VoiceTrace(VoiceStage.DELEGATION_MEDIA)) {
+                mediaScope.launch(VoiceTrace(VoiceStage.DELEGATION_MEDIA), start = CoroutineStart.UNDISPATCHED) {
                     voiceStage(VoiceStage.DELEGATION_MEDIA) { it.pump { batch -> batch.all(rtcPeer::send) } }
                     mediaScope.cancel("Voice tool ended session")
                 }
             }
-            handshake.configure({ events.receive() }, { attachment?.receive(it) }, rejectionCapture,
-                linked = attachment != null)
             if (!live()) throw CancellationException("Voice configuration changed")
-            val gate = requireNotNull(mediaGate.get())
-            voiceStage(VoiceStage.AUDIO_CAPTURE) { gate.start(muted?.value == true) }
-            muted?.let { flow ->
-                mediaScope.launch {
-                    flow.collect { value -> if (!disposing.get()) gate.mute(value) }
-                }
-            }
-            ready()
-            metering = launch {
-                while (isActive && live() && !disposing.get()) {
-                    audioActivity(meter.read(muted?.value == true))
-                    delay(50)
-                }
-            }
+            if (handshake.waitsForSpeech) inferenceState(handshake.inferenceState) else activateMedia()
             voiceStage(VoiceStage.RTC_RECEIVE) { for (raw in events) {
                 if (!live()) throw CancellationException("Voice configuration changed")
                 // Only the active, linked call has an owner for nonfatal client-event rejection.
                 // Handshake errors above and standalone calls retain their fail-closed behavior.
                 val event = handshake.event(raw, attachment != null,
-                    { root, rejection -> attachment?.receive(root, rejection) }, rejectionCapture)
+                    { root, rejection -> attachment?.receive(root, rejection) }, rejectionCapture,
+                    inferenceState = { if (live()) inferenceState(it) })
                 event.transcript.forEach { if (live()) transcript(it) }
             } }
             throw VoiceFailure(VoiceFailure.Reason.CONNECTION)

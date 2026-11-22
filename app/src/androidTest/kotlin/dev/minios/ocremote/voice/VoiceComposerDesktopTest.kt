@@ -45,7 +45,8 @@ class VoiceComposerDesktopTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun text(id: Int) = context.getString(id)
     private val setup = VoiceSetupState(sessionTitle = "OC Remote", preferredModel = "gpt-live-1",
-        launch = VoiceSessionLaunch("server", "session", "/repo", null, 1, 0), preferencesLoaded = true)
+        launch = VoiceSessionLaunch("server", "session", "/repo", null, 1, 0), preferencesLoaded = true,
+        sessionNavigationAvailable = true)
     private val active = VoiceUiState(phase = VoicePhase.ACTIVE, selected = "gpt-live-1", muted = true,
         speakerAvailable = true, headphones = true)
     private fun capture(name: String) {

@@ -2070,7 +2070,7 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="voice_text_superseded_short">Yeni bir giriş bu isteği değiştirdi.</string>
     <string name="voice_text_uncertain_short">İstek durumu onaylanmadı.</string>
     <string name="voice_talking_in">Konuşuluyor</string>
-    <string name="voice_hide_controls">Arama kontrollerini daralt</string>
+    <string name="voice_hide_controls">Asistanı küçült</string>
     <string name="voice_listening_short">Dinleniyor</string>
     <string name="voice_speaking_short">Konuşuluyor</string>
     <string name="voice_interrupt_warning">Bu oturumda çalışan OpenCode görevini durdurmak istiyor musunuz? Mevcut değişiklikler geri alınmayacak. Kuyruğa alınan istekler temizlenmez.</string>
@@ -2107,4 +2107,13 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="settings_show_voice_backend_answers_desc">Sesli görüşmelerde metin modelinden genişletilebilir son yanıtları göster.</string>
     <string name="voice_backend_answer">Metin modeli yanıtı</string>
     <string name="voice_backend_answer_request">İstek: %1$s</string>
+    <string name="voice_output_voice_label">Ses</string>
+    <string name="voice_output_voice_title">Bir ses seçin</string>
+    <string name="voice_output_voice_hint">Seçilen ses, yeni aramalarda kullanılır.</string>
+    <string name="voice_auto_standby_label">Otomatik bekleme</string>
+    <string name="voice_auto_standby_description">Ses işleme, %1$d saniye boyunca hiçbir etkinlik olmazsa duraklatılır. Arama bağlantısı devam eder ve konuştuğunuzda yeniden başlar.</string>
+    <string name="voice_standby_short">Bekleme</string>
+    <string name="voice_standby_waiting_for_speech">Başlamak için konuşun. Sohbet başladığında yazabilirsiniz.</string>
+    <string name="voice_standby_ready">Sohbete devam etmek için konuşun. Metin kullanılabilir durumda kalır.</string>
+    <string name="voice_standby_muted">Mikrofonun sesini açıp konuşarak sohbete devam edebilirsiniz.</string>
 </resources>

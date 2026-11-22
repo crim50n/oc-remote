@@ -2068,7 +2068,7 @@ Espacio de trabajo: %2$s</string>
     <string name="voice_text_superseded_short">Una nueva entrada cambió esta solicitud.</string>
     <string name="voice_text_uncertain_short">El estado de la solicitud no está confirmado.</string>
     <string name="voice_talking_in">Hablando en</string>
-    <string name="voice_hide_controls">Contraer controles de llamada</string>
+    <string name="voice_hide_controls">Minimizar asistente</string>
     <string name="voice_listening_short">Escuchando</string>
     <string name="voice_speaking_short">Hablando</string>
     <string name="voice_interrupt_warning">¿Interrumpir la tarea OpenCode en ejecución en esta sesión? Los cambios existentes no se revertirán. Esto no borra las solicitudes en cola.</string>
@@ -2105,4 +2105,13 @@ Espacio de trabajo: %2$s</string>
     <string name="settings_show_voice_backend_answers_desc">Mostrar respuestas finales expandibles del modelo de texto en conversaciones por voz.</string>
     <string name="voice_backend_answer">Respuesta del modelo de texto</string>
     <string name="voice_backend_answer_request">Solicitud: %1$s</string>
+    <string name="voice_output_voice_label">Voz</string>
+    <string name="voice_output_voice_title">Elige una voz</string>
+    <string name="voice_output_voice_hint">La voz seleccionada se usará para nuevas llamadas.</string>
+    <string name="voice_auto_standby_label">Espera automática</string>
+    <string name="voice_auto_standby_description">El procesamiento de voz se pausa tras %1$d segundos de inactividad. La llamada sigue conectada y se reanuda cuando hables.</string>
+    <string name="voice_standby_short">En espera</string>
+    <string name="voice_standby_waiting_for_speech">Habla para comenzar. Puedes escribir una vez que inicie la conversación.</string>
+    <string name="voice_standby_ready">Habla para reanudar la conversación. El texto sigue disponible.</string>
+    <string name="voice_standby_muted">Activa el micrófono y habla para reanudar la conversación.</string>
 </resources>

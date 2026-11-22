@@ -3,7 +3,9 @@ package dev.minios.ocremote.data.voice
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -13,7 +15,7 @@ import javax.inject.Singleton
 
 private val Context.voicePreferencesStore by preferencesDataStore("voice_preferences")
 
-/** Nonsecret media/reasoning model choices only. Never stores a target or credential/token. */
+/** Nonsecret voice choices and legacy model preferences. Never stores a target or credential/token. */
 @Singleton
 class VoicePreferences internal constructor(private val store: DataStore<Preferences>) {
     @Inject constructor(@ApplicationContext context: Context) : this(context.voicePreferencesStore)
@@ -26,13 +28,29 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
             it.remove(SOURCE)
             it.remove(SERVER_MODEL)
         } else saved
-        return VoicePreferenceSelection(phoneModel = values[PHONE_MODEL])
+        return VoicePreferenceSelection(phoneModel = values[PHONE_MODEL], options = VoiceOptions(
+            voice = values[VOICE]?.takeIf { VoiceOptions.supportsVoice(it) } ?: VoiceOptions.DEFAULT_VOICE,
+            standbyEnabled = values[STANDBY_ENABLED] ?: true,
+            standbyIdleTimeoutSeconds = values[STANDBY_IDLE_TIMEOUT_SECONDS]?.takeIf {
+                it in VoiceOptions.MIN_IDLE_TIMEOUT_SECONDS..VoiceOptions.MAX_IDLE_TIMEOUT_SECONDS
+            } ?: VoiceOptions.DEFAULT_IDLE_TIMEOUT_SECONDS,
+        ))
     }
 
     suspend fun model(value: String) {
         require(value.isNotBlank() && value.length <= 256)
         store.edit {
             it[PHONE_MODEL] = value
+            it.remove(SOURCE)
+            it.remove(SERVER_MODEL)
+        }
+    }
+
+    suspend fun options(value: VoiceOptions) {
+        store.edit {
+            it[VOICE] = value.voice
+            it[STANDBY_ENABLED] = value.standbyEnabled
+            it[STANDBY_IDLE_TIMEOUT_SECONDS] = value.standbyIdleTimeoutSeconds
             it.remove(SOURCE)
             it.remove(SERVER_MODEL)
         }
@@ -82,6 +100,9 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
         val SOURCE = stringPreferencesKey("source")
         val SERVER_MODEL = stringPreferencesKey("server_model")
         val PHONE_MODEL = stringPreferencesKey("phone_model")
+        val VOICE = stringPreferencesKey("voice")
+        val STANDBY_ENABLED = booleanPreferencesKey("standby_enabled")
+        val STANDBY_IDLE_TIMEOUT_SECONDS = intPreferencesKey("standby_idle_timeout_seconds")
         val REASONING_SOURCE = stringPreferencesKey("reasoning_source")
         val REASONING_SERVER_MODEL = stringPreferencesKey("reasoning_server_model")
         val REASONING_PHONE_MODEL = stringPreferencesKey("reasoning_phone_model")
@@ -93,4 +114,7 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
     }
 }
 
-data class VoicePreferenceSelection(val phoneModel: String? = null)
+data class VoicePreferenceSelection(
+    val phoneModel: String? = null,
+    val options: VoiceOptions = VoiceOptions(),
+)

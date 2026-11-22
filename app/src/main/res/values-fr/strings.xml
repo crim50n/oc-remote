@@ -2067,7 +2067,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="voice_text_superseded_short">Une nouvelle saisie a modifié cette demande.</string>
     <string name="voice_text_uncertain_short">Le statut de la demande n’est pas confirmé.</string>
     <string name="voice_talking_in">En conversation</string>
-    <string name="voice_hide_controls">Réduire les contrôles d\'appel</string>
+    <string name="voice_hide_controls">Réduire l’assistant</string>
     <string name="voice_listening_short">Écoute</string>
     <string name="voice_speaking_short">Parole</string>
     <string name="voice_interrupt_warning">Interrompre la tâche OpenCode en cours dans cette session ? Les modifications existantes ne seront pas annulées. Cela ne vide pas les requêtes en attente.</string>
@@ -2104,4 +2104,13 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="settings_show_voice_backend_answers_desc">Afficher les réponses finales extensibles du modèle texte dans les conversations vocales.</string>
     <string name="voice_backend_answer">Réponse du modèle texte</string>
     <string name="voice_backend_answer_request">Demande : %1$s</string>
+    <string name="voice_output_voice_label">Voix</string>
+    <string name="voice_output_voice_title">Choisir une voix</string>
+    <string name="voice_output_voice_hint">La voix sélectionnée sera utilisée pour les nouveaux appels.</string>
+    <string name="voice_auto_standby_label">Mise en veille automatique</string>
+    <string name="voice_auto_standby_description">Le traitement vocal se met en pause après %1$d secondes d\'inactivité. L\'appel reste connecté et reprend dès que vous parlez.</string>
+    <string name="voice_standby_short">Veille</string>
+    <string name="voice_standby_waiting_for_speech">Parlez pour commencer. Vous pourrez saisir du texte une fois la conversation lancée.</string>
+    <string name="voice_standby_ready">Parlez pour reprendre la conversation. Le texte reste disponible.</string>
+    <string name="voice_standby_muted">Réactivez le micro et parlez pour reprendre la conversation.</string>
 </resources>

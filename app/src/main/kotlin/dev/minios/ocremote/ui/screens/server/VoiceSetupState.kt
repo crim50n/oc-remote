@@ -4,6 +4,7 @@ import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.data.voice.VoiceCodingTarget
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoiceEngine
+import dev.minios.ocremote.data.voice.VoiceOptions
 import dev.minios.ocremote.data.voice.VoiceReasoningSelection
 import dev.minios.ocremote.data.voice.VoiceAssistantScope
 import dev.minios.ocremote.data.voice.VoiceAssistantGrant
@@ -30,11 +31,13 @@ data class VoiceSetupState(
     val mediaServerName: String? = null,
     val launch: VoiceSessionLaunch? = null,
     val sessionTitle: String? = null,
+    val sessionNavigationAvailable: Boolean = false,
     val targetLoading: Boolean = false,
     val targetProblem: VoiceCodingProblem? = null,
     val preferencesLoaded: Boolean = false,
     val preferenceError: Boolean = false,
     val preferredModel: String? = null,
+    val voiceOptions: VoiceOptions = VoiceOptions(),
     val editing: Boolean = false,
     val proxyEditable: Boolean = true,
     val proxy: dev.minios.ocremote.data.voice.VoiceProxyStatus = dev.minios.ocremote.data.voice.VoiceProxyStatus(),

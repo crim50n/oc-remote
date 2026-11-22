@@ -1573,7 +1573,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_unmute">Unmute</string>
     <string name="voice_muted">Connected — microphone muted</string>
     <string name="voice_talking_in">Talking in</string>
-    <string name="voice_hide_controls">Collapse call controls</string>
+    <string name="voice_hide_controls">Minimize assistant</string>
     <string name="voice_listening_short">Listening</string>
     <string name="voice_speaking_short">Speaking</string>
     <string name="voice_end">End voice</string>
@@ -2140,4 +2140,15 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_screenshot_description">Preview of the app screenshot</string>
     <string name="voice_created_message_not_submitted">Session created. The message was not submitted; its text is kept as a draft in this chat.</string>
     <string name="voice_created_message_unconfirmed">Session created. Message delivery is unconfirmed. Its text is kept as a draft in this chat; check the conversation before sending it again.</string>
+
+    <!-- Live voice selection and automatic standby -->
+    <string name="voice_output_voice_label">Voice</string>
+    <string name="voice_output_voice_title">Choose a voice</string>
+    <string name="voice_output_voice_hint">The selected voice is used for new calls.</string>
+    <string name="voice_auto_standby_label">Automatic standby</string>
+    <string name="voice_auto_standby_description">Voice processing pauses after %1$d seconds of inactivity. The call stays connected and resumes when you speak.</string>
+    <string name="voice_standby_short">Standby</string>
+    <string name="voice_standby_waiting_for_speech">Speak to start. You can type once the conversation begins.</string>
+    <string name="voice_standby_ready">Speak to resume the conversation. Text remains available.</string>
+    <string name="voice_standby_muted">Unmute the microphone and speak to resume the conversation.</string>
 </resources>

@@ -12,6 +12,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,6 +32,13 @@ internal data class VoiceInAppPresentation(
     val orbPlacement: VoiceOrbPlacement,
 )
 
+/** A retained UI entry, not a call or permission to use the microphone. */
+internal data class VoiceIdleInAppPresentation(
+    val id: String,
+    val launch: VoiceSessionLaunch?,
+    val presentation: VoiceInAppPresentation,
+)
+
 /** Process-only owner registry. Never persists keys, calls, recording intent or a "last session". */
 @Singleton
 class VoiceSessionOwners @Inject constructor(
@@ -44,9 +53,48 @@ class VoiceSessionOwners @Inject constructor(
     private val appTools: dev.minios.ocremote.data.voice.VoiceAppTools,
     private val proxy: dev.minios.ocremote.data.voice.VoiceProxyRepository? = null,
 ) {
-    private class Entry(val owner: VoiceSessionOwner, var screens: Int = 0, var observation: Job? = null)
+    private class Entry(val owner: VoiceSessionOwner, var screens: Int = 0, var observation: Job? = null) {
+        val presentationId = java.util.UUID.randomUUID().toString()
+        var keepPresentation = false
+    }
     private val entries = linkedMapOf<List<Any?>, Entry>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _idlePresentation = MutableStateFlow<VoiceIdleInAppPresentation?>(null)
+    internal val idlePresentation = _idlePresentation.asStateFlow()
+
+    /** Opening/collapsing a panel retains only presentation. Settings alone never call this. */
+    internal fun showPresentation(owner: VoiceSessionOwner) {
+        val entry = entries.values.singleOrNull { it.owner === owner } ?: return
+        for ((key, previous) in entries.toMap()) {
+            if (previous === entry || !previous.keepPresentation) continue
+            previous.keepPresentation = false
+            if (previous.screens == 0 && !previous.owner.retainingCall) retire(key, previous)
+        }
+        entry.keepPresentation = true
+        _idlePresentation.value = VoiceIdleInAppPresentation(entry.presentationId, owner.presentationLaunch,
+            VoiceInAppPresentation(owner.controller.state, owner.controller.audioLevels, owner.overlayOrbPlacement))
+    }
+
+    internal fun isCurrent(presentation: VoiceIdleInAppPresentation): Boolean =
+        _idlePresentation.value?.id == presentation.id && entries.values.any {
+            it.presentationId == presentation.id && it.keepPresentation
+        }
+
+    internal fun dismissPresentation(owner: VoiceSessionOwner) {
+        val match = entries.entries.singleOrNull { it.value.owner === owner } ?: return
+        val entry = match.value
+        entry.keepPresentation = false
+        if (_idlePresentation.value?.id == entry.presentationId) _idlePresentation.value = null
+        if (entry.screens == 0 && !owner.retainingCall) retire(match.key, entry)
+    }
+
+    private fun retire(key: List<Any?>, entry: Entry) {
+        if (entries[key] !== entry) return
+        entries.remove(key)
+        if (_idlePresentation.value?.id == entry.presentationId) _idlePresentation.value = null
+        entry.observation?.cancel()
+        entry.owner.dispose()
+    }
 
     /**
      * Get the already-running call's presentation without attaching another screen, recreating
@@ -77,11 +125,8 @@ class VoiceSessionOwners @Inject constructor(
                 runtime, proxy, appLocation, appTools)).also { entry ->
                 entry.observation = scope.launch {
                     combine(entry.owner.controller.state, runtime.state) { controller, call -> controller to call }.collect {
-                        if (entry.screens == 0 && !entry.owner.retainingCall && entries[key] === entry) {
-                            entries.remove(key)
-                            entry.owner.dispose()
-                            this.cancel()
-                        }
+                        if (entry.screens == 0 && !entry.keepPresentation && !entry.owner.retainingCall && entries[key] === entry)
+                            retire(key, entry)
                     }
                 }
             }
@@ -96,11 +141,7 @@ class VoiceSessionOwners @Inject constructor(
         entry.screens = (entry.screens - 1).coerceAtLeast(0)
         if (entry.screens == 0) {
             owner.foregroundStopped()
-            if (!owner.retainingCall) {
-                entries.remove(match.key)
-                entry.observation?.cancel()
-                owner.dispose()
-            }
+            if (!entry.keepPresentation && !owner.retainingCall) retire(match.key, entry)
         }
     }
 }

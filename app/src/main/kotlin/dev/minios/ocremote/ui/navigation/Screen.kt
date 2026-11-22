@@ -14,8 +14,8 @@ sealed class Screen(val route: String) {
     data object UpdateDetails : Screen("update_details")
     data object CrossServerSessions : Screen("cross_server_sessions")
     data object Voice : Screen("voice") {
-        const val routePattern = "voice?serverId={serverId}&sessionId={sessionId}&directory={directory}&workspaceId={workspaceId}&configurationRevision={configurationRevision}&locationRevision={locationRevision}&launchProcess={launchProcess}&sessionCreatedAt={sessionCreatedAt}&sessionProjectId={sessionProjectId}"
-        /** No connection credentials or display labels enter this route. Settings has no call target. */
+        const val routePattern = "voice?serverId={serverId}&sessionId={sessionId}&directory={directory}&workspaceId={workspaceId}&configurationRevision={configurationRevision}&locationRevision={locationRevision}&launchProcess={launchProcess}&sessionCreatedAt={sessionCreatedAt}&sessionProjectId={sessionProjectId}&settingsOnly={settingsOnly}"
+        /** No connection credentials or display labels enter this route. */
         fun createRoute() = "voice"
         fun createRoute(target: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch?): String =
             if (target == null) createRoute() else
@@ -27,6 +27,8 @@ sealed class Screen(val route: String) {
                 "&launchProcess=${encodeNavigationArgument(target.processIdentity)}" +
                 "&sessionCreatedAt=${target.sessionCreatedAt ?: -1L}" +
                 "&sessionProjectId=${encodeNavigationArgument(target.sessionProjectId.orEmpty())}"
+        fun createSettingsRoute(target: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null): String =
+            createRoute(target).let { it + (if ('?' in it) "&" else "?") + "settingsOnly=true" }
     }
     
     data object WebView : Screen("webview") {

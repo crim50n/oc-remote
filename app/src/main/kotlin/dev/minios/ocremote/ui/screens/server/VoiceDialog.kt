@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Build
+import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
@@ -55,6 +56,7 @@ fun VoiceScreen(
     viewModel: VoiceViewModel = hiltViewModel(),
     callSnapshot: VoiceCallSnapshot? = null,
     confirmationPending: Boolean = false,
+    settingsOnly: Boolean = false,
 ) {
     val state by viewModel.controller.state.collectAsState()
     val setup by viewModel.setup.collectAsState()
@@ -98,8 +100,10 @@ fun VoiceScreen(
         }
     }
     fun close() { permissionToken = null; viewModel.close(); onNavigateBack() }
-    BackHandler { close() }
-    LaunchedEffect(viewModel) { viewModel.open() }
+    fun collapse() { permissionToken = null; viewModel.collapsePresentation(); onNavigateBack() }
+    fun closeAssistant() { permissionToken = null; viewModel.closePresentation(); onNavigateBack() }
+    BackHandler { if (settingsOnly) close() else collapse() }
+    LaunchedEffect(viewModel, settingsOnly) { viewModel.open(settingsOnly) }
     DisposableEffect(lifecycle, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) viewModel.foregroundStarted()
@@ -108,18 +112,26 @@ fun VoiceScreen(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); viewModel.foregroundStopped() }
     }
-    val configuring = voiceShowsSetup(setup, state, attempted)
+    // An explicit settings entry never turns into a call panel after Done. Active calls
+    // keep their read-only voice configuration and are not ended by opening this route.
+    val configuring = settingsOnly || voiceShowsSetup(setup, state, attempted)
+    val canFinishSetup = voiceCanFinishSetup(setup, state, phone)
+    val canCloseSettings = setup.preferencesLoaded && !setup.targetLoading && !setup.preferenceError &&
+        !phone.busy && state.phase in setOf(VoicePhase.IDLE, VoicePhase.ACTIVE)
     VoiceModalFrame {
         if (configuring) {
             VoiceSetupSurface(state, setup, phone,
                 onClose = ::close, onModel = viewModel::selectModel,
                 onRefresh = viewModel.controller::refresh,
+                onVoice = viewModel::selectVoice, onStandbyEnabled = viewModel::standbyEnabled,
                 onKey = viewModel::useKey, onDeleteKey = viewModel::deleteKey,
                 showBackendAnswers = showVoiceBackendAnswers,
                 onShowBackendAnswers = viewModel::setShowVoiceBackendAnswers,
                 loadProxy = viewModel::loadProxy, saveProxy = viewModel::saveProxy,
+                doneEnabled = if (settingsOnly) canCloseSettings else canFinishSetup,
                 onDone = {
-                    viewModel.finishSetup()
+                    if (settingsOnly && !canFinishSetup) close()
+                    else viewModel.finishSetup { if (settingsOnly) close() }
                 })
         } else {
             VoiceCallSurface(state, setup, permissionToken != null || setup.targetLoading, attempted,
@@ -131,7 +143,7 @@ fun VoiceScreen(
                 orbPlacement = orbPlacement,
                 elapsedSeconds = elapsed,
                 confirmationPending = confirmationPending,
-                onClose = ::close,
+                onClose = ::closeAssistant, onCollapse = ::collapse,
                 onSetup = { permissionToken = null; viewModel.changeSetup() },
                 onMute = viewModel.controller::mute,
                 onSpeaker = viewModel.controller::toggleSpeaker,
@@ -190,6 +202,10 @@ private fun rememberVoiceModalViewport(): DpSize {
     DisposableEffect(view) {
         val window = view.voiceDialogWindow()
         val previousMode = window?.attributes?.softInputMode
+        val previousGravity = window?.attributes?.gravity
+        // Keep the wrap-content native window anchored to the resized viewport bottom.
+        // A full-height Compose wrapper would steal the native outside-dismiss region.
+        window?.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         if (window != null && previousMode != null) {
             // Compose 1.7 keeps a floating window on API 31+ and otherwise defaults to pan.
             // Its platform-width-disabled layout still measures configuration.screenHeightDp,
@@ -204,6 +220,7 @@ private fun rememberVoiceModalViewport(): DpSize {
         onDispose {
             if (observer.isAlive) observer.removeOnGlobalLayoutListener(listener)
             if (window != null && previousMode != null) window.setSoftInputMode(previousMode)
+            if (window != null && previousGravity != null) window.setGravity(previousGravity)
         }
     }
     return with(density) { DpSize(size.width.toDp(), size.height.toDp()) }

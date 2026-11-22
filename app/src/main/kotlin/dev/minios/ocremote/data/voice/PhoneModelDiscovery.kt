@@ -93,5 +93,9 @@ internal fun parsePhoneModelCatalogue(payload: JsonElement): List<PhoneDiscovere
 internal fun supportedRealtimePhoneModel(model: String): Boolean =
     model.length <= 256 && model.matches(Regex("gpt-realtime(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?"))
 
+/** Live revisions are explicit protocol choices, not an inferred model-name family. */
+internal fun supportedLivePhoneModel(model: String): Boolean =
+    model == "gpt-live-1" || model == "gpt-live-1.1"
+
 internal fun supportedPhoneVoiceModel(model: String): Boolean =
-    model == "gpt-live-1" || supportedRealtimePhoneModel(model)
+    supportedLivePhoneModel(model) || supportedRealtimePhoneModel(model)

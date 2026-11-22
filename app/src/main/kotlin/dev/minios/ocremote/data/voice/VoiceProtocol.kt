@@ -25,7 +25,9 @@ enum class VoiceEngine(val family: String, val transports: Set<String>, val inpu
     }
 }
 
-internal fun voiceSession(engine: VoiceEngine, instructions: String): JsonObject = buildJsonObject {
+internal fun voiceSession(
+    engine: VoiceEngine, instructions: String, options: VoiceOptions = VoiceOptions(),
+): JsonObject = buildJsonObject {
     when (engine) {
         VoiceEngine.GEMINI -> {
             putJsonObject("generationConfig") { putJsonArray("responseModalities") { add("AUDIO") } }
@@ -35,7 +37,11 @@ internal fun voiceSession(engine: VoiceEngine, instructions: String): JsonObject
         }
         VoiceEngine.LIVE -> {
             put("instructions", instructions)
-            putJsonObject("audio") { putJsonObject("output") { put("voice", "marin") } }
+            putJsonObject("audio") { putJsonObject("output") { put("voice", options.voice) } }
+            if (options.standbyEnabled) {
+                putJsonObject("wake_policy") { put("type", "speech") }
+                put("idle_timeout_s", options.standbyIdleTimeoutSeconds)
+            }
             // The existing linked coding session is the client backend; no auxiliary model/key.
             putJsonObject("delegation") { put("type", "client") }
         }

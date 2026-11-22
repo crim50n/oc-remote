@@ -43,12 +43,25 @@ class VoiceViewModel @Inject constructor(
     fun setShowVoiceBackendAnswers(enabled: Boolean) {
         viewModelScope.launch { settings?.setShowVoiceBackendAnswers(enabled) }
     }
-    fun open() = owner.open()
+    fun open(settingsOnly: Boolean = false) {
+        if (!settingsOnly) owners?.showPresentation(owner)
+        owner.open()
+    }
+    fun collapsePresentation() {
+        owners?.showPresentation(owner)
+        owner.close()
+    }
+    fun closePresentation() {
+        owners?.dismissPresentation(owner)
+        owner.close()
+    }
     fun close() = owner.close()
     fun foregroundStarted() = owner.foregroundStarted()
     fun foregroundStopped() = owner.foregroundStopped()
     fun canStart() = owner.canStart()
     fun selectModel(model: String) = owner.selectModel(model)
+    fun selectVoice(voice: String) = owner.selectVoice(voice)
+    fun standbyEnabled(enabled: Boolean) = owner.standbyEnabled(enabled)
     fun useKey(input: CharArray) = owner.useKey(input)
     fun deleteKey() = owner.deleteKey()
     suspend fun loadProxy() = owner.loadProxy()

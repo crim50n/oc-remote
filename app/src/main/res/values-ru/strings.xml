@@ -1867,7 +1867,7 @@
     <string name="voice_unmute">Включить микрофон</string>
     <string name="voice_muted">Подключено — микрофон выключен</string>
     <string name="voice_talking_in">Разговор в</string>
-    <string name="voice_hide_controls">Свернуть элементы управления вызовом</string>
+    <string name="voice_hide_controls">Свернуть ассистента</string>
     <string name="voice_listening_short">Прослушивание</string>
     <string name="voice_speaking_short">Говорит</string>
     <string name="voice_end">Завершить голосовой вызов</string>
@@ -2107,4 +2107,13 @@
     <string name="settings_show_voice_backend_answers_desc">Показывать разворачиваемые финальные ответы текстовой модели в голосовых беседах.</string>
     <string name="voice_backend_answer">Ответ текстовой модели</string>
     <string name="voice_backend_answer_request">Запрос: %1$s</string>
+    <string name="voice_output_voice_label">Голос</string>
+    <string name="voice_output_voice_title">Выберите голос</string>
+    <string name="voice_output_voice_hint">Выбранный голос будет использоваться для новых звонков.</string>
+    <string name="voice_auto_standby_label">Автоматический режим ожидания</string>
+    <string name="voice_auto_standby_description">Обработка голоса приостанавливается через %1$d секунд бездействия. Звонок остаётся активным и возобновится, когда вы заговорите.</string>
+    <string name="voice_standby_short">Ожидание</string>
+    <string name="voice_standby_waiting_for_speech">Говорите, чтобы начать. После начала разговора можно будет печатать.</string>
+    <string name="voice_standby_ready">Говорите, чтобы продолжить разговор. Текст останется доступен.</string>
+    <string name="voice_standby_muted">Включите микрофон и говорите, чтобы продолжить разговор.</string>
 </resources>

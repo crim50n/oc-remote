@@ -2068,7 +2068,7 @@ Area di lavoro: %2$s</string>
     <string name="voice_text_superseded_short">Un nuovo input ha modificato questa richiesta.</string>
     <string name="voice_text_uncertain_short">Lo stato della richiesta non è confermato.</string>
     <string name="voice_talking_in">Parlando in</string>
-    <string name="voice_hide_controls">Comprimi controlli chiamata</string>
+    <string name="voice_hide_controls">Riduci assistente</string>
     <string name="voice_listening_short">In ascolto</string>
     <string name="voice_speaking_short">In conversazione</string>
     <string name="voice_interrupt_warning">Interrompere l’attività OpenCode in corso in questa sessione? Le modifiche già effettuate non verranno annullate. Le richieste in coda non saranno eliminate.</string>
@@ -2105,4 +2105,13 @@ Area di lavoro: %2$s</string>
     <string name="settings_show_voice_backend_answers_desc">Mostra le risposte finali espandibili del modello di testo nelle conversazioni vocali.</string>
     <string name="voice_backend_answer">Risposta del modello di testo</string>
     <string name="voice_backend_answer_request">Richiesta: %1$s</string>
+    <string name="voice_output_voice_label">Voce</string>
+    <string name="voice_output_voice_title">Scegli una voce</string>
+    <string name="voice_output_voice_hint">La voce selezionata verrà utilizzata per le nuove chiamate.</string>
+    <string name="voice_auto_standby_label">Standby automatico</string>
+    <string name="voice_auto_standby_description">L’elaborazione vocale si mette in pausa dopo %1$d secondi di inattività. La chiamata rimane attiva e riprende quando parli.</string>
+    <string name="voice_standby_short">Standby</string>
+    <string name="voice_standby_waiting_for_speech">Parla per iniziare. Puoi digitare quando la conversazione ha inizio.</string>
+    <string name="voice_standby_ready">Parla per riprendere la conversazione. Il testo rimane disponibile.</string>
+    <string name="voice_standby_muted">Riattiva il microfono e parla per riprendere la conversazione.</string>
 </resources>

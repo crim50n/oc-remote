@@ -1,5 +1,7 @@
 package dev.minios.ocremote.voice
 
+import android.app.Notification
+import android.app.PendingIntent
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -45,6 +47,28 @@ class VoiceCallNotificationTest {
         assertNotEquals(end.data, mute.data)
         assertNotEquals(end.data, next.data)
         assertFalse(end.toUri(0).contains(target.directory))
+    }
+
+    @Test fun standbyUpdatesStatusWithoutLosingTheAdmittedCallOrItsNativeControls() {
+        fun notification(standby: Boolean, muted: Boolean = false) = VoiceCallNotifications.build(context,
+            VoiceCallSnapshot("standby-call", target, VoiceCallStatus(VoiceCallPhase.ACTIVE, muted, standby = standby)))
+        val active = notification(false)
+        val standby = notification(true)
+        val mutedStandby = notification(true, muted = true)
+        assertEquals(context.getString(R.string.voice_standby_short), standby.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals(context.getString(R.string.voice_muted), mutedStandby.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals(active.contentIntent, standby.contentIntent)
+        assertEquals(active.contentIntent, mutedStandby.contentIntent)
+        assertEquals(Notification.CATEGORY_CALL, standby.category)
+        assertTrue(standby.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        val end = PendingIntent.getService(context, 0,
+            VoiceCallNotifications.serviceIntent(context, "standby-call", VoiceCallService.ACTION_END),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        assertTrue(standby.actions.any { it.actionIntent == end })
+        assertTrue(mutedStandby.actions.any { it.actionIntent == end })
+        assertEquals(active.actions.map { it.actionIntent }, standby.actions.map { it.actionIntent })
+        assertTrue(standby.actions.any { it.title == context.getString(R.string.voice_mute) })
+        assertTrue(mutedStandby.actions.any { it.title == context.getString(R.string.voice_unmute) })
     }
 
     @Test fun ongoingCardReflectsActualMuteAndUsesImmutableActions() {

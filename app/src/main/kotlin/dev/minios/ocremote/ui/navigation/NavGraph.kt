@@ -225,9 +225,11 @@ fun NavGraph(
     val workspace by sessionWorkspace.state.collectAsState()
     val openTabs = workspace.tabs
     val currentEntry by navController.currentBackStackEntryAsState()
-    fun openVoice(launch: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null) {
+    fun openVoice(launch: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null, settingsOnly: Boolean = false) {
         val active = voiceCallRuntime?.state?.value?.takeIf { voiceCallRuntime.isCurrent(it.id) }
-        navController.navigate(voiceRouteForRequest(active, launch)) { launchSingleTop = true }
+        val idle = voiceOwners?.idlePresentation?.value?.takeIf { voiceOwners.isCurrent(it) }
+        val requested = if (settingsOnly && active == null && idle != null) idle.launch else launch
+        navController.navigate(voiceRouteForRequest(active, requested, settingsOnly)) { launchSingleTop = true }
     }
     var showTabs by remember { mutableStateOf(false) }
     var openSessionPicker by remember { mutableStateOf(false) }
@@ -896,7 +898,7 @@ fun NavGraph(
                 },
                 onNavigateToDiagnostics = { navController.navigate(Screen.Diagnostics.route) },
                 onNavigateToSync = { navController.navigate(Screen.SyncSettings.route) },
-                onNavigateToVoice = { openVoice() },
+                onNavigateToVoice = { openVoice(settingsOnly = true) },
             )
         }
 
@@ -911,8 +913,9 @@ fun NavGraph(
             DiagnosticsScreen(onNavigateBack = { navController.popBackStack() })
         }
 
-        voiceDialogDestination {
+        voiceDialogDestination { entry ->
             dev.minios.ocremote.ui.screens.server.VoiceScreen(
+                settingsOnly = entry.arguments?.getBoolean("settingsOnly") == true,
                 callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
                 confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
                 onNavigateBack = { navController.popBackStack() },
@@ -953,7 +956,7 @@ fun NavGraph(
             val serverName = it.arguments?.getString("serverName").orEmpty()
             val serverId = it.arguments?.getString("serverId").orEmpty()
             ServerSettingsScreen(
-                onOpenVoice = { openVoice() },
+                onOpenVoice = { openVoice(settingsOnly = true) },
                 isServerConnected = serverId in connectedServerIds,
                 isServerConnecting = serverId in connectingServerIds,
                 onConnectServer = {
@@ -1390,6 +1393,7 @@ fun NavGraph(
             snapshot = ongoingCall,
             owners = voiceOwners,
             onOpen = { call -> openVoice(call.launch) },
+            onOpenIdle = { idle -> openVoice(idle.launch) },
             confirmationPending = approval != null,
         )
     }

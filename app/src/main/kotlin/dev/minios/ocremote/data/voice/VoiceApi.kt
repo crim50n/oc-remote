@@ -48,6 +48,7 @@ class VoiceTicket internal constructor(
     val expiresAt: Long? = null,
     private val release: (suspend () -> Unit)? = null,
     private val providerClosed: (() -> Unit)? = null,
+    internal val liveReceipt: VoiceLiveSessionReceipt? = null,
 ) {
     private val releaseLock = Mutex()
     private var released = false

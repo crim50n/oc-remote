@@ -2068,7 +2068,7 @@ Workspace: %2$s</string>
     <string name="voice_text_superseded_short">Neue Eingabe hat diese Anfrage geändert.</string>
     <string name="voice_text_uncertain_short">Der Anfragestatus ist unbestätigt.</string>
     <string name="voice_talking_in">Sprechen in</string>
-    <string name="voice_hide_controls">Anrufsteuerung einklappen</string>
+    <string name="voice_hide_controls">Assistent minimieren</string>
     <string name="voice_listening_short">Zuhören</string>
     <string name="voice_speaking_short">Sprechen</string>
     <string name="voice_interrupt_warning">Die laufende OpenCode-Aufgabe in dieser Sitzung unterbrechen? Bereits vorgenommene Änderungen werden nicht zurückgesetzt. Dies löscht keine ausstehenden Anfragen.</string>
@@ -2105,4 +2105,13 @@ Workspace: %2$s</string>
     <string name="settings_show_voice_backend_answers_desc">Erweiterbare Endantworten des Textmodells in Sprachunterhaltungen anzeigen.</string>
     <string name="voice_backend_answer">Textmodell-Antwort</string>
     <string name="voice_backend_answer_request">Anfrage: %1$s</string>
+    <string name="voice_output_voice_label">Stimme</string>
+    <string name="voice_output_voice_title">Stimme auswählen</string>
+    <string name="voice_output_voice_hint">Die ausgewählte Stimme wird für neue Anrufe verwendet.</string>
+    <string name="voice_auto_standby_label">Automatischer Standby</string>
+    <string name="voice_auto_standby_description">Die Spracherkennung pausiert nach %1$d Sekunden Inaktivität. Der Anruf bleibt verbunden und wird fortgesetzt, sobald Sie sprechen.</string>
+    <string name="voice_standby_short">Standby</string>
+    <string name="voice_standby_waiting_for_speech">Sprechen Sie, um zu starten. Sie können tippen, sobald das Gespräch beginnt.</string>
+    <string name="voice_standby_ready">Sprechen Sie, um das Gespräch fortzusetzen. Text bleibt weiterhin verfügbar.</string>
+    <string name="voice_standby_muted">Schalten Sie das Mikrofon ein und sprechen Sie, um das Gespräch fortzusetzen.</string>
 </resources>

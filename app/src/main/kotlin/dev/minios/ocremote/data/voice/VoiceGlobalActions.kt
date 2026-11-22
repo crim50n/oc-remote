@@ -10,6 +10,7 @@ import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -20,10 +21,25 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Saved connection identity is opaque: health timestamps and service registration are not identity. */
+class VoiceGlobalServerConfiguration internal constructor(private val connection: ServerConnection) {
+    internal fun matches(server: ServerConfig) =
+        connection == ServerConnection.from(server.url, server.username, server.password)
+    override fun equals(other: Any?) = other is VoiceGlobalServerConfiguration && connection == other.connection
+    override fun hashCode() = connection.hashCode()
+    override fun toString() = "VoiceGlobalServerConfiguration(redacted)"
+}
+
 data class VoiceGlobalServer(
     val id: String, val name: String, val connected: Boolean, val connecting: Boolean,
     val configurationEpoch: Long,
-)
+    val configuration: VoiceGlobalServerConfiguration? = null,
+) {
+    internal fun sameConfiguration(other: VoiceGlobalServer): Boolean = id == other.id &&
+        if (configuration != null || other.configuration != null)
+            configuration != null && configuration == other.configuration
+        else configurationEpoch == other.configurationEpoch
+}
 data class VoiceRuntimeInfo(
     val supported: Boolean, val installed: Boolean, val running: Boolean,
     val busy: Boolean, val channel: String?, val version: String?,
@@ -35,6 +51,8 @@ interface VoiceGlobalGateway {
     suspend fun health(id: String): Boolean
     suspend fun connect(id: String): Boolean
     suspend fun disconnect(id: String): Boolean
+    suspend fun connect(expected: VoiceGlobalServer): Boolean = connect(expected.id)
+    suspend fun disconnect(expected: VoiceGlobalServer): Boolean = disconnect(expected.id)
     suspend fun runtime(): VoiceRuntimeInfo
     suspend fun startLocal(): Boolean
     suspend fun stopLocal(): Boolean
@@ -53,26 +71,37 @@ class OpenCodeVoiceGlobalGateway @Inject constructor(
         val cfg = config(id) ?: return null
         val conn = ServerConnection.from(cfg.url, cfg.username, cfg.password)
         val revision = connections.connectionSnapshot(id, conn)
-        if (!revision.matchesConfiguration) return null
+        // A stopped service may remember an older profile. Saved profiles still exist and may start,
+        // but the old endpoint's connected/connecting flags must never describe the new profile.
         return VoiceGlobalServer(id, (cfg.name?.takeIf(String::isNotBlank) ?: cfg.host).take(120),
-            id in connections.connectedServerIds.value,
-            id in connections.connectingServerIds.value, revision.configurationRevision)
+            revision.matchesConfiguration && revision.connected,
+            revision.matchesConfiguration && id in connections.connectingServerIds.value,
+            revision.configurationRevision, VoiceGlobalServerConfiguration(conn))
     }
     override suspend fun health(id: String): Boolean {
         val cfg = config(id) ?: return false
+        val identity = VoiceGlobalServerConfiguration(ServerConnection.from(cfg.url, cfg.username, cfg.password))
+        // checkHealth updates isHealthy/lastConnected itself; compare connection identity, not that metadata.
         return servers.checkHealth(cfg).getOrNull()?.healthy == true &&
-            config(id) == cfg
+            config(id)?.let(identity::matches) == true
     }
-    override suspend fun connect(id: String): Boolean {
+    override suspend fun connect(id: String) = connectSaved(id, null)
+    override suspend fun connect(expected: VoiceGlobalServer) = connectSaved(expected.id, expected)
+    private suspend fun connectSaved(id: String, expected: VoiceGlobalServer?): Boolean {
         val cfg = config(id) ?: return false
-        val snap = connections.connectionSnapshot(id,
-            ServerConnection.from(cfg.url, cfg.username, cfg.password))
-        if (!snap.matchesConfiguration) return false
+        if (expected != null && expected.configuration?.matches(cfg) != true) return false
+        val identity = VoiceGlobalServerConfiguration(ServerConnection.from(cfg.url, cfg.username, cfg.password))
         val all = servers.servers.first()
-        if (all.any { it.id != id && it.url.trimEnd('/') == cfg.url.trimEnd('/') &&
-            (it.id in connections.connectedServerIds.value || it.id in connections.connectingServerIds.value) })
-            return false
-        // Same intent as HomeViewModel.connectToServer, never invent an HTTP endpoint.
+        if (all.any {
+            it.id != id && normalizeServerUrl(it.url) == normalizeServerUrl(cfg.url) &&
+                connections.connectionSnapshot(it.id, ServerConnection.from(it.url, it.username, it.password))
+                    .matchesConfiguration &&
+                (it.id in connections.connectedServerIds.value || it.id in connections.connectingServerIds.value)
+        }) return false
+        if (config(id)?.let(identity::matches) != true) return false
+        voiceRequireCurrentAdmission()
+        // Same intent as HomeViewModel.connectToServer. The native service revalidates the saved
+        // identity after its own configuration load; its stale cache is not a start precondition here.
         val intent = Intent(context, OpenCodeConnectionService::class.java).apply {
             putExtra("server_id", cfg.id)
             putExtra("server_name", cfg.name)
@@ -83,13 +112,18 @@ class OpenCodeVoiceGlobalGateway @Inject constructor(
         ContextCompat.startForegroundService(context, intent)
         return true // Intent dispatched; not evidence of a successful connection.
     }
-    override suspend fun disconnect(id: String): Boolean {
-        if (config(id) == null) return false
-        ContextCompat.startForegroundService(context,
-            Intent(context, OpenCodeConnectionService::class.java)
-                .setAction(OpenCodeConnectionService.ACTION_DISCONNECT)
-                .putExtra("server_id", id))
-        return true // The connection service owns asynchronous disconnection.
+    override suspend fun disconnect(id: String) = disconnectSaved(id, null)
+    override suspend fun disconnect(expected: VoiceGlobalServer) = disconnectSaved(expected.id, expected)
+    private suspend fun disconnectSaved(id: String, expected: VoiceGlobalServer?): Boolean {
+        val cfg = config(id) ?: return false
+        if (expected != null && expected.configuration?.matches(cfg) != true) return false
+        voiceRequireCurrentAdmission()
+        val intent = Intent(context, OpenCodeConnectionService::class.java).apply {
+            action = OpenCodeConnectionService.ACTION_DISCONNECT
+            putExtra("server_id", id)
+        }
+        ContextCompat.startForegroundService(context, intent)
+        return true // The connection service owns asynchronous disconnection, including pending starts.
     }
     override suspend fun runtime(): VoiceRuntimeInfo {
         if (!DistributionPolicy.LOCAL_RUNTIME) return VoiceRuntimeInfo(false,false,false,false,null,null)
@@ -155,70 +189,106 @@ internal class VoiceGlobalActions(
     private val current: () -> Boolean,
 ) {
     private val mutex = Mutex()
-    private data class Attempt(val action: String, val confirmed: Boolean)
-    private val serverAttempts = mutableMapOf<String, Attempt>()
-    private var localAttempt: Attempt? = null
+    private data class ServerAttempt(val action: String, val confirmed: Boolean,
+        val request: String?, val server: VoiceGlobalServer)
+    private data class RuntimeAttempt(val action: String, val confirmed: Boolean,
+        val request: String?, val runtime: VoiceRuntimeInfo)
+    private data class RequestAction(val target: String, val action: String, val request: String)
+    private val attemptedRequests = mutableSetOf<RequestAction>()
+    private val serverAttempts = mutableMapOf<String, ServerAttempt>()
+    private var localAttempt: RuntimeAttempt? = null
     @Volatile private var closed = false
     fun close() { closed = true }
     suspend fun execute(name: String, args: JsonObject): String {
         VoiceAssistantProtocol.validate(name, args)
         if (closed || !current()) return failure("call_closed")
+        val request = currentCoroutineContext()[VoiceRouteContext]?.request
+        val admission = voiceAdmissionCurrent()
         return mutex.withLock {
             if (closed || !current()) return@withLock failure("call_closed")
             try {
                 withTimeoutOrNull(60_000L) {
                     if (name == "local_runtime_status") runtime()
                     else if (name in setOf("connect_server","disconnect_server","reconnect_server"))
-                        serverAction(name, args.getValue("server_id").jsonPrimitive.content)
+                        serverAction(name, args.getValue("server_id").jsonPrimitive.content, request, admission)
                     else if (name in setOf("start_local_server","stop_local_server","restart_local_server"))
-                        localAction(name)
+                        localAction(name, request, admission)
                     else failure("unsupported_tool")
                 } ?: failure("operation_timeout")
             } catch (e: CancellationException) { throw e }
+            catch (e: VoiceDelegationFailure) { failure(e.reason.name.lowercase()) }
             catch (_: Exception) { failure("operation_unconfirmed") }
         }
     }
 
-    private suspend fun serverAction(action: String, serverId: String): String {
+    private suspend fun serverAction(action: String, serverId: String, request: String?,
+        admission: () -> Boolean): String {
         val key = "server:" + serverId
-        val previous = serverAttempts[key]
-        if (previous != null && (!previous.confirmed || previous.action == action))
-            return failure("server_action_already_attempted")
         val before = gateway.server(serverId) ?: return failure("unknown_server")
-        if (before.connecting) return failure("server_connecting")
-        if (action == "connect_server" && before.connected) return result(serverId, "already_connected")
-        if (action == "disconnect_server" && !before.connected) return result(serverId, "already_disconnected")
+        val previous = serverAttempts[key]
+        val cancellingStart = previous?.takeIf {
+            !it.confirmed && action == "disconnect_server" &&
+                it.action in setOf("connect_server", "reconnect_server") &&
+                freshRequest(request, it.request)
+        }
+        if (cancellingStart != null && !cancellingStart.server.sameConfiguration(before))
+            return failure("server_scope_changed")
+        if (action == "connect_server" && before.connected && !before.connecting)
+            return result(serverId, "already_connected")
+        val alreadyDisconnected = !before.connected && !before.connecting
+        if (action == "disconnect_server" && alreadyDisconnected && previous?.confirmed != false)
+            return result(serverId, "already_disconnected")
+        // Disconnect/reconnect must be able to cancel a native pending connection.
+        if (action == "connect_server" && before.connecting) return failure("server_connecting")
+        if ((previous?.confirmed == false && cancellingStart == null) || wasAttempted(key, action, request))
+            return failure("server_action_already_attempted")
+        if (!admission()) return failure("new_input_before_admission")
         if (action == "connect_server" && !gateway.health(serverId))
             return failure("server_unhealthy")
-        if (!current() || closed || gateway.server(serverId) != before)
+        val checked = gateway.server(serverId)
+        if (!current() || closed || checked == null || !before.sameConfiguration(checked) ||
+            checked.connected != before.connected || checked.connecting != before.connecting)
             return failure("server_scope_changed")
-        serverAttempts[key] = Attempt(action, false)
+        if (!admission()) return failure("new_input_before_admission")
+        serverAttempts[key] = ServerAttempt(action, false, request, before)
+        recordAttempt(key, action, request)
         if (action == "reconnect_server" || action == "disconnect_server") {
-            if (!gateway.disconnect(serverId)) return failure("operation_unconfirmed")
+            if (!gateway.disconnect(before)) return failure("operation_unconfirmed")
+            // A start not yet visible in native state can still have a queued service Intent.
+            // Dispatch cancellation once, but an already-idle snapshot cannot acknowledge it.
+            if (cancellingStart != null && alreadyDisconnected) return failure("operation_unconfirmed")
         }
         if (action == "reconnect_server") {
-            val away = observeServer(serverId, false) ?: return failure("disconnect_unconfirmed")
-            if (away.configurationEpoch != before.configurationEpoch) return failure("server_scope_changed")
+            val away = observeServer(before, false) ?: return failure("disconnect_unconfirmed")
+            if (!before.sameConfiguration(away)) return failure("server_scope_changed")
+            if (!admission()) return failure("new_input_before_admission")
         }
         if (action == "connect_server" || action == "reconnect_server") {
-            if (!gateway.connect(serverId)) return failure("operation_unconfirmed")
+            if (!gateway.connect(before)) return failure("operation_unconfirmed")
         }
         val desired = action != "disconnect_server"
-        return if (observeServer(serverId, desired) != null) {
-            serverAttempts[key] = Attempt(action, true)
-            result(serverId, if (desired) "connected" else "disconnected")
-        } else failure("operation_unconfirmed")
+        val observed = observeServer(before, desired) ?: return failure("operation_unconfirmed")
+        if (!before.sameConfiguration(observed)) return failure("server_scope_changed")
+        serverAttempts[key] = ServerAttempt(action, true, request, before)
+        return result(serverId, if (desired) "connected" else "disconnected")
     }
-    private suspend fun observeServer(id: String, connected: Boolean): VoiceGlobalServer? =
-        withTimeoutOrNull(8_000) {
-            repeat(32) {
-                val state = gateway.server(id)
-                if (state != null && state.connected == connected && !state.connecting &&
-                    !closed && current()) return@withTimeoutOrNull state
-                delay(250)
-            }
-            null
+
+    /** The outer operation deadline bounds observation; a dispatched Intent is never success. */
+    private suspend fun observeServer(expected: VoiceGlobalServer, connected: Boolean): VoiceGlobalServer? {
+        while (!closed && current()) {
+            val state = gateway.server(expected.id) ?: return null
+            if (!expected.sameConfiguration(state) || state.connected == connected && !state.connecting) return state
+            delay(250)
         }
+        return null
+    }
+    private fun freshRequest(request: String?, previous: String?) =
+        !request.isNullOrBlank() && !previous.isNullOrBlank() && request != previous
+    private fun wasAttempted(target: String, action: String, request: String?) =
+        request != null && RequestAction(target, action, request) in attemptedRequests
+    private fun recordAttempt(target: String, action: String, request: String?) {
+        if (request != null) attemptedRequests += RequestAction(target, action, request)
+    }
 
     private suspend fun runtime(): String {
         val state = gateway.runtime()
@@ -233,7 +303,7 @@ internal class VoiceGlobalActions(
             put("version", state.version?.let(::JsonPrimitive) ?: JsonNull)
         }.toString()
     }
-    private suspend fun localAction(name: String): String {
+    private suspend fun localAction(name: String, request: String?, admission: () -> Boolean): String {
         val state = gateway.runtime()
         if (!state.supported) return failure("unavailable_in_play")
         if (!state.installed || state.busy) return failure("runtime_not_ready")
@@ -241,11 +311,21 @@ internal class VoiceGlobalActions(
         if (name == "stop_local_server" && !state.running) return result("local", "already_stopped")
         if (name == "restart_local_server" && !state.running) return failure("runtime_not_running")
         val previous = localAttempt
-        if (previous != null && (!previous.confirmed || previous.action == name))
+        val cancellingStart = previous?.takeIf {
+            !it.confirmed && name == "stop_local_server" &&
+                it.action in setOf("start_local_server", "restart_local_server") &&
+                freshRequest(request, it.request)
+        }
+        if (cancellingStart != null && (cancellingStart.runtime.channel != state.channel ||
+            cancellingStart.runtime.version != state.version))
+            return failure("runtime_scope_changed")
+        if ((previous?.confirmed == false && cancellingStart == null) || wasAttempted("local", name, request))
             return failure("runtime_action_already_attempted")
         if (gateway.runtime() != state || !current() || closed)
             return failure("runtime_scope_changed")
-        localAttempt = Attempt(name, false)
+        if (!admission()) return failure("new_input_before_admission")
+        localAttempt = RuntimeAttempt(name, false, request, state)
+        recordAttempt("local", name, request)
         if (name != "start_local_server") {
             if (!gateway.stopLocal()) return failure("stop_unconfirmed")
             val stopped = gateway.runtime()
@@ -253,11 +333,12 @@ internal class VoiceGlobalActions(
                 return failure("stop_unconfirmed")
         }
         if (name != "stop_local_server") {
+            if (!admission()) return failure("new_input_before_admission")
             if (!gateway.startLocal()) return failure("start_unconfirmed")
             val started = gateway.runtime()
             if (!started.running || started.busy) return failure("start_unconfirmed")
         }
-        localAttempt = Attempt(name, true)
+        localAttempt = RuntimeAttempt(name, true, request, state)
         return result("local", if (name == "stop_local_server") "stopped" else "running")
     }
     private fun result(id: String, status: String) = buildJsonObject {

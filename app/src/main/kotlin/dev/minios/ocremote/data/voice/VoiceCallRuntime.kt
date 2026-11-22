@@ -32,6 +32,7 @@ enum class VoiceCallPhase { CONNECTING, ACTIVE, STOPPING }
 data class VoiceCallStatus(
     val phase: VoiceCallPhase = VoiceCallPhase.CONNECTING,
     val muted: Boolean = false,
+    val standby: Boolean = false,
 )
 
 data class VoiceCallSnapshot(

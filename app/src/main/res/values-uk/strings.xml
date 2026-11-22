@@ -2070,7 +2070,7 @@
     <string name="voice_text_superseded_short">Новий ввід змінив цей запит.</string>
     <string name="voice_text_uncertain_short">Статус запиту не підтверджено.</string>
     <string name="voice_talking_in">Розмова в</string>
-    <string name="voice_hide_controls">Згорнути елементи керування дзвінком</string>
+    <string name="voice_hide_controls">Згорнути асистента</string>
     <string name="voice_listening_short">Слухає</string>
     <string name="voice_speaking_short">Говорить</string>
     <string name="voice_interrupt_warning">Перервати виконання OpenCode-завдання в цій сесії? Існуючі зміни не буде скасовано. Це не очищає чергу запитів.</string>
@@ -2107,4 +2107,13 @@
     <string name="settings_show_voice_backend_answers_desc">Показувати розгорнуті фінальні відповіді текстової моделі у голосових розмовах.</string>
     <string name="voice_backend_answer">Відповідь текстової моделі</string>
     <string name="voice_backend_answer_request">Запит: %1$s</string>
+    <string name="voice_output_voice_label">Голос</string>
+    <string name="voice_output_voice_title">Виберіть голос</string>
+    <string name="voice_output_voice_hint">Вибраний голос буде використовуватися для нових дзвінків.</string>
+    <string name="voice_auto_standby_label">Автоматичний режим очікування</string>
+    <string name="voice_auto_standby_description">Обробка голосу призупиняється після %1$d секунд неактивності. Дзвінок залишається підключеним і відновиться, коли ви заговорите.</string>
+    <string name="voice_standby_short">Режим очікування</string>
+    <string name="voice_standby_waiting_for_speech">Почніть говорити, щоб розпочати. Ви зможете вводити текст після початку розмови.</string>
+    <string name="voice_standby_ready">Почніть говорити, щоб відновити розмову. Текст залишається доступним.</string>
+    <string name="voice_standby_muted">Увімкніть мікрофон і почніть говорити, щоб відновити розмову.</string>
 </resources>

@@ -1,8 +1,13 @@
 package dev.minios.ocremote.data.voice
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
 /** The production libwebrtc adapter implements this seam; JVM fixtures exercise the actual handshake. */
@@ -26,14 +31,24 @@ internal class VoiceRtcHandshake(
     private val session: JsonObject,
     private val current: () -> Boolean,
 ) {
+    val waitsForSpeech = engine == VoiceEngine.LIVE && signaling == VoiceRtcSignaling.OPENAI_LIVE &&
+        (session["wake_policy"] as? JsonObject)?.get("type") == JsonPrimitive("speech")
+    private val inference = VoiceLiveInferenceStateTracker(waitsForSpeech)
+    val inferenceState get() = inference.state
+    @Volatile private var connectionReady = false
+    private var liveReceipt: VoiceLiveSessionReceipt? = null
     @Volatile var configured = false
         private set
+    // HTTP has already created this exact Live session; speech must reach its VAD before first wake.
+    val captureReady get() = configured || waitsForSpeech && connectionReady
+
     suspend fun connect(exchange: suspend (String) -> VoiceTicket) {
         checkCurrent()
         if (signaling == VoiceRtcSignaling.OPENAI_REALTIME &&
             (engine != VoiceEngine.REALTIME || model == null || !supportedRealtimePhoneModel(model)))
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
-        if (signaling == VoiceRtcSignaling.OPENAI_LIVE && (engine != VoiceEngine.LIVE || model != "gpt-live-1"))
+        if (signaling == VoiceRtcSignaling.OPENAI_LIVE &&
+            (engine != VoiceEngine.LIVE || model == null || !supportedLivePhoneModel(model)))
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
         peer.createEvents(signaling.channelSpec()) // Must precede offer/SDP application negotiation.
         val offer = peer.offer()
@@ -42,6 +57,10 @@ internal class VoiceRtcHandshake(
         checkCurrent()
         if (ticket.type != "webrtc" || ticket.sdp.isNullOrBlank())
             throw VoiceFailure(VoiceFailure.Reason.PROTOCOL)
+        if (signaling == VoiceRtcSignaling.OPENAI_LIVE) ticket.liveReceipt?.let { receipt ->
+            if (!receipt.matches(model, session, offer, ticket.sdp)) bad()
+            liveReceipt = receipt
+        }
         peer.answer(ticket.sdp)
         checkCurrent()
         voiceStage(VoiceStage.RTC_CONNECT) { voiceTimeout(25_000) {
@@ -49,6 +68,7 @@ internal class VoiceRtcHandshake(
             peer.eventsOpen()
         } }
         checkCurrent()
+        connectionReady = true
     }
 
     suspend fun configure(
@@ -56,7 +76,34 @@ internal class VoiceRtcHandshake(
         envelope: (JsonObject) -> Unit,
         rejectionCapture: VoiceRejectionCapture.Session? = null,
         linked: Boolean = false,
-    ) = voiceStage(VoiceStage.RTC_SETUP) { voiceTimeout(25_000) {
+        inferenceState: (VoiceLiveInferenceState) -> Unit = {},
+        transcript: (VoiceTranscriptUpdate) -> Unit = {},
+    ) = voiceStage(VoiceStage.RTC_SETUP) {
+        if (waitsForSpeech && connectionReady) coroutineScope {
+            // A quiet, connected session may wait indefinitely for its first speech wake.
+            // Keep one cancellable receive; timing out receive itself can lose a dequeued event.
+            val setupScope = this
+            val validity = launch {
+                while (isActive) {
+                    delay(1_000)
+                    if (!current()) setupScope.cancel("Voice configuration changed")
+                }
+            }
+            try { awaitConfigured(receive, envelope, rejectionCapture, linked, inferenceState, transcript) }
+            finally { validity.cancel() }
+        } else voiceTimeout(25_000) {
+            awaitConfigured(receive, envelope, rejectionCapture, linked, inferenceState, transcript)
+        }
+    }
+
+    private suspend fun awaitConfigured(
+        receive: suspend () -> String,
+        envelope: (JsonObject) -> Unit,
+        rejectionCapture: VoiceRejectionCapture.Session?,
+        linked: Boolean,
+        inferenceState: (VoiceLiveInferenceState) -> Unit,
+        transcript: (VoiceTranscriptUpdate) -> Unit,
+    ) {
         checkCurrent()
         if (engine == VoiceEngine.REALTIME && !peer.send(voiceSetup(engine, model.orEmpty(), session)))
             throw VoiceFailure(VoiceFailure.Reason.CONNECTION)
@@ -66,43 +113,54 @@ internal class VoiceRtcHandshake(
             val event = voiceEvent(json, engine, raw, rejectionCapture = rejectionCapture)
             val root = voiceEnvelope(json, raw)
             checkLiveMode(root, linked)
-            if (event.ready) {
+            val resumed = root["type"] == JsonPrimitive("session.resumed")
+            // Speech-wake readiness can arrive without a resolved session.started payload.
+            // Trust it only on the exact peer/configuration accepted by our own HTTP API.
+            if (event.ready || waitsForSpeech && liveReceipt != null && resumed) {
                 if (signaling == VoiceRtcSignaling.OPENAI_REALTIME) validateConfigured(root)
-                if (signaling == VoiceRtcSignaling.OPENAI_LIVE) {
-                    val actual = root["session"] as? JsonObject ?: bad()
-                    if ((actual["id"] as? JsonPrimitive)?.content.isNullOrBlank()) bad()
-                    if (actual["model"] != null && actual["model"] != JsonPrimitive(model)) bad()
-                    val delegation = actual["delegation"] as? JsonObject
-                    val expected = (session["delegation"] as? JsonObject)?.get("type")
-                    if (delegation != null && delegation["type"] != expected) bad()
-                }
+                if (event.ready && signaling == VoiceRtcSignaling.OPENAI_LIVE) validateLiveStarted(root)
                 checkCurrent()
                 configured = true
+                observeInference(root, inferenceState)
                 envelope(root)
-                return@voiceTimeout Unit
+                return
             }
             if (signaling != VoiceRtcSignaling.BROKER_NEGOTIATED) {
                 // No coding work may be admitted by an unvalidated direct session.
                 val type = (root["type"] as? JsonPrimitive)?.content.orEmpty()
                 if (type.startsWith("response.") || type == "session.delegation.created") bad()
+                if (waitsForSpeech && event.transcript.isNotEmpty()) {
+                    // Preserve first-wake ASR for the pump, which starts only after validation.
+                    envelope(root)
+                    event.transcript.forEach { checkCurrent(); transcript(it) }
+                }
             } else envelope(root)
+            observeInference(root, inferenceState)
         }
-        @Suppress("UNREACHABLE_CODE")
-        Unit
-    } }
+    }
 
     fun event(
         raw: String,
         linked: Boolean,
         envelope: (JsonObject, VoiceClientRejection?) -> Unit,
         rejectionCapture: VoiceRejectionCapture.Session? = null,
+        inferenceState: (VoiceLiveInferenceState) -> Unit = {},
     ): VoiceEvent = voiceBoundary(VoiceStage.RTC_RECEIVE) {
         if (!current()) throw CancellationException("Voice configuration changed")
         val event = voiceEvent(json, engine, raw, allowLiveRejections = linked, rejectionCapture = rejectionCapture)
         val root = voiceEnvelope(json, raw)
         checkLiveMode(root, linked)
+        if (signaling == VoiceRtcSignaling.OPENAI_LIVE && root["type"] == JsonPrimitive("session.started"))
+            validateLiveStarted(root) // Also validate a late started after trusted first-resume readiness.
+        observeInference(root, inferenceState)
         envelope(root, event.rejection?.atStage(VoiceStage.RTC_RECEIVE))
         event
+    }
+
+    private fun observeInference(root: JsonObject, changed: (VoiceLiveInferenceState) -> Unit) {
+        if (engine != VoiceEngine.LIVE) return
+        val type = (root["type"] as? JsonPrimitive)?.content.orEmpty()
+        inference.observe(type, configured)?.let(changed)
     }
 
     private fun checkLiveMode(root: JsonObject, linked: Boolean) {
@@ -111,6 +169,19 @@ internal class VoiceRtcHandshake(
         if (root["type"] == JsonPrimitive("response.event") && (!linked || !embedded) ||
             !linked && root["type"] == JsonPrimitive("session.delegation.created"))
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
+    }
+
+    private fun validateLiveStarted(root: JsonObject) {
+        val actual = root["session"] as? JsonObject ?: bad()
+        val id = actual["id"] as? JsonPrimitive ?: bad()
+        if (!id.isString || id.content.isBlank()) bad()
+        if (actual["model"] != null && actual["model"] != JsonPrimitive(model)) bad()
+        if (actual["delegation"] != null) {
+            val delegation = actual["delegation"] as? JsonObject ?: bad()
+            val expected = (session["delegation"] as? JsonObject)?.get("type")
+            if (delegation["type"] != expected) bad()
+        }
+        if (liveReceipt?.matchesStarted(actual) == false) bad()
     }
 
     private fun validateConfigured(root: JsonObject) {
@@ -133,7 +204,7 @@ internal class VoiceRtcHandshake(
         if (!current()) throw CancellationException("Voice configuration changed")
     }
     private fun bad(): Nothing = throw VoiceFailure(VoiceFailure.Reason.PROTOCOL,
-        VoiceDiagnostic(VoiceStage.RTC_SETUP, VoiceFault.PROTOCOL))
+        VoiceDiagnostic(if (configured) VoiceStage.RTC_RECEIVE else VoiceStage.RTC_SETUP, VoiceFault.PROTOCOL))
 }
 
 /** A closed/stale gate cannot re-enable a real microphone track from a late mute callback. */

@@ -13,8 +13,12 @@ import dev.minios.ocremote.data.voice.VoiceCallSnapshot
 import dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch
 
 /** Existing calls always reopen their captured launch, including a global call's null launch. */
-internal fun voiceRouteForRequest(active: VoiceCallSnapshot?, requested: VoiceSessionLaunch? = null): String =
-    Screen.Voice.createRoute(if (active != null) active.launch else requested)
+internal fun voiceRouteForRequest(
+    active: VoiceCallSnapshot?, requested: VoiceSessionLaunch? = null, settingsOnly: Boolean = false,
+): String {
+    val launch = if (active != null) active.launch else requested
+    return if (settingsOnly) Screen.Voice.createSettingsRoute(launch) else Screen.Voice.createRoute(launch)
+}
 
 /** A FloatingWindow keeps the current session/home composed beneath the call controls. */
 internal fun NavGraphBuilder.voiceDialogDestination(content: @Composable (NavBackStackEntry) -> Unit) {
@@ -30,6 +34,7 @@ internal fun NavGraphBuilder.voiceDialogDestination(content: @Composable (NavBac
             navArgument("launchProcess") { type = NavType.StringType; defaultValue = "" },
             navArgument("sessionCreatedAt") { type = NavType.LongType; defaultValue = -1L },
             navArgument("sessionProjectId") { type = NavType.StringType; defaultValue = "" },
+            navArgument("settingsOnly") { type = NavType.BoolType; defaultValue = false },
         ),
         dialogProperties = DialogProperties(
             usePlatformDefaultWidth = false,

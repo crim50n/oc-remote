@@ -2070,7 +2070,7 @@
     <string name="voice_text_superseded_short">مدخل جديد غيّر هذا الطلب.</string>
     <string name="voice_text_uncertain_short">حالة الطلب غير مؤكدة.</string>
     <string name="voice_talking_in">يتحدث في</string>
-    <string name="voice_hide_controls">إخفاء عناصر التحكم بالمكالمة</string>
+    <string name="voice_hide_controls">تصغير المساعد</string>
     <string name="voice_listening_short">يستمع</string>
     <string name="voice_speaking_short">يتحدث</string>
     <string name="voice_interrupt_warning">هل تريد إيقاف مهمة OpenCode الجارية في هذه الجلسة؟ لن يتم التراجع عن التغييرات الحالية. هذا لا يمسح الطلبات المنتظرة.</string>
@@ -2107,4 +2107,13 @@
     <string name="settings_show_voice_backend_answers_desc">عرض الإجابات النهائية القابلة للتوسيع من نموذج النص في المحادثات الصوتية.</string>
     <string name="voice_backend_answer">إجابة نموذج النص</string>
     <string name="voice_backend_answer_request">طلب: %1$s</string>
+    <string name="voice_output_voice_label">الصوت</string>
+    <string name="voice_output_voice_title">اختر صوتًا</string>
+    <string name="voice_output_voice_hint">سيتم استخدام الصوت المحدد للمكالمات الجديدة.</string>
+    <string name="voice_auto_standby_label">وضع الاستعداد التلقائي</string>
+    <string name="voice_auto_standby_description">تتوقف معالجة الصوت بعد %1$d ثانية من عدم النشاط. ستبقى المكالمة متصلة وتستأنف عند التحدث.</string>
+    <string name="voice_standby_short">وضع الاستعداد</string>
+    <string name="voice_standby_waiting_for_speech">تحدث للبدء. يمكنك الكتابة عند بدء المحادثة.</string>
+    <string name="voice_standby_ready">تحدث لاستئناف المحادثة. النص سيبقى متاحًا.</string>
+    <string name="voice_standby_muted">قم بإلغاء كتم الميكروفون وتحدث لاستئناف المحادثة.</string>
 </resources>

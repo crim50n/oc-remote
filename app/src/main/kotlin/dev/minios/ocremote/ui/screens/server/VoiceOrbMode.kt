@@ -30,10 +30,12 @@ internal fun voiceOrbMode(
     audio: VoiceAudioLevels,
     working: Boolean,
     awaitingConfirmation: Boolean = false,
+    standby: Boolean = false,
 ): VoiceOrbMode = when {
     phase in setOf(VoicePhase.LOADING, VoicePhase.CONNECTING) -> VoiceOrbMode.CONNECTING
     phase != VoicePhase.ACTIVE -> VoiceOrbMode.SLEEPING
     awaitingConfirmation -> VoiceOrbMode.CONFIRMING
+    standby -> VoiceOrbMode.SLEEPING
     !muted && audio.user.isFinite() && audio.user > 0.08f &&
         audio.assistant.isFinite() && audio.assistant > 0.08f -> VoiceOrbMode.BOTH_SPEAKING
     audio.assistant.isFinite() && audio.assistant > 0.08f -> VoiceOrbMode.SPEAKING

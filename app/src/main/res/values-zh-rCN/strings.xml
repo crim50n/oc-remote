@@ -2068,7 +2068,7 @@
     <string name="voice_text_superseded_short">新的输入已更改此请求。</string>
     <string name="voice_text_uncertain_short">请求状态未确认。</string>
     <string name="voice_talking_in">正在通话</string>
-    <string name="voice_hide_controls">收起通话控制</string>
+    <string name="voice_hide_controls">最小化助手</string>
     <string name="voice_listening_short">正在听</string>
     <string name="voice_speaking_short">正在说话</string>
     <string name="voice_interrupt_warning">要中断本会话中正在运行的 OpenCode 任务吗？已做的更改不会被撤销。此操作不会清除已排队的请求。</string>
@@ -2105,4 +2105,13 @@
     <string name="settings_show_voice_backend_answers_desc">在语音对话中显示可展开的文本模型最终答案。</string>
     <string name="voice_backend_answer">文本模型答案</string>
     <string name="voice_backend_answer_request">请求：%1$s</string>
+    <string name="voice_output_voice_label">语音</string>
+    <string name="voice_output_voice_title">选择语音</string>
+    <string name="voice_output_voice_hint">所选语音将用于新通话。</string>
+    <string name="voice_auto_standby_label">自动待机</string>
+    <string name="voice_auto_standby_description">语音处理将在无操作 %1$d 秒后暂停。通话会保持连接，您说话时将自动恢复。</string>
+    <string name="voice_standby_short">待机</string>
+    <string name="voice_standby_waiting_for_speech">请说话以开始。对话开始后，您也可以输入文字。</string>
+    <string name="voice_standby_ready">请说话以继续对话。文本输入依然可用。</string>
+    <string name="voice_standby_muted">请取消静音麦克风并说话以继续对话。</string>
 </resources>

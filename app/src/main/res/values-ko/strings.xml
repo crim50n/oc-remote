@@ -2068,7 +2068,7 @@
     <string name="voice_text_superseded_short">새 입력으로 인해 이 요청이 변경되었습니다.</string>
     <string name="voice_text_uncertain_short">요청 상태가 확인되지 않았습니다.</string>
     <string name="voice_talking_in">통화 중</string>
-    <string name="voice_hide_controls">통화 제어 접기</string>
+    <string name="voice_hide_controls">어시스턴트 최소화</string>
     <string name="voice_listening_short">듣는 중</string>
     <string name="voice_speaking_short">말하는 중</string>
     <string name="voice_interrupt_warning">이 세션에서 실행 중인 OpenCode 작업을 중단하시겠습니까? 기존 변경 사항은 되돌릴 수 없습니다. 대기 중인 요청은 삭제되지 않습니다.</string>
@@ -2105,4 +2105,13 @@
     <string name="settings_show_voice_backend_answers_desc">음성 대화에서 텍스트 모델의 확장 가능한 최종 답변을 표시합니다.</string>
     <string name="voice_backend_answer">텍스트 모델 답변</string>
     <string name="voice_backend_answer_request">요청: %1$s</string>
+    <string name="voice_output_voice_label">음성</string>
+    <string name="voice_output_voice_title">음성 선택</string>
+    <string name="voice_output_voice_hint">선택한 음성이 새 통화에 사용됩니다.</string>
+    <string name="voice_auto_standby_label">자동 대기</string>
+    <string name="voice_auto_standby_description">음성 처리는 %1$d초 동안 활동이 없으면 일시 중지됩니다. 통화는 연결된 상태로 유지되며, 말을 하면 다시 시작됩니다.</string>
+    <string name="voice_standby_short">대기</string>
+    <string name="voice_standby_waiting_for_speech">말씀하시면 시작됩니다. 대화가 시작되면 입력도 가능합니다.</string>
+    <string name="voice_standby_ready">대화를 다시 이어가려면 말씀해 주세요. 텍스트 입력도 계속 가능합니다.</string>
+    <string name="voice_standby_muted">마이크 음소거를 해제하고 말씀하시면 대화가 다시 시작됩니다.</string>
 </resources>

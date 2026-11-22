@@ -76,16 +76,45 @@ class PhoneModelDiscoveryTest {
     @Test fun onlyDynamicallyReturnedVoiceFamiliesCanBeOfferedAsPhoneRoutes() {
         val available = parsePhoneModelCatalogue(json.parseToJsonElement("""
             {"data":[{"id":"gpt-realtime-future-edition"},{"id":"gpt-4.1"},
-                     {"id":"gpt-live-1"},{"id":"image-generation-model"}]}
+                     {"id":"gpt-live-1"},{"id":"gpt-live-1.1"},{"id":"gpt-live-1.1-preview"},
+                     {"id":"image-generation-model"}]}
         """))
         val offered = available.filter { supportedPhoneVoiceModel(it.id) }
-        assertEquals(setOf("gpt-realtime-future-edition", "gpt-live-1"),
+        assertEquals(setOf("gpt-realtime-future-edition", "gpt-live-1", "gpt-live-1.1"),
             offered.map { it.id }.toSet())
         assertTrue(supportedRealtimePhoneModel("gpt-realtime-future-edition"))
         assertFalse(supportedPhoneVoiceModel("gpt-4.1"))
         // A name matching the family is not sufficient for display; absent IDs are not invented.
         val absent = parsePhoneModelCatalogue(json.parseToJsonElement("""{"data":[]}"""))
         assertTrue(absent.filter { supportedPhoneVoiceModel(it.id) }.isEmpty())
+    }
+
+    @Test fun liveOnePointOneIsOfferedOnlyWhilePresentInTheDynamicCatalogue() = runBlocking {
+        var body = """{"data":[{"id":"gpt-live-1.1","name":"GPT-Live 1.1"},
+            {"id":"gpt-live-1"},{"id":"gpt-live-1.10"},{"id":"gpt-live-2"}]}"""
+        val engine = FixtureEngine { request ->
+            assertEquals(HttpMethod.Get, request.method)
+            assertEquals("api.openai.com", request.url.host)
+            assertEquals("/v1/models", request.url.encodedPath)
+            assertEquals("Bearer fixture-model-key", request.headers[HttpHeaders.Authorization])
+            assertEquals("no-store", request.headers[HttpHeaders.CacheControl])
+            FixtureResponse(body)
+        }
+        PhoneModelDiscovery(json, voiceEngineFactory(engine)).use { discovery ->
+            key().use { credential ->
+                val available = discovery.list(credential) { true }
+                val offered = available.filter { supportedPhoneVoiceModel(it.id) }
+                assertEquals(setOf("gpt-live-1", "gpt-live-1.1"), offered.map { it.id }.toSet())
+                assertEquals("GPT-Live 1.1", offered.single { it.id == "gpt-live-1.1" }.name)
+                assertTrue(available.any { it.id == "gpt-live-1.10" })
+                assertFalse(supportedLivePhoneModel("gpt-live-1.10"))
+                assertFalse(supportedLivePhoneModel("gpt-live-2"))
+                body = """{"data":[{"id":"gpt-live-1"}]}"""
+                assertEquals(listOf("gpt-live-1"),
+                    discovery.list(credential) { true }.filter { supportedPhoneVoiceModel(it.id) }.map { it.id })
+            }
+        }
+        assertEquals(2, engine.requests.size)
     }
 
     @Test fun cancelledCredentialRevisionRejectsCatalogAndDoesNotLeakContent() = runBlocking {

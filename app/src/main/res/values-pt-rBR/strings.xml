@@ -2068,7 +2068,7 @@ Workspace: %2$s</string>
     <string name="voice_text_superseded_short">Uma nova entrada alterou esta solicitação.</string>
     <string name="voice_text_uncertain_short">O status da solicitação não está confirmado.</string>
     <string name="voice_talking_in">Falando em</string>
-    <string name="voice_hide_controls">Recolher controles da chamada</string>
+    <string name="voice_hide_controls">Minimizar assistente</string>
     <string name="voice_listening_short">Ouvindo</string>
     <string name="voice_speaking_short">Falando</string>
     <string name="voice_interrupt_warning">Deseja interromper a tarefa OpenCode em execução nesta sessão? Alterações existentes não serão desfeitas. Isso não limpa solicitações na fila.</string>
@@ -2105,4 +2105,13 @@ Workspace: %2$s</string>
     <string name="settings_show_voice_backend_answers_desc">Mostrar respostas finais expansíveis do modelo de texto em conversas por voz.</string>
     <string name="voice_backend_answer">Resposta do modelo de texto</string>
     <string name="voice_backend_answer_request">Solicitação: %1$s</string>
+    <string name="voice_output_voice_label">Voz</string>
+    <string name="voice_output_voice_title">Escolha uma voz</string>
+    <string name="voice_output_voice_hint">A voz selecionada será usada em novas chamadas.</string>
+    <string name="voice_auto_standby_label">Espera automática</string>
+    <string name="voice_auto_standby_description">O processamento de voz é pausado após %1$d segundos de inatividade. A chamada permanece conectada e será retomada quando você falar.</string>
+    <string name="voice_standby_short">Espera</string>
+    <string name="voice_standby_waiting_for_speech">Fale para começar. Você poderá digitar assim que a conversa iniciar.</string>
+    <string name="voice_standby_ready">Fale para retomar a conversa. O texto continua disponível.</string>
+    <string name="voice_standby_muted">Ative o microfone e fale para retomar a conversa.</string>
 </resources>

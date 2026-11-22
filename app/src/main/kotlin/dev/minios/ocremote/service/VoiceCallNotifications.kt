@@ -55,7 +55,11 @@ internal object VoiceCallNotifications {
         val text = when (call.status.phase) {
             VoiceCallPhase.CONNECTING -> R.string.voice_connecting
             VoiceCallPhase.STOPPING -> R.string.voice_stopping
-            VoiceCallPhase.ACTIVE -> if (call.status.muted) R.string.voice_muted else R.string.voice_active
+            VoiceCallPhase.ACTIVE -> when {
+                call.status.muted -> R.string.voice_muted
+                call.status.standby -> R.string.voice_standby_short
+                else -> R.string.voice_active
+            }
         }
         val avatarDrawable = requireNotNull(ContextCompat.getDrawable(context, R.drawable.ic_voice_call_avatar))
         val avatarSize = (48 * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)

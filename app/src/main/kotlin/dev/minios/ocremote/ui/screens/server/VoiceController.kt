@@ -64,6 +64,8 @@ data class VoiceUiState(
     val textSentCount: Long = 0,
     val callGeneration: Long = 0,
     val assistantWorking: Boolean = false,
+    val liveStandby: Boolean = false,
+    val liveCommandsReady: Boolean = true,
 ) {
     // Before a call this is a local preference; during a call only an observed route is shown.
     val canToggleSpeaker get() = phase in setOf(VoicePhase.IDLE, VoicePhase.LOADING) ||
@@ -111,7 +113,7 @@ class VoiceController(
     @Volatile private var appendBackend: Pair<VoiceCallIdentity, (dev.minios.ocremote.data.voice.VoiceBackendAnswer) -> Unit>? = null
 
     fun textDraft(value: String) {
-        if (_state.value.phase == VoicePhase.ACTIVE &&
+        if (_state.value.phase == VoicePhase.ACTIVE && _state.value.liveCommandsReady &&
             value.length <= dev.minios.ocremote.data.voice.VoiceLiveClientProtocol.MAX_UTTERANCE && '\u0000' !in value)
             _state.update { it.copy(textDraft = value, textProblem = null) }
     }
@@ -121,7 +123,7 @@ class VoiceController(
         val state = _state.value
         val identity = activeIdentity ?: return false
         val append = appendTranscript ?: return false
-        if (state.phase != VoicePhase.ACTIVE || state.textSending ||
+        if (state.phase != VoicePhase.ACTIVE || !state.liveCommandsReady || state.textSending ||
             !dev.minios.ocremote.data.voice.validVoiceText(state.textDraft)) return false
         val id = "text_" + java.util.UUID.randomUUID().toString().replace("-", "")
         textRequestId = id
@@ -163,6 +165,20 @@ class VoiceController(
     internal fun assistantWorking(identity: VoiceCallIdentity, working: Boolean) {
         _state.update { if (identity == activeIdentity && it.phase == VoicePhase.ACTIVE)
             it.copy(assistantWorking = working) else it }
+    }
+
+    /** Inference can pause while the same admitted call and its backend work remain active. */
+    internal fun liveInferenceState(identity: VoiceCallIdentity, value: dev.minios.ocremote.data.voice.VoiceLiveInferenceState) {
+        _state.update { if (identity == activeIdentity && it.phase in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE))
+            it.copy(liveStandby = value.standby, liveCommandsReady = value.commandsReady) else it }
+        if (identity == activeIdentity && value.standby) _audioLevels.update { it.copy(assistant = 0f) }
+    }
+
+    /** A changed startup option invalidates a pending Android permission result, not a catalog read. */
+    internal fun voiceOptionsChanged(): Boolean {
+        if (_state.value.phase !in setOf(VoicePhase.IDLE, VoicePhase.LOADING)) return false
+        pendingPermission = null
+        return true
     }
 
     internal fun credentialSource(source: VoiceCredentialSource, preferredModel: String? = null) {
@@ -224,7 +240,7 @@ class VoiceController(
         textRequestId = null
         appendTranscript = null
         appendBackend = null
-        _state.update { it.copy(assistantWorking = false, textSending = false, textProblem =
+        _state.update { it.copy(assistantWorking = false, liveStandby = false, liveCommandsReady = true, textSending = false, textProblem =
             if (it.textSending) dev.minios.ocremote.data.voice.VoiceTextProblem.UNCERTAIN else it.textProblem) }
         _muted.value = false
         execution?.invalidate()
@@ -356,6 +372,7 @@ class VoiceController(
             error = null, codingProblem = null,
             callGeneration = token, textSentCount = 0,
             playbackLimited = false, textSending = false, textProblem = null, assistantWorking = false,
+            liveStandby = false, liveCommandsReady = true,
             muted = false, speakerAvailable = false, headphones = false) }
         val operation = scope.launch(trace, start = CoroutineStart.LAZY) {
             val owner = currentCoroutineContext().job
@@ -439,6 +456,7 @@ class VoiceController(
                     _muted.value = false
                     _state.update { it.copy(phase = VoicePhase.IDLE, muted = false, speaker = preCallSpeaker, speakerAvailable = false, headphones = false,
                         pendingPermissions = emptyList(), pendingQuestions = emptyList(), textSending = false, assistantWorking = false,
+                        liveStandby = false, liveCommandsReady = true,
                         textProblem = if (it.textSending) dev.minios.ocremote.data.voice.VoiceTextProblem.UNCERTAIN else it.textProblem) }
                 }
             }
@@ -458,7 +476,7 @@ class VoiceController(
         source: VoiceCredentialSource, engine: VoiceEngine?, transport: String, coding: Boolean) {
         if (!current()) return
         // One correlated diagnostic record; model identity is restricted to fixed public IDs.
-        val known = _state.value.selected?.takeIf { it == "gpt-live-1" }
+        val known = _state.value.selected?.takeIf { dev.minios.ocremote.data.voice.supportedLivePhoneModel(it) }
             ?: engine?.family
         val modelFields = if (engine == null) "" else " model=$known modelResult=${voiceModelCallFailure(error).name}"
         reportFailure(voiceFailureLog(error, trace, correlation, source, engine, transport, coding) + modelFields)

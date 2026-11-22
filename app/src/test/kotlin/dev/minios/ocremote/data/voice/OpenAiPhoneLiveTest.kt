@@ -67,6 +67,85 @@ class OpenAiPhoneLiveTest {
         assertEquals(2, engine.requests.size)
     }
 
+    @Test fun bothSupportedLiveModelsUseExactLiveSessionEndpointAndModel() = runBlocking {
+        for (model in listOf("gpt-live-1", "gpt-live-1.1")) {
+            val engine = FixtureEngine { request ->
+                assertEquals(HttpMethod.Post, request.method)
+                assertEquals("api.openai.com", request.url.host)
+                assertEquals("Bearer sk_LIVE_REVISION_FIXTURE", request.headers[HttpHeaders.Authorization])
+                when (request.url.encodedPath) {
+                    "/v1/live/sessions" -> {
+                        val body = request.jsonBody(json)
+                        assertEquals(setOf("session", "transport"), body.keys)
+                        val selected = body.getValue("session").jsonObject
+                        assertEquals(JsonPrimitive(model), selected["model"])
+                        assertEquals(JsonPrimitive("responses"), selected["delegation"]!!.jsonObject["type"])
+                        assertEquals(JsonPrimitive(false), selected["store"])
+                        assertEquals(buildJsonObject { put("type", "webrtc"); put("sdp", sdp) }, body["transport"])
+                        FixtureResponse(created(model))
+                    }
+                    "/v1/live/sessions/sess_live_owned/hangup" -> FixtureResponse("", status = 204)
+                    else -> error("Live revisions must not use Realtime credentials, another model or a broker")
+                }
+            }
+            OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine)).use { api ->
+                PhoneVoiceKey.fromUserInput("sk_LIVE_REVISION_FIXTURE".toCharArray()).use { key ->
+                    val ticket = api.session(key, model, config, "webrtc", sdp) { true }
+                    assertEquals(sdp, ticket.sdp)
+                    assertNull(ticket.token)
+                    assertNull(ticket.url)
+                    ticket.close(); ticket.close()
+                }
+            }
+            assertEquals(2, engine.requests.size)
+        }
+    }
+
+    @Test fun unknownLiveIdsAreRejectedBeforeReadingCredentialOrSending() = runBlocking {
+        val engine = FixtureEngine { error("Unsupported Live IDs must not create a session") }
+        val key = PhoneVoiceKey.fromUserInput("sk_CLOSED_FIXTURE".toCharArray()).also { it.close() }
+        OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine)).use { api ->
+            for (model in listOf("gpt-live", "gpt-live-1.0", "gpt-live-1.10", "gpt-live-2",
+                "gpt-live-1.1-preview", "gpt-live-1.1-2026-11-19", "GPT-LIVE-1.1", "gpt-live-1.1 ")) {
+                assertFalse(supportedLivePhoneModel(model))
+                assertFalse(supportedPhoneVoiceModel(model))
+                try {
+                    api.session(key, model, config, "webrtc", sdp) { true }
+                    fail("Unsupported Live ID was accepted: $model")
+                } catch (failure: VoiceFailure) {
+                    assertEquals(VoiceFailure.Reason.UNSUPPORTED, failure.reason)
+                }
+            }
+        }
+        assertTrue(engine.requests.isEmpty())
+    }
+
+    @Test fun selectingLiveOnePointOneRejectsProviderDowngradeAndClosesOnlyItsSession() = runBlocking {
+        val engine = FixtureEngine { request ->
+            when (request.url.encodedPath) {
+                "/v1/live/sessions" -> {
+                    assertEquals(JsonPrimitive("gpt-live-1.1"),
+                        request.jsonBody(json)["session"]!!.jsonObject["model"])
+                    FixtureResponse(created("gpt-live-1"))
+                }
+                "/v1/live/sessions/sess_live_owned/hangup" -> FixtureResponse("", status = 204)
+                else -> error("A model mismatch must not start another route")
+            }
+        }
+        OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine)).use { api ->
+            PhoneVoiceKey.fromUserInput("sk_LIVE_REVISION_FIXTURE".toCharArray()).use { key ->
+                try {
+                    api.session(key, "gpt-live-1.1", config, "webrtc", sdp) { true }
+                    fail("The provider returned a different Live revision")
+                } catch (failure: VoiceFailure) {
+                    assertEquals(VoiceFailure.Reason.PROTOCOL, failure.reason)
+                }
+            }
+        }
+        assertEquals(2, engine.requests.size)
+        assertEquals("/v1/live/sessions/sess_live_owned/hangup", engine.requests.last().url.encodedPath)
+    }
+
     @Test fun rejectedLiveDoesNotFallBackToRealtimeOrAnotherCredential() = runBlocking {
         val engine = FixtureEngine { FixtureResponse("{}", status = 403) }
         OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine)).use { api ->
@@ -119,5 +198,72 @@ class OpenAiPhoneLiveTest {
             """{"type":"response.event","delegation_id":"d1","event":{"type":"response.created","response":{"id":"r1"}}}""",
             linked = true, envelope = { _, _ -> forwarded = true })
         assertTrue("Configured embedded Live forwards its nested Responses events", forwarded)
+    }
+
+    @Test fun acceptedHttpCreateMintsRedactedReceiptBoundToExactRequestAndSdp() = runBlocking {
+        val model = "gpt-live-1.1"
+        val engine = FixtureEngine { request ->
+            when (request.url.encodedPath) {
+                "/v1/live/sessions" -> {
+                    assertEquals(voiceLiveRequestSession(model, config), request.jsonBody(json)["session"])
+                    // The public HTTP response can contain only the session ID, without echoed config.
+                    FixtureResponse(buildJsonObject {
+                        putJsonObject("session") { put("id", "sess_live_owned") }
+                        putJsonObject("transport") { put("type", "webrtc"); put("sdp", sdp) }
+                    }.toString())
+                }
+                "/v1/live/sessions/sess_live_owned/hangup" -> FixtureResponse("", status = 204)
+                else -> error("No second session or model request")
+            }
+        }
+        OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine)).use { api ->
+            PhoneVoiceKey.fromUserInput("sk_RECEIPT_FIXTURE".toCharArray()).use { key ->
+                val ticket = api.session(key, model, config, "webrtc", sdp) { true }
+                val receipt = requireNotNull(ticket.liveReceipt)
+                assertTrue(receipt.matches(model, config, sdp, sdp))
+                assertFalse(receipt.matches("gpt-live-1", config, sdp, sdp))
+                assertFalse(receipt.matches(model, JsonObject(config + ("instructions" to JsonPrimitive("changed"))), sdp, sdp))
+                assertFalse(receipt.matches(model, config, sdp + "a=other-offer\r\n", sdp))
+                assertFalse(receipt.matches(model, config, sdp, sdp + "a=other-answer\r\n"))
+                assertFalse(receipt.toString().contains("sess_live_owned"))
+                assertFalse(receipt.toString().contains(sdp))
+                assertFalse(ticket.toString().contains("sess_live_owned"))
+                ticket.close()
+            }
+        }
+        assertEquals(2, engine.requests.size)
+    }
+
+    @Test fun rejectedOrMalformedCreateNeverReturnsAReceiptAndCleansOnlyValidOwnedId() = runBlocking {
+        val model = "gpt-live-1.1"
+        val base = json.parseToJsonElement(created(model)).jsonObject
+        val badId = JsonObject(base + ("session" to buildJsonObject { put("id", 123) }))
+        val badDelegation = JsonObject(base + ("session" to buildJsonObject {
+            put("id", "sess_live_owned"); put("model", model)
+            putJsonObject("delegation") { put("type", "client") }
+        }))
+        val badSdp = JsonObject(base + ("transport" to buildJsonObject {
+            put("type", "webrtc"); put("sdp", "invalid answer")
+        }))
+        val cases = listOf(Triple("{}", 403, 1), Triple(badId.toString(), 200, 1),
+            Triple(badDelegation.toString(), 200, 2), Triple(badSdp.toString(), 200, 2))
+        for ((body, status, requests) in cases) {
+            val engine = FixtureEngine { request ->
+                when (request.url.encodedPath) {
+                    "/v1/live/sessions" -> FixtureResponse(body, status)
+                    "/v1/live/sessions/sess_live_owned/hangup" -> FixtureResponse("", status = 204)
+                    else -> error("No cleanup with an unvalidated ID or replacement session")
+                }
+            }
+            OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine)).use { api ->
+                PhoneVoiceKey.fromUserInput("sk_RECEIPT_FIXTURE".toCharArray()).use { key ->
+                    try {
+                        api.session(key, model, config, "webrtc", sdp) { true }.close()
+                        fail("Rejected or malformed create must not return a receipt")
+                    } catch (_: VoiceFailure) { }
+                }
+            }
+            assertEquals(requests, engine.requests.size)
+        }
     }
 }

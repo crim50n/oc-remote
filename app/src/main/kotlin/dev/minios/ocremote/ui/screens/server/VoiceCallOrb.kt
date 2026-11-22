@@ -27,20 +27,21 @@ internal fun VoiceCallOrb(phase: VoicePhase, muted: Boolean, modifier: Modifier 
     levels: StateFlow<VoiceAudioLevels>? = null, working: Boolean = false,
     previewLevels: VoiceAudioLevels = VoiceAudioLevels(),
     confirming: Boolean = false,
+    standby: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
     val measured = levels?.collectAsState()?.value ?: previewLevels
     val active = phase == VoicePhase.ACTIVE
-    val mode = voiceOrbMode(phase, muted, measured, working, confirming)
+    val mode = voiceOrbMode(phase, muted, measured, working, confirming, standby)
     // Animated envelopes ensure screen changes, interruptions, and muted transitions cannot
     // reset the particle phase or cause a hard flash. The silhouette is audio-owned only.
     val energyMode = animateFloatAsState(mode.energy, tween(280), label = "sphere state energy")
     val tintMode = animateFloatAsState(mode.tint, tween(380), label = "sphere state tint")
     val userTarget = if (active && !muted) voiceOrbVisualLevel(measured.user) else 0f
-    val agentTarget = if (active) voiceOrbVisualLevel(measured.assistant) else 0f
+    val agentTarget = if (active && !standby) voiceOrbVisualLevel(measured.assistant) else 0f
     val user = animateFloatAsState(userTarget, tween(if (userTarget > 0f) 45 else 220), label = "microphone outline")
     val agent = animateFloatAsState(agentTarget, tween(if (agentTarget > 0f) 55 else 260), label = "reply light")
-    val work = animateFloatAsState(if (active && working || phase == VoicePhase.CONNECTING) 1f else mode.activity,
+    val work = animateFloatAsState(if (active && working && !standby || phase == VoicePhase.CONNECTING) 1f else mode.activity,
         tween(360), label = "inner activity")
     // IDLE is deliberately animated too; no recorder, call or network operation is involved.
     val clock = rememberActivityPhase(visible, 9000)

@@ -53,7 +53,7 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
     onFocus: (Boolean) -> Unit, maxLines: Int) {
     var field by remember { mutableStateOf(TextFieldValue(state.textDraft)) }
     if (field.text != state.textDraft) field = TextFieldValue(state.textDraft)
-    val canSend = state.phase == VoicePhase.ACTIVE && !state.textSending &&
+    val canSend = state.phase == VoicePhase.ACTIVE && state.liveCommandsReady && !state.textSending &&
         dev.minios.ocremote.data.voice.validVoiceText(state.textDraft)
     // Clicking Send / the IME send action explicitly commits the displayed draft. A still
     // composing last word must not leave the button disabled after the call connects.
@@ -61,12 +61,12 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("voiceTextComposer").hideInAppScreenshots(),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(value = field, onValueChange = {
-            if (state.phase == VoicePhase.ACTIVE && it.text.length <= 4096 && '\u0000' !in it.text) { field = it; onChanged(it.text) }
+            if (state.phase == VoicePhase.ACTIVE && state.liveCommandsReady && it.text.length <= 4096 && '\u0000' !in it.text) { field = it; onChanged(it.text) }
         }, modifier = Modifier.fillMaxWidth().testTag("voiceTextInput").onFocusChanged { onFocus(it.isFocused) }
             .onPreviewKeyEvent { event ->
                 val key = event.nativeKeyEvent
                 val enter = key.keyCode == KeyEvent.KEYCODE_ENTER || key.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-                if (state.phase != VoicePhase.ACTIVE || !enter || field.composition != null || key.isCtrlPressed || key.isAltPressed ||
+                if (state.phase != VoicePhase.ACTIVE || !state.liveCommandsReady || !enter || field.composition != null || key.isCtrlPressed || key.isAltPressed ||
                     key.isMetaPressed || key.isSymPressed || key.isFunctionPressed) false
                 else when (key.action) {
                     KeyEvent.ACTION_DOWN -> {
@@ -84,7 +84,7 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
                 }
             },
             placeholder = { Text(stringResource(R.string.voice_text_placeholder)) },
-            enabled = state.phase == VoicePhase.ACTIVE,
+            enabled = state.phase == VoicePhase.ACTIVE && state.liveCommandsReady,
             minLines = 1, maxLines = maxLines.coerceIn(1, 3), shape = MaterialTheme.shapes.extraLarge,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onSend = { send() }),

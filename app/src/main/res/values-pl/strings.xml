@@ -2070,7 +2070,7 @@ Odświeżenie listy nie testuje połączenia. Połączenia testowe mogą wiąza�
     <string name="voice_text_superseded_short">Nowe dane wejściowe zmieniły to żądanie.</string>
     <string name="voice_text_uncertain_short">Status żądania jest niepotwierdzony.</string>
     <string name="voice_talking_in">Rozmowa w</string>
-    <string name="voice_hide_controls">Zwiń sterowanie połączeniem</string>
+    <string name="voice_hide_controls">Zminimalizuj asystenta</string>
     <string name="voice_listening_short">Słuchanie</string>
     <string name="voice_speaking_short">Mówienie</string>
     <string name="voice_interrupt_warning">Przerwać działające zadanie OpenCode w tej sesji? Istniejące zmiany nie zostaną cofnięte. To nie usuwa oczekujących żądań.</string>
@@ -2107,4 +2107,13 @@ Odświeżenie listy nie testuje połączenia. Połączenia testowe mogą wiąza�
     <string name="settings_show_voice_backend_answers_desc">Wyświetl rozwijane odpowiedzi końcowe z modelu tekstowego w rozmowach głosowych.</string>
     <string name="voice_backend_answer">Odpowiedź modelu tekstowego</string>
     <string name="voice_backend_answer_request">Żądanie: %1$s</string>
+    <string name="voice_output_voice_label">Głos</string>
+    <string name="voice_output_voice_title">Wybierz głos</string>
+    <string name="voice_output_voice_hint">Wybrany głos będzie używany do nowych połączeń.</string>
+    <string name="voice_auto_standby_label">Automatyczne wstrzymanie</string>
+    <string name="voice_auto_standby_description">Przetwarzanie głosu zostaje wstrzymane po %1$d sekundach bezczynności. Połączenie pozostaje aktywne i zostanie wznowione, gdy zaczniesz mówić.</string>
+    <string name="voice_standby_short">Tryb czuwania</string>
+    <string name="voice_standby_waiting_for_speech">Zacznij mówić, aby rozpocząć. Po rozpoczęciu rozmowy możesz pisać.</string>
+    <string name="voice_standby_ready">Aby wznowić rozmowę, zacznij mówić. Tekst nadal jest dostępny.</string>
+    <string name="voice_standby_muted">Wyłącz wyciszenie mikrofonu i zacznij mówić, aby wznowić rozmowę.</string>
 </resources>

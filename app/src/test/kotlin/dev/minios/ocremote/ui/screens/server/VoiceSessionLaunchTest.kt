@@ -39,7 +39,10 @@ class VoiceSessionLaunchTest {
         assertFalse(route.contains("username"))
         assertFalse(route.contains("password"))
         assertFalse(route.contains("serverUrl"))
-        assertEquals("voice", Screen.Voice.createRoute()) // Settings has no latent call authorization.
+        assertEquals("voice", Screen.Voice.createRoute())
+        assertEquals("voice?settingsOnly=true", Screen.Voice.createSettingsRoute())
+        assertEquals(route + "&settingsOnly=true", Screen.Voice.createSettingsRoute(launch))
+        assertFalse(Screen.Voice.createRoute(launch).contains("settingsOnly"))
     }
 
     @Test fun sameImportedSessionIdOnAnotherServerCannotSupplyTheTargetOrItsTitle() {

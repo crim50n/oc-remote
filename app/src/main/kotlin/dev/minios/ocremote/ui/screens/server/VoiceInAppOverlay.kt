@@ -37,19 +37,24 @@ internal fun VoiceInAppOverlay(
     owners: VoiceSessionOwners,
     onOpen: (VoiceCallSnapshot) -> Unit,
     confirmationPending: Boolean = false,
+    onOpenIdle: (VoiceIdleInAppPresentation) -> Unit = {},
 ) {
-    val call = snapshot ?: return
-    val presentation = owners.presentation(call) ?: return
-    val state by presentation.state.collectAsState()
-    if (state.phase !in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)) return
-    remember(presentation.orbPlacement, call.ownerCallId) { presentation.orbPlacement.bind(call.ownerCallId) }
-    VoiceFloatingOrb(
-        state = state,
-        placement = presentation.orbPlacement,
-        audioLevels = presentation.audioLevels,
-        confirmationPending = confirmationPending,
-        onOpenControls = { onOpen(call) },
-    )
+    val idle by owners.idlePresentation.collectAsState()
+    if (snapshot != null) {
+        val presentation = owners.presentation(snapshot) ?: return
+        val state by presentation.state.collectAsState()
+        if (state.phase !in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)) return
+        remember(presentation.orbPlacement, snapshot.ownerCallId) { presentation.orbPlacement.bind(snapshot.ownerCallId) }
+        VoiceFloatingOrb(state, presentation.orbPlacement, presentation.audioLevels,
+            onOpenControls = { onOpen(snapshot) }, confirmationPending = confirmationPending)
+    } else {
+        val retained = idle?.takeIf(owners::isCurrent) ?: return
+        val presentation = retained.presentation
+        val state by presentation.state.collectAsState()
+        // Retaining the assistant's UI never creates a call, notification or microphone lease.
+        VoiceFloatingOrb(state, presentation.orbPlacement, presentation.audioLevels,
+            onOpenControls = { if (owners.isCurrent(retained)) onOpenIdle(retained) })
+    }
 }
 
 /**
@@ -119,7 +124,8 @@ internal fun VoiceFloatingOrb(
             VoiceCallOrb(state.phase, state.muted, Modifier.fillMaxSize(),
                 audioLevels, state.assistantWorking || state.textSending,
                 confirming = confirmationPending ||
-                    state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty())
+                    state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),
+                standby = state.liveStandby)
         }
 
     }
