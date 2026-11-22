@@ -832,7 +832,7 @@
     <string name="tabs_recently_closed">最近閉じたタブ</string>
     <string name="tabs_closed">タブを閉じました</string>
     <string name="chat_full_width">全画面チャット</string>
-    <string name="menu_servers_sessions">サーバーとセッション</string>
+    <string name="menu_servers_sessions">サーバー</string>
     <string name="chat_use_window_width">チャット：ウィンドウ幅を最大限に使用</string>
     <string name="tabs_search_empty">一致するタブがありません</string>
     <string name="tabs_search_hint">タブを検索</string>

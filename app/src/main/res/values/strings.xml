@@ -1286,7 +1286,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_use_window_width">Chat: use full window width</string>
     <!-- Retained while generated locale catalogs still contain this older key. -->
     <string name="chat_full_width">Full-width chat</string>
-    <string name="menu_servers_sessions">Servers and sessions</string>
+    <string name="menu_servers_sessions">Servers</string>
     <string name="tabs_search_empty">No matching tabs</string>
     <string name="tabs_search_hint">Search tabs</string>
     <string name="terminal_paste">Paste</string>

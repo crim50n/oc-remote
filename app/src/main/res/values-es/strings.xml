@@ -832,7 +832,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="tabs_recently_closed">Pestañas cerradas recientemente</string>
     <string name="tabs_closed">Pestañas cerradas</string>
     <string name="chat_full_width">Chat de ancho completo</string>
-    <string name="menu_servers_sessions">Servidores y sesiones</string>
+    <string name="menu_servers_sessions">Servidores</string>
     <string name="chat_use_window_width">Chat: usar el ancho completo de la ventana</string>
     <string name="tabs_search_empty">No hay pestañas coincidentes</string>
     <string name="tabs_search_hint">Buscar pestañas</string>

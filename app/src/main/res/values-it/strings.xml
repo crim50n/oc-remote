@@ -832,7 +832,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="tabs_recently_closed">Schede chiuse di recente</string>
     <string name="tabs_closed">Schede chiuse</string>
     <string name="chat_full_width">Chat a larghezza intera</string>
-    <string name="menu_servers_sessions">Server e sessioni</string>
+    <string name="menu_servers_sessions">Server</string>
     <string name="chat_use_window_width">Chat: usa tutta la larghezza della finestra</string>
     <string name="tabs_search_empty">Nessuna scheda corrispondente</string>
     <string name="tabs_search_hint">Cerca tra le schede</string>

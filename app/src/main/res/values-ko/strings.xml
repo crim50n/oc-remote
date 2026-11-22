@@ -832,7 +832,7 @@
     <string name="tabs_recently_closed">최근에 닫은 탭</string>
     <string name="tabs_closed">탭이 닫혔습니다</string>
     <string name="chat_full_width">전체 너비 채팅</string>
-    <string name="menu_servers_sessions">서버 및 세션</string>
+    <string name="menu_servers_sessions">서버</string>
     <string name="chat_use_window_width">채팅: 전체 창 너비 사용</string>
     <string name="tabs_search_empty">일치하는 탭이 없습니다</string>
     <string name="tabs_search_hint">탭 검색</string>

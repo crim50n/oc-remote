@@ -832,7 +832,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="tabs_recently_closed">Son kapatılan sekmeler</string>
     <string name="tabs_closed">Kapatılan sekmeler</string>
     <string name="chat_full_width">Tam genişlikte sohbet</string>
-    <string name="menu_servers_sessions">Sunucular ve oturumlar</string>
+    <string name="menu_servers_sessions">Sunucular</string>
     <string name="chat_use_window_width">Sohbet: pencerenin tam genişliğini kullan</string>
     <string name="tabs_search_empty">Eşleşen sekme yok</string>
     <string name="tabs_search_hint">Sekmelerde ara</string>

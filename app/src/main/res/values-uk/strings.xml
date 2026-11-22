@@ -832,7 +832,7 @@
     <string name="tabs_recently_closed">Нещодавно закриті вкладки</string>
     <string name="tabs_closed">Вкладки закрито</string>
     <string name="chat_full_width">Чат на всю ширину</string>
-    <string name="menu_servers_sessions">Сервери та сесії</string>
+    <string name="menu_servers_sessions">Сервери</string>
     <string name="chat_use_window_width">Чат: використовувати всю ширину вікна</string>
     <string name="tabs_search_empty">Немає відповідних вкладок</string>
     <string name="tabs_search_hint">Пошук вкладок</string>

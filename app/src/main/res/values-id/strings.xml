@@ -838,7 +838,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="tabs_recently_closed">Tab yang baru saja ditutup</string>
     <string name="tabs_closed">Tab ditutup</string>
     <string name="chat_full_width">Chat layar penuh</string>
-    <string name="menu_servers_sessions">Server dan sesi</string>
+    <string name="menu_servers_sessions">Server</string>
     <string name="chat_use_window_width">Chat: gunakan lebar jendela penuh</string>
     <string name="tabs_search_empty">Tidak ada tab yang cocok</string>
     <string name="tabs_search_hint">Cari tab</string>

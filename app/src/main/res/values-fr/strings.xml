@@ -832,7 +832,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="tabs_recently_closed">Onglets récemment fermés</string>
     <string name="tabs_closed">Onglets fermés</string>
     <string name="chat_full_width">Chat en pleine largeur</string>
-    <string name="menu_servers_sessions">Serveurs et sessions</string>
+    <string name="menu_servers_sessions">Serveurs</string>
     <string name="chat_use_window_width">Discussion : utiliser toute la largeur de la fenêtre</string>
     <string name="tabs_search_empty">Aucun onglet correspondant</string>
     <string name="tabs_search_hint">Rechercher dans les onglets</string>

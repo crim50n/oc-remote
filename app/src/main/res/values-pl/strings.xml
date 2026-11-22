@@ -832,7 +832,7 @@ Tokeny: ~%4$d -&gt; ~%5$d</string>
     <string name="tabs_recently_closed">Ostatnio zamknięte karty</string>
     <string name="tabs_closed">Zamknięte karty</string>
     <string name="chat_full_width">Czat na pełnej szerokości</string>
-    <string name="menu_servers_sessions">Serwery i sesje</string>
+    <string name="menu_servers_sessions">Serwery</string>
     <string name="chat_use_window_width">Czat: użyj pełnej szerokości okna</string>
     <string name="tabs_search_empty">Brak pasujących kart</string>
     <string name="tabs_search_hint">Szukaj w kartach</string>

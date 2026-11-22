@@ -832,7 +832,7 @@
     <string name="tabs_recently_closed">التبويبات المغلقة مؤخراً</string>
     <string name="tabs_closed">تم إغلاق التبويبات</string>
     <string name="chat_full_width">دردشة بعرض كامل</string>
-    <string name="menu_servers_sessions">الخوادم والجلسات</string>
+    <string name="menu_servers_sessions">الخوادم</string>
     <string name="chat_use_window_width">الدردشة: استخدام العرض الكامل للنافذة</string>
     <string name="tabs_search_empty">لا توجد علامات تبويب مطابقة</string>
     <string name="tabs_search_hint">بحث في علامات التبويب</string>

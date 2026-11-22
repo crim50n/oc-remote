@@ -832,7 +832,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="tabs_recently_closed">Guias fechadas recentemente</string>
     <string name="tabs_closed">Guias fechadas</string>
     <string name="chat_full_width">Chat em tela cheia</string>
-    <string name="menu_servers_sessions">Servidores e sessões</string>
+    <string name="menu_servers_sessions">Servidores</string>
     <string name="chat_use_window_width">Chat: usar largura total da janela</string>
     <string name="tabs_search_empty">Nenhuma aba correspondente</string>
     <string name="tabs_search_hint">Buscar abas</string>

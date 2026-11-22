@@ -832,7 +832,7 @@
     <string name="tabs_recently_closed">最近关闭的标签页</string>
     <string name="tabs_closed">已关闭的标签页</string>
     <string name="chat_full_width">全屏聊天</string>
-    <string name="menu_servers_sessions">服务器与会话</string>
+    <string name="menu_servers_sessions">服务器</string>
     <string name="chat_use_window_width">聊天：使用全窗口宽度</string>
     <string name="tabs_search_empty">没有匹配的标签页</string>
     <string name="tabs_search_hint">搜索标签页</string>
