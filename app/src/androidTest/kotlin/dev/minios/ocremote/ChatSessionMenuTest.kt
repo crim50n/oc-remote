@@ -120,6 +120,12 @@ class ChatSessionMenuTest {
         text(R.string.chat_use_window_width).assertExists()
         text(R.string.home_add_server).assertExists()
         text(R.string.about_title).assertExists()
+        // The app section follows the server-window menu, with About always last.
+        val appItems = listOf(R.string.chat_use_window_width, R.string.downloads_title,
+            R.string.menu_servers_sessions, R.string.home_add_server, R.string.settings_title,
+            R.string.about_title)
+        val itemTops = appItems.map { text(it).fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(itemTops.sorted(), itemTops)
         text(R.string.settings_title).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(SessionMenuAction.SETTINGS, selected) }
     }

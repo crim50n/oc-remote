@@ -142,11 +142,15 @@ internal fun ChatSessionMenu(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            actions.forEach { Item(it) }
-            if (section == SessionMenuSection.APP) AppDropdownMenuItem(
-                text = { Text(stringResource(R.string.downloads_title)) },
-                leadingIcon = { Icon(Lucide.FolderDown, null) },
-                onClick = { onDismiss(); openDownloads() })
+            actions.forEach { action ->
+                // Match the server-window menu: Downloads, Servers, Add Server, Settings, About.
+                // The chat-only full-width toggle stays above those shared app actions.
+                if (section == SessionMenuSection.APP && action == SessionMenuAction.SERVERS) AppDropdownMenuItem(
+                    text = { Text(stringResource(R.string.downloads_title)) },
+                    leadingIcon = { Icon(Lucide.FolderDown, null) },
+                    onClick = { onDismiss(); openDownloads() })
+                Item(action)
+            }
         }
     }
 }
