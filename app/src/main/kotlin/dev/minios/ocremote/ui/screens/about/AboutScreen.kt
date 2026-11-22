@@ -242,7 +242,6 @@ fun AboutScreen(
 
             // Links
             val githubUrl = stringResource(R.string.about_github_url)
-            val opencodeUrl = stringResource(R.string.about_opencode_url)
 
             OutlinedCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -272,34 +271,6 @@ fun AboutScreen(
                     },
                     modifier = Modifier.clickable {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(githubUrl)))
-                    },
-                    colors = itemColors,
-                )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                )
-
-                // OpenCode project
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.about_opencode)) },
-                    supportingContent = {
-                        Text(opencodeUrl, style = MaterialTheme.typography.bodySmall)
-                    },
-                    leadingContent = {
-                        Icon(Lucide.Code, contentDescription = null)
-                    },
-                    trailingContent = {
-                        Icon(
-                            Lucide.ExternalLink,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(opencodeUrl)))
                     },
                     colors = itemColors,
                 )
