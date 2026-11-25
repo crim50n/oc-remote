@@ -1,5 +1,6 @@
 package dev.minios.ocremote.ui.screens.server
 
+import android.os.Build
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -19,10 +20,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.voice.VoiceAudioLevels
 import dev.minios.ocremote.data.voice.VoiceCallSnapshot
+import dev.minios.ocremote.ui.components.chatPanelSupportsBlur
+import dev.minios.ocremote.ui.components.isAmoledTheme
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
 /** The retained call's age, independent of the screen currently showing it. */
@@ -34,27 +42,72 @@ internal fun voiceCallElapsedSeconds(call: VoiceCallSnapshot, nowMonotonicMs: Lo
 @Composable
 internal fun VoiceInAppOverlay(
     snapshot: VoiceCallSnapshot?,
-    owners: VoiceSessionOwners,
+    owners: VoiceSessionOwners?,
     onOpen: (VoiceCallSnapshot) -> Unit,
     confirmationPending: Boolean = false,
     onOpenIdle: (VoiceIdleInAppPresentation) -> Unit = {},
+    enabled: Boolean = true,
+    backdropContent: (@Composable () -> Unit)? = null,
 ) {
-    val idle by owners.idlePresentation.collectAsState()
-    if (snapshot != null) {
-        val presentation = owners.presentation(snapshot) ?: return
-        val state by presentation.state.collectAsState()
-        if (state.phase !in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)) return
-        remember(presentation.orbPlacement, snapshot.ownerCallId) { presentation.orbPlacement.bind(snapshot.ownerCallId) }
-        VoiceFloatingOrb(state, presentation.orbPlacement, presentation.audioLevels,
-            onOpenControls = { onOpen(snapshot) }, confirmationPending = confirmationPending)
-    } else {
-        val retained = idle?.takeIf(owners::isCurrent) ?: return
-        val presentation = retained.presentation
-        val state by presentation.state.collectAsState()
-        // Retaining the assistant's UI never creates a call, notification or microphone lease.
-        VoiceFloatingOrb(state, presentation.orbPlacement, presentation.audioLevels,
-            onOpenControls = { if (owners.isCurrent(retained)) onOpenIdle(retained) })
+    val retained = if (enabled && snapshot == null && owners != null) {
+        owners.idlePresentation.collectAsState().value?.takeIf(owners::isCurrent)
+    } else null
+    val presentation = when {
+        !enabled -> null
+        snapshot != null -> owners?.presentation(snapshot)
+        else -> retained?.presentation
     }
+    val state = presentation?.state?.collectAsState()
+    // Only phase changes affecting visibility need to reach the larger backdrop subtree.
+    val visible = state != null && (snapshot == null || remember(state) {
+        derivedStateOf {
+            when (state.value.phase) {
+                VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING -> true
+                else -> false
+            }
+        }
+    }.value)
+
+    // Read the orb's actual inset-adjusted constraints rather than estimating the
+    // viewport from screen dimensions (which can be wrong with an IME or split screen).
+    var fits by remember(visible) { mutableStateOf(false) }
+    VoiceOrbBackdrop(visible && fits, backdropContent) { backdrop ->
+        if (!visible || presentation == null || state == null) return@VoiceOrbBackdrop
+        if (snapshot != null) {
+            remember(presentation.orbPlacement, snapshot.ownerCallId) {
+                presentation.orbPlacement.bind(snapshot.ownerCallId)
+            }
+        }
+        // Retaining the assistant's UI never creates a call, notification or microphone lease.
+        VoiceFloatingOrb(
+            state.value, presentation.orbPlacement, presentation.audioLevels,
+            onOpenControls = {
+                if (snapshot != null) onOpen(snapshot)
+                else if (retained != null && owners?.isCurrent(retained) == true) onOpenIdle(retained)
+            },
+            confirmationPending = snapshot != null && confirmationPending,
+            backdrop = backdrop,
+            onFitsChanged = { fits = it },
+        )
+    }
+}
+
+/** Record only the same-window content behind the orb, never the orb or dialogs above it. */
+@Composable
+internal fun VoiceOrbBackdrop(
+    visible: Boolean,
+    content: (@Composable () -> Unit)?,
+    overlay: @Composable (HazeState?) -> Unit,
+) {
+    val backdrop = if (visible && content != null && !isAmoledTheme() && chatPanelSupportsBlur(Build.VERSION.SDK_INT)) {
+        remember { HazeState() }
+    } else null
+    if (content != null) {
+        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.haze(backdrop) else Modifier)) {
+            content()
+        }
+    }
+    overlay(backdrop)
 }
 
 /**
@@ -65,12 +118,19 @@ internal fun VoiceInAppOverlay(
 internal fun VoiceFloatingOrb(
     state: VoiceUiState,
     placement: VoiceOrbPlacement,
-    audioLevels: kotlinx.coroutines.flow.StateFlow<dev.minios.ocremote.data.voice.VoiceAudioLevels>?,
+    audioLevels: StateFlow<VoiceAudioLevels>?,
     onOpenControls: () -> Unit,
     confirmationPending: Boolean = false,
+    backdrop: HazeState? = null,
+    onFitsChanged: ((Boolean) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val label = stringResource(R.string.voice_control)
+    val levels = audioLevels?.collectAsState()?.value ?: VoiceAudioLevels()
+    val working = state.assistantWorking || state.textSending
+    val confirming = confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty()
+    val mode = voiceOrbMode(state.phase, state.muted, levels, working, confirming, state.liveStandby)
+    val status = stringResource(mode.statusLabel(state.phase))
     val openControls by rememberUpdatedState(onOpenControls)
     var surfaceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var orbCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -78,7 +138,9 @@ internal fun VoiceFloatingOrb(
         .padding(start = 14.dp, end = 14.dp, top = 56.dp, bottom = 112.dp)
         .testTag("voiceFloatingOrbSurface").onGloballyPositioned { surfaceCoordinates = it }) {
         val side = minOf(88.dp, maxWidth, maxHeight).coerceAtLeast(0.dp)
-        if (side < 24.dp) return@BoxWithConstraints
+        val fits = side >= 24.dp
+        if (onFitsChanged != null) SideEffect { onFitsChanged(fits) }
+        if (!fits) return@BoxWithConstraints
         val sidePx = with(density) { side.toPx() }
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
@@ -119,13 +181,13 @@ internal fun VoiceFloatingOrb(
             }.testTag("voiceInAppOverlay").semantics {
                 role = Role.Button
                 contentDescription = label
+                stateDescription = status
                 onClick(label = label) { openControls(); true }
             }) {
-            VoiceCallOrb(state.phase, state.muted, Modifier.fillMaxSize(),
-                audioLevels, state.assistantWorking || state.textSending,
-                confirming = confirmationPending ||
-                    state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),
-                standby = state.liveStandby)
+            VoiceCallOrb(
+                state.phase, state.muted, Modifier.fillMaxSize(), levels, working, confirming, state.liveStandby,
+                backdrop = backdrop,
+            )
         }
 
     }

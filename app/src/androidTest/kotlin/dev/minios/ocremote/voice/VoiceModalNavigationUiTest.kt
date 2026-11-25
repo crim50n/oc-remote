@@ -129,9 +129,16 @@ class VoiceModalNavigationUiTest {
             compose.onNodeWithTag("openVoice").performClick()
             awaitIdleSettings(call)
             assertModalOver("home")
-            compose.onNodeWithTag("voiceCompactMute").assertIsNotEnabled()
-            compose.onNodeWithTag("voiceCompactSpeaker").assertIsNotEnabled()
-            compose.onNodeWithTag("voiceCompactOpenConversation").assertIsNotEnabled()
+            compose.onNodeWithTag("voiceCompactMute").assertIsEnabled().assertIsOff().performClick()
+            compose.onNodeWithTag("voiceCompactSpeaker").assertIsEnabled().assertIsOff().performClick()
+            compose.onNodeWithTag("voiceCompactMute").assertIsOn()
+            compose.onNodeWithTag("voiceCompactSpeaker").assertIsOn()
+            compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
+            compose.onNodeWithTag("voiceCompactOpenConversation").assertIsEnabled().performClick()
+            compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertIsEnabled()
+            compose.runOnIdle { call.controller.textDraft("Retained unsent text") }
+            compose.onNodeWithTag("voiceTextSend").assertIsEnabled()
+            compose.onNodeWithTag("voiceCompactOpenConversation").assertIsEnabled()
             compose.onNodeWithTag("voiceCompactClose").assertIsDisplayed()
             compose.onNodeWithTag("voiceCompactCollapse").performClick()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
@@ -154,6 +161,11 @@ class VoiceModalNavigationUiTest {
             compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
             awaitIdleSettings(call)
             assertModalOver("home")
+            compose.onNodeWithTag("voiceCompactMute").assertIsOn()
+            compose.onNodeWithTag("voiceCompactSpeaker").assertIsOn()
+            compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            compose.onNodeWithTag("voiceTextInput").assertTextContains("Retained unsent text")
             compose.runOnIdle { assertTrue(call.attachments.all { it.controller === call.controller }) }
             compose.onNodeWithTag("voiceCompactClose").performClick()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
@@ -161,6 +173,30 @@ class VoiceModalNavigationUiTest {
             compose.runOnIdle { assertNull(call.registry.idlePresentation.value) }
             call.assertNeverStarted()
             screenshot("idle-closed.png")
+        } finally { close(call) }
+    }
+
+    @Test fun secondPresentationCannotReplaceThePendingFirstMessage() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = false) }
+        try {
+            host(call, "home")
+            compose.onNodeWithTag("openVoice").performClick()
+            awaitIdleSettings(call)
+            onMainWithin("request call twice through the shared owner") {
+                val first = call.attachments.last()
+                val second = call.attach()
+                assertTrue(first.controller === second.controller)
+                assertTrue(first.canStart())
+                first.controller.textDraft("Retain my first message")
+                var token: Long? = null
+                first.requestStartWithText { token = it }
+                assertNotNull(token)
+                second.requestStart { error("Must not replace the pending text-first start") }
+                first.permissionResult(requireNotNull(token), granted = false)
+                assertTrue(first.controller.state.value.permissionDenied)
+                assertEquals("Retain my first message", first.controller.state.value.textDraft)
+            }
+            call.assertNeverStarted()
         } finally { close(call) }
     }
 
@@ -256,6 +292,41 @@ class VoiceModalNavigationUiTest {
         } finally { close(call) }
     }
 
+    @Test fun reopeningTheBubbleKeepsTheBottomAnchorAndDisablesTheNativeEntrance() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false) }
+        try {
+            host(call, "home")
+            compose.onNodeWithTag("voiceInAppOverlay").assertIsDisplayed()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
+            compose.mainClock.advanceTimeBy(64L)
+            compose.waitForIdle()
+            val entrance = onMainWithin("read native entrance window") {
+                val window = requireNotNull(generateSequence(dialogView) { it.parent as? View }
+                    .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window)
+                assertEquals("The OS must not translate this dialog on entry", 0, window.attributes.windowAnimations)
+                nativeLayout().also {
+                    assertTrue("The target of the in-place fade is already docked",
+                        kotlin.math.abs(it.window.bottom - it.viewport.bottom) <= 2)
+                }
+            }
+            val entrancePanel = compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().boundsInRoot
+            screenshot("bubble-entry-fade.png")
+            compose.mainClock.advanceTimeBy(220L)
+            compose.waitForIdle()
+            assertModalOver("home")
+            assertEquals(entrance.window, onMainWithin("read settled entrance window") { nativeLayout().window })
+            val settledPanel = compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().boundsInRoot
+            assertEquals("The visible panel must not slide while its opacity changes",
+                settledPanel.top, entrancePanel.top, 1f)
+            screenshot("bubble-entry-settled.png")
+            call.assertRetained()
+        } finally {
+            compose.mainClock.autoAdvance = true
+            close(call)
+        }
+    }
+
     @Test fun shortWideModalAndResizedTextModeKeepNativeControlsAndComposerInsideTheCard() {
         val height = mutableStateOf(360.dp)
         val state = mutableStateOf(VoiceUiState(phase = VoicePhase.ACTIVE,
@@ -313,9 +384,9 @@ class VoiceModalNavigationUiTest {
                                 Text(if (base == "session") "Current coding session" else "Application home")
                                 Text("The current page remains under the voice card.")
                                 Button(onClick = {
-                                    nav.navigate(voiceRouteForRequest(active, idle?.launch, settingsOnly = true)) { launchSingleTop = true }
+                                    nav.navigate(voiceRouteForRequest(active, settingsOnly = true, idle = idle)) { launchSingleTop = true }
                                 }, modifier = Modifier.testTag("openSettings")) { Text("Assistant settings") }
-                                Button(onClick = { nav.navigate(voiceRouteForRequest(active)) { launchSingleTop = true } },
+                                Button(onClick = { nav.navigate(voiceRouteForRequest(active, idle = idle)) { launchSingleTop = true } },
                                     modifier = Modifier.testTag("openVoice")) { Text("Voice") }
                             }
                         }

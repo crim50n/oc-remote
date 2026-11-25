@@ -69,7 +69,7 @@ import dev.minios.ocremote.data.repository.SyncStatus
 import dev.minios.ocremote.data.sync.SyncConflictArea
 import dev.minios.ocremote.data.sync.SyncConflictSummary
 import dev.minios.ocremote.ui.components.AppCardShape
-import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.isAmoledTheme
@@ -576,12 +576,15 @@ fun SyncSettingsScreen(
     }
 
     if (showVersionDialog) {
-        AppDialog(onDismissRequest = { showVersionDialog = false }, modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(stringResource(R.string.sync_choose_version), style = MaterialTheme.typography.titleMedium)
+        AppSettingsDialog(
+            title = stringResource(R.string.sync_choose_version),
+            onDismissRequest = { showVersionDialog = false },
+            actions = {
+                AppSecondaryButton(onClick = { showVersionDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        ) {
                 Text(
                     stringResource(R.string.sync_choose_version_desc),
                     style = MaterialTheme.typography.bodyMedium,
@@ -606,13 +609,6 @@ fun SyncSettingsScreen(
                 ) {
                     Text(stringResource(R.string.sync_keep_local))
                 }
-                AppSecondaryButton(
-                    onClick = { showVersionDialog = false },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
         }
     }
 }

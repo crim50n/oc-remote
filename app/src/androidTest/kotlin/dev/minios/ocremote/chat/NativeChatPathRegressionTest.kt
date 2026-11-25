@@ -1,37 +1,73 @@
 package dev.minios.ocremote.chat
 
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager as AndroidClipboardManager
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputContentInfo
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutInfo
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.ViewCompat.getWindowInsetsController
+import androidx.core.content.FileProvider
+import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -43,11 +79,14 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.ANSWER_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.CACHED_MESSAGE
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.CACHED_TEXT
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.FOOTER_TEST_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.RECONNECTED_TITLE
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.RECOVERED_TEXT
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_JSON
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_PATH
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.REST_QUEUE_ID
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SSE_QUEUE_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.STREAMED_TEXT
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.TITLE
 import dev.minios.ocremote.data.api.MessageImageCache
@@ -72,7 +111,9 @@ import dev.minios.ocremote.domain.model.SseEvent
 import dev.minios.ocremote.ui.screens.chat.ChatScreen
 import dev.minios.ocremote.ui.screens.chat.ChatUiState
 import dev.minios.ocremote.ui.screens.chat.ChatViewModel
+import dev.minios.ocremote.ui.screens.chat.PendingInboxDelivery
 import dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry
+import dev.minios.ocremote.ui.screens.chat.conversationBodyMetrics
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import io.ktor.client.request.HttpRequestPipeline
 import kotlinx.coroutines.CancellationException
@@ -105,6 +146,9 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Native ChatScreen -> real ChatViewModel -> production REST/SSE/OkHttp -> loopback V2 peer.
@@ -115,6 +159,598 @@ import java.util.concurrent.CopyOnWriteArrayList
 @RunWith(AndroidJUnit4::class)
 class NativeChatPathRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun emptyComposerExpandsOnFirstTapWithSettingsAndAttachmentBelowText() {
+        val fixture = Fixture(initialDraft = "")
+        val visible = mutableStateOf(true)
+        val amoled = mutableStateOf(false)
+        val voiceReady = mutableStateOf(false)
+        val voiceLaunches = mutableListOf<dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch>()
+        val attach = compose.onNodeWithContentDescription(label(R.string.chat_attach))
+        val model = compose.onNodeWithText("Controlled fixture")
+        val assistant = compose.onNodeWithContentDescription(label(R.string.voice_control))
+        val microphone = compose.onNodeWithTag("chat-composer-dictation")
+        try {
+            fixture.start()
+            configureComposerActivity()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                OpenCodeTheme(darkTheme = amoled.value, dynamicColor = false, amoledDark = amoled.value) {
+                    if (visible.value) ChatScreen(
+                        onNavigateBack = {},
+                        isServerConnected = fixture.server.id in connected,
+                        onConnectServer = fixture::connectSse,
+                        voiceAssistantAvailable = voiceReady.value,
+                        onVoiceControl = { voiceLaunches += it },
+                        viewModel = fixture.vm,
+                    )
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            fixture.awaitReady { it.selectedModelId == "controlled" }
+            model.assertDoesNotExist()
+            attach.assertIsDisplayed()
+            microphone.assertIsDisplayed()
+            assistant.assertDoesNotExist()
+            compose.runOnIdle { voiceReady.value = true }
+            assistant.assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(SESSION_ID, voiceLaunches.single().sessionId) }
+            val fieldBounds = composer().fetchSemanticsNode().boundsInWindow
+            val attachBounds = attach.fetchSemanticsNode().boundsInWindow
+            assertTrue("Attach must be to the left of the idle field", attachBounds.center.x < fieldBounds.left)
+            assertTrue("Attach must be on the same row as the idle field",
+                attachBounds.center.y in fieldBounds.top..fieldBounds.bottom)
+            compose.onNodeWithTag("background-work-activity").assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.chat_tool_thinking)).assertDoesNotExist()
+            captureUi("chat-composer-idle-light.png", "captureComposerUi")
+
+            composer().performTouchInput { click() }
+            val decor = compose.activity.window.decorView
+            compose.waitUntil(TIMEOUT_MS) { ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
+            model.assertIsDisplayed()
+            val focusedField = composer().fetchSemanticsNode().boundsInWindow
+            assertTrue("Attachment must be below the focused text", attach.fetchSemanticsNode().boundsInWindow.center.y > focusedField.bottom)
+            assertTrue("Model must be below the focused text", model.fetchSemanticsNode().boundsInWindow.center.y > focusedField.bottom)
+            captureUi("chat-composer-focused-light.png", "captureComposerUi")
+            compose.runOnIdle { amoled.value = true }
+            captureUi("chat-composer-focused-amoled.png", "captureComposerUi", awaitBlackBackground = true)
+
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(TIMEOUT_MS) { ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == false }
+            compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText("Controlled fixture").fetchSemanticsNodes().isEmpty() }
+            composer().performTouchInput { click() }
+            model.assertIsDisplayed()
+            val draft = "Draft survives the expanded composer"
+            composer().performTextReplacement(draft)
+            fixture.awaitDraft(draft)
+            composer().assertTextEquals(draft)
+            microphone.assertIsDisplayed()
+            assistant.assertDoesNotExist()
+            compose.onNodeWithContentDescription(label(R.string.chat_send)).assertIsDisplayed()
+            attach.performClick()
+            val camera = compose.onNodeWithText(label(R.string.chat_attach_camera)).assertIsDisplayed()
+            val gallery = compose.onNodeWithText(label(R.string.chat_attach_photo)).assertIsDisplayed()
+            assertTrue(camera.fetchSemanticsNode().boundsInRoot.bottom < gallery.fetchSemanticsNode().boundsInRoot.top)
+            compose.onNodeWithText(label(R.string.chat_attach_title)).assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.chat_attach_location)).performScrollTo().assertIsDisplayed()
+            captureUi("chat-attachment-sheet-amoled.png", "captureComposerUi")
+            assertTrue(fixture.peer.requests.none { it.method == "POST" })
+        } finally {
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally { fixture.close() }
+        }
+    }
+
+    @Test
+    fun nativeImagePasteCreatesDraftAttachmentsWithoutChangingTextOrSending() {
+        val fixture = Fixture()
+        val visible = mutableStateOf(true)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val source = File.createTempFile("paste-test-", ".png", File(context.cacheDir, "workspace").apply {
+            check(mkdirs() || isDirectory)
+        })
+        val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        try {
+            source.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            bitmap.recycle()
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", source)
+        val clipboard = context.getSystemService(AndroidClipboardManager::class.java)
+        fun withConnection(block: (android.view.inputmethod.InputConnection, EditorInfo) -> Unit) {
+            compose.runOnIdle {
+                val root = WindowInspector.getGlobalWindowViews().single { it.hasWindowFocus() }
+                val focused = requireNotNull(root.findFocus())
+                val editor = EditorInfo()
+                block(requireNotNull(focused.onCreateInputConnection(editor)), editor)
+            }
+        }
+        try {
+            fixture.start()
+            configureComposerActivity()
+            compose.setContent {
+                if (visible.value) OpenCodeTheme(darkTheme = false) {
+                    ChatScreen(onNavigateBack = {}, isServerConnected = false, viewModel = fixture.vm)
+                }
+            }
+            fixture.awaitState { it.sessionLoaded && !it.isLoading }
+            composer().performTouchInput { click() }
+            val decor = compose.activity.window.decorView
+            compose.waitUntil(TIMEOUT_MS) {
+                ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+            // Use the actual input connection without Gboard independently moving the caret
+            // while its opening animation and composing-word heuristics are still running.
+            compose.runOnIdle { getWindowInsetsController(decor)?.hide(WindowInsetsCompat.Type.ime()) }
+            compose.waitUntil(TIMEOUT_MS) {
+                ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+            composer().assertTextEquals(SAVED_DRAFT)
+            composer().performSemanticsAction(SemanticsActions.SetSelection) { it(1, 4, false) }
+            val selectedText = SemanticsMatcher.expectValue(
+                SemanticsProperties.TextSelectionRange, androidx.compose.ui.text.TextRange(1, 4),
+            )
+            composer().assert(selectedText)
+            withConnection { connection, editor ->
+                assertTrue("The keyboard must see image MIME support",
+                    "image/*" in EditorInfoCompat.getContentMimeTypes(editor))
+                assertFalse(connection.commitContent(InputContentInfo(
+                    uri, ClipDescription("PDF", arrayOf("application/pdf")), null,
+                ), 0, null))
+                assertTrue(connection.commitContent(InputContentInfo(
+                    uri, ClipDescription("Screenshot", arrayOf("image/png")), null,
+                ), 0, null))
+            }
+            compose.waitUntil(TIMEOUT_MS) { fixture.vm.draftAttachmentUris.value.size == 1 }
+            composer().assertTextEquals(SAVED_DRAFT)
+            composer().assert(selectedText)
+            compose.onNodeWithContentDescription(label(R.string.composer_expand)).performClick()
+            val expanded = compose.onNodeWithTag("composer_fullscreen_text")
+            expanded.assertTextEquals(SAVED_DRAFT)
+            withConnection { connection, editor ->
+                assertTrue("image/*" in EditorInfoCompat.getContentMimeTypes(editor))
+                clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Screenshots", uri).apply {
+                    addItem(ClipData.Item(uri))
+                })
+                assertTrue("Android paste must call the attachment receiver",
+                    connection.performContextMenuAction(android.R.id.paste))
+            }
+            compose.waitUntil(TIMEOUT_MS) { fixture.vm.draftAttachmentUris.value.size == 3 }
+            expanded.assertTextEquals(SAVED_DRAFT)
+            compose.onNodeWithContentDescription(label(R.string.composer_collapse)).performClick()
+            assertTrue(source.delete())
+            assertTrue(fixture.vm.draftAttachmentUris.value.all { it.startsWith("data:image/") })
+            assertTrue(fixture.peer.requests.isEmpty())
+        } finally {
+            source.delete()
+            if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally { fixture.close() }
+        }
+    }
+
+    @Test
+    fun modelRowReasoningTargetsThatModelWithoutLeavingPickerOrSending() {
+        val fixture = Fixture(modelPickerChecks = true)
+        val visible = mutableStateOf(true)
+        val amoled = mutableStateOf(false)
+        val default = label(R.string.chat_default_variant)
+        val reasonerLevel = "chat-model-variant:fixture/reasoner"
+        val highOption = "chat-model-variant-option:fixture/reasoner/high"
+        fun expectSelection(model: String, variant: String?) {
+            compose.waitForIdle()
+            val state = fixture.vm.uiState.value
+            assertEquals("Selected model", model, state.selectedModelId)
+            assertEquals("Selected reasoning level", variant, state.selectedVariant)
+        }
+        try {
+            fixture.start()
+            configureComposerActivity()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                OpenCodeTheme(darkTheme = amoled.value, dynamicColor = false, amoledDark = amoled.value) {
+                    if (visible.value) ChatScreen(
+                        onNavigateBack = {},
+                        isServerConnected = fixture.server.id in connected,
+                        onConnectServer = fixture::connectSse,
+                        viewModel = fixture.vm,
+                    )
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            fixture.awaitReady { it.selectedModelId == "controlled" }
+            compose.onNodeWithText(default).assertDoesNotExist()
+            composer().performTouchInput { click() }
+            compose.onNodeWithText("Controlled fixture").performClick()
+            compose.onNodeWithText("Reasoner fixture").assertIsDisplayed()
+            compose.onNodeWithTag("chat-model-variant:fixture/plain").assertDoesNotExist()
+            captureUi("reasoning-model-picker-light.png", "captureReasoningUi")
+            compose.runOnIdle { amoled.value = true }
+            compose.onNodeWithTag(reasonerLevel).performTouchInput { click() }
+            compose.onNodeWithText("Low").assertDoesNotExist()
+            captureUi("reasoning-model-picker-amoled.png", "captureReasoningUi")
+            compose.onNodeWithTag(highOption).performClick()
+            expectSelection("reasoner", "high")
+            compose.onNodeWithTag(reasonerLevel).assertIsDisplayed()
+            compose.onNodeWithTag(highOption).assertDoesNotExist()
+
+            compose.onNodeWithTag(reasonerLevel).performClick()
+            compose.onNodeWithTag(highOption).assertIsSelected()
+            // The other model's row also says Default. Identify the option by its popup root.
+            compose.onNode(hasText(default) and hasAnyAncestor(isPopup())).performClick()
+            expectSelection("reasoner", null)
+            compose.onNodeWithTag(reasonerLevel).performClick()
+            compose.onNodeWithTag(highOption).performClick()
+            expectSelection("reasoner", "high")
+            assertTrue(fixture.peer.requests.none { it.method == "POST" })
+
+            compose.onNode(hasText("Reasoner fixture") and hasAnyAncestor(isDialog())).performClick()
+            compose.onNodeWithTag(reasonerLevel).assertDoesNotExist()
+            expectSelection("reasoner", "high")
+            composer().performTextReplacement(PROMPT)
+            compose.onNodeWithContentDescription(label(R.string.chat_send)).performClick()
+            compose.waitUntil(TIMEOUT_MS) { fixture.promptWrites() == 1 }
+            val change = fixture.peer.requests.single { it.method == "POST" && it.uri.path == "$SESSION_PATH/model" }
+            val model = fixture.json.parseToJsonElement(change.body).jsonObject.getValue("model").jsonObject
+            assertEquals("fixture", model.getValue("providerID").jsonPrimitive.content)
+            assertEquals("reasoner", model.getValue("id").jsonPrimitive.content)
+            assertEquals("high", model.getValue("variant").jsonPrimitive.content)
+        } finally {
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally { fixture.close() }
+        }
+    }
+
+    @Test
+    fun upstreamReviewAndHeightMatchedUserTextReceiveWindowTouchAtBothFooters() {
+        val review = InstrumentationRegistry.getInstrumentation().context.assets.open("chat/review.txt")
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val active = mutableStateOf<Fixture?>(null)
+        val clipboard = FooterClipboard()
+        compose.activityRule.scenario.onActivity {
+            it.enableEdgeToEdge()
+            it.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        compose.setContent {
+            active.value?.let { fixture ->
+                key(fixture.server.id) {
+                    val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                    OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                        // Observe exactly what Copy writes without a system clipboard overlay covering the next run.
+                        CompositionLocalProvider(LocalClipboardManager provides clipboard) {
+                            ChatScreen(
+                                onNavigateBack = {},
+                                isServerConnected = fixture.server.id in connected,
+                                onConnectServer = fixture::connectSse,
+                                viewModel = fixture.vm,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        fun <T> inChat(text: String, probe: () -> T): T {
+            val fixture = Fixture()
+            try {
+                fixture.peer.seedFooterTestInput(text)
+                fixture.start()
+                compose.runOnIdle { active.value = fixture }
+                compose.onNodeWithText(label(R.string.connect)).performSemanticsAction(SemanticsActions.OnClick)
+                fixture.awaitReady { it.hasText(FOOTER_TEST_ID, text) }
+                assertTrue("Probe must load the text from V2 REST history", fixture.historyReads() > 0)
+                return probe().also {
+                    assertFalse("Opening/canceling Revert must not write to the server",
+                        fixture.peer.requests.any { it.method == "POST" })
+                }
+            } finally {
+                try {
+                    compose.runOnIdle { active.value = null }
+                    compose.waitForIdle()
+                } finally {
+                    fixture.close()
+                }
+            }
+        }
+
+        val reviewResult = inChat(review) {
+            probeFooter("upstream review", review, REVIEW_TAIL, footerGeometry(REVIEW_TAIL), clipboard)
+        }
+        // Use ordinary, naturally wrapping prose, not fake spacer height or a markdown copy.
+        // Calibrate against the actual renderer at this window width, density and font scale.
+        val target = reviewResult.geometry
+        var sentenceCount = (target.height / target.lineHeight).roundToInt().coerceAtLeast(1)
+        var control: FooterProbe? = null
+        val tried = mutableMapOf<Int, Int>()
+        while (control == null && tried.size < 4 && sentenceCount !in tried) {
+            val text = buildString {
+                repeat(sentenceCount) { append(CONTROL_SENTENCES[it % CONTROL_SENTENCES.size]).append(' ') }
+                append(CONTROL_TAIL)
+            }
+            inChat(text) {
+                val bounds = footerGeometry(CONTROL_TAIL)
+                tried[sentenceCount] = bounds.height
+                val difference = abs(bounds.height - target.height)
+                if (difference <= target.lineHeight) {
+                    assertEquals("Both messages must use the same available bubble width", target.width, bounds.width)
+                    assertEquals("Both messages must use the same window height", target.windowHeight, bounds.windowHeight)
+                    assertTrue(
+                        "Footer positions must match in the two otherwise identical viewports: $target vs $bounds",
+                        (bounds.revert - target.revert).getDistance() <= target.positionTolerance &&
+                            (bounds.copy - target.copy).getDistance() <= target.positionTolerance,
+                    )
+                    control = probeFooter("height-matched ordinary text", text, CONTROL_TAIL, bounds, clipboard)
+                } else {
+                    val estimate = (sentenceCount * target.height.toFloat() / bounds.height).roundToInt()
+                    val direction = if (bounds.height < target.height) 1 else -1
+                    sentenceCount = (if (estimate == sentenceCount) estimate + direction else estimate)
+                        .coerceIn(1, 1024)
+                }
+            }
+        }
+        val controlResult = control ?: throw AssertionError(
+            "Could not match ordinary text to within one rendered body line: target=$target; sentences→height=$tried; " +
+                "review outcomes=$reviewResult",
+        )
+        assertTrue(
+            "Both native taps must reach the intended footer. SDK ${Build.VERSION.SDK_INT}: " +
+                "review=$reviewResult; ordinary=$controlResult",
+            reviewResult.passed && controlResult.passed,
+        )
+    }
+
+    private fun footerGeometry(tail: String): FooterGeometry {
+        val marker = compose.onNodeWithText(tail, substring = true, useUnmergedTree = true)
+        compose.waitUntil(TIMEOUT_MS) { marker.isDisplayed() }
+        val text = marker.fetchSemanticsNode()
+        val reverts = footerIcons(R.string.chat_revert)
+        val copies = footerIcons(R.string.chat_copy)
+        return compose.runOnIdle {
+            val textParents = parentsOf(text).toList()
+
+            fun closest(icons: List<SemanticsNode>): Pair<SemanticsNode, LayoutInfo> =
+                textParents.firstNotNullOfOrNull { ancestor ->
+                    icons.filter { icon ->
+                        parentsOf(icon).any { it === ancestor }
+                    }.singleOrNull()?.let { it to ancestor }
+                } ?: throw AssertionError("Could not identify a unique footer for '$tail'")
+
+            // Match to the tail's layout ancestors, not the last semantics node in the LazyColumn.
+            val (revert, bubble) = closest(reverts)
+            val (copy, copyBubble) = closest(copies)
+            assertTrue("Copy and Revert must belong to the same message as '$tail'", copyBubble === bubble)
+            val decor = compose.activity.window.decorView
+            val visible = Rect().also { decor.getWindowVisibleDisplayFrame(it) }
+            fun iconCenter(icon: SemanticsNode): Offset {
+                val coordinates = icon.layoutInfo.coordinates
+                val center = Offset(coordinates.size.width / 2f, coordinates.size.height / 2f)
+                val point = coordinates.localToScreen(center)
+                assertTrue("Icon center for '$tail' must be on screen: $point outside $visible",
+                    visible.contains(point.x.toInt(), point.y.toInt()))
+                assertTrue("Icon must be below the laid-out content for '$tail'",
+                    coordinates.localToWindow(center).y >= text.boundsInWindow.bottom)
+                return point
+            }
+            with(bubble.density) {
+                FooterGeometry(
+                    height = bubble.height,
+                    width = bubble.width,
+                    windowHeight = decor.height,
+                    lineHeight = conversationBodyMetrics("medium").second.toPx(),
+                    positionTolerance = 2.dp.toPx(),
+                    revert = iconCenter(revert),
+                    copy = iconCenter(copy),
+                )
+            }
+        }
+    }
+
+    private fun footerIcons(id: Int) =
+        compose.onAllNodesWithContentDescription(label(id), useUnmergedTree = true).fetchSemanticsNodes()
+
+    private fun parentsOf(node: SemanticsNode) = generateSequence(node.layoutInfo) { it.parentInfo }
+
+    private fun probeFooter(
+        name: String,
+        text: String,
+        tail: String,
+        bounds: FooterGeometry,
+        clipboard: FooterClipboard,
+    ): FooterProbe {
+        assertTrue("$name must be a single bubble taller than the viewport: $bounds", bounds.height > bounds.windowHeight)
+        compose.runOnIdle { clipboard.writes.clear() }
+        val confirmation = compose.onNodeWithText(label(R.string.chat_revert_title))
+        confirmation.assertDoesNotExist()
+        nativeTap(bounds.revert)
+        val opened = confirmation.isDisplayed()
+        val noCopyOnRevert = compose.runOnIdle { clipboard.writes.isEmpty() }
+        if (opened) {
+            compose.onNodeWithText(label(R.string.cancel)).performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(TIMEOUT_MS) { compose.runOnUiThread { compose.activity.hasWindowFocus() } }
+        }
+        compose.runOnIdle { clipboard.writes.clear() }
+        nativeTap(footerGeometry(tail).copy)
+        val exactCopy = compose.runOnIdle { clipboard.writes.size == 1 && clipboard.writes.single().text == text }
+        val copied = exactCopy && compose.onNodeWithText(label(R.string.chat_copied_clipboard)).isDisplayed() &&
+            !confirmation.isDisplayed()
+        return FooterProbe(bounds, opened, copiedOnRevert = !noCopyOnRevert, copiedExactlyOnce = copied).also {
+            val metrics = compose.activity.resources.displayMetrics
+            Log.i("ChatFooterTouchTest", "$name sdk=${Build.VERSION.SDK_INT} dpi=${metrics.densityDpi} " +
+                "fontScale=${compose.activity.resources.configuration.fontScale}: $it")
+        }
+    }
+
+    private fun nativeTap(point: Offset) {
+        // Compose 1.7.6 performTouchInput dispatches directly to AndroidComposeView.
+        // Inject screen coordinates through Android's window/input dispatcher instead.
+        val input = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val downTime = SystemClock.uptimeMillis()
+        val finger = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        val contact = MotionEvent.PointerCoords().apply { x = point.x; y = point.y; size = 0.08f }
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            contact.pressure = if (action == MotionEvent.ACTION_DOWN) 1f else 0f
+            val event = MotionEvent.obtain(
+                downTime, SystemClock.uptimeMillis(), action, 1, arrayOf(finger), arrayOf(contact),
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+            )
+            try {
+                assertTrue("Android could not inject action $action at $point", input.injectInputEvent(event, true))
+            } finally {
+                event.recycle()
+            }
+            if (action == MotionEvent.ACTION_DOWN) SystemClock.sleep(40) // A short finger contact, not a long press.
+        }
+        compose.waitForIdle()
+    }
+
+    private class FooterClipboard : ClipboardManager {
+        val writes = mutableListOf<AnnotatedString>()
+        override fun getText() = writes.lastOrNull()
+        override fun setText(annotatedString: AnnotatedString) {
+            writes += annotatedString
+        }
+    }
+
+    private data class FooterProbe(
+        val geometry: FooterGeometry,
+        val revertOpened: Boolean,
+        val copiedOnRevert: Boolean,
+        val copiedExactlyOnce: Boolean,
+    ) {
+        val passed get() = revertOpened && !copiedOnRevert && copiedExactlyOnce
+    }
+
+    private data class FooterGeometry(
+        val height: Int,
+        val width: Int,
+        val windowHeight: Int,
+        val lineHeight: Float,
+        val positionTolerance: Float,
+        val revert: Offset,
+        val copy: Offset,
+    )
+
+    @Test
+    fun pendingStatusAppearsOncePerMessageAndTargetsOnlyItsLiveInboxItem() {
+        val fixture = Fixture()
+        val visible = mutableStateOf(true)
+        val queuedText = "Review the pending build summary when the current run finishes."
+        val steerText = "Include the API changes in the summary for this run."
+        val queue = PendingInboxDelivery.QUEUE
+        val steer = PendingInboxDelivery.STEER
+        try {
+            fixture.start()
+            fixture.peer.seedRestQueue(queuedText)
+            compose.activityRule.scenario.onActivity { it.enableEdgeToEdge() }
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                    if (visible.value) ChatScreen(
+                        onNavigateBack = {},
+                        isServerConnected = fixture.server.id in connected,
+                        onConnectServer = fixture::connectSse,
+                        viewModel = fixture.vm,
+                    )
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            fixture.awaitReady { state ->
+                state.messages.any { it.message.id == REST_QUEUE_ID && it.pendingInboxDelivery == queue }
+            }
+            fixture.peer.emitExternalSteer(steerText)
+            fixture.awaitState { state ->
+                state.sessionStatus is SessionStatus.Busy &&
+                    state.messages.any { it.message.id == SSE_QUEUE_ID && it.pendingInboxDelivery == steer }
+            }
+            awaitDisplayedText(steerText)
+            compose.onNodeWithText(queuedText).assertIsDisplayed()
+            assertEquals(1, compose.onAllNodesWithText(queuedText).fetchSemanticsNodes().size)
+            assertEquals(1, compose.onAllNodesWithText(steerText).fetchSemanticsNodes().size)
+            compose.onNodeWithText(compose.activity.getString(R.string.chat_inbox_title, 2)).assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.chat_tool_thinking)).assertIsDisplayed()
+            capturePendingUi("timeline")
+
+            compose.onNodeWithText(label(R.string.chat_inbox_queue)).performClick()
+            compose.onNodeWithText(label(R.string.chat_inbox_send_to_current_run)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.chat_inbox_cancel)).assertIsDisplayed()
+            capturePendingUi("menu")
+            compose.onNodeWithText(label(R.string.chat_inbox_send_to_current_run)).performClick()
+            compose.waitForIdle()
+            assertTrue(fixture.peer.externalQueueMutation.await(5, TimeUnit.SECONDS))
+            compose.onNodeWithText(label(R.string.chat_inbox_queue)).assertIsNotEnabled()
+            compose.runOnIdle { fixture.vm.updateInboxItem(REST_QUEUE_ID, queue, cancel = true) { } }
+            assertTrue(fixture.peer.requests.none { it.method == "DELETE" })
+            fixture.peer.releaseQueueMutation()
+            fixture.awaitState { state ->
+                state.messages.count { it.pendingInboxDelivery == steer } == 2
+            }
+            compose.waitUntil(TIMEOUT_MS) { fixture.vm.inboxActions.value.isEmpty() }
+            compose.runOnIdle { fixture.vm.updateInboxItem(REST_QUEUE_ID, queue, cancel = false) { } }
+            assertEquals(1, fixture.peer.requests.count { it.method == "PATCH" })
+
+            // The two messages now have identical labels, but the lower one's menu must use its own ID.
+            compose.onAllNodesWithText(label(R.string.chat_inbox_current_run))[1].performClick()
+            compose.onNodeWithText(label(R.string.chat_inbox_move_to_queue)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.chat_inbox_cancel)).performClick()
+            compose.waitForIdle() // The shared dropdown dispatches after its exit animation.
+            fixture.awaitState { state -> state.messages.none { it.message.id == SSE_QUEUE_ID } }
+            compose.onNodeWithText(steerText).assertDoesNotExist()
+            compose.onNodeWithText(queuedText).assertIsDisplayed()
+            assertEquals("$SESSION_PATH/inbox/$SSE_QUEUE_ID", fixture.peer.requests.single { it.method == "DELETE" }.uri.path)
+            compose.runOnIdle { fixture.vm.updateInboxItem(SSE_QUEUE_ID, steer, cancel = true) { } }
+            assertEquals(1, fixture.peer.requests.count { it.method == "DELETE" })
+
+            compose.onNodeWithText(label(R.string.chat_inbox_current_run)).performClick()
+            fixture.peer.dropSse()
+            fixture.awaitTransportClosed()
+            compose.onNodeWithText(label(R.string.chat_inbox_current_run)).assertIsNotEnabled()
+            compose.onNodeWithText(label(R.string.chat_inbox_cancel)).assertDoesNotExist()
+            compose.runOnIdle { fixture.vm.updateInboxItem(REST_QUEUE_ID, steer, cancel = true) { } }
+            assertEquals(1, fixture.peer.requests.count { it.method == "DELETE" })
+            fixture.assertHealthy()
+        } finally {
+            fixture.peer.releaseQueueMutation()
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally { fixture.close() }
+        }
+    }
+
+    private fun capturePendingUi(name: String) {
+        captureUi("inline-inbox-$name.png", "capturePendingUi")
+    }
+
+    private fun captureUi(filename: String, flag: String, awaitBlackBackground: Boolean = false) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (InstrumentationRegistry.getArguments().getString(flag) != "true") return
+        compose.waitForIdle()
+        if (awaitBlackBackground) {
+            compose.waitUntil(TIMEOUT_MS) {
+                val frame = instrumentation.uiAutomation.takeScreenshot() ?: return@waitUntil false
+                try {
+                    frame.getPixel(frame.width / 2, frame.height / 3) == android.graphics.Color.BLACK
+                } finally {
+                    frame.recycle()
+                }
+            }
+        }
+        val image = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            File(instrumentation.targetContext.cacheDir, filename).outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally {
+            image.recycle()
+        }
+    }
 
     @Test
     fun preferenceTogglesKeepRealChatDraftAndCoreMenuAcrossLightDarkAndAmoled() {
@@ -236,7 +872,10 @@ class NativeChatPathRegressionTest {
                 fixture.reducer.messages.value[SESSION_ID].orEmpty().any { it.id == messageId })
             assertTrue("Admission must pass through the production SSE parser",
                 fixture.received.value.any { (it.event as? SseEvent.PromptEnqueued)?.messageId == messageId })
-            composer().assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+            val emptyField = hasSetTextAction() and SemanticsMatcher.expectValue(
+                SemanticsProperties.EditableText, AnnotatedString(""),
+            )
+            compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(emptyField).fetchSemanticsNodes().size == 1 }
 
             fixture.peer.startAnswer()
             fixture.awaitState { state ->
@@ -322,10 +961,17 @@ class NativeChatPathRegressionTest {
         compose.onNodeWithText(text).assertIsDisplayed()
     }
 
-    private class Fixture {
+    private fun configureComposerActivity() {
+        compose.activityRule.scenario.onActivity {
+            it.enableEdgeToEdge()
+            it.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+    }
+
+    private class Fixture(modelPickerChecks: Boolean = false, private val initialDraft: String = SAVED_DRAFT) {
         private val context = IsolatedContext(InstrumentationRegistry.getInstrumentation().targetContext)
         val json = NetworkModule.provideJson()
-        val peer = NativeChatLoopbackServer(json)
+        val peer = NativeChatLoopbackServer(json, modelPickerChecks)
         val server = ServerConfig("native-chat-${UUID.randomUUID()}", peer.url, name = "Native loopback")
         val conn = ServerConnection.from(server.url, server.username, server.password)
         val connections = ServerConnectionStateRepository()
@@ -357,7 +1003,7 @@ class NativeChatPathRegressionTest {
             settings.setReadingAutoHide(false)
             settings.setReadingHideStatus(false)
             val key = "${server.id}:$SESSION_ID"
-            drafts.saveDraft(key, Draft(text = SAVED_DRAFT))
+            drafts.saveDraft(key, Draft(text = initialDraft))
             connections.updateConfigurations(listOf(server))
             events.setSessions(server.id, listOf(V2Protocol.session(json, json.parseToJsonElement(SESSION_JSON).jsonObject)))
             reducer.mergeMessages(SESSION_ID, listOf(requireNotNull(
@@ -541,6 +1187,14 @@ class NativeChatPathRegressionTest {
 
     private companion object {
         const val TIMEOUT_MS = 15_000L
+        const val REVIEW_TAIL = "AVOID flattery"
+        const val CONTROL_TAIL = "This concludes the delivery update."
+        val CONTROL_SENTENCES = listOf(
+            "The shipment has left the depot.",
+            "The boxes contain spare parts.",
+            "The labels show their contents.",
+            "Please record the arrival time.",
+        )
         const val SAVED_DRAFT = "Saved draft before opening chat"
         const val PROMPT = "Native composer request with controlled admission"
         const val RECONNECT_DRAFT = "Keep this draft across stream loss"

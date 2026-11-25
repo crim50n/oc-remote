@@ -22,6 +22,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class V2SseEventParserTest {
+    @Test fun backgroundShellJobUpdatePromptsReconciliationForItsParentToo() {
+        fun update(kind: String) = parseV2SseEvent(
+            json.parseToJsonElement("""{"type":"experimental.job.updated","data":{"info":{"kind":"$kind","sessionID":"child"}}}""")
+                .jsonObject, json,
+        )
+        assertEquals(SseEvent.SessionDetailsChanged(null), update("shell"))
+        assertEquals(null, update("subagent"))
+    }
+
     @Test fun skillActivationPreservesItsSyntheticMessage() {
         val event = parseV2SseEvent(json.parseToJsonElement("""{"id":"evt_skill1","type":"session.skill.activated","created":1000,"data":{"sessionID":"s","id":"skill-id","name":"review","text":"Instructions"}}""").jsonObject, json) as SseEvent.SkillActivated
         assertEquals("msg_skill1", event.message.info.id)

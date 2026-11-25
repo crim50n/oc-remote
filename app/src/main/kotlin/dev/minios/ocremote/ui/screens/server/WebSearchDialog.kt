@@ -1,9 +1,7 @@
 package dev.minios.ocremote.ui.screens.server
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -18,9 +16,11 @@ import dev.minios.ocremote.domain.model.FeatureAvailability
 import dev.minios.ocremote.domain.model.WebSearchResult
 import dev.minios.ocremote.logging.AppLogger as Log
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
-import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
+import dev.minios.ocremote.ui.components.AppPrimaryButton
+import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.screens.chat.TerminalKeyboardInput
@@ -34,10 +34,12 @@ fun WebSearchDialog(state: WebSearchUiState, controller: WebSearchController, co
     val provider = state.providers.firstOrNull { it.id == state.selectedProviderId }
     val providerLabel = if (state.selectedProviderId == null) stringResource(R.string.websearch_provider_default)
         else provider?.let { it.name.ifBlank { it.id } } ?: state.selectedProviderId
-    AppDialog(onDismissRequest = controller::close) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.websearch_title), style = MaterialTheme.typography.titleLarge)
+    AppSettingsDialog(
+        title = stringResource(R.string.websearch_title),
+        onDismissRequest = controller::close,
+        actions = { AppSecondaryButton(onClick = controller::close) { Text(stringResource(R.string.close)) } },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.websearch_scope), style = MaterialTheme.typography.bodySmall)
             if (!connected) Text(stringResource(R.string.chat_server_disconnected))
             if (state.busy) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
@@ -68,7 +70,7 @@ fun WebSearchDialog(state: WebSearchUiState, controller: WebSearchController, co
             if (state.providerMissing) Text(stringResource(R.string.websearch_provider_missing),
                 color = MaterialTheme.colorScheme.error)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = controller::search, enabled = connected && state.canSearch) {
+                AppPrimaryButton(onClick = controller::search, enabled = connected && state.canSearch) {
                     Text(stringResource(R.string.websearch_search))
                 }
                 TextButton(onClick = controller::refresh, enabled = connected && !state.busy) {
@@ -98,7 +100,6 @@ fun WebSearchDialog(state: WebSearchUiState, controller: WebSearchController, co
                     }
                 }
             }
-            TextButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
         }
     }
 }

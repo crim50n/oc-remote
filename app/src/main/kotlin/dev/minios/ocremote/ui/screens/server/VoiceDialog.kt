@@ -11,6 +11,8 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -19,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -99,6 +103,22 @@ fun VoiceScreen(
             else { permissionToken = null; viewModel.notificationsDenied(token) }
         }
     }
+    fun startCall(sendDraft: Boolean) {
+        if (permissionToken != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val onPermission: (Long) -> Unit = { token ->
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                viewModel.foregroundStopped()
+            } else {
+                attempted = true
+                if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context,
+                        Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    permissionToken = token
+                    notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else microphonePermission(token)
+            }
+        }
+        if (sendDraft) viewModel.requestStartWithText(onPermission) else viewModel.requestStart(onPermission)
+    }
     fun close() { permissionToken = null; viewModel.close(); onNavigateBack() }
     fun collapse() { permissionToken = null; viewModel.collapsePresentation(); onNavigateBack() }
     fun closeAssistant() { permissionToken = null; viewModel.closePresentation(); onNavigateBack() }
@@ -149,21 +169,9 @@ fun VoiceScreen(
                 onSpeaker = viewModel.controller::toggleSpeaker,
                 onTextChanged = viewModel.controller::textDraft,
                 onSendText = { viewModel.controller.sendText() },
+                onStartWithText = { startCall(sendDraft = true) },
                 onEnd = { permissionToken = null; attempted = true; viewModel.end() },
-                onStart = {
-                    viewModel.requestStart { token ->
-                        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                            viewModel.foregroundStopped()
-                        } else {
-                            attempted = true
-                            if (android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context,
-                                    Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                                permissionToken = token
-                                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else microphonePermission(token)
-                        }
-                    }
-                },
+                onStart = { startCall(sendDraft = false) },
                 onOpenSession = {
                     viewModel.requestSessionLaunch()?.let { launch ->
                         viewModel.foregroundStopped()
@@ -179,12 +187,17 @@ fun VoiceScreen(
 @Composable
 internal fun VoiceModalFrame(content: @Composable () -> Unit) {
     val visibleWindow = rememberVoiceModalViewport()
+    val opacity = remember { Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(placed) { if (placed) opacity.animateTo(1f, tween(160)) }
     // Wrap the actual card instead of filling the dialog window: a press on the exposed
     // session stays outside this content and reaches Navigation's normal dismiss handler.
     BoxWithConstraints(Modifier.widthIn(max = minOf(560.dp, visibleWindow.width)).fillMaxWidth(0.94f)) {
         val availableHeight = minOf(maxHeight, visibleWindow.height)
         val panelHeight = (availableHeight * 0.86f).coerceAtMost(720.dp)
-        Surface(Modifier.fillMaxWidth().heightIn(max = panelHeight).testTag("voiceModalPanel"),
+        Surface(Modifier.fillMaxWidth().heightIn(max = panelHeight).testTag("voiceModalPanel")
+            .onGloballyPositioned { placed = true }
+            .graphicsLayer { alpha = opacity.value },
             shape = AppDialogShape, color = appDialogContainerColor(), border = appAmoledBorder(),
             tonalElevation = appDialogElevation()) {
             content()
@@ -203,6 +216,9 @@ private fun rememberVoiceModalViewport(): DpSize {
         val window = view.voiceDialogWindow()
         val previousMode = window?.attributes?.softInputMode
         val previousGravity = window?.attributes?.gravity
+        // Compose Dialog otherwise inherits the OEM's window entrance, which can slide in from
+        // above even for a bottom-aligned card. This window uses the in-place fade instead.
+        window?.setWindowAnimations(0)
         // Keep the wrap-content native window anchored to the resized viewport bottom.
         // A full-height Compose wrapper would steal the native outside-dismiss region.
         window?.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)

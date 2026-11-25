@@ -54,15 +54,19 @@ internal fun VoiceCallSurface(
     elapsedSeconds: Long = 0L,
     confirmationPending: Boolean = false,
     modifier: Modifier = Modifier,
+    onStartWithText: () -> Unit = {},
 ) {
     key(setup.launch, state.callGeneration) {
         val placement = orbPlacement ?: rememberSaveable(saver = VoiceOrbPlacement.Saver) { VoiceOrbPlacement() }
         var expanded by placement.reveal
         val active = state.phase == VoicePhase.ACTIVE
         val inCall = state.phase in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)
+        val canComposeBeforeCall = state.isPreCall && (canStart || pendingStart ||
+            setup.preferencesLoaded && setup.preferredModel != null && state.credentialReady)
+        var preCallExpanded by rememberSaveable(state.isPreCall) { mutableStateOf(false) }
         val messages = remember(state.transcript) { visibleVoiceTranscript(state.transcript) }
         val canExpand = active || messages.isNotEmpty() || showBackendAnswers && state.backendAnswers.any { it.text.isNotBlank() }
-        val textMode = canExpand && expanded > 0f
+        val textMode = if (canComposeBeforeCall) preCallExpanded else canExpand && expanded > 0f
         val focus = LocalFocusManager.current
         var observedTextSentCount by remember { mutableLongStateOf(state.textSentCount) }
         LaunchedEffect(state.textSentCount) {
@@ -70,21 +74,14 @@ internal fun VoiceCallSurface(
             observedTextSentCount = state.textSentCount
         }
         LaunchedEffect(active) { if (!active) focus.clearFocus() }
-        val sound by audioLevels?.collectAsState() ?: remember { mutableStateOf(VoiceAudioLevels()) }
+        val sound = audioLevels?.collectAsState()?.value ?: VoiceAudioLevels()
+        val mode = voiceOrbMode(state.phase, state.muted, sound, state.assistantWorking || state.textSending,
+            confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),
+            standby = state.liveStandby)
         val status = stringResource(when {
             pendingStart -> R.string.voice_start_pending
-            state.phase == VoicePhase.CONNECTING -> R.string.voice_connecting
-            state.phase == VoicePhase.STOPPING -> R.string.voice_stopping
-            state.phase == VoicePhase.LOADING -> R.string.voice_loading
-            active && (confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty()) ->
-                R.string.subagent_status_waiting
-            active && state.muted -> R.string.voice_muted
-            active && state.liveStandby -> R.string.voice_standby_short
-            active && sound.assistant > 0.07f -> R.string.voice_speaking_short
-            active && (state.assistantWorking || state.textSending) -> R.string.chat_thinking
-            active -> R.string.voice_listening_short
-            attempted -> R.string.voice_call_ended
-            else -> R.string.voice_ready_session
+            attempted && state.phase == VoicePhase.IDLE -> R.string.voice_call_ended
+            else -> mode.statusLabel(state.phase)
         })
         val title = setup.sessionTitle?.takeIf { it.isNotBlank() } ?: setup.launch?.sessionId
             ?: stringResource(R.string.voice_scope_global_title)
@@ -93,24 +90,33 @@ internal fun VoiceCallSurface(
             val composerLines = if (maxHeight < 380.dp) 1 else 3
             VoiceCompactCallPanel(
                 state = state, title = title, status = status, elapsedSeconds = elapsedSeconds,
-                audioLevels = audioLevels, onMute = onMute, onEnd = onEnd,
-                onOpen = { focus.clearFocus(); expanded = if (textMode) 0f else 1f },
+                audioLevels = sound, onMute = onMute, onEnd = onEnd,
+                onOpen = {
+                    focus.clearFocus()
+                    if (canComposeBeforeCall) preCallExpanded = !textMode
+                    else expanded = if (textMode) 0f else 1f
+                },
                 onCollapse = onCollapse, onClose = onClose,
                 confirmationPending = confirmationPending,
-                openEnabled = canExpand, textExpanded = textMode,
+                openEnabled = canComposeBeforeCall || canExpand, textExpanded = textMode,
                 canStart = canStart, pendingStart = pendingStart, attempted = attempted,
-                onStart = onStart, onSpeaker = onSpeaker,
+                onStart = { focus.clearFocus(); onStart() }, onSpeaker = onSpeaker,
                 onOpenSession = onOpenCoding.takeIf { chatEnabled },
                 headerActions = {
                     VoiceCallSettings(state, showBackendAnswers, onShowBackendAnswers, onSetup)
                 },
             ) {
                 VoiceCallNotices(state, setup, canStart, inCall, pendingStart, onSetup, onOpenSession)
-                if (textMode) {
+                if (textMode && (!canComposeBeforeCall || canExpand)) {
                     HorizontalDivider(Modifier.padding(top = 6.dp))
                     VoiceCallMessages(state, fontSize, compactMessages,
                         Modifier.fillMaxWidth().weight(1f), showBackendAnswers)
-                    // The transcript remains reviewable after hangup; editing belongs only to ACTIVE.
+                }
+                if (textMode && canComposeBeforeCall) {
+                    VoiceTextComposer(state.copy(textProblem = null), onTextChanged,
+                        onSend = { focus.clearFocus(); onStartWithText() },
+                        maxLines = composerLines, preCall = true, canStart = canStart, pendingStart = pendingStart)
+                } else if (textMode) {
                     VoiceTextComposer(state.copy(textProblem = null), onTextChanged, onSendText,
                         maxLines = composerLines)
                 }
@@ -126,7 +132,7 @@ internal fun VoiceCompactCallPanel(
     title: String,
     status: String,
     elapsedSeconds: Long,
-    audioLevels: StateFlow<VoiceAudioLevels>?,
+    audioLevels: VoiceAudioLevels = VoiceAudioLevels(),
     onMute: () -> Unit,
     onEnd: () -> Unit,
     onOpen: () -> Unit,
@@ -166,8 +172,8 @@ internal fun VoiceCompactCallPanel(
             }
             IconToggleButton(checked = textExpanded, onCheckedChange = { onOpen() }, enabled = openEnabled,
                 modifier = Modifier.size(48.dp).testTag("voiceCompactOpenConversation")) {
-                Icon(if (textExpanded) Lucide.ChevronUp else Lucide.MessageSquare,
-                    stringResource(R.string.voice_open_conversation),
+                Icon(if (textExpanded) Lucide.ArrowDownToLine else Lucide.MessageSquare,
+                    stringResource(if (textExpanded) R.string.chat_collapse else R.string.voice_open_conversation),
                     tint = if (!openEnabled) LocalContentColor.current else if (textExpanded)
                         MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -188,20 +194,20 @@ internal fun VoiceCompactCallPanel(
                     confirming = confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),
                     standby = state.liveStandby)
             }
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(status, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("voiceCallStatus").semantics { liveRegion = LiveRegionMode.Polite })
-                Text("%02d:%02d".format(elapsedSeconds / 60L, elapsedSeconds % 60L),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("voiceCallElapsed"))
-            }
-            IconButton(onClick = onMute, enabled = state.phase == VoicePhase.ACTIVE,
-                modifier = Modifier.size(48.dp).testTag("voiceCompactMute")) {
+            Text("%02d:%02d".format(elapsedSeconds / 60L, elapsedSeconds % 60L),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).testTag("voiceCallElapsed"))
+            IconToggleButton(checked = state.muted, onCheckedChange = { onMute() }, enabled = state.canToggleMute,
+                modifier = Modifier.size(48.dp).testTag("voiceCompactMute"),
+                colors = IconButtonDefaults.iconToggleButtonColors(checkedContentColor = MaterialTheme.colorScheme.primary)) {
                 Icon(if (state.muted) Lucide.MicOff else Lucide.Mic, muteLabel)
             }
             FilledIconButton(onClick = if (ending) onEnd else onStart,
                 enabled = if (ending) state.phase != VoicePhase.STOPPING else canStart,
-                modifier = Modifier.size(48.dp).testTag("voiceCompactEnd").semantics { stateDescription = status },
+                modifier = Modifier.size(48.dp).testTag("voiceCompactEnd").semantics {
+                    stateDescription = status
+                    liveRegion = LiveRegionMode.Polite
+                },
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = if (ending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     contentColor = if (ending) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary)) {
@@ -216,7 +222,7 @@ internal fun VoiceCompactCallPanel(
 @Composable
 private fun VoiceSpeakerControl(state: VoiceUiState, onSpeaker: () -> Unit) {
     val speakerLabel = stringResource(when {
-        !state.canToggleSpeaker && !state.speakerAvailable -> R.string.voice_speaker_unavailable
+        state.phase == VoicePhase.ACTIVE && !state.speakerAvailable -> R.string.voice_speaker_unavailable
         state.speaker -> R.string.voice_speaker_off
         else -> R.string.voice_speaker_on
     })
@@ -226,7 +232,7 @@ private fun VoiceSpeakerControl(state: VoiceUiState, onSpeaker: () -> Unit) {
         else -> R.string.voice_audio_automatic
     })
     IconToggleButton(checked = state.speaker, onCheckedChange = { onSpeaker() },
-        enabled = state.phase == VoicePhase.ACTIVE && state.canToggleSpeaker,
+        enabled = state.canToggleSpeaker,
         modifier = Modifier.size(48.dp).testTag("voiceCompactSpeaker")
             .semantics { selected = state.speaker; stateDescription = outputLabel }) {
         Icon(if (state.headphones && !state.speaker) Lucide.Headphones else Lucide.Volume2, speakerLabel)
@@ -339,16 +345,6 @@ private fun VoiceCallNotices(
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             Icon(Lucide.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    }
-    if (state.phase == VoicePhase.ACTIVE && (state.liveStandby || !state.liveCommandsReady)) {
-        val hint = when {
-            state.muted -> R.string.voice_standby_muted
-            !state.liveCommandsReady -> R.string.voice_standby_waiting_for_speech
-            else -> R.string.voice_standby_ready
-        }
-        Text(stringResource(hint), Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-            .testTag("voiceStandbyHint"), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     // Required approvals stay directly accessible, not hidden behind the error-details dialog.
     if (hasInput) {

@@ -9,7 +9,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.minios.ocremote.logging.AppLogger as Log
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -19,6 +23,15 @@ private val Context.voicePreferencesStore by preferencesDataStore("voice_prefere
 @Singleton
 class VoicePreferences internal constructor(private val store: DataStore<Preferences>) {
     @Inject constructor(@ApplicationContext context: Context) : this(context.voicePreferencesStore)
+
+    // Observe only the saved audio selection, without running the voice setup hydration or migration.
+    internal val hasAudioModel = store.data
+        .map { values -> values[PHONE_MODEL]?.let(::supportedLivePhoneModel) == true }
+        .catch {
+            Log.e("Voice", "Unable to inspect saved voice model preference")
+            emit(false)
+        }
+        .distinctUntilChanged()
 
     suspend fun read(): VoicePreferenceSelection {
         val saved = store.data.first()

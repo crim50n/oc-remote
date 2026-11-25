@@ -86,7 +86,7 @@ class ChatSessionMenuTest {
             compose.onNodeWithText(label).assert(hasAnyAncestor(hasScrollAction() and overflowing))
         }
         text(R.string.gui_prototype_title).performScrollTo().assertIsDisplayed()
-        text(R.string.chat_attach).performScrollTo().assertIsDisplayed()
+        text(R.string.chat_attach).assertDoesNotExist()
         text(R.string.menu_export_session).assertExists()
         text(R.string.schedules_title).assertDoesNotExist()
         text(R.string.artifacts_title).assertDoesNotExist()
@@ -109,8 +109,8 @@ class ChatSessionMenuTest {
                 }
             }
         }
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertCountEquals(3)
-        text(R.string.voice_control).assertIsEnabled()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertCountEquals(2)
+        text(R.string.voice_control).assertDoesNotExist()
         text(R.string.menu_copy_session_id).assertIsNotEnabled()
         text(R.string.menu_copy_session_link).assertDoesNotExist()
         text(R.string.session_link_unavailable).assertDoesNotExist()
@@ -192,7 +192,6 @@ class ChatSessionMenuTest {
         }
         val routes = listOf(
             R.string.menu_copy_session_id to SessionMenuAction.COPY_ID,
-            R.string.chat_attach to SessionMenuAction.ATTACH,
             R.string.menu_compress_images to SessionMenuAction.COMPRESS_IMAGES,
             R.string.side_question_title to SessionMenuAction.GENERATE_CONTEXT,
             R.string.menu_workspace_files to SessionMenuAction.FILES,

@@ -9,7 +9,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
@@ -22,7 +21,7 @@ import com.composables.icons.lucide.X
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.FeatureAvailability
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
-import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -32,16 +31,19 @@ internal fun LegacyDiagnosticsDialog(
     connected: Boolean,
 ) {
     val clipboard = LocalClipboardManager.current
-    AppDialog(onDismissRequest = controller::close, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.legacy_diagnostics_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+    AppSettingsDialogLayout(
+        title = stringResource(R.string.legacy_diagnostics_title),
+        onDismissRequest = controller::close,
+        actions = {
             IconButton(onClick = controller::refresh, enabled = connected && !state.loading && state.canRead) {
                 Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh))
             }
             IconButton(onClick = controller::close) { Icon(Lucide.X, stringResource(R.string.close)) }
-        }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        },
+    ) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Text(stringResource(R.string.legacy_diagnostics_description), style = MaterialTheme.typography.bodySmall)
                 if (!connected) Text(stringResource(R.string.chat_server_disconnected), color = MaterialTheme.colorScheme.error)

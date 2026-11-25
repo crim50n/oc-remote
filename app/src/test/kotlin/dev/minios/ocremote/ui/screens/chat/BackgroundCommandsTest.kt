@@ -422,4 +422,154 @@ class BackgroundCommandsTest {
         assertTrue(limited.state.value.refreshFailed)
         assertFalse(limited.state.value.refreshing)
     }
+
+    @Test fun explicitCancellationTargetsOneJobAndReconcilesWithoutOptimisticSuccess() = runTest {
+        val selected = job("sh_first").copy(id = "job-selected")
+        val sibling = job("sh_second").copy(id = "job-sibling")
+        val requests = mutableListOf<String>()
+        val backend = object : Backend() {
+            override suspend fun supportsCancellation(binding: BackgroundCommandsBinding) = true
+            override suspend fun cancel(binding: BackgroundCommandsBinding, target: BackgroundCommandCancellationTarget,
+                admit: () -> Boolean): BackgroundCommandsApi.CancelResult {
+                if (!admit()) return BackgroundCommandsApi.CancelResult.NOT_VERIFIED
+                requests += target.job.id
+                return BackgroundCommandsApi.CancelResult.ACKNOWLEDGED
+            }
+        }.apply { jobs = listOf(selected, sibling) }
+        val controller = BackgroundCommandsController(backgroundScope, backend)
+        controller.bind(binding())
+        runCurrent()
+        controller.open()
+        controller.select(selected.key)
+        runCurrent()
+        controller.requestCancel(controller.state.value.items.first())
+        val target = checkNotNull(controller.state.value.cancelConfirmation)
+        assertTrue(requests.isEmpty())
+        controller.confirmCancel(target)
+        controller.confirmCancel(target)
+        runCurrent()
+        assertEquals(listOf("job-selected"), requests)
+        assertEquals(BackgroundCommandCancellationStatus.REQUESTED,
+            controller.state.value.cancellationStatuses[selected.key])
+        assertEquals(2, controller.state.value.runningCount)
+        assertFalse(controller.state.value.canCancel(selected.key))
+
+        // A read-back, not HTTP 204, changes the execution status. The other job stays running.
+        val before = backend.lists
+        backend.jobs = listOf(selected.copy(status = "cancelled"), sibling)
+        advanceTimeBy(251)
+        runCurrent()
+        assertTrue(backend.lists > before)
+        assertEquals(BackgroundCommandStatus.CANCELLED, controller.state.value.items.first().status)
+        assertEquals(1, controller.state.value.runningCount)
+        backend.jobs = listOf(sibling)
+        controller.refresh()
+        runCurrent()
+        advanceTimeBy(251)
+        runCurrent()
+        val consumed = controller.state.value.items.single { it.job.id == "job-selected" }
+        assertFalse(consumed.observed)
+        assertEquals(BackgroundCommandStatus.CANCELLED, consumed.status)
+        assertEquals(listOf("job-selected"), requests)
+    }
+
+    @Test fun selectionAbaAndOwnerMoveDuringHeldPreflightCannotPost() = runTest {
+        for (ownerMoves in listOf(false, true)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var ownerRevision = 0L
+            var posts = 0
+            val backend = object : Backend() {
+                override suspend fun supportsCancellation(binding: BackgroundCommandsBinding) = true
+                override suspend fun cancel(binding: BackgroundCommandsBinding, target: BackgroundCommandCancellationTarget,
+                    admit: () -> Boolean): BackgroundCommandsApi.CancelResult {
+                    entered.complete(Unit)
+                    release.await()
+                    if (!admit()) return BackgroundCommandsApi.CancelResult.NOT_VERIFIED
+                    posts++
+                    return BackgroundCommandsApi.CancelResult.ACKNOWLEDGED
+                }
+            }
+            val controller = BackgroundCommandsController(backgroundScope, backend, ownerLocationRevision = { ownerRevision })
+            controller.bind(binding())
+            runCurrent()
+            controller.open()
+            controller.select(job().key)
+            runCurrent()
+            controller.requestCancel(controller.state.value.items.single())
+            controller.confirmCancel(checkNotNull(controller.state.value.cancelConfirmation))
+            runCurrent()
+            assertTrue(entered.isCompleted)
+            if (ownerMoves) ownerRevision += 2
+            else {
+                controller.select(null)
+                controller.select(job().key)
+            }
+            release.complete(Unit)
+            runCurrent()
+            assertEquals(0, posts)
+            assertEquals(BackgroundCommandCancellationStatus.NOT_VERIFIED,
+                controller.state.value.cancellationStatuses[job().key])
+            controller.bind(null)
+        }
+    }
+
+    @Test fun failedAdmissionIsUnconfirmedAndNeverAutomaticallyRetried() = runTest {
+        var calls = 0
+        val backend = object : Backend() {
+            override suspend fun supportsCancellation(binding: BackgroundCommandsBinding) = true
+            override suspend fun cancel(binding: BackgroundCommandsBinding, target: BackgroundCommandCancellationTarget,
+                admit: () -> Boolean): BackgroundCommandsApi.CancelResult {
+                assertTrue(admit())
+                calls++
+                throw IOException("response lost after admission")
+            }
+        }
+        val controller = BackgroundCommandsController(backgroundScope, backend)
+        controller.bind(binding())
+        runCurrent()
+        controller.open()
+        controller.select(job().key)
+        runCurrent()
+        controller.requestCancel(controller.state.value.items.single())
+        controller.confirmCancel(checkNotNull(controller.state.value.cancelConfirmation))
+        runCurrent()
+        assertEquals(BackgroundCommandCancellationStatus.UNCONFIRMED,
+            controller.state.value.cancellationStatuses[job().key])
+        assertFalse(controller.state.value.canCancel(job().key))
+        controller.refresh()
+        advanceTimeBy(16_000)
+        runCurrent()
+        assertEquals(1, calls)
+        assertEquals(BackgroundCommandStatus.RUNNING, controller.state.value.items.single().status)
+    }
+
+    @Test fun disconnectAfterDispatchKeepsUnconfirmedStatusOnReconnect() = runTest {
+        val dispatched = CompletableDeferred<Unit>()
+        val backend = object : Backend() {
+            override suspend fun supportsCancellation(binding: BackgroundCommandsBinding) = true
+            override suspend fun cancel(binding: BackgroundCommandsBinding, target: BackgroundCommandCancellationTarget,
+                admit: () -> Boolean): BackgroundCommandsApi.CancelResult {
+                assertTrue(admit())
+                dispatched.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val controller = BackgroundCommandsController(backgroundScope, backend)
+        controller.bind(binding())
+        runCurrent()
+        controller.open()
+        controller.select(job().key)
+        runCurrent()
+        controller.requestCancel(controller.state.value.items.single())
+        controller.confirmCancel(checkNotNull(controller.state.value.cancelConfirmation))
+        runCurrent()
+        assertTrue(dispatched.isCompleted)
+        controller.bind(null)
+        controller.bind(binding().copy(connectionRevision = 2))
+        runCurrent()
+        assertEquals(BackgroundCommandCancellationStatus.UNCONFIRMED,
+            controller.state.value.cancellationStatuses[job().key])
+        assertFalse(controller.state.value.canCancel(job().key))
+    }
 }

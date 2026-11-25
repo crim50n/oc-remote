@@ -121,16 +121,71 @@ class VoicePreCallSpeakerTest {
         controller.executionRunner(object : VoiceExecutionRunner {
             override fun isCurrent(target: VoiceCodingTarget) = true
             override fun invalidate() = Unit
-            override suspend fun run(call: VoiceExecutionCall) { received = call; call.ready(); awaitCancellation() }
+            override suspend fun run(call: VoiceExecutionCall) {
+                assertTrue("Linked media must see the mute gate before its first capture", controller.microphoneMuted.value)
+                received = call
+                call.ready()
+                awaitCancellation()
+            }
         })
         controller.open(); runCurrent()
         try {
             controller.toggleSpeaker()
+            controller.mute()
             controller.executionTarget(target)
             assertTrue("Preflight target binding must preserve the choice", controller.state.value.speaker)
+            assertTrue(controller.state.value.muted)
             controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
             assertSame(target, received?.target)
             assertEquals(true, received?.speaker)
+        } finally { controller.close(); runCurrent() }
+    }
+
+    @Test fun initiallyMutedRtcAndSocketUseTheCheckedChoiceBeforeMediaAndRestoreItAfterActiveChanges() = runTest {
+        val selectable = VoiceModel("gpt-realtime-2.1", "openai", listOf("webrtc", "websocket"), true)
+        val startup = mutableListOf<Triple<String, Boolean, Boolean>>()
+        val load = CompletableDeferred<Unit>()
+        lateinit var controller: VoiceController
+        controller = VoiceController(this, { load.await(); VoiceModels(listOf(selectable), selectable.model) },
+            { _, transport, _, speaker, _, ready, _ ->
+                startup += Triple(transport, speaker, controller.microphoneMuted.value)
+                ready()
+                awaitCancellation()
+            }, { true }, { 1 }).apply { credentialReady(true) }
+        controller.open(); runCurrent()
+        try {
+            assertEquals(VoicePhase.LOADING, controller.state.value.phase)
+            controller.mute()
+            controller.toggleSpeaker()
+            assertTrue(startup.isEmpty())
+            assertEquals(VoiceAudioRouteState(), controller.audioRoutes.state.value)
+            load.complete(Unit); runCurrent()
+            assertTrue(controller.state.value.muted)
+            assertTrue(controller.state.value.speaker)
+            controller.permissionResult(requireNotNull(controller.permissionRequest()), false)
+            assertTrue(controller.state.value.muted)
+            assertTrue(startup.isEmpty())
+
+            for (transport in selectable.transports) {
+                controller.transport(transport)
+                controller.permissionResult(requireNotNull(controller.permissionRequest()), true)
+                assertTrue(controller.state.value.muted)
+                controller.mute()
+                assertTrue("Connecting cannot unmute", controller.microphoneMuted.value)
+                runCurrent()
+                assertEquals(VoicePhase.ACTIVE, controller.state.value.phase)
+                controller.mute()
+                assertFalse(controller.microphoneMuted.value)
+                controller.stop(); runCurrent()
+                assertEquals(VoicePhase.IDLE, controller.state.value.phase)
+                assertTrue(controller.state.value.speaker)
+                assertTrue(controller.microphoneMuted.value)
+            }
+            assertEquals(listOf(Triple("webrtc", true, true), Triple("websocket", true, true)), startup)
+            controller.mute()
+            controller.toggleSpeaker()
+            assertFalse(controller.state.value.muted)
+            assertFalse(controller.state.value.speaker)
         } finally { controller.close(); runCurrent() }
     }
 }

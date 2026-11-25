@@ -7,16 +7,14 @@ import dev.minios.ocremote.data.voice.VoiceCodingTarget
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.repository.ServerConnectionSnapshot
 import dev.minios.ocremote.ui.navigation.Screen
-import dev.minios.ocremote.ui.screens.chat.SessionMenuAction
-import dev.minios.ocremote.ui.screens.chat.SessionMenuCapabilities
-import dev.minios.ocremote.ui.screens.chat.SessionMenuSection
-import dev.minios.ocremote.ui.screens.chat.sessionMenuActionEnabled
-import dev.minios.ocremote.ui.screens.chat.sessionMenuActions
+import dev.minios.ocremote.ui.navigation.voiceRouteForRequest
 import dev.minios.ocremote.ui.screens.chat.SessionMenuTarget
 import dev.minios.ocremote.ui.screens.chat.voiceSessionLaunch
 import org.junit.Assert.*
 import org.junit.Test
 import java.net.URLDecoder
+import kotlinx.coroutines.flow.MutableStateFlow
+import dev.minios.ocremote.data.voice.VoiceAudioLevels
 
 class VoiceSessionLaunchTest {
     private val launch = VoiceSessionLaunch("server-a", "ses_same", "/repo/100% + ?&/日本語", "workspace-a", 7, 3,
@@ -67,6 +65,28 @@ class VoiceSessionLaunchTest {
         assertFalse(state.visible)
         assertEquals(VoicePhase.IDLE, state.phase) // Setup/resume alone never starts a call.
         assertFalse(voiceShowsSetup(resumed.copy(launch = null), state, attempted = true))
+    }
+
+    @Test fun configuredGlobalAssistantOpensCallPanelButIncompleteSetupStillOpensSettings() {
+        val setup = VoiceSetupState(preferencesLoaded = true, preferredModel = "gpt-live")
+        val state = VoiceUiState(loaded = true, credentialReady = true, selected = "gpt-live",
+            models = listOf(VoiceModel("gpt-live", "fixture", listOf("webrtc"), true)))
+        assertFalse(voiceShowsSetup(setup, state, attempted = false))
+        assertTrue(voiceShowsSetup(setup.copy(preferredModel = null), state, attempted = false))
+        assertTrue(voiceShowsSetup(setup, state.copy(credentialReady = false), attempted = false))
+    }
+
+    @Test fun shortcutReopensTheRetainedAssistantInsteadOfChangingItsTarget() {
+        val presentation = VoiceInAppPresentation(
+            MutableStateFlow(VoiceUiState()),
+            MutableStateFlow(VoiceAudioLevels()),
+            VoiceOrbPlacement(),
+        )
+        val retained = VoiceIdleInAppPresentation("retained", launch, presentation)
+        assertEquals(Screen.Voice.createRoute(launch), voiceRouteForRequest(null, idle = retained))
+        assertEquals(Screen.Voice.createSettingsRoute(launch),
+            voiceRouteForRequest(null, launch.copy(sessionId = "different"), settingsOnly = true, idle = retained))
+        assertEquals(Screen.Voice.createRoute(), voiceRouteForRequest(null, launch, idle = retained.copy(launch = null)))
     }
 
     @Test fun missingArchivedMovedAndConfigurationAbaRetireTargetWithoutAutomaticRecovery() {
@@ -165,12 +185,4 @@ class VoiceSessionLaunchTest {
         VoiceCodingIdentity(launch.directory, projectId, created, null, null),
     )
 
-    @Test fun voiceEntryIsDiscoverableWithoutConnectivityCapabilitiesOrLoadedSession() {
-        for (loaded in listOf(false, true)) for (v2 in listOf(false, true)) {
-            val actions = sessionMenuActions(SessionMenuSection.SESSION, loaded, false, v2, false,
-                SessionMenuCapabilities(), additionalFeatures = false)
-            assertEquals(1, actions.count { it == SessionMenuAction.VOICE_CONTROL })
-            assertTrue(sessionMenuActionEnabled(SessionMenuAction.VOICE_CONTROL, connected = false))
-        }
-    }
 }

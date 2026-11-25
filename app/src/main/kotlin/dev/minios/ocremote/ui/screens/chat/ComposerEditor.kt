@@ -6,12 +6,14 @@ import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
@@ -56,9 +59,12 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Maximize
-import com.composables.icons.lucide.Minimize
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.components.AppDialogShape
+import dev.minios.ocremote.ui.components.AppSearchShape
+import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
 
 @Composable
@@ -85,6 +91,7 @@ internal fun FullScreenComposerEditor(
     onValueChange: (TextFieldValue) -> Unit,
     isShellMode: Boolean,
     onClose: (restoreKeyboard: Boolean) -> Unit,
+    onPasteImage: ReceiveChatImage? = null,
 ) {
     val focus = remember { FocusRequester() }
     val scroll = rememberScrollState()
@@ -101,46 +108,98 @@ internal fun FullScreenComposerEditor(
         onDismissRequest = { close(false) },
     ) {
         val keyboard = LocalSoftwareKeyboardController.current
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = if (isAmoledTheme()) Color.Black else MaterialTheme.colorScheme.surface,
+        val amoled = isAmoledTheme()
+        val scheme = MaterialTheme.colorScheme
+        val bodyStyle = MaterialTheme.typography.bodyLarge
+        Box(
+            modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { close(true) }) {
-                        Icon(Lucide.Minimize, stringResource(R.string.composer_collapse))
+            Surface(
+                modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().fillMaxHeight(),
+                shape = AppDialogShape,
+                color = appDialogContainerColor(),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (amoled) 0.65f else 0.45f)),
+                shadowElevation = if (amoled) 0.dp else 4.dp,
+            ) {
+                Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { close(true) }, modifier = Modifier.size(48.dp)) {
+                            Box(
+                                modifier = Modifier.size(36.dp).background(
+                                    if (amoled) Color.Black else scheme.primaryContainer,
+                                    CircleShape,
+                                ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Lucide.Check,
+                                    contentDescription = stringResource(R.string.composer_collapse),
+                                    modifier = Modifier.size(21.dp),
+                                    tint = if (amoled) scheme.primary else scheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        shape = AppSearchShape,
+                        color = if (amoled) Color.Black else scheme.surface,
+                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (amoled) 0.55f else 0.36f)),
+                    ) {
+                        ChatImagePaste(
+                            enabled = !isShellMode && !closing && onPasteImage != null,
+                            onReceive = { uri, mime, release -> onPasteImage?.invoke(uri, mime, release) == true },
+                        ) {
+                        BasicTextField(
+                            value = value,
+                            // Focus cleanup during window removal must not overwrite the shared selection.
+                            onValueChange = { if (!closing) onValueChange(it) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .onSizeChanged { viewportHeight = it.height }
+                                .verticalScroll(scroll)
+                                .focusRequester(focus)
+                                .testTag("composer_fullscreen_text")
+                                .semantics { contentDescription = title },
+                            textStyle = bodyStyle.copy(
+                                color = scheme.onSurface,
+                                fontFamily = if (isShellMode) FontFamily.Monospace else FontFamily.Default,
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                            cursorBrush = SolidColor(scheme.primary),
+                            onTextLayout = { textLayout = it },
+                            decorationBox = { field ->
+                                Box {
+                                    if (value.text.isEmpty()) {
+                                        Text(
+                                            text = stringResource(
+                                                if (isShellMode) R.string.chat_shell_placeholder
+                                                else R.string.chat_input_hint,
+                                            ),
+                                            style = bodyStyle,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    field()
+                                }
+                            },
+                        )
+                        }
                     }
                 }
-                HorizontalDivider()
-                BasicTextField(
-                    value = value,
-                    // Focus cleanup during window removal must not overwrite the shared selection.
-                    onValueChange = { if (!closing) onValueChange(it) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .onSizeChanged { viewportHeight = it.height }
-                        .verticalScroll(scroll)
-                        .focusRequester(focus)
-                        .testTag("composer_fullscreen_text")
-                        .semantics { contentDescription = title },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontFamily = if (isShellMode) FontFamily.Monospace else FontFamily.Default,
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    onTextLayout = { textLayout = it },
-                )
             }
         }
         LaunchedEffect(textLayout, value.selection, viewportHeight) {
@@ -184,6 +243,7 @@ private fun ComposerEditorWindow(
             val editorWindow = requireNotNull(window)
             editorWindow.requestFeature(Window.FEATURE_NO_TITLE)
             editorWindow.setBackgroundDrawableResource(android.R.color.transparent)
+            editorWindow.setDimAmount(0.32f)
             WindowCompat.setDecorFitsSystemWindows(editorWindow, false)
             editorWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             val parentFlags = (parent.rootView.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0

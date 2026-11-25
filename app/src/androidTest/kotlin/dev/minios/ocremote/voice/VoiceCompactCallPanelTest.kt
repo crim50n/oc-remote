@@ -12,11 +12,9 @@ import java.io.File
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
-import dev.minios.ocremote.data.voice.VoiceAudioLevels
 import dev.minios.ocremote.ui.screens.server.VoiceCompactCallPanel
 import dev.minios.ocremote.ui.screens.server.VoicePhase
 import dev.minios.ocremote.ui.screens.server.VoiceUiState
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -27,7 +25,6 @@ class VoiceCompactCallPanelTest {
 
     @Test fun viewedSessionChangesWithoutRecreatingCallControlsOrResettingTimer() {
         val name = mutableStateOf("First session")
-        val levels = MutableStateFlow(VoiceAudioLevels())
         var muted = 0
         var ended = 0
         var opened = 0
@@ -40,7 +37,6 @@ class VoiceCompactCallPanelTest {
                         title = name.value,
                         status = "Listening",
                         elapsedSeconds = 125,
-                        audioLevels = levels,
                         onMute = { muted++ },
                         onEnd = { ended++ },
                         onOpen = { opened++ },
@@ -83,7 +79,6 @@ class VoiceCompactCallPanelTest {
                         title = "Original session",
                         status = "Ending",
                         elapsedSeconds = 42,
-                        audioLevels = MutableStateFlow(VoiceAudioLevels()),
                         onMute = { attempts++ },
                         onEnd = { attempts++ },
                         onOpen = {},

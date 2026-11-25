@@ -33,6 +33,7 @@ import dev.minios.ocremote.ui.screens.server.VoicePhase
 import dev.minios.ocremote.ui.screens.server.VoiceUiState
 import dev.minios.ocremote.ui.screens.server.VoiceSetupState
 import dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch
+import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -66,7 +67,7 @@ class VoiceComposerDesktopTest {
         compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithTag("voiceOpenCodingSession").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, opens); assertEquals(0, calls) }
-        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
+        compose.onNodeWithTag("voiceCallElapsed").assertIsDisplayed()
     }
 
     @Test fun exactTypedMessageUsesAssistantSendOnlyAndSecondClickCannotDuplicateIt() {
@@ -94,37 +95,67 @@ class VoiceComposerDesktopTest {
         }
     }
 
-    @Test fun composerIsAbsentUntilConnectedAndAfterCallWithoutStartingAudio() {
-        val state = mutableStateOf(VoiceUiState())
+    @Test fun explicitIdleSendStartsWithDraftButEditingAndTransitionsNeverSendByThemselves() {
+        val state = mutableStateOf(VoiceUiState(credentialReady = true))
+        val requestingPermission = mutableStateOf(false)
         var starts = 0
         var sends = 0
-        compose.setContent { MaterialTheme { VoiceCallSurface(state.value, setup, canStart = true,
+        val draftStarts = mutableListOf<String>()
+        compose.setContent { MaterialTheme { VoiceCallSurface(state.value, setup,
+            canStart = state.value.phase == VoicePhase.IDLE && !requestingPermission.value,
+            pendingStart = requestingPermission.value,
             onTextChanged = { state.value = state.value.copy(textDraft = it) },
-            onSendText = { sends++ }, onStart = { starts++ }) } }
-        for (phase in listOf(VoicePhase.IDLE, VoicePhase.LOADING, VoicePhase.CONNECTING, VoicePhase.STOPPING)) {
+            onSendText = { sends++ }, onStart = { starts++ }, onStartWithText = {
+                draftStarts += state.value.textDraft
+                requestingPermission.value = true
+            }) } }
+        val input = compose.onNodeWithTag("voiceTextInput")
+        val send = compose.onNodeWithTag("voiceTextSend")
+        val messages = compose.onNodeWithTag("voiceCompactOpenConversation")
+        input.assertDoesNotExist()
+        messages.assertIsEnabled().performClick()
+        compose.onNodeWithText(text(R.string.voice_text_start_hint), substring = true).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.voice_text_start_standby_hint), substring = true).assertDoesNotExist()
+        send.assertIsDisplayed().assertIsNotEnabled()
+        input.assertIsEnabled().performTextInput("First draft")
+        compose.runOnIdle { assertTrue(draftStarts.isEmpty()); assertEquals(0, starts + sends) }
+        send.assertContentDescriptionEquals(text(R.string.voice_text_start_send)).assertIsEnabled().performClick()
+        send.assertIsNotEnabled()
+        input.assertIsNotEnabled().assertTextContains("First draft")
+        compose.runOnIdle {
+            assertEquals(listOf("First draft"), draftStarts)
+            requestingPermission.value = false
+            state.value = state.value.copy(phase = VoicePhase.LOADING)
+        }
+        input.assertIsDisplayed().assertIsNotEnabled()
+        send.assertIsNotEnabled()
+        for (phase in listOf(VoicePhase.CONNECTING, VoicePhase.STOPPING)) {
             compose.runOnIdle { state.value = state.value.copy(phase = phase) }
             compose.onNodeWithTag("voiceTextComposer").assertDoesNotExist()
-            compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
-            compose.onNodeWithTag("voiceTextSend").assertDoesNotExist()
+            input.assertDoesNotExist()
+            send.assertDoesNotExist()
             compose.onNodeWithTag("voiceCallControls").assertIsDisplayed()
         }
-        compose.onNodeWithText(text(R.string.voice_text_start_hint)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.voice_text_start_hint), substring = true).assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(0, starts); assertEquals(0, sends)
             state.value = state.value.copy(phase = VoicePhase.ACTIVE)
         }
         compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
-        compose.onNodeWithTag("voiceTextInput").assertIsEnabled().performTextInput("Active draft")
-        compose.onNodeWithTag("voiceTextSend").assertIsEnabled()
+        input.assertIsEnabled().performTextReplacement("Active draft")
+        send.assertContentDescriptionEquals(text(R.string.voice_text_send)).assertIsEnabled()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.STOPPING) }
         compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
         compose.onNodeWithTag("voiceTextSend").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals("Active draft", state.value.textDraft)
             assertEquals(0, starts); assertEquals(0, sends)
-            state.value = state.value.copy(phase = VoicePhase.ACTIVE)
+            state.value = state.value.copy(phase = VoicePhase.IDLE)
         }
-        compose.onNodeWithTag("voiceTextInput").assertTextContains("Active draft")
+        input.assertDoesNotExist()
+        messages.performClick()
+        input.assertIsEnabled().assertTextContains("Active draft")
+        send.assertContentDescriptionEquals(text(R.string.voice_text_start_send)).assertIsEnabled()
     }
 
     @Test fun textModeReservesNoSpaceUntilExplicitExpansionAndReleasesItOnCollapse() {
@@ -146,18 +177,33 @@ class VoiceComposerDesktopTest {
         assertEquals(compact, panel.getUnclippedBoundsInRoot())
     }
 
-    @Test fun widePreCallStaysCompactWithoutAnEmptyComposerColumn() {
+    @Test fun wideConfiguredPreCallShowsOneComposerAndSelectedAudioControlsInAmoled() {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                MaterialTheme { Box(Modifier.fillMaxWidth().height(400.dp)) {
-                    VoiceCallSurface(VoiceUiState(), setup)
+                OpenCodeTheme(darkTheme = true, amoledDark = true) { Surface {
+                    Box(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+                        VoiceCallSurface(VoiceUiState(credentialReady = true, muted = true, speaker = true,
+                            textDraft = "Check the latest test result."), setup, canStart = true)
+                    }
                 } }
             }
         }
-        compose.onNodeWithTag("voiceTextComposer").assertDoesNotExist()
+        compose.onAllNodesWithTag("voiceTextComposer").assertCountEquals(0)
+        compose.onNodeWithTag("voiceCompactMute").assertIsDisplayed().assertIsEnabled().assertIsOn()
+        compose.onNodeWithTag("voiceCompactSpeaker").assertIsDisplayed().assertIsEnabled().assertIsOn()
+        capture("pre-call-compact-amoled.png")
+        compose.onNodeWithTag("voiceCompactOpenConversation").assertIsEnabled().performClick()
+        compose.onAllNodesWithTag("voiceTextComposer").assertCountEquals(1)
+        compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText(text(R.string.voice_text_start_hint), substring = true).assertDoesNotExist()
         val panel = compose.onNodeWithTag("voiceCompactCallPanel").getUnclippedBoundsInRoot()
         val controls = compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot()
         assertEquals((panel.left + panel.right) / 2f, (controls.left + controls.right) / 2f)
+        capture("pre-call-controls-amoled.png")
+        compose.onNodeWithTag("voiceCompactOpenConversation")
+            .assertContentDescriptionEquals(text(R.string.chat_collapse)).performClick()
+        compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
     }
 
     @Test fun enterSendsOnceWhileShiftEnterKeepsMultilineDraft() {

@@ -227,6 +227,26 @@ class VoiceLiveStandbyTest {
         assertFalse(h.configured); assertTrue(peer.capture.isEmpty())
     }
 
+    @Test fun textFirstWithSavedStandbyCanReachCommandReadinessWithoutCaptureOrSpeechWake() = runTest {
+        val options = VoiceOptions(standbyEnabled = true).forCallStart(sendDraft = true)
+        val session = VoiceLiveResponsesConfig({ "Fixture" }, JsonArray(emptyList())) { _, _, _ -> "ok" }
+            .session(voiceSession(VoiceEngine.LIVE, "", options))
+        val peer = Peer()
+        val h = handshake(peer, session)
+        h.connect { VoiceTicket("webrtc", sdp = "answer", liveReceipt = receipt(session = session)) }
+        val gate = VoiceRtcMediaGate(peer, { true }) { h.captureReady }
+        assertFalse(h.waitsForSpeech)
+        assertFalse(h.captureReady)
+        assertTrue(peer.capture.isEmpty())
+        h.configure({ started() }, {}, linked = true) // No session.resumed, ASR, or microphone input.
+        assertEquals(VoiceLiveInferenceState(standby = false, commandsReady = true), h.inferenceState)
+        gate.start(muted = true)
+        assertEquals(listOf(false), peer.capture)
+        assertEquals(listOf(true), peer.playback)
+        assertTrue(peer.sent.isEmpty())
+        gate.close()
+    }
+
     @Test fun pausedMediaKeepsNativeOwnershipDeliversResultAndAllowsTypedBackendInput() = runTest {
         val repository = object : VoiceDelegationRepository {
             override fun isCurrent(target: VoiceCodingTarget) = error("No fixed target")
@@ -259,8 +279,10 @@ class VoiceLiveStandbyTest {
         h.configure({ started() }, { attachment.receive(it) }, linked = true)
         val pump = launch(start = CoroutineStart.UNDISPATCHED) { attachment.pump { sent += it; true } }
         fun receive(raw: String) = h.event(raw, true, { root, rejection -> attachment.receive(root, rejection) })
-        fun response(type: String, id: String, item: JsonObject? = null) = buildJsonObject {
-            put("type", "response.event"); put("delegation_id", "d1")
+        fun response(type: String, id: String, item: JsonObject? = null,
+            delegation: String = "d1", clientEvent: String? = null) = buildJsonObject {
+            put("type", "response.event"); put("delegation_id", delegation)
+            clientEvent?.let { put("client_event_id", it) }
             putJsonObject("event") {
                 put("type", type)
                 if (item != null) { put("response_id", id); put("item", item) }
@@ -305,8 +327,25 @@ class VoiceLiveStandbyTest {
         assertEquals(listOf("response.item.create", "response.create"),
             sent.last().map { it["type"]!!.jsonPrimitive.content })
         assertEquals(listOf(true), peer.capture)
+        val typedResponseEvent = sent.last().last()["event_id"]!!.jsonPrimitive.content
+        receive(response("response.created", "typed_r1", delegation = "d2", clientEvent = typedResponseEvent))
+        val typedAnswer = buildJsonObject {
+            put("type", "message"); put("id", "typed_m1"); put("role", "assistant")
+            putJsonArray("content") {
+                add(buildJsonObject { put("type", "output_text"); put("text", "You're welcome.") })
+            }
+        }
+        receive(response("response.output_item.done", "typed_r1", typedAnswer, delegation = "d2"))
+        receive(response("response.completed", "typed_r1", delegation = "d2")); runCurrent()
+        assertEquals("typed_during_standby", answers.last().typedItemId)
+        assertEquals("You're welcome.", answers.last().text)
+        assertEquals(VoiceLiveInferenceState(true, true), h.inferenceState)
         receive(event("session.resumed")); runCurrent()
+        receive(response("response.completed", "typed_r1", delegation = "d2")); runCurrent()
         assertEquals(VoiceLiveInferenceState(false, true), h.inferenceState)
+        assertEquals(2, sent.size)
+        assertEquals(2, answers.size)
+        assertEquals(listOf(true), peer.capture)
         media.close(); pump.join(); gate.close()
         assertEquals(listOf(true, false), peer.capture)
     }

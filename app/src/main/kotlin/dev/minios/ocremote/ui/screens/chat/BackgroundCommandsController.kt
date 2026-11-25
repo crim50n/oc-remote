@@ -1,5 +1,6 @@
 package dev.minios.ocremote.ui.screens.chat
 
+import dev.minios.ocremote.data.api.BackgroundCommandsApi
 import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.*
 internal class BackgroundCommandsController(
     private val scope: CoroutineScope,
     private val backend: BackgroundCommandsBackend,
+    private val ownerLocationRevision: (String) -> Long = { 0L },
     private val isCurrent: (BackgroundCommandsBinding) -> Boolean = { true },
 ) {
     private val mutable = MutableStateFlow(BackgroundCommandsState())
@@ -21,6 +23,10 @@ internal class BackgroundCommandsController(
     private var generation = 0L
     private var worker: Job? = null
     private var detail: Job? = null
+    private var cancellationSupport: Job? = null
+    private var cancellation: Job? = null
+    private var dispatchedCancellation: BackgroundCommandKey? = null
+    private var selectionVersion = 0L
     private var detailVersion = 0L
     private data class DetailRequest(val generation: Long, val selected: BackgroundCommandKey, val cursor: Long)
     private var detailRequest: DetailRequest? = null
@@ -34,16 +40,39 @@ internal class BackgroundCommandsController(
         detailVersion++
         worker?.cancel()
         detail?.cancel()
+        cancellationSupport?.cancel()
+        cancellationSupport = null
+        val dispatched = dispatchedCancellation
+        dispatchedCancellation = null
+        cancellation?.cancel()
+        if (dispatched != null) mutable.update {
+            it.copy(cancellationStatuses = it.cancellationStatuses +
+                (dispatched to BackgroundCommandCancellationStatus.UNCONFIRMED))
+        }
         while (wake.tryReceive().isSuccess) Unit
         if (value == null) {
             mutable.update { it.copy(connected = false, refreshing = false, detailLoading = false,
-                items = it.items.map { item -> item.copy(observed = false) }, output = null) }
+                items = it.items.map { item -> item.copy(observed = false, ownerDirectory = null) }, output = null,
+                cancellationSupported = null, cancelConfirmation = null,
+                cancellationStatuses = it.cancellationStatuses.filterValues { status ->
+                    status != BackgroundCommandCancellationStatus.SUBMITTING
+                }) }
             return
         }
-        if (lastBinding != value) mutable.value = BackgroundCommandsState()
+        // A new connection/screen epoch retires requests, but does not change which session the
+        // viewer is for. Keep the passive panel and require fresh observations before acting.
+        if (lastBinding?.copy(connectionRevision = value.connectionRevision, screenRevision = value.screenRevision) != value)
+            mutable.value = BackgroundCommandsState()
         lastBinding = value
         nextChild = 0
-        mutable.update { it.copy(connected = true, supported = null, refreshFailed = false) }
+        mutable.update { it.copy(connected = true, supported = null, refreshFailed = false,
+            items = it.items.map { item -> item.copy(observed = false, ownerDirectory = null) },
+            refreshing = false, detailLoading = false, output = null,
+            cancellationSupported = null, cancelConfirmation = null,
+            cancellationStatuses = it.cancellationStatuses.filterValues { status ->
+                status != BackgroundCommandCancellationStatus.SUBMITTING
+            }) }
+        if (mutable.value.open) loadCancellationSupport()
         worker = scope.launch {
             launch { signals.collect { wake.trySend(Unit) } }
             while (isActive) {
@@ -70,9 +99,15 @@ internal class BackgroundCommandsController(
         try {
             val jobs = backend.list(value)
             if (!current(value, token)) return
-            mutable.update { it.copy(supported = jobs != null, refreshFailed = false,
-                items = if (jobs == null) it.items.map { item -> item.copy(observed = false) }
-                    else mergeBackgroundCommands(it.items, jobs)) }
+            mutable.update { state ->
+                val items = if (jobs == null) state.items.map { item -> item.copy(observed = false) }
+                    else mergeBackgroundCommands(state.items, jobs)
+                val keys = items.mapTo(mutableSetOf()) { it.job.key }
+                state.copy(supported = jobs != null, refreshFailed = false, items = items,
+                    cancellationStatuses = state.cancellationStatuses.filter { (key, status) ->
+                        key in keys || status == BackgroundCommandCancellationStatus.SUBMITTING
+                    })
+            }
             if (jobs == null) return
             val candidates = mutable.value.items.filter {
                 it.status in setOf(BackgroundCommandStatus.RUNNING, BackgroundCommandStatus.UNKNOWN,
@@ -96,10 +131,16 @@ internal class BackgroundCommandsController(
                     val target = backend.resolve(value, item.job)
                     if (!current(value, token)) return
                     mutable.update { state -> state.copy(items = state.items.map {
-                        if (it.job.key == item.job.key) it.copy(shell = target.shell) else it
+                        if (it.job.sameRunAs(item.job)) it.copy(shell = target.shell, ownerDirectory = target.directory)
+                        else it
                     }) }
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { Log.e("BackgroundCommands", "Background shell status unavailable", e) }
+                catch (e: Exception) {
+                    Log.e("BackgroundCommands", "Background shell status unavailable", e)
+                    if (current(value, token)) mutable.update { state -> state.copy(items = state.items.map {
+                        if (it.job.sameRunAs(item.job)) it.copy(ownerDirectory = null) else it
+                    }) }
+                }
             }
             if (mutable.value.open && mutable.value.selected != null) loadOutput(automatic = true)
         } catch (e: CancellationException) { throw e }
@@ -114,17 +155,122 @@ internal class BackgroundCommandsController(
 
     fun open() { mutable.update { it.copy(open = true) }; refresh() }
     fun close() {
+        selectionVersion++
         detailVersion++
         detail?.cancel()
-        mutable.update { it.copy(open = false, selected = null, output = null, detailLoading = false) }
+        mutable.update { it.copy(open = false, selected = null, output = null, detailLoading = false,
+            cancelConfirmation = null) }
     }
-    fun refresh() { wake.trySend(Unit); if (mutable.value.selected != null) loadOutput() }
+    fun refresh() {
+        wake.trySend(Unit)
+        if (mutable.value.open) loadCancellationSupport()
+        if (mutable.value.selected != null) loadOutput()
+    }
     fun select(key: BackgroundCommandKey?) {
+        selectionVersion++
         detailVersion++
         detail?.cancel()
         mutable.update { it.copy(selected = key, output = null, outputStart = 0, previousCursors = emptyList(),
-            outputUnavailable = false, detailLoading = false) }
+            outputUnavailable = false, detailLoading = false, cancelConfirmation = null) }
         if (key != null) loadOutput()
+    }
+
+    private fun loadCancellationSupport() {
+        val value = binding ?: return
+        val token = generation
+        if (!current(value, token) || mutable.value.cancellationSupported != null ||
+            cancellationSupport?.isActive == true
+        ) return
+        cancellationSupport = scope.launch {
+            try {
+                val supported = withTimeout(5_000) { backend.supportsCancellation(value) }
+                if (current(value, token)) mutable.update { it.copy(cancellationSupported = supported) }
+            } catch (e: TimeoutCancellationException) {
+                Log.e("BackgroundCommands", "Background job capability read timed out", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("BackgroundCommands", "Background job capability unavailable", e)
+            }
+        }
+    }
+
+    fun requestCancel(shown: BackgroundCommandItem) {
+        val value = binding ?: return
+        val state = mutable.value
+        val key = shown.job.key
+        if (!current(value, generation) || !state.canCancel(key)) return
+        val item = state.verifiedRunning(key) ?: return
+        val directory = item.ownerDirectory ?: return
+        if (!item.job.sameRunAs(shown.job) || directory != shown.ownerDirectory) return
+        mutable.update { it.copy(cancelConfirmation = BackgroundCommandCancellationTarget(
+            item.job, directory, ownerLocationRevision(item.job.sessionId),
+        )) }
+    }
+
+    fun dismissCancel(target: BackgroundCommandCancellationTarget) {
+        mutable.update { if (it.cancelConfirmation === target) it.copy(cancelConfirmation = null) else it }
+    }
+
+    fun confirmCancel(target: BackgroundCommandCancellationTarget) {
+        val value = binding ?: return
+        val token = generation
+        val selection = selectionVersion
+        val key = target.job.key
+        fun currentSelection(): Boolean {
+            val state = mutable.value
+            val item = state.verifiedRunning(key)
+            return current(value, token) && selectionVersion == selection && state.open && state.selected == key &&
+                state.connected && state.supported == true && state.cancellationSupported == true &&
+                item != null && item.job.sameRunAs(target.job) && item.ownerDirectory == target.ownerDirectory &&
+                ownerLocationRevision(target.job.sessionId) == target.ownerLocationRevision
+        }
+        val state = mutable.value
+        if (state.cancelConfirmation !== target) return
+        if (!state.canCancel(key) || !currentSelection()) {
+            dismissCancel(target)
+            return
+        }
+        mutable.update { it.copy(cancelConfirmation = null, cancellationStatuses = it.cancellationStatuses +
+            (key to BackgroundCommandCancellationStatus.SUBMITTING)) }
+        cancellation = scope.launch {
+            var dispatched = false
+            fun failure() = if (dispatched) BackgroundCommandCancellationStatus.UNCONFIRMED
+                else BackgroundCommandCancellationStatus.NOT_VERIFIED
+            val status = try {
+                when (withTimeout(12_000) {
+                    if (!currentSelection()) return@withTimeout BackgroundCommandsApi.CancelResult.NOT_VERIFIED
+                    backend.cancel(value, target) {
+                        if (!currentSelection()) false else {
+                            dispatched = true
+                            dispatchedCancellation = key
+                            true
+                        }
+                    }
+                }) {
+                    BackgroundCommandsApi.CancelResult.ACKNOWLEDGED -> BackgroundCommandCancellationStatus.REQUESTED
+                    BackgroundCommandsApi.CancelResult.NOT_VERIFIED -> BackgroundCommandCancellationStatus.NOT_VERIFIED
+                    BackgroundCommandsApi.CancelResult.UNSUPPORTED -> BackgroundCommandCancellationStatus.UNSUPPORTED
+                    BackgroundCommandsApi.CancelResult.REJECTED -> BackgroundCommandCancellationStatus.REJECTED
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e("BackgroundCommands", "Background job cancellation timed out", e)
+                failure()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("BackgroundCommands", "Unable to cancel background job", e)
+                failure()
+            }
+            if (!current(value, token)) return@launch
+            dispatchedCancellation = null
+            mutable.update { it.copy(cancellationStatuses = it.cancellationStatuses + (key to status),
+                cancellationSupported = if (status == BackgroundCommandCancellationStatus.UNSUPPORTED) false
+                    else it.cancellationSupported) }
+            // An acknowledgement may be a no-op if the job already finished. Only the observed
+            // job/shell data updates the actual execution status, not this request result.
+            wake.trySend(Unit)
+        }
     }
     fun nextPage() {
         val old = mutable.value
@@ -166,7 +312,7 @@ internal class BackgroundCommandsController(
                     val output = backend.output(value, target, cursor)
                     if (!valid()) return@withTimeout
                     mutable.update { state -> state.copy(output = output, items = state.items.map {
-                        if (it.job.key == selected) it.copy(shell = target.shell) else it
+                        if (it.job.sameRunAs(job)) it.copy(shell = target.shell, ownerDirectory = target.directory) else it
                     }) }
                 }
             } catch (e: TimeoutCancellationException) {

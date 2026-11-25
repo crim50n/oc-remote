@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,8 +21,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -45,6 +48,10 @@ fun AboutScreen(
     viewModel: AboutViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
+    fun openLink(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { dev.minios.ocremote.logging.AppLogger.e("About", "Unable to open link", it) }
+    }
     val version = BuildConfig.VERSION_NAME
     val updateState by viewModel.updateState.collectAsState()
     val launchInstaller = rememberUpdateInstallLauncher(viewModel::installerLaunched)
@@ -90,52 +97,25 @@ fun AboutScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(48.dp))
+            AboutIdentity(version)
 
-            // App name
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            // Version
-            Text(
-                text = stringResource(R.string.about_version, version),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            // Description
-            Text(
-                text = stringResource(R.string.about_description),
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            // Unofficial notice
-            Text(
-                text = stringResource(R.string.about_unofficial),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(24.dp))
 
             if (!dev.minios.ocremote.distribution.DistributionPolicy.SELF_UPDATE) {
-                OutlinedCard(modifier = Modifier.fillMaxWidth(), shape = AppCardShape) {
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = AppCardShape,
+                    colors = CardDefaults.outlinedCardColors(containerColor = cardColor),
+                    border = appAmoledBorder() ?: BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.about_updates_title)) },
+                        leadingContent = { Icon(Lucide.Download, contentDescription = null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    )
                     Text(stringResource(R.string.play_updates_description), modifier = Modifier.padding(16.dp))
                     TextButton(onClick = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
-                            Uri.parse(dev.minios.ocremote.distribution.DistributionPolicy.PLAY_LISTING))) }
-                            .onFailure { dev.minios.ocremote.logging.AppLogger.e("About", "Unable to open Play listing", it) }
+                        openLink(dev.minios.ocremote.distribution.DistributionPolicy.PLAY_LISTING)
                     }, modifier = Modifier.padding(horizontal = 16.dp)) {
                         Text(stringResource(R.string.play_open_listing))
                     }
@@ -149,10 +129,12 @@ fun AboutScreen(
                 ListItem(
                     headlineContent = {
                         Text(stringResource(when (val state = updateState) {
-                            UpdateState.Idle -> R.string.about_updates_title
-                            UpdateState.Checking -> R.string.update_checking
-                            UpdateState.UpToDate -> R.string.update_up_to_date
-                            is UpdateState.Available -> R.string.update_available_title
+                             UpdateState.Idle -> R.string.about_updates_title
+                             UpdateState.Checking -> R.string.update_checking
+                             UpdateState.UpToDate -> R.string.update_up_to_date
+                             is UpdateState.Downloading -> R.string.update_downloading
+                             is UpdateState.ReadyToInstall -> R.string.update_opening_installer
+                             is UpdateState.Available -> R.string.update_available_title
                             is UpdateState.Error -> if (state.release != null) R.string.update_available_title else R.string.about_updates_title
                         }))
                     },
@@ -213,7 +195,7 @@ fun AboutScreen(
                             if (UpdatePolicy.isInstallable(state.release)) {
                                 viewModel.prepareInstall(state.release)
                             } else {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.release.releaseUrl)))
+                                openLink(state.release.releaseUrl)
                             }
                         },
                         modifier = buttonModifier,
@@ -251,28 +233,11 @@ fun AboutScreen(
                 ),
                 border = appAmoledBorder() ?: BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                val itemColors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                // GitHub repo
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.about_github)) },
-                    supportingContent = {
-                        Text(githubUrl, style = MaterialTheme.typography.bodySmall)
-                    },
-                    leadingContent = {
-                        Icon(Lucide.Code, contentDescription = null)
-                    },
-                    trailingContent = {
-                        Icon(
-                            Lucide.ExternalLink,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(githubUrl)))
-                    },
-                    colors = itemColors,
+                AboutLink(
+                    title = stringResource(R.string.about_github),
+                    subtitle = githubUrl,
+                    icon = Lucide.Code,
+                    onClick = { openLink(githubUrl) },
                 )
 
                 HorizontalDivider(
@@ -280,18 +245,85 @@ fun AboutScreen(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                 )
 
-                // License
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.about_license)) },
-                    supportingContent = {
-                        Text(stringResource(R.string.about_license_value))
-                    },
-                    leadingContent = {
-                        Icon(Lucide.FileText, contentDescription = null)
-                    },
-                    colors = itemColors,
+                val openCodeUrl = stringResource(R.string.about_opencode_url)
+                AboutLink(
+                    title = stringResource(R.string.about_opencode),
+                    subtitle = openCodeUrl,
+                    icon = Lucide.Terminal,
+                    onClick = { openLink(openCodeUrl) },
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                )
+
+                AboutLink(
+                    title = stringResource(R.string.about_license),
+                    subtitle = stringResource(R.string.about_license_value),
+                    icon = Lucide.FileText,
+                    onClick = { openLink("https://github.com/crim50n/oc-remote/blob/HEAD/LICENSE") },
                 )
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+@Composable
+internal fun AboutIdentity(version: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Image(
+            painter = painterResource(R.mipmap.ic_launcher),
+            contentDescription = null,
+            modifier = Modifier.size(80.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.app_name),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = stringResource(R.string.about_version, version),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.about_description),
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.about_unofficial),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun AboutLink(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodySmall) },
+        leadingContent = { Icon(icon, contentDescription = null) },
+        trailingContent = {
+            Icon(
+                Lucide.ExternalLink,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            )
+        },
+        modifier = Modifier.clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
 }

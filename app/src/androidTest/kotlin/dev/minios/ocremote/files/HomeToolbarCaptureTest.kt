@@ -84,6 +84,7 @@ class HomeToolbarCaptureTest {
         val manager = fixtureFileTransfers(isolated, api, ServerConnectionStateRepository(), scope)
         val store = ViewModelStore()
         var openedTabs = 0
+        var openedVoice = 0
         fun text(id: Int) = compose.onNodeWithText(labels.getString(id))
         fun capture(name: String) {
             if (InstrumentationRegistry.getArguments().getString("viewerIdentity") != "true") return
@@ -118,7 +119,12 @@ class HomeToolbarCaptureTest {
                 ) {
                     OpenCodeTheme(darkTheme = true) {
                         GlobalFileTransfers(manager, false, {}) {
-                            HomeScreen(openTabCount = 12, onOpenTabs = { openedTabs++ }, viewModel = model)
+                            HomeScreen(
+                                openTabCount = 12,
+                                onOpenTabs = { openedTabs++ },
+                                onOpenVoice = { openedVoice++ },
+                                viewModel = model,
+                            )
                         }
                     }
                 }
@@ -133,9 +139,13 @@ class HomeToolbarCaptureTest {
                 .fetchSemanticsNodes().minBy { it.boundsInRoot.top }
             compose.onNode(SemanticsMatcher("mobile toolbar overflow") { it.id == toolbarOverflow.id }).performClick()
             val popup = hasAnyAncestor(isPopup())
-            listOf(R.string.home_add_server, R.string.downloads_title, R.string.settings_title, R.string.about_title)
+            listOf(R.string.home_add_server, R.string.downloads_title, R.string.voice_transcript_assistant,
+                R.string.settings_title, R.string.about_title)
                 .forEach { compose.onNode(hasText(labels.getString(it)) and popup).assertIsDisplayed() }
             capture("05-home-overflow-ru-dark")
+            compose.onNode(hasText(labels.getString(R.string.voice_transcript_assistant)) and popup).performClick()
+            compose.runOnIdle { assertEquals(1, openedVoice) }
+            compose.onNode(SemanticsMatcher("mobile toolbar overflow") { it.id == toolbarOverflow.id }).performClick()
             compose.onNode(hasText(labels.getString(R.string.downloads_title)) and popup).performClick()
             text(R.string.downloads_title).assertIsDisplayed()
             text(R.string.global_transfers_empty).assertIsDisplayed()

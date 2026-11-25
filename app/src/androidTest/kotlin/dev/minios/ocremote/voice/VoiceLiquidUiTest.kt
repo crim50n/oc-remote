@@ -1,11 +1,11 @@
 package dev.minios.ocremote.voice
 
 import android.graphics.Bitmap
-import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.data.voice.*
 import dev.minios.ocremote.ui.screens.server.*
 import dev.minios.ocremote.ui.screens.chat.DictationRecordingBar
+import dev.minios.ocremote.ui.screens.chat.DictationMicButton
 import dev.minios.ocremote.ui.screens.chat.DictationState
 import dev.minios.ocremote.ui.screens.chat.DictationPhase
 import dev.minios.ocremote.ui.screens.chat.WorkActivityBadge
@@ -156,11 +157,12 @@ class VoiceLiquidUiTest {
         compose.onNodeWithTag("voiceTextInput").assertIsDisplayed()
     }
 
-    @Test fun shaderCompilesAndAgentLightNeverChangesMaskWhileUserSpeechDoes() {
-        if (Build.VERSION.SDK_INT >= 33) createVoicePointShader() // Fail the test instead of silently accepting fallback.
+    @Test fun responseNeverChangesTheCircularMaskAndMicrophoneExpansionRemainsModest() {
         compose.mainClock.autoAdvance = false
         val levels = mutableStateOf(VoiceAudioLevels())
         val working = mutableStateOf(false)
+        val muted = mutableStateOf(false)
+        val standby = mutableStateOf(false)
         lateinit var orbLayer: GraphicsLayer
         compose.setContent { OpenCodeTheme(darkTheme = true) {
             val layer = rememberGraphicsLayer()
@@ -169,8 +171,8 @@ class VoiceLiquidUiTest {
                 layer.record { this@drawWithContent.drawContent() }
                 drawLayer(layer)
             }) {
-                VoiceCallOrb(VoicePhase.ACTIVE, false, Modifier.fillMaxSize(),
-                    working = working.value, previewLevels = levels.value)
+                VoiceCallOrb(VoicePhase.ACTIVE, muted.value, Modifier.fillMaxSize(),
+                    working = working.value, levels = levels.value, standby = standby.value)
             }
         } }
         settle()
@@ -178,6 +180,11 @@ class VoiceLiquidUiTest {
         fun save(name: String, bitmap: Bitmap) {
             val directory = File(compose.activity.cacheDir, "liquid-voice-ui").also { it.mkdirs() }
             File(directory, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        fun assertSameMask(message: String, first: IntArray, second: IntArray) {
+            assertEquals(first.size, second.size)
+            // GPU snapshots can round coverage at an antialiased pixel up or down by one.
+            assertTrue(message, first.indices.all { kotlin.math.abs(first[it] - second[it]) <= 1 })
         }
         val initial = capture()
         val quiet = alpha(initial)
@@ -195,20 +202,34 @@ class VoiceLiquidUiTest {
         assertEquals(initial.height, busy.height)
         val busyAlpha = alpha(busy)
         save("orb-agent.png", busy)
-        val changedSupport = quiet.indices.filter { (quiet[it] > 0) != (busyAlpha[it] > 0) }
-        assertTrue("Agent mask changes: ${changedSupport.size}, first indices: ${changedSupport.take(20)}",
-            changedSupport.isEmpty())
-        // The outer shell, including its partial antialiasing coverage, must be exactly fixed.
-        // Production light ends at 95% of the base radius; only microphone input moves this shell.
-        val innerRadius = minOf(initial.width, initial.height) * 0.43f * 0.95f
-        val changedRim = quiet.indices.filter { index ->
-            val x = index % initial.width + 0.5f - initial.width / 2f
-            val y = index / initial.width + 0.5f - initial.height / 2f
-            x * x + y * y >= innerRadius * innerRadius && quiet[index] != busyAlpha[index]
+        assertSameMask("The response does not change the mask, including its antialiased edge", quiet, busyAlpha)
+        assertFalse("The response does change the internal drawing", initial.sameAs(busy))
+
+        compose.runOnIdle { muted.value = true }
+        settle()
+        val mutedReply = capture()
+        assertSameMask("Muting the microphone does not suppress or enlarge the reply", quiet, alpha(mutedReply))
+        save("orb-assistant-mic-off.png", mutedReply)
+        compose.runOnIdle { levels.value = VoiceAudioLevels(user = 1f, assistant = 1f) }
+        settle()
+        assertSameMask("Muted input is ignored even if telemetry has not cleared", quiet, alpha(capture()))
+        compose.runOnIdle { muted.value = false }
+        settle()
+        val overlap = capture()
+        assertTrue("Mic input also expands the orb while the assistant is speaking",
+            alpha(overlap).count { it > 0 } > quiet.count { it > 0 })
+        save("orb-overlap.png", overlap)
+        compose.runOnIdle {
+            muted.value = false
+            standby.value = true
+            levels.value = VoiceAudioLevels(user = 0.35f)
         }
-        assertTrue("Agent edge alpha changes: ${changedRim.size}, first indices: ${changedRim.take(20)}",
-            changedRim.isEmpty())
-        assertFalse("Internal point field changes", initial.sameAs(busy))
+        settle()
+        val standbyInput = capture()
+        assertTrue("Your voice animates the orb even before leaving standby",
+            alpha(standbyInput).count { it > 0 } > quiet.count { it > 0 })
+        save("orb-user-waking.png", standbyInput)
+        compose.runOnIdle { standby.value = false }
 
         compose.runOnIdle { levels.value = VoiceAudioLevels(user = 0.25f); working.value = false }
         settle()
@@ -228,11 +249,13 @@ class VoiceLiquidUiTest {
         assertEquals(initial.height, user.height)
         save("orb-user.png", user)
         assertOpaqueCircle(user, "Full user orb")
-        assertTrue("Only user audio enlarges the silhouette", alpha(user).count { it > 0 } > quiet.count { it > 0 })
+        val fullArea = alpha(user).count { it > 0 }
+        assertTrue("Only user audio enlarges the silhouette", fullArea > quietUserArea)
+        assertTrue("Even full speech stays within a 6% radial expansion", fullArea <= quietArea * 1.14f)
         compose.mainClock.advanceTimeBy(400); compose.waitForIdle()
         val laterUser = capture()
         save("orb-user-later.png", laterUser)
-        assertArrayEquals("A constant user level scales one circle without phase-driven deformation", alpha(user), alpha(laterUser))
+        assertSameMask("A constant user level scales one circle without phase-driven deformation", alpha(user), alpha(laterUser))
     }
 
     @Test fun smallOrbKeepsItsShellWhileIdleAndReplyMoveAcrossBothThemes() {
@@ -251,7 +274,7 @@ class VoiceLiquidUiTest {
                         }) {
                             VoiceCallOrb(VoicePhase.ACTIVE, false, Modifier.fillMaxSize(),
                                 working = index == 1,
-                                previewLevels = VoiceAudioLevels(assistant = if (index == 1) 0.35f else 0f))
+                                levels = VoiceAudioLevels(assistant = if (index == 1) 0.35f else 0f))
                         }
                     }
                 }
@@ -269,14 +292,7 @@ class VoiceLiquidUiTest {
                 images.forEachIndexed { index, bitmap -> assertOpaqueCircle(bitmap, "$theme frame $frame orb $index") }
                 val quiet = alpha(images[0])
                 val reply = alpha(images[1])
-                assertTrue("$theme frame $frame: reply keeps the exact silhouette",
-                    quiet.indices.all { (quiet[it] > 0) == (reply[it] > 0) })
-                val innerRadius = minOf(images[0].width, images[0].height) * 0.43f * 0.95f
-                assertTrue("$theme frame $frame: reply keeps exact antialiased rim alpha", quiet.indices.all { index ->
-                    val x = index % images[0].width + 0.5f - images[0].width / 2f
-                    val y = index / images[0].width + 0.5f - images[0].height / 2f
-                    x * x + y * y < innerRadius * innerRadius || quiet[index] == reply[index]
-                })
+                assertArrayEquals("$theme frame $frame: reply keeps the complete antialiased silhouette", quiet, reply)
                 assertFalse("$theme frame $frame: reply changes the inner field", images[0].sameAs(images[1]))
                 previous?.let { old -> images.forEachIndexed { index, image ->
                     if (!old[index].sameAs(image)) movingIntervals[index]++
@@ -321,20 +337,57 @@ class VoiceLiquidUiTest {
 
     @Test fun dictationRibbonShowsActualLevelsAndKeepsExplicitStopAndCancel() {
         compose.mainClock.autoAdvance=false
-        val state=mutableStateOf(DictationState(phase=DictationPhase.LISTENING))
-        var stops=0;var cancels=0
-        compose.setContent { OpenCodeTheme(darkTheme=true) { Surface {
-            Column(Modifier.width(360.dp).padding(16.dp)) {
-                DictationRecordingBar(state.value,{ cancels++ },{ stops++ })
-                WorkActivityBadge("Агенты · 2","Работают два агента",Lucide.Network,true)
+        val state = mutableStateOf(DictationState(phase = DictationPhase.LISTENING))
+        val theme = mutableIntStateOf(0)
+        val showStop = mutableStateOf(false)
+        var stops = 0
+        var cancels = 0
+        compose.setContent { OpenCodeTheme(darkTheme = theme.intValue > 0, amoledDark = theme.intValue == 2) {
+            Surface {
+                Column(Modifier.width(360.dp).padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        DictationRecordingBar(state.value, { cancels++ }, { stops++ },
+                            Modifier.weight(1f), showStop = showStop.value)
+                        DictationMicButton(
+                            state.value, enabled = true, readState = { state.value },
+                            onStart = { error("Visual fixture must not start capture") },
+                            onRelease = {}, onCancel = {}, onActivate = { false }, onAccessibilityCancel = { false },
+                            toggleMode = true,
+                        )
+                    }
+                    WorkActivityBadge("Агенты · 2", "Работают два агента", Lucide.Network, true)
+                }
             }
-        } } }
+        } }
         settle()
-        val quiet=compose.onNodeWithTag("dictationWaveform").captureToImage().asAndroidBitmap()
-        compose.runOnIdle { state.value=state.value.copy(audioLevel=0.8f) };settle()
-        assertFalse(quiet.sameAs(compose.onNodeWithTag("dictationWaveform").captureToImage().asAndroidBitmap()))
-        shot("dictation-active.png")
-        compose.onNodeWithContentDescription(compose.activity.getString(dev.minios.ocremote.R.string.dictation_stop)).performClick()
+        val waveform = compose.onNodeWithTag("dictationWaveform")
+        val quiet = waveform.captureToImage().asAndroidBitmap()
+        compose.runOnIdle { state.value = state.value.copy(audioLevel = 0.8f) }
+        settle()
+        assertFalse(quiet.sameAs(waveform.captureToImage().asAndroidBitmap()))
+        for ((index, name) in listOf("light", "dark", "amoled").withIndex()) {
+            compose.runOnIdle {
+                theme.intValue = index
+                state.value = state.value.copy(phase = DictationPhase.LISTENING, audioLevel = 0.8f)
+            }
+            settle()
+            shot("dictation-listening-$name.png")
+            compose.runOnIdle { state.value = state.value.copy(phase = DictationPhase.MODEL_PREPARING) }
+            settle()
+            val preparing = waveform.captureToImage().asAndroidBitmap()
+            shot("dictation-preparing-$name.png")
+            compose.runOnIdle { state.value = state.value.copy(audioLevel = 0f, phase = DictationPhase.FINISHING) }
+            settle()
+            assertFalse(preparing.sameAs(waveform.captureToImage().asAndroidBitmap()))
+            shot("dictation-finishing-$name.png")
+        }
+        val stop = compose.onNodeWithContentDescription(compose.activity.getString(dev.minios.ocremote.R.string.dictation_stop))
+        compose.runOnIdle { showStop.value = true }
+        settle()
+        stop.assertIsNotEnabled()
+        compose.runOnIdle { state.value = state.value.copy(phase = DictationPhase.LISTENING) }
+        settle()
+        stop.performClick()
         compose.onNodeWithContentDescription(compose.activity.getString(dev.minios.ocremote.R.string.dictation_cancel)).performClick()
         compose.runOnIdle { assertEquals(1,stops);assertEquals(1,cancels) }
     }

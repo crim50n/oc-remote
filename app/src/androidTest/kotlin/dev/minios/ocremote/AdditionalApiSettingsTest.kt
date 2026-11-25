@@ -2,6 +2,7 @@ package dev.minios.ocremote
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,18 +28,15 @@ import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.ServerConfig
-import dev.minios.ocremote.ui.screens.server.CredentialsViewModel
 import dev.minios.ocremote.ui.screens.server.GenerationViewModel
-import dev.minios.ocremote.ui.screens.server.IntegrationSourcesViewModel
 import dev.minios.ocremote.ui.screens.server.LegacyDiagnosticsViewModel
 import dev.minios.ocremote.ui.screens.server.SavedPermissionsViewModel
 import dev.minios.ocremote.ui.screens.server.ServerEnvironmentViewModel
 import dev.minios.ocremote.ui.screens.server.ServerExtensionsViewModel
 import dev.minios.ocremote.ui.screens.server.ServerSettingsCapabilitiesViewModel
 import dev.minios.ocremote.ui.screens.server.ServerSettingsScreen
-import dev.minios.ocremote.ui.screens.server.UsageLimitsViewModel
-import dev.minios.ocremote.ui.screens.server.VoiceViewModel
 import dev.minios.ocremote.ui.screens.server.WebSearchViewModel
+import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineConfig
@@ -67,21 +65,16 @@ class AdditionalApiSettingsTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun text(id: Int) = compose.onNodeWithText(context.getString(id))
 
-    @Test fun defaultOffV2KeepsUsageVoiceAccountsShellAndCoreNavigation() = withFixture { fixture ->
+    @Test fun defaultOffV2KeepsCoreNavigationWithoutVoiceSettings() = withFixture { fixture ->
         show(fixture)
         assertExtrasAbsent()
-        listOf(R.string.voice_title, R.string.usage_limits_title, R.string.credentials_title,
-            R.string.server_environment_title, R.string.extensions_title,
+        text(R.string.voice_title).assertDoesNotExist()
+        listOf(R.string.server_environment_title, R.string.extensions_title,
             R.string.server_settings_providers, R.string.server_settings_models,
             R.string.server_settings_mcp).forEach { text(it).performScrollTo().assertIsEnabled() }
+        compose.onNode(hasText("Usage limits") or hasText("Ограничения использования")).assertDoesNotExist()
         compose.onNode(isToggleable()).assertIsOff()
-        // Offline entry is still useful and must not require advanced opt-in or start voice/audio IO.
-        text(R.string.voice_title).performScrollTo().performClick()
-        text(R.string.voice_start).performScrollTo().assertIsNotEnabled()
-        text(R.string.close).performScrollTo().performClick()
-        text(R.string.usage_limits_title).performScrollTo().performClick()
-        text(R.string.usage_refresh).performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithContentDescription(context.getString(R.string.close)).performClick()
+        captureServerSettings()
         assertEquals(listOf("/api/info"), fixture.requests.toList())
     }
 
@@ -90,7 +83,6 @@ class AdditionalApiSettingsTest {
         text(R.string.legacy_diagnostics_title).assertDoesNotExist()
         text(R.string.server_environment_title).assertDoesNotExist()
         text(R.string.voice_title).assertDoesNotExist()
-        text(R.string.usage_limits_title).assertDoesNotExist()
         compose.onNode(isToggleable()).performClick().assertIsOn()
         text(R.string.legacy_diagnostics_title).performScrollTo().assertIsEnabled()
         text(R.string.server_environment_title).performScrollTo().assertIsEnabled()
@@ -109,7 +101,7 @@ class AdditionalApiSettingsTest {
             compose.onNode(isToggleable()).performClick().assertIsOn()
             text(R.string.generation_title).assertExists()
             text(R.string.saved_permissions_title).assertExists()
-            text(R.string.integration_sources_title).assertExists()
+            text(R.string.server_settings_providers).assertIsEnabled()
             text(R.string.websearch_title).performScrollTo().performClick()
             compose.waitUntil(10_000) { fixture.search.state.value.providersLoaded }
             text(R.string.websearch_query).performScrollTo().performTextInput("Keep this pending question")
@@ -126,7 +118,7 @@ class AdditionalApiSettingsTest {
             compose.waitUntil(10_000) { fixture.search.state.value.response != null }
             compose.onNodeWithText("Retained fixture result").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Keep this pending question").performScrollTo().assertExists()
-            text(R.string.close).performScrollTo().performClick()
+            text(R.string.close).assertIsDisplayed().performClick()
             assertExtrasAbsent()
             compose.runOnIdle { fixture.search.controller.open() }
             assertFalse(fixture.search.state.value.visible)
@@ -141,14 +133,29 @@ class AdditionalApiSettingsTest {
 
     private fun assertExtrasAbsent() {
         listOf(R.string.generation_title, R.string.websearch_title, R.string.saved_permissions_title,
-            R.string.integration_sources_title, R.string.legacy_diagnostics_title).forEach {
+            R.string.legacy_diagnostics_title).forEach {
             text(it).assertDoesNotExist()
+        }
+    }
+
+    private fun captureServerSettings() {
+        if (InstrumentationRegistry.getArguments().getString("captureServerSettings") != "true") return
+        text(R.string.extensions_title).performScrollTo().assertIsDisplayed()
+        compose.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            File(instrumentation.targetContext.cacheDir, "server-settings-without-usage.png")
+                .outputStream().use { check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            screenshot.recycle()
         }
     }
 
     private fun show(fixture: Fixture) {
         compose.setContent {
-            MaterialTheme {
+            val amoled = InstrumentationRegistry.getArguments().getString("verifyAmoled") == "true"
+            OpenCodeTheme(darkTheme = amoled, amoledDark = amoled) {
                 if (fixture.render.value) CompositionLocalProvider(LocalViewModelStoreOwner provides fixture) {
                     Column {
                         // Small settings preference UI fixture, sharing the actual repository with
@@ -246,19 +253,14 @@ class AdditionalApiSettingsTest {
         init {
             runBlocking { withTimeout(10_000) { api.serverProtocol(conn) } }
             runBlocking(Dispatchers.Main.immediate) {
-                // Protocol is cached before construction. Offline fixtures cannot accidentally
-                // start the independently owned production VoiceApi client.
+                // Protocol is cached before construction so each fixture resolves the intended UI.
                 capabilities = keep(ServerSettingsCapabilitiesViewModel(handle(), api, connections, settings))
                 extensions = keep(ServerExtensionsViewModel(handle(), api, connections))
                 environment = keep(ServerEnvironmentViewModel(handle(), api, connections, settings))
                 if (protocol == ServerProtocol.V2) {
-                    keep(UsageLimitsViewModel(handle(), api, connections))
                     keep(SavedPermissionsViewModel(handle(), api, connections, settings))
-                    keep(CredentialsViewModel(handle(), api, connections))
-                    keep(IntegrationSourcesViewModel(handle(), api, connections, settings))
                     keep(GenerationViewModel(handle(), api, GenerationFiles(context), connections, settings))
                     search = keep(WebSearchViewModel(client, json, api, connections, handle(), settings))
-                    keep(VoiceViewModel(json, connections, handle(), context))
                 } else keep(LegacyDiagnosticsViewModel(handle(), api, connections, settings))
                 if (online) connections.updateConnectedServerIds(setOf(server.id))
             }

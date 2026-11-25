@@ -15,7 +15,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.DiagnosticLogRepository
-import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -25,10 +25,14 @@ internal fun DiagnosticExportLimitDialog(current: Int, onSave: (Int) -> Unit, on
     var input by rememberSaveable { mutableStateOf(current.toString()) }
     val value = DiagnosticLogRepository.parseExportEntryLimit(input)
     fun save() { if (!saving) value?.let(onSave) }
-    AppDialog(onDismissRequest = { if (!saving) onDismiss() }) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.diagnostics_export_count), style = MaterialTheme.typography.titleMedium)
+    AppSettingsDialog(
+        title = stringResource(R.string.diagnostics_export_count),
+        onDismissRequest = { if (!saving) onDismiss() },
+        actions = {
+            AppDialogActions(stringResource(R.string.cancel), stringResource(R.string.server_save),
+                onDismiss = { if (!saving) onDismiss() }, onConfirm = ::save, confirmEnabled = value != null && !saving)
+        },
+    ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DiagnosticLogRepository.EXPORT_ENTRY_LIMITS.forEach { preset ->
                     FilterChip(selected = value == preset, enabled = !saving, onClick = { input = preset.toString() }, label = { Text(preset.toString()) })
@@ -43,8 +47,5 @@ internal fun DiagnosticExportLimitDialog(current: Int, onSave: (Int) -> Unit, on
             if (saving) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
             if (failed) Text(stringResource(R.string.diagnostics_count_save_failed), color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall)
-            AppDialogActions(stringResource(R.string.cancel), stringResource(R.string.server_save),
-                onDismiss = { if (!saving) onDismiss() }, onConfirm = ::save, confirmEnabled = value != null && !saving)
-        }
     }
 }

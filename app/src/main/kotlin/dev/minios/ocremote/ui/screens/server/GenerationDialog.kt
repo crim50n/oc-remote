@@ -27,9 +27,9 @@ import dev.minios.ocremote.data.api.GenerationExport
 import dev.minios.ocremote.data.api.GenerationUsage
 import dev.minios.ocremote.domain.model.FeatureAvailability
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
-import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import kotlinx.serialization.json.JsonObject
 
@@ -75,14 +75,14 @@ internal fun GenerationDialog(state: GenerationUiState, controller: GenerationCo
             localError = true
         }
     }
-    AppDialog(controller::close, Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(if (state.mode == GenerationMode.CONTEXT) R.string.generation_context else R.string.generation_title),
-                Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
-        }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    AppSettingsDialogLayout(
+        title = stringResource(if (state.mode == GenerationMode.CONTEXT) R.string.generation_context else R.string.generation_title),
+        onDismissRequest = controller::close,
+        actions = { AppSecondaryButton(onClick = controller::close) { Text(stringResource(R.string.close)) } },
+    ) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Text(stringResource(if (state.mode == GenerationMode.CONTEXT) R.string.generation_context_hint else R.string.generation_scope_hint),
                     style = MaterialTheme.typography.bodySmall)

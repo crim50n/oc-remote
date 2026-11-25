@@ -1,5 +1,10 @@
 package dev.minios.ocremote.ui.screens.chat
 
+import androidx.compose.ui.unit.dp
+
+internal val ComposerActionTouchSize = 48.dp
+internal val ComposerActionCircleSize = 36.dp
+
 internal enum class ComposerAction {
     SEND,
     STOP,
@@ -18,17 +23,11 @@ internal fun composerAction(
     return ComposerAction.DISABLED
 }
 
-/** Mic replaces only the empty idle Send slot. Any admitted capture owns it through finalization. */
-internal fun composerUsesDictationAction(
+/** Keep the primary action from sending incomplete dictation or a partially imported draft. */
+internal fun composerSendEnabled(
     action: ComposerAction,
-    text: String,
-    hasAttachments: Boolean,
-    isSending: Boolean,
-    isShellMode: Boolean,
     dictationPhase: DictationPhase,
     holdActive: Boolean,
-): Boolean {
-    if (isShellMode) return false
-    if (holdActive || dictationPhase != DictationPhase.IDLE) return true
-    return action == ComposerAction.DISABLED && text.isEmpty() && !hasAttachments && !isSending
-}
+    importingImage: Boolean = false,
+): Boolean = action == ComposerAction.SEND &&
+    dictationPhase == DictationPhase.IDLE && !holdActive && !importingImage

@@ -10,4 +10,10 @@ data class BackgroundCommand(
     val status: String,
     val started: Long,
     val completed: Long? = null,
-)
+) {
+    internal val isRunning get() = status == "running" && completed == null
+
+    internal fun sameRunAs(other: BackgroundCommand): Boolean =
+        id == other.id && sessionId == other.sessionId && shellId == other.shellId &&
+            started == other.started && command == other.command
+}

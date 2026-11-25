@@ -1,12 +1,13 @@
 package dev.minios.ocremote.data.voice
 
-/** Optional final text owned by its exact request; never proof of a matching spoken response. */
+/** Final backend text owned by its request; never proof of a matching spoken response. */
 data class VoiceBackendAnswerDisplay(
     val requestId: String,
     val modelLabel: String,
     val requestText: String,
     val text: String,
     val requestMessageId: Long? = null,
+    val replyInText: Boolean = false,
 ) {
     override fun toString() = "VoiceBackendAnswerDisplay(redacted)"
 }

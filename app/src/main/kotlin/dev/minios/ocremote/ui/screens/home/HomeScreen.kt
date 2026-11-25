@@ -56,7 +56,7 @@ import dev.minios.ocremote.ui.theme.StatusConnected
 import dev.minios.ocremote.data.update.UpdateState
 import dev.minios.ocremote.data.update.UpdatePolicy
 import dev.minios.ocremote.ui.components.AppCardShape
-import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.appAmoledBorder
@@ -125,6 +125,7 @@ fun HomeScreen(
     onNavigateToServerSettings: (serverUrl: String, username: String, password: String, serverName: String, serverId: String) -> Unit = { _, _, _, _, _ -> },
     onNavigateToSettings: () -> Unit = {},
     onNavigateToAbout: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -282,6 +283,8 @@ fun HomeScreen(
                                 leadingIcon = { Icon(Lucide.Plus, null) }, onClick = { expanded = false; viewModel.showAddServerDialog() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
                                 leadingIcon = { Icon(Lucide.FolderDown, null) }, onClick = { expanded = false; openDownloads() })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.voice_transcript_assistant)) },
+                                leadingIcon = { Icon(Lucide.AudioLines, null) }, onClick = { expanded = false; onOpenVoice() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.settings_title)) },
                                 leadingIcon = { Icon(Lucide.Settings, null) }, onClick = { expanded = false; onNavigateToSettings() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.about_title)) },
@@ -1084,21 +1087,10 @@ internal fun ServerCard(
     }
 
     if (showDeleteConfirmation) {
-        AppDialog(onDismissRequest = { showDeleteConfirmation = false }) {
-            Text(
-                text = stringResource(R.string.server_delete_confirm_title),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp),
-            )
-            Text(
-                text = stringResource(R.string.server_delete_confirm_message, server.displayName),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
+        AppSettingsDialog(
+            title = stringResource(R.string.server_delete_confirm_title),
+            onDismissRequest = { showDeleteConfirmation = false },
+            actions = {
                 AppSecondaryButton(
                     onClick = { showDeleteConfirmation = false },
                     outlined = true,
@@ -1114,7 +1106,12 @@ internal fun ServerCard(
                 ) {
                     Text(stringResource(R.string.server_delete))
                 }
-            }
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.server_delete_confirm_message, server.displayName),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }

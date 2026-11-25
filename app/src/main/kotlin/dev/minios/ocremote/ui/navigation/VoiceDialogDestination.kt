@@ -11,12 +11,20 @@ import androidx.navigation.compose.dialog
 import androidx.navigation.navArgument
 import dev.minios.ocremote.data.voice.VoiceCallSnapshot
 import dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch
+import dev.minios.ocremote.ui.screens.server.VoiceIdleInAppPresentation
 
-/** Existing calls always reopen their captured launch, including a global call's null launch. */
+/** Existing calls and minimized drafts reopen their captured launch, including a global null launch. */
 internal fun voiceRouteForRequest(
-    active: VoiceCallSnapshot?, requested: VoiceSessionLaunch? = null, settingsOnly: Boolean = false,
+    active: VoiceCallSnapshot?,
+    requested: VoiceSessionLaunch? = null,
+    settingsOnly: Boolean = false,
+    idle: VoiceIdleInAppPresentation? = null,
 ): String {
-    val launch = if (active != null) active.launch else requested
+    val launch = when {
+        active != null -> active.launch
+        idle != null -> idle.launch
+        else -> requested
+    }
     return if (settingsOnly) Screen.Voice.createSettingsRoute(launch) else Screen.Voice.createRoute(launch)
 }
 

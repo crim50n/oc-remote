@@ -2,8 +2,6 @@ package dev.minios.ocremote.ui.screens.home
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +12,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
@@ -24,9 +24,10 @@ import dev.minios.ocremote.domain.model.LocalRuntimeMaintenance
 import dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure
 import dev.minios.ocremote.domain.model.LocalServerChannel
 import dev.minios.ocremote.ui.components.AppCardShape
-import dev.minios.ocremote.ui.components.AppDialog
-import dev.minios.ocremote.ui.components.AppDialogActions
+import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
+import dev.minios.ocremote.ui.components.LoadingLine
 import dev.minios.ocremote.ui.components.forwardChevronIcon
 
 @Composable
@@ -58,130 +59,144 @@ internal fun LocalRuntimeDialog(
         } else state.installed.channel ?: state.selected
     ) }
     val waiting = state.busy || state.checking
-    AppDialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val operation = requestedAction
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(operation?.label() ?: R.string.local_runtime_more_actions, target.name),
-                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDismiss) {
-                    Icon(Lucide.X, stringResource(R.string.close), Modifier.size(20.dp))
+    val operation = requestedAction
+    val available = operation != null && state.allows(operation)
+    val needsControls = operation == LocalRuntimeMaintenance.UPGRADE_V2 &&
+        state.installed.channel == LocalServerChannel.V1 && state.installed.controllerReady &&
+        !state.installed.supportsV2Upgrade
+    val canConfirm = !waiting && available && !needsControls
+
+    AppSettingsDialog(
+        title = stringResource(operation?.label() ?: R.string.local_runtime_more_actions, target.name),
+        onDismissRequest = onDismiss,
+        bodySpacing = 8.dp,
+        actions = {
+            if (waiting && canCancelWait) {
+                AppSecondaryButton(onClick = onCancelWait) {
+                    Text(stringResource(R.string.local_runtime_cancel_wait))
                 }
             }
-            if (operation == null) {
-                val failureText = probeFailure?.let { stringResource(when (it) {
-                    LocalRuntimeProbeFailure.PERMISSION_DENIED -> R.string.local_runtime_probe_permission
-                    LocalRuntimeProbeFailure.TIMEOUT -> R.string.local_runtime_probe_timeout
-                    LocalRuntimeProbeFailure.COMMAND_REJECTED -> R.string.local_runtime_probe_rejected
-                    else -> R.string.local_runtime_control_unavailable
-                }) }
-                (message ?: failureText)?.let { outcome ->
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.local_runtime_last_action),
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(outcome, style = MaterialTheme.typography.bodySmall,
-                            color = if (messageIsError || failureText != null) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant)
+            val closeText = stringResource(R.string.close)
+            AppSecondaryButton(
+                onClick = onDismiss,
+                modifier = Modifier.semantics { contentDescription = closeText },
+            ) {
+                Text(if (canConfirm) stringResource(R.string.cancel) else closeText)
+            }
+            if (canConfirm && operation != null && operation != LocalRuntimeMaintenance.UPGRADE_V2) {
+                AppPrimaryButton(onClick = {
+                    if (operation == LocalRuntimeMaintenance.INSTALL) {
+                        onSelect(target)
+                        onCopy(LocalRuntimeCommands.setup(target))
+                        onExternalMaintenance()
+                        onOpenTermux()
+                        onDismiss()
+                    } else {
+                        onRun(operation, state, target)
+                        requestedAction = null
+                    }
+                }) {
+                    Text(stringResource(if (operation == LocalRuntimeMaintenance.INSTALL) {
+                        R.string.local_runtime_copy_open
+                    } else R.string.local_runtime_confirm_update))
+                }
+            }
+        },
+    ) {
+        if (operation == null) {
+            val failureText = probeFailure?.let { stringResource(when (it) {
+                LocalRuntimeProbeFailure.PERMISSION_DENIED -> R.string.local_runtime_probe_permission
+                LocalRuntimeProbeFailure.TIMEOUT -> R.string.local_runtime_probe_timeout
+                LocalRuntimeProbeFailure.COMMAND_REJECTED -> R.string.local_runtime_probe_rejected
+                else -> R.string.local_runtime_control_unavailable
+            }) }
+            (message ?: failureText)?.let { outcome ->
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.local_runtime_last_action),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(outcome, style = MaterialTheme.typography.bodySmall,
+                        color = if (messageIsError || failureText != null) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            LocalRuntimeActionRow(R.string.local_runtime_open_termux, Lucide.Terminal, onClick = onOpenTermux)
+            LocalRuntimeActionRow(R.string.local_runtime_optional_launch_scripts, Lucide.Download) {
+                requestedAction = LocalRuntimeMaintenance.REFRESH_CONTROL
+            }
+            LocalRuntimeActionRow(R.string.local_runtime_technical_details, Lucide.Info,
+                trailing = if (showDetails) Lucide.ChevronUp else Lucide.ChevronDown) {
+                showDetails = !showDetails
+                if (showDetails) onInformation()
+            }
+            if (showDetails) {
+                Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LocalRuntimeInformation(state, availableBytes, checkedAtMillis, residentBytes)
+                    AppSecondaryButton(onClick = onCheck, enabled = !waiting, outlined = true,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Icon(Lucide.RefreshCw, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.local_runtime_check))
                     }
                 }
-                LocalRuntimeActionRow(R.string.local_runtime_open_termux, Lucide.Terminal, onClick = onOpenTermux)
-                LocalRuntimeActionRow(R.string.local_runtime_optional_launch_scripts, Lucide.Download) {
-                    requestedAction = LocalRuntimeMaintenance.REFRESH_CONTROL
-                }
-                LocalRuntimeActionRow(R.string.local_runtime_technical_details, Lucide.Info,
-                    trailing = if (showDetails) Lucide.ChevronUp else Lucide.ChevronDown) {
-                    showDetails = !showDetails
-                    if (showDetails) onInformation()
-                }
-                if (showDetails) {
-                    Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LocalRuntimeInformation(state, availableBytes, checkedAtMillis, residentBytes)
-                        AppSecondaryButton(onClick = onCheck, enabled = !waiting, outlined = true,
-                            modifier = Modifier.fillMaxWidth()) {
-                            Icon(Lucide.RefreshCw, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.local_runtime_check))
-                        }
+            }
+        } else {
+            if (operation == LocalRuntimeMaintenance.INSTALL) {
+                Text(stringResource(R.string.local_runtime_choose_branch), style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LocalServerChannel.entries.forEach { channel ->
+                        FilterChip(selected = target == channel, onClick = { target = channel },
+                            enabled = !waiting, label = { Text(channel.name) })
                     }
                 }
-            } else {
-                if (operation == LocalRuntimeMaintenance.INSTALL) {
-                    Text(stringResource(R.string.local_runtime_choose_branch), style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LocalServerChannel.entries.forEach { channel ->
-                            FilterChip(selected = target == channel, onClick = { target = channel },
-                                enabled = !waiting, label = { Text(channel.name) })
-                        }
+            }
+            Text(stringResource(when (operation) {
+                LocalRuntimeMaintenance.INSTALL -> R.string.local_runtime_install_confirm
+                LocalRuntimeMaintenance.UPDATE -> R.string.local_runtime_update_confirm
+                LocalRuntimeMaintenance.UPGRADE_V2 -> R.string.local_runtime_switch_confirm
+                LocalRuntimeMaintenance.REFRESH_CONTROL -> R.string.local_runtime_upgrade_controls_confirm
+            }, target.name), style = MaterialTheme.typography.bodyMedium)
+            if (operation == LocalRuntimeMaintenance.UPGRADE_V2) {
+                Surface(shape = AppCardShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.local_runtime_upgrade_one_way),
+                            style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.local_runtime_upgrade_warning),
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                Text(stringResource(when (operation) {
-                    LocalRuntimeMaintenance.INSTALL -> R.string.local_runtime_install_confirm
-                    LocalRuntimeMaintenance.UPDATE -> R.string.local_runtime_update_confirm
-                    LocalRuntimeMaintenance.UPGRADE_V2 -> R.string.local_runtime_switch_confirm
-                    LocalRuntimeMaintenance.REFRESH_CONTROL -> R.string.local_runtime_upgrade_controls_confirm
-                }, target.name), style = MaterialTheme.typography.bodyMedium)
-                if (operation == LocalRuntimeMaintenance.UPGRADE_V2) {
-                    Surface(shape = AppCardShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(stringResource(R.string.local_runtime_upgrade_one_way),
-                                style = MaterialTheme.typography.labelLarge)
-                            Text(stringResource(R.string.local_runtime_upgrade_warning),
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-                val available = state.allows(operation)
-                when {
-                    waiting -> Unit
-                    operation == LocalRuntimeMaintenance.UPGRADE_V2 && state.installed.channel == LocalServerChannel.V1 &&
-                        state.installed.controllerReady && !state.installed.supportsV2Upgrade -> {
-                        Text(stringResource(R.string.local_runtime_maintenance_needs_controls),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        AppSecondaryButton(onClick = { requestedAction = LocalRuntimeMaintenance.REFRESH_CONTROL }, outlined = true) {
-                            Text(stringResource(R.string.local_runtime_optional_launch_scripts))
-                        }
-                    }
-                    !available -> Text(stringResource(if (operation == LocalRuntimeMaintenance.UPGRADE_V2 &&
-                        state.installed.channel == LocalServerChannel.V2) R.string.local_runtime_upgrade_already_v2
-                        else R.string.local_runtime_maintenance_unavailable),
+            }
+            when {
+                waiting -> Unit
+                needsControls -> {
+                    Text(stringResource(R.string.local_runtime_maintenance_needs_controls),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else -> {
-                        AppDialogActions(
-                            dismissText = stringResource(R.string.cancel),
-                            confirmText = stringResource(when (operation) {
-                                LocalRuntimeMaintenance.INSTALL -> R.string.local_runtime_copy_open
-                                LocalRuntimeMaintenance.UPGRADE_V2 -> R.string.local_runtime_confirm_switch
-                                else -> R.string.local_runtime_confirm_update
-                            }),
-                            onDismiss = onDismiss,
-                            onConfirm = {
-                                if (operation == LocalRuntimeMaintenance.INSTALL) {
-                                    onSelect(target)
-                                    onCopy(LocalRuntimeCommands.setup(target))
-                                    onExternalMaintenance()
-                                    onOpenTermux()
-                                    onDismiss()
-                                } else {
-                                    onRun(operation, state, target)
-                                    requestedAction = null
-                                }
-                            },
-                        )
+                    AppSecondaryButton(onClick = { requestedAction = LocalRuntimeMaintenance.REFRESH_CONTROL }, outlined = true) {
+                        Text(stringResource(R.string.local_runtime_optional_launch_scripts))
                     }
                 }
+                !available -> Text(stringResource(if (operation == LocalRuntimeMaintenance.UPGRADE_V2 &&
+                    state.installed.channel == LocalServerChannel.V2) R.string.local_runtime_upgrade_already_v2
+                    else R.string.local_runtime_maintenance_unavailable),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (waiting) {
-                dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.local_runtime_working), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    if (canCancelWait) AppSecondaryButton(onClick = onCancelWait) {
-                        Text(stringResource(R.string.local_runtime_cancel_wait))
-                    }
+            // Keep the irreversible action after its warning even in a short window.
+            if (operation == LocalRuntimeMaintenance.UPGRADE_V2 && canConfirm) {
+                AppPrimaryButton(
+                    onClick = {
+                        onRun(operation, state, target)
+                        requestedAction = null
+                    },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(stringResource(R.string.local_runtime_confirm_switch))
                 }
             }
+        }
+        if (waiting) {
+            LoadingLine(Modifier.fillMaxWidth())
+            Text(stringResource(R.string.local_runtime_working), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

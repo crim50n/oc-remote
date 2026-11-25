@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -21,18 +19,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Plus
 import dev.minios.ocremote.R
-import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppPickerItemShape
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
+import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
 
@@ -46,22 +43,22 @@ internal fun VoiceChoiceDialog(
     content: LazyListScope.() -> Unit,
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex.coerceAtLeast(0))
-    AppDialog(onDismissRequest = onDismissRequest,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).testTag("voiceSettingsDialog")) {
-        VoiceSettingsDialogTitle(title)
+    AppSettingsDialogLayout(
+        title, onDismissRequest,
+        modifier = Modifier.testTag("voiceSettingsDialog"),
+        maxHeight = 480.dp,
+        titleModifier = Modifier.testTag("voiceSettingsDialogTitle"),
+        actionsModifier = Modifier.testTag("voiceSettingsDialogActions"),
+        actions = { AppSecondaryButton(onClick = onDismissRequest) { Text(closeText) } },
+    ) {
         LazyColumn(state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false).padding(horizontal = 12.dp)
                 .selectableGroup().testTag("voiceSettingsChoices"),
             verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("voiceSettingsDialogActions"), horizontalArrangement = Arrangement.End) {
-            AppSecondaryButton(onClick = onDismissRequest) { Text(closeText) }
-        }
     }
 }
 
 /** Forms and confirmations share the app shell; only their body scrolls, not the actions. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VoiceSettingsFormDialog(
     title: String,
@@ -73,31 +70,21 @@ internal fun VoiceSettingsFormDialog(
     destructive: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    AppDialog(onDismissRequest = onDismissRequest,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp).testTag("voiceSettingsDialog")) {
-        VoiceSettingsDialogTitle(title)
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("voiceSettingsDialogActions"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    AppSettingsDialog(
+        title, onDismissRequest,
+        modifier = Modifier.testTag("voiceSettingsDialog"),
+        titleModifier = Modifier.testTag("voiceSettingsDialogTitle"),
+        actionsModifier = Modifier.testTag("voiceSettingsDialogActions"),
+        actions = {
             AppSecondaryButton(onClick = onDismissRequest, enabled = dismissEnabled) {
                 Text(stringResource(R.string.cancel))
             }
             AppPrimaryButton(onClick = onConfirm, enabled = confirmEnabled, destructive = destructive) {
                 Text(confirmText)
             }
-        }
-    }
-}
-
-@Composable
-private fun VoiceSettingsDialogTitle(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 8.dp)
-            .testTag("voiceSettingsDialogTitle").semantics { heading() })
+        },
+        content = content,
+    )
 }
 
 /** Full-height, full-width options, with a trailing check instead of a stack of radio cards. */

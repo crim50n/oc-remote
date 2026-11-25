@@ -27,15 +27,20 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Lucide
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.voice.VoiceLiveClientProtocol
 import dev.minios.ocremote.data.voice.VoiceTextProblem
+import dev.minios.ocremote.data.voice.validVoiceText
 
-/** No persistence or audio side effects. Enter sends, Shift+Enter inserts a line break. */
+/** Editing never starts audio. Enter invokes the visible send action; Shift+Enter adds a line break. */
 @Composable
 internal fun VoiceTextComposer(state: VoiceUiState, onChanged: (String) -> Unit, onSend: () -> Unit,
-    onFocus: (Boolean) -> Unit = {}, maxLines: Int = 3) {
-    // An inactive call has no editor, focus target or reserved composer space.
-    // Remove it immediately on disconnect so a retiring animation cannot accept input.
-    if (state.phase != VoicePhase.ACTIVE) return
+    onFocus: (Boolean) -> Unit = {}, maxLines: Int = 3,
+    preCall: Boolean = false, canStart: Boolean = false, pendingStart: Boolean = false) {
+    val visible = if (preCall) state.isPreCall else state.phase == VoicePhase.ACTIVE
+    if (!visible) return
+    val canEdit = state.canEditText && !pendingStart
+    val canSubmit = if (preCall) canStart && !state.textSending else state.canSubmitActiveText
+    val canSend = canEdit && canSubmit && validVoiceText(state.textDraft)
     val entrance = remember { MutableTransitionState(false).apply { targetState = true } }
     AnimatedVisibility(
         visibleState = entrance,
@@ -44,29 +49,28 @@ internal fun VoiceTextComposer(state: VoiceUiState, onChanged: (String) -> Unit,
             expandVertically(tween(320, easing = FastOutSlowInEasing), expandFrom = Alignment.Bottom),
         exit = ExitTransition.None,
     ) {
-        VoiceTextComposerContent(state, onChanged, onSend, onFocus, maxLines)
+        VoiceTextComposerContent(state, onChanged, onSend, onFocus, maxLines, preCall, canEdit, canSend)
     }
 }
 
 @Composable
 private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) -> Unit, onSend: () -> Unit,
-    onFocus: (Boolean) -> Unit, maxLines: Int) {
+    onFocus: (Boolean) -> Unit, maxLines: Int, preCall: Boolean, canEdit: Boolean, canSend: Boolean) {
     var field by remember { mutableStateOf(TextFieldValue(state.textDraft)) }
     if (field.text != state.textDraft) field = TextFieldValue(state.textDraft)
-    val canSend = state.phase == VoicePhase.ACTIVE && state.liveCommandsReady && !state.textSending &&
-        dev.minios.ocremote.data.voice.validVoiceText(state.textDraft)
-    // Clicking Send / the IME send action explicitly commits the displayed draft. A still
-    // composing last word must not leave the button disabled after the call connects.
+    // Clicking Send / the IME send action explicitly commits the displayed draft.
     val send = { if (canSend) { field = field.copy(composition = null); onSend() } }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("voiceTextComposer").hideInAppScreenshots(),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(value = field, onValueChange = {
-            if (state.phase == VoicePhase.ACTIVE && state.liveCommandsReady && it.text.length <= 4096 && '\u0000' !in it.text) { field = it; onChanged(it.text) }
+            if (canEdit && it.text.length <= VoiceLiveClientProtocol.MAX_UTTERANCE && '\u0000' !in it.text) {
+                field = it; onChanged(it.text)
+            }
         }, modifier = Modifier.fillMaxWidth().testTag("voiceTextInput").onFocusChanged { onFocus(it.isFocused) }
             .onPreviewKeyEvent { event ->
                 val key = event.nativeKeyEvent
                 val enter = key.keyCode == KeyEvent.KEYCODE_ENTER || key.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-                if (state.phase != VoicePhase.ACTIVE || !state.liveCommandsReady || !enter || field.composition != null || key.isCtrlPressed || key.isAltPressed ||
+                if (!canEdit || !enter || field.composition != null || key.isCtrlPressed || key.isAltPressed ||
                     key.isMetaPressed || key.isSymPressed || key.isFunctionPressed) false
                 else when (key.action) {
                     KeyEvent.ACTION_DOWN -> {
@@ -84,16 +88,27 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
                 }
             },
             placeholder = { Text(stringResource(R.string.voice_text_placeholder)) },
-            enabled = state.phase == VoicePhase.ACTIVE && state.liveCommandsReady,
+            enabled = canEdit,
             minLines = 1, maxLines = maxLines.coerceIn(1, 3), shape = MaterialTheme.shapes.extraLarge,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onSend = { send() }),
             trailingIcon = {
                 IconButton(onClick = send, enabled = canSend, modifier = Modifier.testTag("voiceTextSend")) {
                     if (state.textSending) dev.minios.ocremote.ui.components.ActivityIndicator(width = 22.dp, height = 16.dp)
-                    else Icon(Lucide.ArrowUp, stringResource(R.string.voice_text_send))
+                    else Icon(Lucide.ArrowUp, stringResource(
+                        if (preCall) R.string.voice_text_start_send else R.string.voice_text_send))
                 }
             })
+        if (!preCall && state.liveStandby) {
+            val standbyHint = when {
+                state.liveCommandsReady -> R.string.voice_text_standby_reply
+                state.muted -> R.string.voice_text_standby_wait_muted
+                else -> R.string.voice_text_standby_wait
+            }
+            Text(stringResource(standbyHint),
+                modifier = Modifier.padding(horizontal = 12.dp).testTag("voiceTextStandbyHint"),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         val problem = state.textProblem
         val hint = when {
             problem == VoiceTextProblem.UNAVAILABLE -> R.string.voice_text_unavailable
@@ -113,7 +128,7 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
 internal fun voiceComposerNewline(value: TextFieldValue): TextFieldValue {
     val start = value.selection.min
     val end = value.selection.max
-    if (value.text.length - (end - start) >= 4096) return value
+    if (value.text.length - (end - start) >= VoiceLiveClientProtocol.MAX_UTTERANCE) return value
     return value.copy(text = value.text.replaceRange(start, end, "\n"),
         selection = TextRange(start + 1), composition = null)
 }

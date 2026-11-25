@@ -649,7 +649,11 @@ class OpenCodeV2ApiTest {
     @Test fun `form replies use field keys option values and typed booleans and numbers`() = runBlocking {
         val engine = FixtureEngine { request ->
             when (request.url.encodedPath) {
-                "/api/form" -> FixtureResponse("""{"data":[{"id":"form_1","sessionID":"session_1","fields":[{"key":"choice","type":"string","options":[{"label":"Visible option","value":"internal-option"}]},{"key":"enabled","type":"boolean"},{"key":"count","type":"integer"},{"key":"ratio","type":"number"},{"key":"tags","type":"multiselect","options":[{"label":"Tag A","value":"a"},{"label":"Tag B","value":"b"}]}]}]}""")
+                "/api/session/session_1/form/form_1" -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    assertEquals("/workspace", request.headers["x-opencode-directory"])
+                    FixtureResponse("""{"data":{"id":"form_1","sessionID":"session_1","state":{"status":"pending"},"fields":[{"key":"choice","type":"string","options":[{"label":"Visible option","value":"internal-option"}]},{"key":"enabled","type":"boolean"},{"key":"count","type":"integer"},{"key":"ratio","type":"number"},{"key":"tags","type":"multiselect","options":[{"label":"Tag A","value":"a"},{"label":"Tag B","value":"b"}]}]}}""")
+                }
                 "/api/session/session_1/form/form_1/reply" -> {
                     assertEquals(HttpMethod.Post, request.method)
                     assertEquals(json.parseToJsonElement("""{"answer":{"choice":"internal-option","enabled":true,"count":3,"ratio":1.5,"tags":["a","b"]}}"""), request.jsonBody(json))
@@ -661,9 +665,53 @@ class OpenCodeV2ApiTest {
         val client = fixtureClient(engine, json)
         try {
             assertTrue(OpenCodeV2Api(client, json).replyQuestion(conn, "form_1",
-                listOf(listOf("internal-option"), listOf("true"), listOf("3"), listOf("1.5"), listOf("a", "b")), null))
+                listOf(listOf("internal-option"), listOf("true"), listOf("3"), listOf("1.5"), listOf("a", "b")),
+                "/workspace", "session_1"))
             assertEquals(2, engine.requests.size)
         } finally { client.close() }
+    }
+
+    @Test fun `form dismissal falls back to the scoped pending list only for an absent detail route`() = runBlocking {
+        val detail = "/api/session/session_1/form/form_1"
+        val engine = FixtureEngine { request ->
+            when (request.method to request.url.encodedPath) {
+                HttpMethod.Get to detail -> FixtureResponse(status = 404)
+                HttpMethod.Get to "/api/form" -> {
+                    assertEquals("/workspace", request.headers["x-opencode-directory"])
+                    assertEquals("/workspace", request.url.parameters["location[directory]"])
+                    FixtureResponse("""{"data":[{"id":"form_1","sessionID":"session_1","fields":[]}]}""")
+                }
+                HttpMethod.Delete to detail -> FixtureResponse(status = 204)
+                else -> error("Unexpected route")
+            }
+        }
+        fixtureClient(engine, json).use { client ->
+            assertTrue(OpenCodeV2Api(client, json).rejectQuestion(conn, "form_1", "/workspace", "session_1"))
+            assertEquals(3, engine.requests.size)
+        }
+    }
+
+    @Test fun `settled or mismatched detail and typed missing form never trigger a write or fallback`() = runBlocking {
+        val responses = listOf(
+            FixtureResponse("""{"data":{"id":"form_1","sessionID":"session_1","state":{"status":"cancelled"}}}"""),
+            FixtureResponse("""{"data":{"id":"form_1","sessionID":"session_other","state":{"status":"pending"}}}"""),
+            FixtureResponse("""{"_tag":"FormNotFoundError","id":"form_1","message":"Form not found"}""", status = 404),
+        )
+        for (response in responses) {
+            val engine = FixtureEngine { request ->
+                assertEquals(HttpMethod.Get, request.method)
+                assertEquals("/api/session/session_1/form/form_1", request.url.encodedPath)
+                response
+            }
+            fixtureClient(engine, json).use { client ->
+                val result = runCatching {
+                    OpenCodeV2Api(client, json).rejectQuestion(conn, "form_1", "/workspace", "session_1")
+                }
+                assertTrue(result.exceptionOrNull() is IllegalStateException ||
+                    result.exceptionOrNull() is OpenCodeHttpException)
+                assertEquals(1, engine.requests.size)
+            }
+        }
     }
 
     @Test fun `PTY creation sends scoped body and decodes data envelope`() = runBlocking {

@@ -3,11 +3,48 @@ package dev.minios.ocremote.ui.screens.chat
 import dev.minios.ocremote.data.api.PromptPart
 import dev.minios.ocremote.data.api.V2InboxItem
 import dev.minios.ocremote.data.repository.PendingPromptRecord
+import dev.minios.ocremote.data.repository.PromptDeliveryInfo
+import dev.minios.ocremote.data.repository.PromptDeliveryState
+import dev.minios.ocremote.data.repository.V2InboxInfo
+import dev.minios.ocremote.data.repository.V2InboxState
+import dev.minios.ocremote.domain.model.TimeInfo
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+
+enum class PendingInboxDelivery(val wireValue: String) {
+    QUEUE("queue"),
+    STEER("steer");
+
+    val alternative: PendingInboxDelivery get() = if (this == QUEUE) STEER else QUEUE
+}
+
+internal fun V2InboxInfo.queuedUserDelivery(sessionId: String): PendingInboxDelivery? =
+    if (this.sessionId == sessionId && state == V2InboxState.QUEUED && itemType == "user") {
+        if (delivery == "steer") PendingInboxDelivery.STEER else PendingInboxDelivery.QUEUE
+    } else null
+
+internal fun PromptDeliveryInfo.isPromotedIn(sessionId: String): Boolean =
+    this.sessionId == sessionId && state == PromptDeliveryState.PROMOTED
+
+/** Preview only: incomplete payloads must never become restorable prompt records on disk. */
+internal fun V2InboxInfo.toInboxPreview(inboxId: String): PendingPromptRecord {
+    val payload = payload as? JsonObject
+    val time = TimeInfo(timestamp)
+    if (payload != null) {
+        V2InboxItem(inboxId, sessionId, itemType.orEmpty(), payload, delivery.orEmpty(), time)
+            .toPendingPromptRecord()?.let { return it }
+    }
+    val text = (payload?.get("text") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return PendingPromptRecord(
+        messageId = inboxId,
+        sessionId = sessionId,
+        parts = text?.takeIf { it.isNotBlank() }?.let { listOf(PromptPart(type = "text", text = it)) }.orEmpty(),
+        createdAt = timestamp,
+    )
+}
 
 internal fun V2InboxItem.toPendingPromptRecord(): PendingPromptRecord? {
     if (type != "user") return null

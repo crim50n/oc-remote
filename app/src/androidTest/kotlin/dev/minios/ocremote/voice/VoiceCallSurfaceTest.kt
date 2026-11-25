@@ -86,7 +86,7 @@ class VoiceCallSurfaceTest {
         }
     }
 
-    @Test fun inactiveControlsAreVisiblyDisabledAndCollapseIsSeparateFromClose() {
+    @Test fun idleAudioAndMessagesAreEnabledWhileUnavailableLinkedChatStaysDisabled() {
         val state = mutableStateOf(VoiceUiState())
         val target = mutableStateOf(setup.copy(sessionNavigationAvailable = false))
         var mute = 0
@@ -113,18 +113,22 @@ class VoiceCallSurfaceTest {
             }
             return brightest
         }
-        for (tag in listOf("voiceCompactMute", "voiceCompactSpeaker",
-            "voiceCompactOpenConversation", "voiceOpenCodingSession")) {
-            compose.onNodeWithTag(tag).assertIsDisplayed().assertIsNotEnabled()
-                .performTouchInput { click(center) }
+        for (tag in listOf("voiceCompactMute", "voiceCompactSpeaker")) {
+            compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
         }
-        val disabledExpansion = brightestIcon("voiceCompactOpenConversation")
+        compose.onNodeWithTag("voiceOpenCodingSession").assertIsDisplayed().assertIsNotEnabled()
+            .performTouchInput { click(center) }
+        val disabledLinkedChat = brightestIcon("voiceOpenCodingSession")
         compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
+        compose.onNodeWithTag("voiceCompactOpenConversation").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithTag("voiceCompactCollapse").assertIsEnabled().performClick()
         compose.onNodeWithTag("voiceCompactClose").assertIsEnabled().performClick()
         compose.onNodeWithTag("voiceCompactEnd").assertIsEnabled().performClick()
         compose.runOnIdle {
-            assertEquals(0, mute + speaker + session)
+            assertEquals(1, mute)
+            assertEquals(1, speaker)
+            assertEquals(0, session)
             assertEquals(1, collapse)
             assertEquals(1, close)
             assertEquals(1, start)
@@ -136,12 +140,12 @@ class VoiceCallSurfaceTest {
             "voiceCompactOpenConversation", "voiceOpenCodingSession")) {
             compose.onNodeWithTag(tag).assertIsEnabled()
         }
-        assertTrue("Disabled conversation icon must be visibly dimmer than its enabled state",
-            disabledExpansion + 0.15f < brightestIcon("voiceCompactOpenConversation"))
+        assertTrue("Unavailable linked chat must be visibly dimmer than its enabled state",
+            disabledLinkedChat + 0.15f < brightestIcon("voiceOpenCodingSession"))
         compose.onNodeWithTag("voiceCompactMute").performClick()
         compose.onNodeWithTag("voiceCompactSpeaker").performClick()
         compose.onNodeWithTag("voiceOpenCodingSession").performClick()
-        compose.runOnIdle { assertEquals(1, mute); assertEquals(1, speaker); assertEquals(1, session) }
+        compose.runOnIdle { assertEquals(2, mute); assertEquals(2, speaker); assertEquals(1, session) }
     }
 
     @Test fun activeCallSettingsTogglePreservesTheCallAndFullSetupRemainsExplicit() {
@@ -276,7 +280,7 @@ class VoiceCallSurfaceTest {
                 }
             }
         }
-        fun cloudSamples(): List<Color> {
+        fun dialSamples(): List<Color> {
             val pixels = compose.onNodeWithTag("voiceOrbFixture").captureToImage().toPixelMap()
             return buildList {
                 for (x in 10..40) for (y in 10..40) add(pixels[pixels.width * x / 50, pixels.height * y / 50])
@@ -286,21 +290,21 @@ class VoiceCallSurfaceTest {
             compose.runOnIdle { phase.value = live }
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
-            val before = cloudSamples()
+            val before = dialSamples()
             compose.mainClock.advanceTimeBy(2_000)
             compose.waitForIdle()
-            assertNotEquals("$live must invalidate actual cloud drawing", before, cloudSamples())
+            assertNotEquals("$live must animate the rendered dial", before, dialSamples())
         }
         for (inactive in listOf(VoicePhase.IDLE, VoicePhase.LOADING, VoicePhase.STOPPING)) {
             compose.runOnIdle { phase.value = inactive }
-            // Allow the work crossfade to finish, then require continuous quiet motion as requested.
+            // Allow the glyph crossfade to finish, then check that the remaining orbit still moves.
             compose.mainClock.advanceTimeBy(600)
             compose.waitForIdle()
-            val before = cloudSamples()
-            assertTrue("$inactive keeps a visible point sphere", before.any { it != Color.Magenta })
+            val before = dialSamples()
+            assertTrue("$inactive keeps a visible dial", before.any { it != Color.Magenta })
             compose.mainClock.advanceTimeBy(2_000)
             compose.waitForIdle()
-            assertNotEquals("$inactive must keep its quiet internal flow", before, cloudSamples())
+            assertNotEquals("$inactive must keep a moving orbit", before, dialSamples())
         }
     }
 

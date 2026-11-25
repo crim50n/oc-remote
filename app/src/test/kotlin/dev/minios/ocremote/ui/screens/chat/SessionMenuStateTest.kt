@@ -249,14 +249,14 @@ class SessionMenuStateTest {
             for (desktop in listOf(false, true)) {
                 fun actions(section: SessionMenuSection) = sessionMenuActions(section, true, desktop, v2, v2,
                     SessionMenuCapabilities(schedules = FeatureAvailability.AVAILABLE, artifacts = FeatureAvailability.AVAILABLE), true)
-                assertEquals(listOf(SessionMenuAction.ATTACH, SessionMenuAction.COMPRESS_IMAGES) +
+                assertEquals(listOf(SessionMenuAction.COMPRESS_IMAGES) +
                     if (v2) listOf(SessionMenuAction.GENERATE_CONTEXT) else emptyList(), actions(SessionMenuSection.MESSAGE))
                 assertEquals(listOf(SessionMenuAction.FILES, SessionMenuAction.TERMINAL, SessionMenuAction.EXTENSIONS),
                     actions(SessionMenuSection.WORKSPACE))
                 assertEquals((if (v2) listOf(SessionMenuAction.SCHEDULES, SessionMenuAction.ARTIFACTS) else emptyList()) +
                     (if (v2) listOf(SessionMenuAction.SESSION_DETAILS, SessionMenuAction.SHELL_JOBS) else emptyList()) +
                     listOf(SessionMenuAction.BACKGROUND, SessionMenuAction.CAPABILITIES), actions(SessionMenuSection.ACTIVITY))
-                assertEquals(listOf(SessionMenuAction.VOICE_CONTROL, SessionMenuAction.NEW, SessionMenuAction.RENAME, SessionMenuAction.FORK,
+                assertEquals(listOf(SessionMenuAction.NEW, SessionMenuAction.RENAME, SessionMenuAction.FORK,
                     SessionMenuAction.RELOAD, SessionMenuAction.COMPACT, SessionMenuAction.REVIEW), actions(SessionMenuSection.SESSION))
                 assertEquals(listOf(SessionMenuAction.COPY_ID,
                     SessionMenuAction.EXPORT, SessionMenuAction.WEB), actions(SessionMenuSection.DATA))
@@ -275,8 +275,8 @@ class SessionMenuStateTest {
             val sections = SessionMenuSection.entries.associateWith {
                 sessionMenuActions(it, false, desktop, true, true, SessionMenuCapabilities())
             }.filterValues { it.isNotEmpty() }
-            assertEquals(if (desktop) setOf(SessionMenuSection.SESSION, SessionMenuSection.DATA, SessionMenuSection.APP)
-                else setOf(SessionMenuSection.SESSION, SessionMenuSection.DATA), sections.keys)
+            assertEquals(if (desktop) setOf(SessionMenuSection.DATA, SessionMenuSection.APP)
+                else setOf(SessionMenuSection.DATA), sections.keys)
         }
         assertEquals(listOf(SessionMenuAction.COPY_ID,
             SessionMenuAction.EXPORT, SessionMenuAction.WEB),
@@ -284,11 +284,10 @@ class SessionMenuStateTest {
     }
 
     @Test fun offlineGatesPreserveLocalNavigationAndPreferences() {
-        val local = setOf(SessionMenuAction.ATTACH, SessionMenuAction.COMPRESS_IMAGES, SessionMenuAction.TERMINAL,
+        val local = setOf(SessionMenuAction.COMPRESS_IMAGES, SessionMenuAction.TERMINAL,
             SessionMenuAction.FILES, SessionMenuAction.WEB, SessionMenuAction.FULL_WIDTH, SessionMenuAction.SETTINGS,
             SessionMenuAction.SERVERS, SessionMenuAction.ABOUT, SessionMenuAction.ADD_SERVER,
-            SessionMenuAction.GUI_PROTOTYPE, SessionMenuAction.CAPABILITIES, SessionMenuAction.COPY_ID,
-            SessionMenuAction.VOICE_CONTROL)
+            SessionMenuAction.GUI_PROTOTYPE, SessionMenuAction.CAPABILITIES, SessionMenuAction.COPY_ID)
         SessionMenuAction.entries.forEach { action ->
             assertEquals("Offline: $action", action in local, sessionMenuActionEnabled(action, false))
             assertTrue("Connected: $action", sessionMenuActionEnabled(action, true))

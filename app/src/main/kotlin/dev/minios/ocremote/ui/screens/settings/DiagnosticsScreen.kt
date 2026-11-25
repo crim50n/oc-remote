@@ -60,7 +60,7 @@ import kotlinx.coroutines.withContext
 import dev.minios.ocremote.ui.components.appPopupBorder
 import dev.minios.ocremote.ui.components.appPopupContainerColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
-import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 
@@ -305,21 +305,10 @@ fun DiagnosticsScreen(
     }
 
     if (showClearConfirmation) {
-        AppDialog(onDismissRequest = { showClearConfirmation = false }) {
-            Text(
-                text = stringResource(R.string.diagnostics_clear_confirm_title),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp),
-            )
-            Text(
-                text = stringResource(R.string.diagnostics_clear_confirm_message),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
+        AppSettingsDialog(
+            title = stringResource(R.string.diagnostics_clear_confirm_title),
+            onDismissRequest = { showClearConfirmation = false },
+            actions = {
                 AppSecondaryButton(onClick = { showClearConfirmation = false }) {
                     Text(stringResource(R.string.cancel))
                 }
@@ -332,7 +321,12 @@ fun DiagnosticsScreen(
                 ) {
                     Text(stringResource(R.string.diagnostics_clear))
                 }
-            }
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.diagnostics_clear_confirm_message),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 

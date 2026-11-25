@@ -3,6 +3,8 @@ package dev.minios.ocremote.data.api
 import dev.minios.ocremote.domain.model.BackgroundCommand
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -11,9 +13,28 @@ import org.junit.Test
 import java.io.IOException
 
 class BackgroundCommandsApiTest {
+    @Test fun cancellationBodyIsEmptyAndCannotBeReplayedByOkHttp() {
+        val convert = Class.forName("io.ktor.client.engine.okhttp.OkHttpEngineKt").getMethod(
+            "convertToOkHttpBody", OutgoingContent::class.java, kotlin.coroutines.CoroutineContext::class.java,
+        )
+        val body = convert.invoke(null, OneShotEmptyRequestBody(), kotlin.coroutines.EmptyCoroutineContext) as okhttp3.RequestBody
+        assertEquals(0L, body.contentLength())
+        assertTrue(body.isOneShot())
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
     private val conn = ServerConnection("https://commands-fixture.example", "Bearer fixture-only")
     private val command = BackgroundCommand("job", "child", "sh_shell", "./gradlew test", "Build", "running", 10)
+
+    @Test fun rateLimitedCancellationIsAnExplicitRejection() = runBlocking {
+        val engine = cancelFixture(post = FixtureResponse(status = 429))
+        fixtureClient(engine, json).use {
+            assertEquals(BackgroundCommandsApi.CancelResult.REJECTED,
+                cancellationApi(it).cancel(conn, "parent", "/parent", command, "/child") { true })
+        }
+        assertEquals(1, engine.requests.count { it.method == HttpMethod.Post })
+    }
+    private fun cancellationApi(client: io.ktor.client.HttpClient) = BackgroundCommandsApi(client, json, client)
     private fun shell(owner: String = "child", id: String = "sh_shell", command: String = "./gradlew test",
         directory: String = "/child", status: String = "running", exit: String = "") =
         """{"location":{"directory":"$directory"},"data":{"id":"$id","status":"$status",
@@ -130,6 +151,176 @@ class BackgroundCommandsApiTest {
                     json.parseToJsonElement(shell()).let { it as kotlinx.serialization.json.JsonObject }.getValue("data")))
             try { api.output(conn, target, 0); fail("Malformed cursor accepted") }
             catch (_: IOException) { }
+        }
+    }
+
+    private fun observedJob(
+        id: String = "job",
+        owner: String = "child",
+        shellId: String = "sh_shell",
+        status: String = "running",
+        time: String = """{"started":10}""",
+    ) = """{"kind":"shell","id":"$id","sessionID":"$owner","shellID":"$shellId",
+        "command":"./gradlew test","status":"$status","time":$time}"""
+
+    private fun cancelFixture(
+        jobs: String = observedJob(),
+        parent: String = "parent",
+        parentLocation: String = "/parent",
+        shellResponse: String = shell(),
+        version: String = "2.4.1",
+        post: FixtureResponse = FixtureResponse("", 204),
+    ) = FixtureEngine { request ->
+        assertEquals(conn.authHeader, request.headers[HttpHeaders.Authorization])
+        if (request.method == HttpMethod.Post) {
+            assertNull(request.headers["x-opencode-directory"])
+            assertTrue(request.url.parameters.isEmpty())
+            assertTrue(request.body is OneShotEmptyRequestBody)
+            assertEquals(0L, (request.body as OutgoingContent.ReadChannelContent).contentLength)
+            post
+        } else {
+            assertEquals(HttpMethod.Get, request.method)
+            when (request.url.encodedPath) {
+                "/api/info" -> FixtureResponse("""{"version":"$version"}""")
+                "/api/session/child" -> {
+                    val relation = if (parent.isBlank()) "" else """"parentID":"$parent","""
+                    FixtureResponse("""{"data":{"id":"child",${relation}"location":{"directory":"/child"}}}""")
+                }
+                "/api/session/parent" ->
+                    FixtureResponse("""{"data":{"id":"parent","location":{"directory":"$parentLocation"}}}""")
+                "/api/shell/sh_shell" -> {
+                    assertEquals("/child", request.headers["x-opencode-directory"])
+                    FixtureResponse(shellResponse)
+                }
+                "/api/experimental/job" -> {
+                    assertEquals("parent", request.url.parameters["sessionID"])
+                    assertEquals("shell", request.url.parameters["kind"])
+                    assertEquals("true", request.url.parameters["descendants"])
+                    FixtureResponse("""{"data":[$jobs]}""")
+                }
+                else -> error("Unexpected cancellation preflight route ${request.url.encodedPath}")
+            }
+        }
+    }
+
+    @Test fun exactVerifiedJobGetsOneBodylessPostToJobIdNotShellId() = runBlocking {
+        val engine = cancelFixture(jobs = observedJob(id = "job/42?"))
+        fixtureClient(FixtureEngine { error("Cancellation must use the exact transport") }, json).use { ordinary ->
+            fixtureClient(engine, json).use { exact ->
+                val api = BackgroundCommandsApi(ordinary, json, cancellationClient = exact)
+                assertEquals(BackgroundCommandsApi.CancelResult.ACKNOWLEDGED,
+                    api.cancel(conn, "parent", "/parent", command.copy(id = "job/42?"), "/child") { true })
+            }
+        }
+        assertEquals(listOf("/api/info", "/api/session/child", "/api/session/parent", "/api/shell/sh_shell",
+            "/api/experimental/job", "/api/experimental/job/job%2F42%3F/cancel"),
+            engine.requests.map { it.url.encodedPath })
+        assertEquals(1, engine.requests.count { it.method == HttpMethod.Post })
+        assertFalse(engine.requests.any { it.method == HttpMethod.Delete })
+    }
+
+    @Test fun absentTerminalChangedOrAmbiguousJobsAndRetiredSelectionCannotPost() = runBlocking {
+        val cases = listOf(
+            cancelFixture(jobs = ""),
+            cancelFixture(jobs = observedJob(status = "completed")),
+            cancelFixture(jobs = observedJob(owner = "parent")),
+            cancelFixture(jobs = observedJob(shellId = "sh_replaced")),
+            cancelFixture(jobs = observedJob(time = """{"started":11}""")),
+            cancelFixture(jobs = observedJob(time = """{"started":10,"completed":11}""")),
+            cancelFixture(jobs = "${observedJob()},${observedJob()}"),
+            cancelFixture(shellResponse = shell(status = "exited")),
+        )
+        for (engine in cases) {
+            fixtureClient(engine, json).use {
+                val api = cancellationApi(it)
+                assertEquals(BackgroundCommandsApi.CancelResult.NOT_VERIFIED,
+                    api.cancel(conn, "parent", "/parent", command, "/child") { error("No admission for stale job") })
+            }
+            assertTrue(engine.requests.all { it.method == HttpMethod.Get })
+        }
+        val retired = cancelFixture()
+        fixtureClient(retired, json).use {
+            assertEquals(BackgroundCommandsApi.CancelResult.NOT_VERIFIED,
+                cancellationApi(it).cancel(conn, "parent", "/parent", command, "/child") { false })
+        }
+        assertEquals("/api/experimental/job", retired.requests.last().url.encodedPath)
+    }
+
+    @Test fun invalidFamilyShellLocationAndMalformedCompletionCannotPost() = runBlocking {
+        val cases = listOf(
+            cancelFixture(parent = ""),
+            cancelFixture(parentLocation = "/moved"),
+            cancelFixture(shellResponse = shell(owner = "foreign")),
+            cancelFixture(shellResponse = shell(directory = "/different")),
+            cancelFixture(jobs = observedJob(time = """{"started":10,"completed":"unknown"}""")),
+            cancelFixture(jobs = """${observedJob()},{"kind":"subagent","id":"job"}"""),
+        )
+        for (engine in cases) {
+            fixtureClient(engine, json).use {
+                try {
+                    cancellationApi(it).cancel(conn, "parent", "/parent", command, "/child") {
+                        error("No admission for unverified job")
+                    }
+                    fail("Invalid preflight was accepted")
+                } catch (_: IOException) { }
+            }
+            assertTrue(engine.requests.all { it.method == HttpMethod.Get })
+        }
+        val movedOwner = cancelFixture()
+        fixtureClient(movedOwner, json).use {
+            assertEquals(BackgroundCommandsApi.CancelResult.NOT_VERIFIED,
+                cancellationApi(it).cancel(conn, "parent", "/parent", command, "/moved") {
+                    error("No admission when the owner location changed")
+                })
+        }
+        assertTrue(movedOwner.requests.all { it.method == HttpMethod.Get })
+    }
+
+    @Test fun olderServersAndRouteAbsenceNeverFallBackToDeletingShellOrInterruptingSession() = runBlocking {
+        for (version in listOf("1.19.5", "2.3.1", "2.4.0-next.1", "dev")) {
+            val engine = cancelFixture(version = version)
+            fixtureClient(engine, json).use {
+                assertEquals(BackgroundCommandsApi.CancelResult.UNSUPPORTED,
+                    cancellationApi(it).cancel(conn, "parent", "/parent", command, "/child") { true })
+            }
+            assertEquals(listOf("/api/info"), engine.requests.map { it.url.encodedPath })
+        }
+        for (code in listOf(404, 405, 501)) {
+            val engine = cancelFixture(post = FixtureResponse("Not Found", code))
+            fixtureClient(engine, json).use {
+                assertEquals(BackgroundCommandsApi.CancelResult.UNSUPPORTED,
+                    cancellationApi(it).cancel(conn, "parent", "/parent", command, "/child") { true })
+            }
+            assertEquals(listOf("/api/experimental/job/job/cancel"),
+                engine.requests.filter { it.method != HttpMethod.Get }.map { it.url.encodedPath })
+        }
+    }
+
+    @Test fun ordinaryRedirectingClientIsNeverUsedForCancellation() = runBlocking {
+        val engine = FixtureEngine { error("No request without an exact cancellation transport") }
+        fixtureClient(engine, json).use {
+            val api = BackgroundCommandsApi(it, json)
+            assertFalse(api.supportsCancellation(conn))
+            assertEquals(BackgroundCommandsApi.CancelResult.UNSUPPORTED,
+                api.cancel(conn, "parent", "/parent", command, "/child") { error("No admission") })
+        }
+        assertTrue(engine.requests.isEmpty())
+    }
+
+    @Test fun unexpectedSuccessStatusAndRedirectAreNotAcknowledgements() = runBlocking {
+        for (code in listOf(200, 202, 307)) {
+            val engine = cancelFixture(post = FixtureResponse("{}", code,
+                headersOf(HttpHeaders.Location, "https://wrong-target.example/api/experimental/job/job/cancel")))
+            io.ktor.client.HttpClient(engine) { followRedirects = false }.use {
+                try {
+                    cancellationApi(it).cancel(conn, "parent", "/parent", command, "/child") { true }
+                    fail("Expected only 204 to acknowledge cancellation")
+                } catch (e: OpenCodeHttpException) {
+                    assertEquals(code, e.statusCode)
+                }
+            }
+            assertEquals(1, engine.requests.count { it.method == HttpMethod.Post })
+            assertTrue(engine.requests.all { it.url.host == "commands-fixture.example" })
         }
     }
 }

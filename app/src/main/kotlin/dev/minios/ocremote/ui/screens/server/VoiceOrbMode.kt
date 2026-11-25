@@ -1,27 +1,26 @@
 package dev.minios.ocremote.ui.screens.server
 
+import androidx.annotation.StringRes
+import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.VoiceAudioLevels
 
-/**
- * Visual-only state machine. It never changes the model, media transport, cancellation,
- * microphone, permissions, or active coding-task identity.
- *
- * Seven modes correspond to perceivable changes of the existing point-field sphere.
- * These mode attributes affect only inner particles; only real user audio may
- * increase the outer circle's size.
- */
-internal enum class VoiceOrbMode(
-    val energy: Float,
-    val tint: Float,
-    val activity: Float,
-) {
-    SLEEPING(0.02f, 0.12f, 0f),
-    CONNECTING(0.45f, 0.42f, 0.55f),
-    LISTENING(0.18f, 0.18f, 0.08f),
-    SPEAKING(0.72f, 0.65f, 0.40f),
-    BOTH_SPEAKING(0.96f, 0.90f, 0.50f),
-    THINKING(0.55f, 0.35f, 0.80f),
-    CONFIRMING(0.80f, 0.80f, 0.45f),
+/** Visual and accessibility status only; none of these states drive the call. */
+internal enum class VoiceOrbMode(@StringRes val label: Int) {
+    SLEEPING(R.string.voice_ready_session),
+    CONNECTING(R.string.voice_connecting),
+    LISTENING(R.string.voice_listening_short),
+    SPEAKING(R.string.voice_speaking_short),
+    THINKING(R.string.chat_thinking),
+    CONFIRMING(R.string.subagent_status_waiting),
+    MUTED(R.string.voice_muted),
+    STANDBY(R.string.voice_standby_short),
+}
+
+@StringRes
+internal fun VoiceOrbMode.statusLabel(phase: VoicePhase): Int = when (phase) {
+    VoicePhase.LOADING -> R.string.voice_loading
+    VoicePhase.STOPPING -> R.string.voice_stopping
+    else -> label
 }
 
 internal fun voiceOrbMode(
@@ -32,14 +31,12 @@ internal fun voiceOrbMode(
     awaitingConfirmation: Boolean = false,
     standby: Boolean = false,
 ): VoiceOrbMode = when {
-    phase in setOf(VoicePhase.LOADING, VoicePhase.CONNECTING) -> VoiceOrbMode.CONNECTING
+    phase == VoicePhase.LOADING || phase == VoicePhase.CONNECTING -> VoiceOrbMode.CONNECTING
     phase != VoicePhase.ACTIVE -> VoiceOrbMode.SLEEPING
     awaitingConfirmation -> VoiceOrbMode.CONFIRMING
-    standby -> VoiceOrbMode.SLEEPING
-    !muted && audio.user.isFinite() && audio.user > 0.08f &&
-        audio.assistant.isFinite() && audio.assistant > 0.08f -> VoiceOrbMode.BOTH_SPEAKING
-    audio.assistant.isFinite() && audio.assistant > 0.08f -> VoiceOrbMode.SPEAKING
+    !standby && audio.assistant.isFinite() && audio.assistant > 0.025f -> VoiceOrbMode.SPEAKING
+    muted -> VoiceOrbMode.MUTED
+    standby -> VoiceOrbMode.STANDBY
     working -> VoiceOrbMode.THINKING
-    muted -> VoiceOrbMode.SLEEPING
     else -> VoiceOrbMode.LISTENING
 }

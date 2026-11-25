@@ -71,14 +71,17 @@ class VoiceSpeakerControlUiTest {
         val state = mutableStateOf(VoiceUiState(phase = VoicePhase.CONNECTING, speakerAvailable = true))
         compose.setContent { MaterialTheme { VoiceCallSurface(state.value, setup) } }
         speaker(R.string.voice_speaker_on).assertIsNotEnabled()
+        compose.onNodeWithTag("voiceCompactMute").assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.ACTIVE) }
         speaker(R.string.voice_speaker_on).assertIsEnabled()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.STOPPING) }
         speaker(R.string.voice_speaker_on).assertIsNotEnabled()
+        compose.onNodeWithTag("voiceCompactMute").assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.IDLE, speakerAvailable = false) }
         speaker(R.string.voice_speaker_on).assertIsEnabled()
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.LOADING) }
         speaker(R.string.voice_speaker_on).assertIsEnabled()
+        compose.onNodeWithTag("voiceCompactMute").assertIsEnabled()
     }
     @Test fun idleSpeakerCanBeSelectedBeforeStartWithoutTriggeringAnyCallAction() {
         val state = mutableStateOf(VoiceUiState())
@@ -116,11 +119,10 @@ class VoiceSpeakerControlUiTest {
             } } }
         }
         compose.onNodeWithText(label(R.string.voice_active)).assertDoesNotExist()
-        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
+        compose.onNodeWithTag("voiceCallElapsed").assertIsDisplayed()
         compose.onNodeWithContentDescription(label(R.string.voice_mute)).assertIsEnabled()
         compose.runOnIdle { state.value = state.value.copy(muted = true) }
-        compose.onNodeWithText(label(R.string.voice_muted)).assertIsDisplayed()
-        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.voice_muted)).assertDoesNotExist()
         compose.onNodeWithContentDescription(label(R.string.voice_unmute)).assertIsEnabled()
         compose.onNodeWithContentDescription(label(R.string.voice_end)).assert(
             SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
@@ -129,10 +131,13 @@ class VoiceSpeakerControlUiTest {
         compose.runOnIdle { dark.value = true }
         capture("muted-dark.png")
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.CONNECTING) }
-        compose.onNodeWithText(label(R.string.voice_connecting)).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.voice_connecting)).assertDoesNotExist()
+        compose.onNodeWithTag("voiceCompactEnd").assert(
+            SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                label(R.string.voice_connecting)))
         compose.runOnIdle { state.value = state.value.copy(phase = VoicePhase.ACTIVE, playbackLimited = true) }
         compose.onNodeWithText(label(R.string.voice_playback_limited_short)).assertIsDisplayed()
-        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
+        compose.onNodeWithTag("voiceCallElapsed").assertIsDisplayed()
         compose.onNodeWithTag("voiceCallErrorSummary").performClick()
         compose.onNodeWithText(label(R.string.voice_playback_limited)).assertIsDisplayed()
     }

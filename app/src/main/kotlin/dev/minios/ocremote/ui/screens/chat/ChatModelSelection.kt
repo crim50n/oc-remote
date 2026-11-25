@@ -5,6 +5,24 @@ import dev.minios.ocremote.data.api.ProviderInfo
 import dev.minios.ocremote.domain.model.Message
 import dev.minios.ocremote.domain.model.Session
 
+internal data class ChatModelChoice(
+    val model: ModelSelection? = null,
+    val variant: String? = null,
+) {
+    fun variantFor(
+        effectiveModel: ModelSelection?,
+        sessionModel: Session.Model?,
+        availableVariants: Set<String>,
+    ): String? {
+        if (model != null && model != effectiveModel) return null
+        val effectiveVariant = if (model != null) variant else variant ?: sessionModel?.variant
+        return effectiveVariant?.takeIf { it in availableVariants }
+    }
+}
+
+internal fun List<ProviderInfo>.chatModelVariants(model: ModelSelection?): Set<String> =
+    firstOrNull { it.id == model?.providerId }?.models?.get(model?.modelId)?.variants?.keys.orEmpty()
+
 internal fun resolveChatModelSelection(
     selected: ModelSelection?,
     messages: List<Message>,

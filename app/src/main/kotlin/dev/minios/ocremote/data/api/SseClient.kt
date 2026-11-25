@@ -780,6 +780,8 @@ internal fun parseV2SseEvent(
         "rpc.opencode.goal.changed" -> SseEvent.SessionDetailsChanged(sessionId)
         "reference.updated" -> SseEvent.SessionDetailsChanged(null)
         "shell.created", "shell.exited", "shell.deleted" -> SseEvent.SessionDetailsChanged(null)
+        "experimental.job.updated" ->
+            if ((obj("info")["kind"] as? JsonPrimitive)?.contentOrNull == "shell") SseEvent.SessionDetailsChanged(null) else null
         "server.connected" -> SseEvent.ServerConnected
         "filesystem.changed" -> SseEvent.FileSystemChanged(
             (payload["location"] as? JsonObject)?.get("directory")?.jsonPrimitive?.contentOrNull.orEmpty(),

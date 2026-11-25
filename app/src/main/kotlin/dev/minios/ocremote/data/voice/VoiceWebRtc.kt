@@ -74,7 +74,11 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
                     fail(stage = VoiceStage.AUDIO_PLAYBACK, fault = VoiceFault.AUDIO_PLAYBACK)
                 override fun onWebRtcAudioTrackError(errorMessage: String) =
                     fail(stage = VoiceStage.AUDIO_PLAYBACK, fault = VoiceFault.AUDIO_PLAYBACK)
-            }).createAudioDeviceModule()
+            }).createAudioDeviceModule().also {
+                // Peer negotiation can start the native recorder before the track gate is ready.
+                // Silence the call-local source before the peer can consume its first sample.
+                it.setMicrophoneMute(true)
+            }
         }
         var factory: PeerConnectionFactory? = null
         var source: AudioSource? = null
@@ -190,7 +194,11 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
                         active.bufferedAmount() <= 256 * 1024 &&
                         active.send(DataChannel.Buffer(ByteBuffer.wrap(event.toString().toByteArray()), false))
                 }
-                override fun capture(enabled: Boolean) { requireNotNull(track).setEnabled(enabled) }
+                override fun capture(enabled: Boolean) {
+                    if (!enabled) device.setMicrophoneMute(true)
+                    requireNotNull(track).setEnabled(enabled)
+                    if (enabled) device.setMicrophoneMute(false)
+                }
                 override fun remoteAudio(enabled: Boolean) {
                     remoteTracks.forEach { it.setEnabled(enabled) }
                 }

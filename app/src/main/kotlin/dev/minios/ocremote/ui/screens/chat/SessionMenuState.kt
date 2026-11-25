@@ -173,12 +173,9 @@ internal fun sessionMenuActions(
     if (section == SessionMenuSection.DATA) {
         add(SessionMenuAction.COPY_ID)
     }
-    // Setup/recovery remains discoverable offline, before capabilities load, and on V1.
-    if (section == SessionMenuSection.SESSION) add(SessionMenuAction.VOICE_CONTROL)
     if (!sessionActions && section != SessionMenuSection.APP) return@buildList
     when (section) {
         SessionMenuSection.MESSAGE -> {
-            add(SessionMenuAction.ATTACH)
             add(SessionMenuAction.COMPRESS_IMAGES)
             if (v2Supported) add(SessionMenuAction.GENERATE_CONTEXT)
         }

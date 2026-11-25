@@ -52,6 +52,7 @@ import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.data.repository.SettingsRepository
+import dev.minios.ocremote.data.voice.VoiceCallPhase
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionCategory
@@ -72,12 +73,15 @@ import dev.minios.ocremote.ui.screens.server.ServerModelFilterScreen
 import dev.minios.ocremote.ui.screens.server.ServerMcpScreen
 import dev.minios.ocremote.ui.screens.server.ServerProvidersScreen
 import dev.minios.ocremote.ui.screens.server.ServerSettingsScreen
+import dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay
 import dev.minios.ocremote.ui.screens.webview.WebViewScreen
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
@@ -204,6 +208,7 @@ fun NavGraph(
     voiceAppLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub? = null,
     voiceAppNavigation: dev.minios.ocremote.data.voice.VoiceAppNavigation? = null,
     voiceUserApproval: dev.minios.ocremote.data.voice.VoiceUserApproval? = null,
+    voiceAssistantConfigured: Flow<Boolean>? = null,
 ) {
     val navController = rememberNavController()
     val sessionFeatures = dev.minios.ocremote.ui.components.LocalSessionFeatures.current
@@ -228,8 +233,7 @@ fun NavGraph(
     fun openVoice(launch: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null, settingsOnly: Boolean = false) {
         val active = voiceCallRuntime?.state?.value?.takeIf { voiceCallRuntime.isCurrent(it.id) }
         val idle = voiceOwners?.idlePresentation?.value?.takeIf { voiceOwners.isCurrent(it) }
-        val requested = if (settingsOnly && active == null && idle != null) idle.launch else launch
-        navController.navigate(voiceRouteForRequest(active, requested, settingsOnly)) { launchSingleTop = true }
+        navController.navigate(voiceRouteForRequest(active, launch, settingsOnly, idle)) { launchSingleTop = true }
     }
     var showTabs by remember { mutableStateOf(false) }
     var openSessionPicker by remember { mutableStateOf(false) }
@@ -785,6 +789,18 @@ fun NavGraph(
     }
     val sessionActive = currentEntry?.destination?.route?.startsWith("chat?") == true
     val activeTabKey = currentPage?.key ?: chatTabKey(currentEntry)
+    val approval by voiceUserApproval?.pending?.collectAsState()
+        ?: remember { mutableStateOf(null) }
+    // The retained call owns media. The overlay only records the UI beneath its floating orb.
+    val ongoingCall = voiceCallRuntime?.state?.collectAsState()?.value
+    VoiceInAppOverlay(
+        snapshot = ongoingCall,
+        owners = voiceOwners,
+        enabled = currentEntry?.destination?.route != Screen.Voice.routePattern,
+        onOpen = { call -> openVoice(call.launch) },
+        onOpenIdle = { idle -> openVoice(idle.launch) },
+        confirmationPending = approval != null,
+    ) {
     Row(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
         if (!desktopTabs || !sessionFeatures.tabs || terminalModeActive || !event.isCtrlPressed || event.type != KeyEventType.KeyDown) false
         else when (event.key) {
@@ -815,6 +831,7 @@ fun NavGraph(
         homeActive = currentEntry?.destination?.route == Screen.Home.route,
         onSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } },
         onAbout = { navController.navigate(Screen.About.route) { launchSingleTop = true } },
+        onOpenVoice = { openVoice() },
         onServers = { navController.openServersHome() },
         onAddServer = {
             addServerRequest++
@@ -835,6 +852,7 @@ fun NavGraph(
             HomeScreen(
                 desktopMode = desktopTabs,
                 onOpenUpdateDetails = { navController.navigate(Screen.UpdateDetails.route) { launchSingleTop = true } },
+                onOpenVoice = { openVoice() },
                 openTabCount = openTabs.count { it is SessionTab },
                 onOpenTabs = { openSessionPicker = false; showTabs = true },
                 addServerRequest = addServerRequest,
@@ -956,7 +974,6 @@ fun NavGraph(
             val serverName = it.arguments?.getString("serverName").orEmpty()
             val serverId = it.arguments?.getString("serverId").orEmpty()
             ServerSettingsScreen(
-                onOpenVoice = { openVoice(settingsOnly = true) },
                 isServerConnected = serverId in connectedServerIds,
                 isServerConnecting = serverId in connectingServerIds,
                 onConnectServer = {
@@ -1224,6 +1241,11 @@ fun NavGraph(
                 androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
             val readUiState by chatViewModel.uiState.collectAsState()
             val readHistoryLoaded by chatViewModel.historyLoaded.collectAsState()
+            val activeVoiceCall = remember(voiceCallRuntime) {
+                voiceCallRuntime?.state?.map { it != null && it.status.phase != VoiceCallPhase.STOPPING }
+                    ?.distinctUntilChanged()
+            }?.collectAsState(initial = false)?.value == true
+            val voiceConfigured = voiceAssistantConfigured?.collectAsState(initial = false)?.value == true
             val readSession = sharePickerSessions.singleOrNull {
                 it.serverId == serverId && it.id == sessionId && it.parentId == null &&
                     !it.isArchived && !it.isVoiceReasoning
@@ -1246,6 +1268,7 @@ fun NavGraph(
                 requestedTabAction = pendingTabAction?.takeIf { it.first == "$serverId:$sessionId" }?.second,
                 onTabActionHandled = { if (pendingTabAction?.first == "$serverId:$sessionId") pendingTabAction = null },
                 onOpenAppSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } },
+                voiceAssistantAvailable = activeVoiceCall || voiceConfigured,
                 onVoiceControl = { target ->
                     if (navController.currentBackStackEntry?.id == backStackEntry.id)
                         openVoice(target)
@@ -1383,19 +1406,6 @@ fun NavGraph(
     }
     }
     TabsOverlay()
-    // A microphone-FGS-owned call remains visible while browsing chats, files and settings.
-    val approval by voiceUserApproval?.pending?.collectAsState()
-        ?: remember { mutableStateOf(null) }
-    // This surface has no media or tool ownership: opening it reattaches the existing call.
-    val ongoingCall = voiceCallRuntime?.state?.collectAsState()?.value
-    if (voiceOwners != null && currentEntry?.destination?.route != Screen.Voice.routePattern) {
-        dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay(
-            snapshot = ongoingCall,
-            owners = voiceOwners,
-            onOpen = { call -> openVoice(call.launch) },
-            onOpenIdle = { idle -> openVoice(idle.launch) },
-            confirmationPending = approval != null,
-        )
     }
     val createdMessageNotice = voiceAppNavigation?.createdMessageNotice?.collectAsState()?.value
     LaunchedEffect(createdMessageNotice?.id, navigationForeground) {

@@ -4,9 +4,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceBackendAnswerProjectionTest {
-    private fun typed(history: VoiceTranscript, id: String, text: String = "request $id") =
+    private fun typed(history: VoiceTranscript, id: String, text: String = "request $id", replyInText: Boolean = false) =
         history.accept(VoiceTranscriptUpdate(VoiceTranscriptRole.USER, text, VoiceTranscriptChange.FINAL,
-            itemId = id, origin = VoiceTranscriptOrigin.TEXT))
+            itemId = id, origin = VoiceTranscriptOrigin.TEXT, replyInText = replyInText))
 
     private fun voice(history: VoiceTranscript, role: VoiceTranscriptRole, text: String, start: Long, end: Long) =
         history.accept(VoiceTranscriptUpdate(role, text, startMs = start, endMs = end))
@@ -117,5 +117,23 @@ class VoiceBackendAnswerProjectionTest {
         assertTrue(history.backendAnswers().isEmpty())
         history.acceptBackend(answer("one", "replayed"))
         assertTrue(history.backendAnswers().isEmpty())
+    }
+
+    @Test fun replyArrivingBeforeTheLocalBubbleUsesItsExactTypedIdOnceAndRetiresWithItsInput() {
+        val history = VoiceTranscript(maxMessages = 2)
+        typed(history, "different", replyInText = true)
+        val result = answer("early", "A real completed answer")
+        history.acceptBackend(result)
+        assertFalse(history.backendAnswers().single().replyInText)
+        val original = typed(history, "early", replyInText = true).last()
+        history.acceptBackend(result)
+        val reply = history.backendAnswers().single()
+        assertTrue(reply.replyInText)
+        assertEquals(original.id, reply.requestMessageId)
+        assertEquals(result.text, reply.text)
+        typed(history, "awake")
+        val next = typed(history, "newest")
+        assertTrue(history.backendAnswers().isEmpty())
+        assertTrue(next.all { it.role == VoiceTranscriptRole.USER })
     }
 }

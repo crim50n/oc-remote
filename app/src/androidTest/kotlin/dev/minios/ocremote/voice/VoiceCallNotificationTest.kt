@@ -2,6 +2,9 @@ package dev.minios.ocremote.voice
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,6 +22,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /** Construction only: no service, recording, network, provider or notification permission request. */
 @RunWith(AndroidJUnit4::class)
@@ -85,6 +89,35 @@ class VoiceCallNotificationTest {
         if (Build.VERSION.SDK_INT >= 31) {
             assertTrue(unmuted.contentIntent.isImmutable)
             assertTrue(unmuted.actions.all { it.actionIntent.isImmutable })
+        }
+    }
+
+    @Test fun nativeCallUsesColoredWaveformAvatarAndMonochromeStatusIcon() {
+        val notification = VoiceCallNotifications.build(context,
+            VoiceCallSnapshot("icon-fixture", target, VoiceCallStatus(VoiceCallPhase.ACTIVE, false)))
+        val small = requireNotNull(notification.smallIcon)
+        assertEquals(R.drawable.ic_voice_call_notification, small.resId)
+        val mask = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        requireNotNull(small.loadDrawable(context)).apply {
+            setBounds(0, 0, 48, 48)
+            draw(Canvas(mask))
+        }
+        assertEquals(0, Color.alpha(mask.getPixel(0, 0)))
+        assertEquals(Color.WHITE, mask.getPixel(24, 24))
+        val avatar = requireNotNull(notification.getLargeIcon())
+        val preview = Bitmap.createBitmap(216, 128, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(preview).apply { drawColor(Color.BLACK) }
+        requireNotNull(avatar.loadDrawable(context)).apply {
+            setBounds(8, 8, 120, 120)
+            draw(canvas)
+        }
+        requireNotNull(small.loadDrawable(context)).apply {
+            setBounds(144, 40, 192, 88)
+            draw(canvas)
+        }
+        assertTrue(Color.blue(preview.getPixel(64, 64)) > Color.red(preview.getPixel(64, 64)))
+        File(context.cacheDir, "voice-notification-icons.png").outputStream().use {
+            assertTrue(preview.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
     }
 }

@@ -67,6 +67,7 @@ fun GlobalFileTransfers(
     var actionFailed by rememberSaveable { mutableStateOf(false) }
     var saveCopyId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val removingIds = remember { mutableStateListOf<String>() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val copyDestination = rememberLauncherForActivityResult(WorkspaceDownloadContract()) { uri ->
@@ -198,11 +199,22 @@ fun GlobalFileTransfers(
                         onDismiss = { manager.dismiss(item.id) })
                 }
                 items(visibleDownloads, key = { "local:${it.id}" }) { file ->
-                    DownloadItem(file, canDelete = manager.canDeleteLocalCopy(file),
+                    DownloadItem(file, canDelete = manager.canDeleteLocalCopy(file), canRemove = manager.canRemoveFromList(file),
+                        removing = file.id in removingIds,
                         onOpen = { openLocal(file, FileOpenAction.OPEN) },
                         onShare = { openLocal(file, FileOpenAction.SHARE) },
                         onSaveAs = { saveCopyId = file.id; copyDestination.launch(WorkspaceDownloadDestination(file.name, file.mime)) },
-                        onDelete = { deleteId = file.id })
+                        onDelete = { deleteId = file.id },
+                        onRemove = {
+                            if (file.id !in removingIds) {
+                                removingIds.add(file.id)
+                                actionFailed = false
+                                scope.launch {
+                                    try { actionFailed = !manager.removeFromList(file) }
+                                    finally { removingIds.remove(file.id) }
+                                }
+                            }
+                        })
                 }
             }
         }
@@ -242,8 +254,8 @@ fun GlobalFileTransfers(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadItem(
-    file: LocalDownload, canDelete: Boolean,
-    onOpen: () -> Unit, onShare: () -> Unit, onSaveAs: () -> Unit, onDelete: () -> Unit,
+    file: LocalDownload, canDelete: Boolean, canRemove: Boolean, removing: Boolean,
+    onOpen: () -> Unit, onShare: () -> Unit, onSaveAs: () -> Unit, onDelete: () -> Unit, onRemove: () -> Unit,
 ) {
     val context = LocalContext.current
     val metadata = buildList {
@@ -253,19 +265,25 @@ private fun DownloadItem(
                 java.text.DateFormat.SHORT).format(java.util.Date(it)))
         }
     }.joinToString(" · ")
-    Surface(Modifier.fillMaxWidth(), shape = AppCardShape, color = Color.Transparent,
+    Surface(Modifier.fillMaxWidth().testTag("downloadRow:${file.id}"), shape = AppCardShape, color = Color.Transparent,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(file.name, style = MaterialTheme.typography.titleSmall)
             Text(if (metadata.isNotEmpty()) metadata else stringResource(R.string.downloads_local_saved),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) {
+            FlowRow(
+                modifier = if (canRemove) Modifier.fillMaxWidth() else Modifier,
+                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+            ) {
                 TransferActionButton(stringResource(R.string.workspace_open_file), Lucide.ExternalLink, onClick = onOpen)
                 TransferActionButton(stringResource(R.string.workspace_share_file), Lucide.Share2, onClick = onShare)
                 TransferActionButton(stringResource(R.string.downloads_save_as), Lucide.Save, onClick = onSaveAs)
                 if (canDelete) TransferActionButton(stringResource(R.string.downloads_delete_local), Lucide.Trash2,
                     destructive = true, onClick = onDelete)
+                else if (canRemove) TextButton(onClick = onRemove, enabled = !removing) {
+                    Text(stringResource(R.string.global_transfers_dismiss))
+                }
             }
         }
     }

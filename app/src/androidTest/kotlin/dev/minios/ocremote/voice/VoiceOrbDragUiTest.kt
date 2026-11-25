@@ -12,13 +12,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.*
 import dev.minios.ocremote.ui.screens.server.*
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -154,5 +157,45 @@ class VoiceOrbDragUiTest {
         capture("floating-after-text-modal.png")
     }
 
-
+    @Test fun floatingOrbExposesCallStateWithoutMovingOrLosingItsAccessibleAction() {
+        compose.mainClock.autoAdvance = false
+        val position = VoiceOrbPlacement().apply { bind("call-a") }
+        val state = mutableStateOf(VoiceUiState(phase = VoicePhase.ACTIVE))
+        val sound = MutableStateFlow(VoiceAudioLevels())
+        var opened = 0
+        compose.setContent { OpenCodeTheme(darkTheme = true, amoledDark = true) {
+            androidx.compose.material3.Surface(Modifier.size(360.dp, 620.dp)) {
+                VoiceFloatingOrb(state.value, position, sound, { opened++ })
+            }
+        } }
+        settle()
+        val orb = compose.onNodeWithTag("voiceInAppOverlay")
+        val bounds = orb.fetchSemanticsNode().boundsInRoot
+        fun check(label: Int, name: String) {
+            settle()
+            orb.assertHasClickAction().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                compose.activity.getString(label)))
+            assertEquals(bounds, orb.fetchSemanticsNode().boundsInRoot)
+            capture("floating-$name-amoled.png")
+        }
+        check(R.string.voice_listening_short, "listening")
+        compose.runOnIdle { sound.value = VoiceAudioLevels(user = 0.72f) }
+        check(R.string.voice_listening_short, "mic")
+        compose.runOnIdle { sound.value = VoiceAudioLevels(user = 0.72f, assistant = 0.72f) }
+        check(R.string.voice_speaking_short, "overlap")
+        compose.runOnIdle { sound.value = VoiceAudioLevels(assistant = 0.72f) }
+        check(R.string.voice_speaking_short, "speaking")
+        compose.runOnIdle { state.value = state.value.copy(muted = true) }
+        check(R.string.voice_speaking_short, "speaking-while-muted")
+        compose.runOnIdle { sound.value = VoiceAudioLevels() }
+        check(R.string.voice_muted, "muted")
+        // Stale playout telemetry must not make standby look like an active response.
+        compose.runOnIdle {
+            state.value = state.value.copy(muted = false, liveStandby = true)
+            sound.value = VoiceAudioLevels(assistant = 0.72f)
+        }
+        check(R.string.voice_standby_short, "standby")
+        orb.performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
 }

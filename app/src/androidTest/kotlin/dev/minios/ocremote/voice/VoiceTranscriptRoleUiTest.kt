@@ -54,7 +54,7 @@ class VoiceTranscriptRoleUiTest {
         compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         compose.mainClock.advanceTimeBy(600)
         compose.onAllNodesWithText(context.getString(R.string.voice_transcript_user)).assertCountEquals(2)
-        compose.onNodeWithTag("voiceCallStatus").assertIsDisplayed()
+        compose.onNodeWithTag("voiceCallElapsed").assertIsDisplayed()
         val orb = compose.onNodeWithTag("voiceCallOrb", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val list = compose.onNodeWithTag("voiceTranscriptViewport")
         val scroll = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]

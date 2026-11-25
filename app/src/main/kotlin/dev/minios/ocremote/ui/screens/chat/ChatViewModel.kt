@@ -116,7 +116,6 @@ data class ChatUiState(
     val totalOutputTokens: Int = 0,
     val agents: List<AgentInfo> = emptyList(),
     val selectedAgent: String = "build",
-    val variantNames: List<String> = emptyList(),
     val selectedVariant: String? = null,
     val commands: List<CommandInfo> = emptyList(),
     /** True when there are older messages on the server that haven't been loaded yet. */
@@ -188,6 +187,7 @@ data class ChatMessage(
     val message: Message,
     val parts: List<Part>,
     val delivery: MessageDelivery? = null,
+    val pendingInboxDelivery: PendingInboxDelivery? = null,
 ) {
     val isUser: Boolean get() = message is Message.User
     val isAssistant: Boolean get() = message is Message.Assistant
@@ -520,8 +520,10 @@ class ChatViewModel @Inject constructor(
 
     private val _isLoading = MutableStateFlow(true)
     private val _screenActive = MutableStateFlow(false)
+    private val backgroundCommandScreenState = MutableStateFlow(false to 0L)
     fun setScreenActive(active: Boolean) {
         if (!active && _screenActive.value) sessionWorkspace.markViewed(workspaceKey)
+        backgroundCommandScreenState.update { if (it.first == active) it else active to (it.second + 1) }
         _screenActive.value = active
         if (!active) {
             sessionMenu.cancelRefresh()
@@ -536,24 +538,25 @@ class ChatViewModel @Inject constructor(
     val uncertainPrompts = combine(_pendingPrompts, eventReducer.v2Inbox) { records, inbox -> records.filter { it.uncertain && it.messageId !in inbox } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val _inboxActions = MutableStateFlow<Set<String>>(emptySet())
-    val inboxActions = _inboxActions.asStateFlow()
-    val queuedInbox = eventReducer.v2Inbox.map { inbox ->
-        inbox.filterValues { it.sessionId == sessionId && it.state == V2InboxState.QUEUED && it.itemType == "user" }
-            .entries.sortedBy { it.value.timestamp }.map { (id, item) ->
-                val text = ((item.payload as? JsonObject)?.get("text") as? kotlinx.serialization.json.JsonPrimitive)
-                    ?.content.orEmpty()
-                InboxQueueItem(id, text.take(500), item.delivery ?: "queue")
-            }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    internal val inboxActions = _inboxActions.asStateFlow()
 
-    fun updateInboxItem(id: String, delivery: String?, onResult: (Boolean) -> Unit) {
-        if (!isServerConnected() || id in _inboxActions.value) return
-        val item = eventReducer.v2Inbox.value[id]
-        if (item?.sessionId != sessionId || item.state != V2InboxState.QUEUED || item.itemType != "user") return
+    internal fun updateInboxItem(
+        id: String,
+        expected: PendingInboxDelivery,
+        cancel: Boolean,
+        onResult: (Boolean) -> Unit,
+    ) {
+        fun isCurrent() = isServerConnected() &&
+            eventReducer.v2Inbox.value[id]?.queuedUserDelivery(sessionId) == expected &&
+            eventReducer.promptDeliveries.value[id]?.isPromotedIn(sessionId) != true &&
+            eventReducer.messages.value[sessionId].orEmpty().none { it.id == id }
+
+        if (id in _inboxActions.value || !isCurrent()) return
         _inboxActions.update { it + id }
         viewModelScope.launch {
             try {
-                if (delivery == null) {
+                if (!isCurrent()) return@launch
+                if (cancel) {
                     api.cancelSessionInbox(conn, sessionId, id)
                     // DELETE is a no-op if delivery won the race. Never delete a delivered message.
                     try {
@@ -564,7 +567,7 @@ class ChatViewModel @Inject constructor(
                         Log.d(TAG, "Cancelled inbox item has no transcript entry")
                         eventReducer.confirmV2InboxCancellation(sessionId, id)
                     }
-                } else api.changeSessionInboxDelivery(conn, sessionId, id, delivery)
+                } else api.changeSessionInboxDelivery(conn, sessionId, id, expected.alternative.wireValue)
                 reconcileV2Inbox()
                 onResult(true)
             } catch (e: Exception) {
@@ -581,7 +584,7 @@ class ChatViewModel @Inject constructor(
     private val _providers = MutableStateFlow<List<ProviderInfo>>(emptyList())
     private val _hiddenModels = MutableStateFlow<Set<String>>(emptySet())
     private val _defaultModels = MutableStateFlow<Map<String, String>>(emptyMap())
-    private val _selectedModel = MutableStateFlow<ModelSelection?>(null)
+    private val _modelChoice = MutableStateFlow(ChatModelChoice())
     private val _configuredModel = MutableStateFlow<ModelSelection?>(null)
     private val _modelDefaultsReady = MutableStateFlow(false)
     private var hiddenModelsLoaded = false
@@ -600,7 +603,6 @@ class ChatViewModel @Inject constructor(
     private val _agents = MutableStateFlow<List<AgentInfo>>(emptyList())
     /** Pair(agentName, explicitlySelected) — using a single flow avoids race between flag and value */
     private val _selectedAgent = MutableStateFlow("build" to false)
-    private val _selectedVariant = MutableStateFlow<Pair<String?, Boolean>>(null to false)
     private val _commands = MutableStateFlow<List<CommandInfo>>(emptyList())
     private val terminalWorkspaceFlow = _sessionWorkspaceId.map { workspaceId ->
         ServerTerminalRegistry.workspaceFor(serverId, api, conn, workspaceId)
@@ -716,11 +718,17 @@ class ChatViewModel @Inject constructor(
     internal val backgroundCommands = BackgroundCommandsController(
         viewModelScope,
         ServerBackgroundCommandsBackend(api.backgroundCommandsApi),
+        ownerLocationRevision = { eventReducer.sessionLocationRevisions.value[it] ?: 0L },
     ) { target ->
-        _screenActive.value && isServerConnected() && isV2Connection() &&
+        val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
+        val (active, screenRevision) = backgroundCommandScreenState.value
+        active && connection.matchesConfiguration && connection.connected && isV2Connection() &&
             target.serverId == serverId && target.parentSessionId == sessionId &&
             target.connection == conn &&
-            target.configurationRevision == connectionStateRepository.configurationRevision(serverId) &&
+            target.configurationRevision == connection.configurationRevision &&
+            target.connectionRevision == connection.connectionRevision &&
+            target.locationRevision == (eventReducer.sessionLocationRevisions.value[sessionId] ?: 0L) &&
+            target.screenRevision == screenRevision &&
             target.directory == getSessionDirectory()
     }
 
@@ -733,14 +741,13 @@ class ChatViewModel @Inject constructor(
         _isLoading,
         _error,
         _isSending,
-        _selectedModel,
+        _modelChoice,
         _configuredModel,
         _allProviders,
         _providers,
         _defaultModels,
         _agents,
         _selectedAgent,
-        _selectedVariant,
         _commands,
         _hasOlderMessages,
         _isLoadingOlder,
@@ -751,13 +758,14 @@ class ChatViewModel @Inject constructor(
         _historyComplete,
         _subagentJobs,
         eventReducer.subagentEvidence,
+        eventReducer.v2Inbox,
     ) { args ->
         @Suppress("UNCHECKED_CAST")
         val statuses = args[3] as Map<String, SessionStatus>
         val loading = args[5] as Boolean
         val error = args[6] as String?
         val sending = args[7] as Boolean
-        val selectedModel = args[8] as ModelSelection?
+        val modelChoice = args[8] as ChatModelChoice
         val configuredModel = args[9] as ModelSelection?
         val allProviders = args[10] as List<ProviderInfo>
         val providers = args[11] as List<ProviderInfo>
@@ -767,19 +775,19 @@ class ChatViewModel @Inject constructor(
         val agentSelection = args[14] as Pair<String, Boolean>
         val selectedAgent = agentSelection.first
         val isAgentExplicitlySelected = agentSelection.second
-        val variantSelection = args[15] as Pair<String?, Boolean>
-        val commands = args[16] as List<CommandInfo>
-        val hasOlderMessages = args[17] as Boolean
-        val isLoadingOlder = args[18] as Boolean
-        val pendingPrompts = args[19] as List<PendingPromptRecord>
-        val promptDeliveries = args[20] as Map<String, PromptDeliveryInfo>
-        val hiddenModels = args[21] as Set<String>
-        val defaultsReady = args[22] as Boolean
-        val historyComplete = args[23] as Boolean
-        val subagentSnapshot = args[24] as BackgroundSubagentSnapshot?
+        val commands = args[15] as List<CommandInfo>
+        val hasOlderMessages = args[16] as Boolean
+        val isLoadingOlder = args[17] as Boolean
+        val pendingPrompts = args[18] as List<PendingPromptRecord>
+        val promptDeliveries = args[19] as Map<String, PromptDeliveryInfo>
+        val hiddenModels = args[20] as Set<String>
+        val defaultsReady = args[21] as Boolean
+        val historyComplete = args[22] as Boolean
+        val subagentSnapshot = args[23] as BackgroundSubagentSnapshot?
         val subagentJobs = subagentSnapshot?.jobs.orEmpty()
-        val subagentEvidence = (args[25] as Map<String, dev.minios.ocremote.data.repository.ScopedSubagentEvidence>)[serverId]
+        val subagentEvidence = (args[24] as Map<String, dev.minios.ocremote.data.repository.ScopedSubagentEvidence>)[serverId]
             ?: dev.minios.ocremote.data.repository.ScopedSubagentEvidence(serverId)
+        val inbox = args[25] as Map<String, V2InboxInfo>
         fun deliveryFor(messageId: String) = when (promptDeliveries[messageId]?.state) {
             PromptDeliveryState.PROMOTED -> MessageDelivery.PROMOTED
             else -> MessageDelivery.QUEUED
@@ -792,9 +800,28 @@ class ChatViewModel @Inject constructor(
         val sessionMessages = sourceHistory.map { it.info }
         val confirmedMessageIds = sessionMessages.asSequence().map { it.id }.toSet()
         val pendingById = pendingPrompts.associateBy { it.messageId }
+        val queued = inbox.filter { (id, item) ->
+            item.queuedUserDelivery(sessionId) != null && id !in confirmedMessageIds &&
+                promptDeliveries[id]?.isPromotedIn(sessionId) != true
+        }
         val optimisticMessages = pendingPrompts
-            .filterNot { it.messageId in confirmedMessageIds || it.uncertain && it.messageId !in promptDeliveries }
-            .map { it.toChatMessage(deliveryFor(it.messageId)) }
+            .filterNot {
+                val id = it.messageId
+                id in confirmedMessageIds ||
+                    inbox[id]?.let { item -> item.sessionId == sessionId && item.state == V2InboxState.CANCELLED } == true ||
+                    it.uncertain && id !in promptDeliveries && id !in queued
+            }
+            .map {
+                it.toChatMessage(deliveryFor(it.messageId)).copy(
+                    pendingInboxDelivery = queued[it.messageId]?.queuedUserDelivery(sessionId),
+                )
+            } + queued.entries.filterNot { it.key in pendingById }.map { (id, item) ->
+                // Show server-originated requests immediately, including payloads that cannot
+                // safely be persisted as a complete local prompt for recovery.
+                item.toInboxPreview(id).toChatMessage().copy(
+                    pendingInboxDelivery = item.queuedUserDelivery(sessionId),
+                )
+            }
         val revertState = session?.revert
 
         val chatMessages = run {
@@ -831,7 +858,7 @@ class ChatViewModel @Inject constructor(
         }
 
         val effectiveModel = resolveChatModelSelection(
-            selected = selectedModel,
+            selected = modelChoice.model,
             messages = sessionMessages,
             configuredModel = configuredModel,
             agentModel = agents.firstOrNull { it.name == effectiveAgent }?.model,
@@ -872,8 +899,6 @@ class ChatViewModel @Inject constructor(
 
         val currentModel = providers.find { it.id == effectiveModel?.providerId }
             ?.models?.get(effectiveModel?.modelId)
-        // Match the Web UI by preserving the variant order supplied by the server.
-        val availableVariants = currentModel?.variants?.keys?.toList() ?: emptyList()
 
         ChatUiState(
             sessionTitle = session?.title ?: "Chat",
@@ -902,10 +927,7 @@ class ChatViewModel @Inject constructor(
             totalOutputTokens = totalOutputTokens,
             agents = agents.filter { it.mode != "subagent" && !it.hidden },
             selectedAgent = effectiveAgent,
-            variantNames = availableVariants,
-            selectedVariant = (if (variantSelection.second) variantSelection.first
-                else if (selectedModel == null) session?.model?.variant else null)
-                ?.takeIf { it in availableVariants },
+            selectedVariant = modelChoice.variantFor(effectiveModel, session?.model, currentModel?.variants?.keys.orEmpty()),
             commands = commands,
             hasOlderMessages = hasOlderMessages,
             isLoadingOlder = isLoadingOlder,
@@ -987,9 +1009,10 @@ class ChatViewModel @Inject constructor(
         // Restore draft from disk
         val draft = draftRepository.getDraft(workspaceKey)
         if (draft != null) {
-            if (draft.selectedProviderId != null && draft.selectedModelId != null) {
-                _selectedModel.value = ModelSelection(draft.selectedProviderId, draft.selectedModelId)
-            }
+            val model = if (draft.selectedProviderId != null && draft.selectedModelId != null) {
+                ModelSelection(draft.selectedProviderId, draft.selectedModelId)
+            } else null
+            _modelChoice.value = ChatModelChoice(model, draft.selectedVariant?.takeIf { it.isNotBlank() })
             _draftText.value = draft.text
             _draftAttachmentUris.value = draft.imageUris
             draftAttachmentSources = draft.attachmentSources
@@ -998,9 +1021,6 @@ class ChatViewModel @Inject constructor(
             }
             if (!draft.selectedAgent.isNullOrBlank()) {
                 _selectedAgent.value = draft.selectedAgent to true
-            }
-            if (!draft.selectedVariant.isNullOrBlank()) {
-                _selectedVariant.value = draft.selectedVariant to true
             }
         }
 
@@ -1115,17 +1135,22 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch {
             combine(
                 contextReadiness,
-                _screenActive,
-                scopedConnectedIds,
-                connectionStateRepository.configurationRevisions,
-            ) { ready, active, ids, revisions ->
+                backgroundCommandScreenState,
+                connectionStateRepository.connectionChanges,
+                eventReducer.sessionLocationRevisions,
+            ) { ready, screen, _, locations ->
+                val (active, screenRevision) = screen
+                val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
                 val directory = ready.directory
-                if (active && serverId in ids && isV2Connection() &&
+                if (active && connection.matchesConfiguration && connection.connected && isV2Connection() &&
                     ready.ready == true && ready.context == currentSessionContext() &&
                     !directory.isNullOrBlank()
                 ) {
                     BackgroundCommandsBinding(
-                        serverId, sessionId, conn, revisions[serverId] ?: 0L, directory,
+                        serverId, sessionId, conn, connection.configurationRevision, directory,
+                        connectionRevision = connection.connectionRevision,
+                        locationRevision = locations[sessionId] ?: 0L,
+                        screenRevision = screenRevision,
                     )
                 } else null
             }.distinctUntilChanged().collect { target ->
@@ -1683,16 +1708,22 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    fun selectVariant(name: String?) {
-        val model = currentModelSelection()
-        val variants = _providers.value.firstOrNull { it.id == model?.providerId }
-            ?.models?.get(model?.modelId)?.variants.orEmpty()
-        _selectedVariant.value = name?.takeIf { it in variants } to true
+    fun selectVariant(providerId: String, modelId: String, name: String?) {
+        val model = ModelSelection(providerId, modelId)
+        val variants = _providers.value.chatModelVariants(model)
+        if (variants.isEmpty() || (name != null && name !in variants)) return
+        _modelChoice.value = ChatModelChoice(model, name)
     }
 
     fun selectModel(providerId: String, modelId: String) {
-        _selectedVariant.value = null to false
-        _selectedModel.value = ModelSelection(providerId, modelId)
+        val model = ModelSelection(providerId, modelId)
+        val choice = _modelChoice.value
+        if (choice.model == model) return
+        val variant = if (currentModelSelection(selected = choice.model) == model) {
+            val sessionModel = eventReducer.sessions.value.firstOrNull { it.id == sessionId }?.model
+            choice.variantFor(model, sessionModel, _providers.value.chatModelVariants(model))
+        } else null
+        _modelChoice.value = ChatModelChoice(model, variant)
     }
 
     private fun currentAgentSelection(): String {
@@ -1709,9 +1740,12 @@ class ChatViewModel @Inject constructor(
             .maxByOrNull { it.time.created }?.agent ?: selected
     }
 
-    private fun currentModelSelection(agent: String = currentAgentSelection()): ModelSelection? =
+    private fun currentModelSelection(
+        agent: String = currentAgentSelection(),
+        selected: ModelSelection? = _modelChoice.value.model,
+    ): ModelSelection? =
         resolveChatModelSelection(
-            selected = _selectedModel.value,
+            selected = selected,
             messages = eventReducer.messages.value[sessionId].orEmpty(),
             configuredModel = _configuredModel.value,
             agentModel = _agents.value.firstOrNull { it.name == agent }?.model,
@@ -1828,15 +1862,16 @@ class ChatViewModel @Inject constructor(
     /** Persist current draft to disk. */
     private fun saveDraft() {
         val agentPair = _selectedAgent.value
+        val modelChoice = _modelChoice.value
         val draft = dev.minios.ocremote.data.repository.Draft(
             text = _draftText.value,
             imageUris = _draftAttachmentUris.value,
             attachmentSources = draftAttachmentSources.filterKeys { it in _draftAttachmentUris.value },
             confirmedFilePaths = _confirmedFilePaths.value.toList(),
             selectedAgent = agentPair.first.takeIf { agentPair.second },
-            selectedVariant = _selectedVariant.value.first,
-            selectedProviderId = _selectedModel.value?.providerId,
-            selectedModelId = _selectedModel.value?.modelId,
+            selectedVariant = modelChoice.variant,
+            selectedProviderId = modelChoice.model?.providerId,
+            selectedModelId = modelChoice.model?.modelId,
         )
         draftRepository.saveDraft(workspaceKey, draft)
         sessionWorkspace.updateDraft(workspaceKey, draft.text.isNotBlank() || draft.imageUris.isNotEmpty())
@@ -1899,15 +1934,12 @@ class ChatViewModel @Inject constructor(
         _isSending.value = true
 
         val agent = currentAgentSelection()
-        val model = currentModelSelection(agent)
-        val requestModel = if (isV2Connection() && _selectedModel.value == null && !_selectedVariant.value.second) null else model
+        val modelChoice = _modelChoice.value
+        val model = currentModelSelection(agent, modelChoice.model)
+        val requestModel = if (isV2Connection() && modelChoice.model == null && modelChoice.variant == null) null else model
         val requestAgent = if (isV2Connection() && !_selectedAgent.value.second) null else agent
-        val variant = (if (_selectedVariant.value.second) _selectedVariant.value.first
-            else if (_selectedModel.value == null) eventReducer.sessions.value.firstOrNull { it.id == sessionId }?.model?.variant
-            else null)?.takeIf {
-            it in _providers.value.firstOrNull { provider -> provider.id == model?.providerId }
-                ?.models?.get(model?.modelId)?.variants.orEmpty()
-        }
+        val sessionModel = eventReducer.sessions.value.firstOrNull { it.id == sessionId }?.model
+        val variant = modelChoice.variantFor(model, sessionModel, _providers.value.chatModelVariants(model))
         val messageId = MessageIdGenerator.next()
         val pending = PendingPromptRecord(
             serverId = serverId,
@@ -2158,6 +2190,7 @@ class ChatViewModel @Inject constructor(
                     answers = answers,
                     directory = requestDirectory(requestSessionId),
                     workspaceId = requestWorkspace(requestSessionId),
+                    sessionId = requestSessionId,
                 )
                 if (success) {
                     // Optimistically remove the question card — SSE event may arrive late or not at all
@@ -2193,6 +2226,7 @@ class ChatViewModel @Inject constructor(
                     requestId = requestId,
                     directory = requestDirectory(requestSessionId),
                     workspaceId = requestWorkspace(requestSessionId),
+                    sessionId = requestSessionId,
                 )
                 if (success) {
                     // Optimistically remove the question card
@@ -2289,7 +2323,7 @@ class ChatViewModel @Inject constructor(
 
     /** Revert to a specific user message by ID, optionally restoring its text to the input field. */
     fun revertMessage(messageId: String, revertedText: String? = null, onResult: (Boolean) -> Unit) {
-        if (!isServerConnected()) {
+        if (!isServerConnected() || eventReducer.v2Inbox.value[messageId]?.queuedUserDelivery(sessionId) != null) {
             onResult(false)
             return
         }

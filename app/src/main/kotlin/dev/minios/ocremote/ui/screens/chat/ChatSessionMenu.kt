@@ -21,7 +21,7 @@ import dev.minios.ocremote.ui.components.ApiFeatureMessage
 import dev.minios.ocremote.domain.model.FeatureAvailability
 
 internal enum class SessionMenuAction {
-    ATTACH, COMPRESS_IMAGES, TERMINAL, FILES, WEB, RELOAD, RENAME, NEW, FORK,
+    COMPRESS_IMAGES, TERMINAL, FILES, WEB, RELOAD, RENAME, NEW, FORK,
     COMPACT, REVIEW, EXPORT, FULL_WIDTH, SETTINGS, SERVERS, ABOUT, ADD_SERVER,
     EXTENSIONS,
     SCHEDULES,
@@ -33,11 +33,9 @@ internal enum class SessionMenuAction {
     GUI_PROTOTYPE,
     CAPABILITIES,
     COPY_ID,
-    VOICE_CONTROL,
 }
 
 private fun SessionMenuAction.label(): Int = when (this) {
-    SessionMenuAction.ATTACH -> R.string.chat_attach
     SessionMenuAction.COMPRESS_IMAGES -> R.string.menu_compress_images
     SessionMenuAction.TERMINAL -> R.string.tool_terminal
     SessionMenuAction.FILES -> R.string.menu_workspace_files
@@ -64,11 +62,9 @@ private fun SessionMenuAction.label(): Int = when (this) {
     SessionMenuAction.GUI_PROTOTYPE -> R.string.gui_prototype_title
     SessionMenuAction.CAPABILITIES -> R.string.session_menu_capabilities
     SessionMenuAction.COPY_ID -> R.string.menu_copy_session_id
-    SessionMenuAction.VOICE_CONTROL -> R.string.voice_control
 }
 
 private fun SessionMenuAction.icon(): ImageVector = when (this) {
-    SessionMenuAction.ATTACH -> Lucide.Paperclip
     SessionMenuAction.COMPRESS_IMAGES -> Lucide.Scaling
     SessionMenuAction.TERMINAL, SessionMenuAction.SHELL_JOBS -> Lucide.Terminal
     SessionMenuAction.FILES -> Lucide.FolderOpen
@@ -91,7 +87,6 @@ private fun SessionMenuAction.icon(): ImageVector = when (this) {
     SessionMenuAction.BACKGROUND -> Lucide.ArrowDownToLine
     SessionMenuAction.GENERATE_CONTEXT -> Lucide.Sparkles
     SessionMenuAction.COPY_ID -> Lucide.Copy
-    SessionMenuAction.VOICE_CONTROL -> Lucide.Mic
 }
 
 @Composable

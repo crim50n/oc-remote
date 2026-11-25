@@ -32,6 +32,10 @@ data class VoiceOptions(
     }
 }
 
+/** A text-first session cannot wait for microphone speech; keep the saved policy for manual Start. */
+internal fun VoiceOptions.forCallStart(sendDraft: Boolean): VoiceOptions =
+    if (sendDraft && standbyEnabled) copy(standbyEnabled = false) else this
+
 /** Voice names are provider proper names; wire identifiers stay lowercase and locale-independent. */
 data class VoiceOption(val id: String, val label: String) {
     internal val metadata: VoiceMetadata? get() = VoiceCatalogDetails.metadata[id]

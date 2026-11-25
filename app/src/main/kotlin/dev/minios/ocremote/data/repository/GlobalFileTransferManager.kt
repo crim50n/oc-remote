@@ -14,6 +14,7 @@ import dev.minios.ocremote.domain.model.TransferFailure
 import dev.minios.ocremote.domain.model.TransferKind
 import dev.minios.ocremote.domain.model.FileTransfer
 import dev.minios.ocremote.domain.model.GlobalTransferStage
+import dev.minios.ocremote.domain.model.GlobalTransferStatus
 import dev.minios.ocremote.data.api.ServerProtocol
 import dev.minios.ocremote.data.api.RawRangeSource
 import dev.minios.ocremote.data.api.RawFileResponse
@@ -132,7 +133,7 @@ class GlobalFileTransferManager internal constructor(
     private val editSnapshots = StableEditSnapshots(writeHandles)
     private val downloadOriginals = java.util.concurrent.ConcurrentHashMap<String, Pair<FileTransferScope, String>>()
     @Volatile private var appForeground = false
-    private val reportedCompletions = mutableSetOf<String>()
+    private val reportedCompletions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val restoredCompletions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val executedTransfers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     fun transfersForOwner(ownerId: String) = transfers.map { items -> items.filter { it.ownerId == ownerId } }
@@ -173,10 +174,11 @@ class GlobalFileTransferManager internal constructor(
                 Log.e("GlobalTransfers", "Could not restore local files", IllegalStateException(e.javaClass.simpleName))
             } finally { _localFilesReady.value = true; localRestoration.complete(Unit) }
             transfers.collect { items ->
-                items.filter { it.status == dev.minios.ocremote.domain.model.GlobalTransferStatus.COMPLETED &&
-                    it.file.uri != null && reportedCompletions.add(it.id) }.forEach { item ->
+                items.filter { it.status == GlobalTransferStatus.COMPLETED && it.file.uri != null &&
+                    it.id !in reportedCompletions }.forEach { item ->
                     try {
                         val local = catalogueLock.withLock {
+                            if (!reportedCompletions.add(item.id)) return@withLock null
                             val original = downloadOriginals[item.id]?.let { (remote, path) ->
                                 DownloadOriginal(remote.serverId, ExternalEditStore.fingerprint(remote),
                                     remote.directory, remote.workspaceId, path)
@@ -193,7 +195,7 @@ class GlobalFileTransferManager internal constructor(
                             // The candidate remains unavailable until refresh validates its actual URI.
                             _downloads.update { it.filterNot { file -> file.id == recorded.id } + recorded }
                             recorded
-                        }
+                        } ?: return@forEach
                         refreshLocalFiles()
                         if (!appForeground && executedTransfers.contains(item.id)) {
                             downloads.value.firstOrNull { it.id == local.id && it.available }?.let(::postCompletion)
@@ -451,6 +453,47 @@ class GlobalFileTransferManager internal constructor(
     fun ownsLocalCopy(file: LocalDownload): Boolean = managedLocalFile(file) != null
     fun canDeleteLocalCopy(file: LocalDownload): Boolean = ownsLocalCopy(file) ||
         editOriginals.containsKey(file.id) && transfers.value.none { it.ownerId == "edit:${file.id}" && it.active }
+
+    fun canRemoveFromList(file: LocalDownload): Boolean =
+        !file.editorOnly && file.originalPath == null && !editOriginals.containsKey(file.id) && !ownsLocalCopy(file) &&
+            transfers.value.none {
+                it.id == file.id && (it.status != GlobalTransferStatus.COMPLETED ||
+                    it.editorOnly || it.ownerId.startsWith("edit:"))
+            }
+
+    /** Forget only a completed, non-owned catalogue entry. Never use transfer cancellation or touch its URI. */
+    suspend fun removeFromList(file: LocalDownload): Boolean = withContext(Dispatchers.IO) {
+        localRestoration.await()
+        restoration.await()
+        try {
+            catalogueLock.withLock {
+                val current = downloads.value.firstOrNull { it.id == file.id && it.uri == file.uri }
+                    ?: return@withLock false
+                if (!canRemoveFromList(current)) return@withLock false
+                spools?.let { store ->
+                    // A failed cleanup can leave a delivered spool that would recreate the row on restart.
+                    // Retire it first; if it cannot be verified or removed, keep the catalogue entry.
+                    store.load().firstOrNull { it.id == current.id }?.let { record ->
+                        if (record.deliveredUri != current.uri || record.editorOnly || record.ownerId.startsWith("edit:"))
+                            return@withLock false
+                        store.delete(current.id)
+                    }
+                }
+                catalogue.remove(current.id)
+                // A completion already captured by the collector must not repopulate the catalogue.
+                reportedCompletions.add(current.id)
+                downloadOriginals.remove(current.id)
+                opens.requests.value.firstOrNull { it.id == current.id }?.let(opens::consume)
+                queue.dismiss(current.id)
+                _downloads.update { items -> items.filterNot { it.id == current.id } }
+                true
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.e("GlobalTransfers", "Could not remove download from list", IllegalStateException(e.javaClass.simpleName))
+            false
+        }
+    }
 
     fun canEditLocalText(file: LocalDownload): Boolean = file.originalPath == null && (
         file.mime.startsWith("text/") || file.mime in setOf("application/json", "application/xml", "application/javascript") ||

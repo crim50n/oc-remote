@@ -2,14 +2,20 @@ package dev.minios.ocremote.ui.screens.chat
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
@@ -17,11 +23,15 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Constraints
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Square
 import com.composables.icons.lucide.X
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.components.drawVoiceActivityWaveform
 import dev.minios.ocremote.ui.components.rememberActivityPhase
-import kotlin.math.*
+import dev.minios.ocremote.ui.components.voiceActivityPalette
+import dev.minios.ocremote.ui.components.voiceVisualLevel
+import kotlin.math.sin
 
 /**
  * The actual editor measures this shared slot in every phase, including multiline drafts and
@@ -50,52 +60,99 @@ internal fun DictationComposerSlot(
 
 /** Existing capture's RMS drives the ribbon; no extra recorder, recording, or automatic send. */
 @Composable
-internal fun DictationRecordingBar(state: DictationState, onCancel: () -> Unit, onStop: () -> Unit,
-    modifier: Modifier = Modifier, showStop: Boolean = true) {
+internal fun DictationRecordingBar(
+    state: DictationState,
+    onCancel: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+    showStop: Boolean = true,
+    showCancel: Boolean = true,
+) {
     val listening = state.phase == DictationPhase.LISTENING
-    val processing = state.phase == DictationPhase.PREPARING || state.phase == DictationPhase.MODEL_PREPARING ||
-        state.phase == DictationPhase.FINISHING
-    val status = stringResource(if (listening) R.string.dictation_listening else if (state.phase == DictationPhase.FINISHING)
-        R.string.dictation_finishing else R.string.dictation_preparing)
+    val finishing = state.phase == DictationPhase.FINISHING
+    val status = stringResource(when (state.phase) {
+        DictationPhase.PERMISSION -> R.string.dictation_permission_wait
+        DictationPhase.LISTENING -> R.string.dictation_listening
+        DictationPhase.FINISHING -> R.string.dictation_finishing
+        else -> R.string.dictation_preparing
+    })
     val phase = rememberActivityPhase(state.phase != DictationPhase.IDLE, 2400)
-    val energy = animateFloatAsState(if (listening) state.audioLevel else 0f,
-        tween(if (state.audioLevel > 0f && listening) 55 else 220), label = "dictation envelope")
-    val accent = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.tertiary
+    val target = if (listening) voiceVisualLevel(state.audioLevel) else 0f
+    val energy = animateFloatAsState(target, tween(if (target > 0f) 65 else 180), label = "dictation envelope")
+    val palette = voiceActivityPalette()
+    val ink = if (finishing) palette.aqua else palette.iris
     Row(modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("dictationRecordingBar")
         .semantics { stateDescription = status; liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        IconButton(onCancel, Modifier.size(44.dp)) { Icon(Lucide.X, stringResource(R.string.dictation_cancel), Modifier.size(22.dp)) }
-        Canvas(Modifier.weight(1f).height(44.dp).testTag("dictationWaveform").clearAndSetSemantics { }) {
-            val t = phase.value
-            val level = energy.value.coerceIn(0f, 1f)
-            val pitch = 4.8.dp.toPx()
-            val columns = (size.width / pitch).toInt().coerceIn(1, 128)
-            val rows = 7
-            val originX = (size.width - (columns - 1) * pitch) / 2f
-            val centerY = size.height / 2f
-            for (column in 0 until columns) {
-                val x = column.toFloat() / (columns - 1).coerceAtLeast(1)
-                val window = sin(PI.toFloat() * x).coerceAtLeast(0f).pow(0.55f)
-                // Silence is a calm baseline. Preparation scans are intentionally not a fake waveform.
-                val wave = level * window * (sin(x * 10f - t * 2f) * 0.65f + sin(x * 19f + t) * 0.35f)
-                val beam = if (processing) ((cos(x * 5f - t) + 1f) / 2f).pow(5f) else 0f
-                for (row in 0 until rows) {
-                    val yy = (row - 3) / 3f
-                    val distance = abs(yy - wave)
-                    val ink = exp(-distance * distance / (0.025f + level * 0.035f)) * (0.32f + level * 0.68f)
-                    val brightness = (if (listening) ink else beam * exp(-yy * yy * 2f)) * window
-                    val color = lerp(accent, secondary, (x * 0.35f + brightness * 0.20f).coerceIn(0f, 1f))
-                    val center = Offset(originX + column * pitch, centerY + yy * 16.dp.toPx())
-                    val radius = (0.72f + brightness * 0.70f).dp.toPx()
-                    if (brightness > 0.3f) drawCircle(color.copy(alpha = brightness * 0.08f), radius * 2.3f, center)
-                    drawCircle(color.copy(alpha = 0.055f * window + 0.90f * brightness), radius, center)
+        if (showCancel) DictationCancelButton(onCancel, Modifier.size(44.dp))
+        Box(Modifier.weight(1f).fillMaxHeight().testTag("dictationWaveform").clearAndSetSemantics { }
+            .drawWithCache {
+                val outline = Stroke(1.dp.toPx())
+                val edge = 2.dp.toPx()
+                val capsuleHeight = size.height - 2f * edge - outline.width
+                val capsuleWidth = size.width - outline.width
+                val capsule = Size(capsuleWidth.coerceAtLeast(0f), capsuleHeight.coerceAtLeast(0f))
+                val corner = CornerRadius(capsule.height / 2f)
+                val capsuleTopLeft = Offset(outline.width / 2f, (size.height - capsule.height) / 2f)
+                val body = Brush.horizontalGradient(listOf(palette.bodyStart, palette.bodyEnd), endX = size.width)
+                val pad = minOf(12.dp.toPx(), size.width / 4f)
+                val pitch = 9.dp.toPx()
+                val count = ((size.width - 2f * pad) / pitch).toInt().coerceIn(1, 17)
+                val stroke = 3.dp.toPx()
+                onDrawBehind {
+                    if (capsule.width > 0f && capsule.height > 0f) {
+                        drawRoundRect(body, capsuleTopLeft, capsule, corner)
+                        drawRoundRect(ink.copy(alpha = 0.34f), capsuleTopLeft, capsule, corner, style = outline)
+                    }
+                    if (listening && capsule.height > 0f) {
+                        val verticalPad = minOf(3.dp.toPx(), capsule.height / 4f)
+                        inset(pad, capsuleTopLeft.y + verticalPad) {
+                            drawVoiceActivityWaveform(palette, count, energy.value, phase.value, maxStrokePx = stroke)
+                        }
+                    } else if (state.phase != DictationPhase.IDLE && size.width > 2f * pad) {
+                        // Preparation and finalization are processing, not a fake mic waveform.
+                        val span = size.width - 2f * pad
+                        val length = span * 0.28f
+                        val start = pad + (span - length) * (1f + sin(phase.value)) * 0.5f
+                        drawLine(ink.copy(alpha = 0.20f), Offset(pad, center.y), Offset(size.width - pad, center.y),
+                            stroke, StrokeCap.Round)
+                        drawLine(ink, Offset(start, center.y), Offset(start + length, center.y), stroke, StrokeCap.Round)
+                    }
                 }
-            }
-        }
+            })
         if (showStop) IconButton(onStop, enabled = state.phase != DictationPhase.FINISHING,
             modifier = Modifier.size(44.dp)) {
-            Icon(Lucide.Square, stringResource(R.string.dictation_stop), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(Lucide.Square, stringResource(R.string.dictation_stop), Modifier.size(18.dp), tint = ink)
         }
+    }
+}
+
+@Composable
+internal fun ComposerAttachmentButton(
+    recording: Boolean,
+    onAttach: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val rotation = animateFloatAsState(if (recording) 45f else 0f, tween(180), label = "attach to cancel")
+    IconButton(onClick = if (recording) onCancel else onAttach, modifier = modifier.size(48.dp)) {
+        Icon(
+            Lucide.Plus,
+            contentDescription = stringResource(if (recording) R.string.dictation_cancel else R.string.chat_attach),
+            modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = rotation.value },
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (recording) 1f else 0.78f),
+        )
+    }
+}
+
+@Composable
+internal fun DictationCancelButton(onCancel: () -> Unit, modifier: Modifier = Modifier.size(48.dp)) {
+    IconButton(onCancel, modifier) {
+        Icon(
+            Lucide.X,
+            contentDescription = stringResource(R.string.dictation_cancel),
+            modifier = Modifier.size(22.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

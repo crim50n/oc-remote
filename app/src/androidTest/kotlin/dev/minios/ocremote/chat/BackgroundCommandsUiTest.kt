@@ -5,6 +5,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.BackgroundCommandsApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.domain.model.BackgroundCommand
@@ -51,7 +53,8 @@ class BackgroundCommandsUiTest {
                     ServerConnection("https://fixture.example", null), 1, "/parent"))
             }
             val state by controller.state.collectAsState()
-            MaterialTheme {
+            val amoled = InstrumentationRegistry.getArguments().getString("verifyAmoled") == "true"
+            dev.minios.ocremote.ui.theme.OpenCodeTheme(darkTheme = amoled, amoledDark = amoled) {
                 BackgroundCommandsActivityRow(state, strings, controller::open)
                 BackgroundCommandsDialog(state, strings, controller)
             }
@@ -61,12 +64,87 @@ class BackgroundCommandsUiTest {
         compose.waitUntil { outputReads > 0 }
         compose.onNodeWithText("Actual build output").assertIsDisplayed()
         compose.onNodeWithText("Running").assertIsDisplayed()
-        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithContentDescription("Next").performClick()
         compose.onNodeWithText("Next output page").assertIsDisplayed()
-        compose.onNodeWithText("Previous").performClick()
+        compose.onNodeWithContentDescription("Previous").performClick()
         compose.onNodeWithText("Actual build output").assertIsDisplayed()
-        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithContentDescription("Close").performClick()
         compose.onNodeWithTag("background-commands-list").assertDoesNotExist()
+    }
+
+    @Test fun onlyCurrentRunningCommandCanBeExplicitlyCancelled() {
+        val runningCommand = "./run-build --target android --profile debug --check chat-layout " +
+            "--check draft-attachments --check session-navigation --output build/results/mobile"
+        val running = BackgroundCommand("job-running", "child", "sh_running", runningCommand, "Build", "running", 10)
+        val finished = BackgroundCommand("job-finished", "child", "sh_finished", "./old-build", null, "completed", 9)
+        val submitted = mutableListOf<String>()
+        val backend = object : BackgroundCommandsBackend {
+            override suspend fun list(binding: BackgroundCommandsBinding) = listOf(running, finished)
+            override suspend fun supportsCancellation(binding: BackgroundCommandsBinding) = true
+            override suspend fun resolve(binding: BackgroundCommandsBinding, job: BackgroundCommand) =
+                BackgroundCommandsApi.Target("parent", job, "/child",
+                    ServerShellJob(job.shellId, "running", job.command, "/child", "bash", "/capture",
+                        metadata = buildJsonObject { put("sessionID", job.sessionId) }, time = ServerShellJob.Time(1)))
+            override suspend fun output(binding: BackgroundCommandsBinding, target: BackgroundCommandsApi.Target,
+                cursor: Long): ServerShellJob.Output {
+                val sample = (1..18).joinToString("\n") { "[$it/18] Checking Android instrumented tests" }
+                val size = sample.toByteArray().size.toLong()
+                return ServerShellJob.Output(sample, size, size, false)
+            }
+            override suspend fun cancel(binding: BackgroundCommandsBinding, target: BackgroundCommandCancellationTarget,
+                admit: () -> Boolean): BackgroundCommandsApi.CancelResult {
+                if (!admit()) return BackgroundCommandsApi.CancelResult.NOT_VERIFIED
+                submitted += target.job.id
+                return BackgroundCommandsApi.CancelResult.ACKNOWLEDGED
+            }
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val cancel = context.getString(R.string.background_commands_cancel_job)
+        val confirm = context.getString(R.string.background_commands_cancel_confirm)
+        val requested = context.getString(R.string.background_commands_cancel_requested)
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember { BackgroundCommandsController(scope, backend) }
+            LaunchedEffect(Unit) {
+                controller.bind(BackgroundCommandsBinding("server", "parent",
+                    ServerConnection("https://fixture.example", null), 1, "/parent"))
+            }
+            val state by controller.state.collectAsState()
+            val amoled = InstrumentationRegistry.getArguments().getString("verifyAmoled") == "true"
+            dev.minios.ocremote.ui.theme.OpenCodeTheme(darkTheme = amoled, amoledDark = amoled) {
+                BackgroundCommandsActivityRow(state, strings, controller::open)
+                BackgroundCommandsDialog(state, strings, controller)
+            }
+        }
+        compose.onNodeWithText("1 commands running").assertIsDisplayed().performClick()
+        compose.onNodeWithText("./old-build").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Completed").assertIsDisplayed()
+        compose.onNodeWithText(cancel).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText(runningCommand).assertIsDisplayed().performClick()
+        compose.waitUntil { compose.onAllNodesWithText(cancel).fetchSemanticsNodes().isNotEmpty() }
+        captureDialog(context, "background-job-detail")
+        compose.onNodeWithText(cancel).assertIsDisplayed().performClick()
+        compose.onNodeWithText(confirm).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(emptyList<String>(), submitted) }
+        captureDialog(context, "background-job-cancel-confirmation")
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText(confirm).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(emptyList<String>(), submitted) }
+        compose.onNodeWithText(cancel).performClick()
+        compose.onNodeWithText(cancel).assertIsEnabled().performClick()
+        compose.onNodeWithText(requested).assertIsDisplayed()
+        compose.onNodeWithText("Running").assertIsDisplayed()
+        compose.onNodeWithText("Cancelled").assertDoesNotExist()
+        compose.onNodeWithText(cancel).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("job-running"), submitted) }
+    }
+
+    private fun captureDialog(context: android.content.Context, name: String) {
+        val bitmap = compose.onNodeWithTag("background-commands-dialog").captureToImage().asAndroidBitmap()
+        java.io.File(context.cacheDir, "$name.png").outputStream().use {
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+        }
     }
 
     @Test fun disconnectedStaleCommandNeverShowsRunningCount() {
@@ -107,17 +185,17 @@ class BackgroundCommandsUiTest {
             compose.mainClock.advanceTimeBy(600)
             val list=compose.onNodeWithTag("background-commands-list")
             list.performScrollToIndex(0)
-            val footer=compose.onNodeWithTag("background-commands-actions")
-            val before=footer.getUnclippedBoundsInRoot()
+            val header = compose.onNodeWithTag("background-commands-header")
+            val before = header.getUnclippedBoundsInRoot()
             org.junit.Assert.assertTrue(compose.onNodeWithText(labels.title).getUnclippedBoundsInRoot().bottom<=list.getUnclippedBoundsInRoot().top)
-            org.junit.Assert.assertTrue(list.getUnclippedBoundsInRoot().bottom<=before.top)
+            org.junit.Assert.assertTrue(before.bottom <= list.getUnclippedBoundsInRoot().top)
             val bitmap=compose.onNodeWithTag("background-commands-dialog").captureToImage().asAndroidBitmap()
             val dir=java.io.File(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"liquid-voice-ui").also { it.mkdirs() }
             java.io.File(dir,"background-commands-$mode.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
             list.performScrollToIndex(12)
-            assertEquals(before,footer.getUnclippedBoundsInRoot())
-            compose.onNodeWithText(labels.refresh).assertIsDisplayed()
-            compose.onNodeWithText(labels.close).assertIsDisplayed()
+            assertEquals(before,header.getUnclippedBoundsInRoot())
+            compose.onNodeWithContentDescription(labels.refresh).assertIsDisplayed()
+            compose.onNodeWithContentDescription(labels.close).assertIsDisplayed()
         }
     }
 

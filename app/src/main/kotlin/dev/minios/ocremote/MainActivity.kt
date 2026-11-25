@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import dev.minios.ocremote.logging.AppLogger as Log
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,13 +31,18 @@ import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
+import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
+import dev.minios.ocremote.data.voice.VoicePreferences
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.ui.navigation.NavGraph
+import dev.minios.ocremote.ui.screens.chat.ChatTouchTraceWindow
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -73,6 +79,11 @@ data class SessionDeepLink(
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        ChatTouchTraceWindow.record(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     private val appExitReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == OpenCodeConnectionService.ACTION_APP_EXIT) {
@@ -114,11 +125,18 @@ class MainActivity : ComponentActivity() {
     private val _syncSettingsFlow = MutableSharedFlow<Unit>(replay = 1)
     private val _voiceCallFlow = MutableSharedFlow<String>(replay = 1)
     @Inject lateinit var voiceCalls: dev.minios.ocremote.data.voice.VoiceCallRuntime
+    @Inject lateinit var voicePreferences: VoicePreferences
     @Inject lateinit var voiceOwners: dev.minios.ocremote.ui.screens.server.VoiceSessionOwners
     @Inject lateinit var voiceAppLocation: dev.minios.ocremote.data.voice.VoiceAppLocationHub
     @Inject lateinit var voiceAppNavigation: dev.minios.ocremote.data.voice.VoiceAppNavigation
     @Inject lateinit var voiceUserApproval: dev.minios.ocremote.data.voice.VoiceUserApproval
     @Inject lateinit var voiceScreenshots: dev.minios.ocremote.data.voice.VoiceAppScreenshotHub
+
+    private val voiceAssistantConfigured by lazy {
+        combine(voicePreferences.hasAudioModel, PhoneVoiceKeyStore(applicationContext).savedAudioKeyConfigured) {
+            model, credential -> model && credential
+        }.distinctUntilChanged()
+    }
 
     /**
      * Shared flow for attachments received via ACTION_SEND / ACTION_SEND_MULTIPLE.
@@ -260,6 +278,7 @@ class MainActivity : ComponentActivity() {
                             voiceCallFlow = _voiceCallFlow,
                             resolveVoiceCall = voiceCalls::launch,
                             voiceCallRuntime = voiceCalls,
+                            voiceAssistantConfigured = voiceAssistantConfigured,
                             voiceOwners = voiceOwners,
                             voiceAppLocation = voiceAppLocation,
                             voiceAppNavigation = voiceAppNavigation,

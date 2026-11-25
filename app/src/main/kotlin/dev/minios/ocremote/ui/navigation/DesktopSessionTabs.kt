@@ -53,6 +53,7 @@ internal fun DesktopSessionTabs(
     tabsEnabled: Boolean = true, sessionActive: Boolean = true, onSettings: () -> Unit = {},
     onAbout: () -> Unit = {}, onServers: () -> Unit = {}, onAddServer: () -> Unit = {},
     homeActive: Boolean = false,
+    onOpenVoice: () -> Unit = {},
 ) {
     var globalMenu by remember { mutableStateOf(false) }
     val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
@@ -164,6 +165,8 @@ internal fun DesktopSessionTabs(
                     AppDropdownMenu(globalMenu, { globalMenu = false }) {
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
                             leadingIcon = { Icon(Lucide.FolderDown, null) }, onClick = { globalMenu = false; openDownloads() })
+                        if (homeActive) AppDropdownMenuItem(text = { Text(stringResource(R.string.voice_transcript_assistant)) },
+                            leadingIcon = { Icon(Lucide.AudioLines, null) }, onClick = { globalMenu = false; onOpenVoice() })
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.menu_servers_sessions)) },
                             leadingIcon = { Icon(Lucide.Server, null) }, onClick = { globalMenu = false; onServers() })
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.home_add_server)) },

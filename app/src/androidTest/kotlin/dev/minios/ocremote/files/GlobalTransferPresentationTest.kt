@@ -1,5 +1,6 @@
 package dev.minios.ocremote.files
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -14,6 +15,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -27,6 +31,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.api.FileContent
 import dev.minios.ocremote.data.api.MessageImageCache
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
@@ -43,6 +48,7 @@ import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.GlobalTransferStatus
 import dev.minios.ocremote.ui.components.GlobalFileTransfers
 import dev.minios.ocremote.ui.components.LocalOpenFileTransfers
+import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -110,6 +116,7 @@ class GlobalTransferPresentationTest {
             assertTrue(f.manager.transfers.value.single().active)
             compose.onNodeWithContentDescription(text(R.string.global_transfers_details)).performClick()
             compose.onAllNodesWithText("held-image.bin").onLast().assertIsDisplayed()
+            compose.onNodeWithText(text(R.string.global_transfers_dismiss)).assertDoesNotExist()
             compose.onNodeWithContentDescription(text(R.string.close)).performClick()
             compose.runOnIdle { workspace.value = true }
             compose.onNodeWithText(text(R.string.global_transfers_channel)).assertDoesNotExist()
@@ -279,6 +286,126 @@ class GlobalTransferPresentationTest {
         }
     }
 
+    @Test fun removeOneCompletedDownloadKeepsBothDocumentsAndDoesNotRestoreTheRow() {
+        val f = Fixture()
+        val resolver = context.contentResolver
+        val documents = listOf("client.conf" to "mode=client\n", "server.conf" to "mode=server\n")
+        val destinations = documents.map {
+            val token = UUID.randomUUID().toString()
+            token to DocumentsContract.buildDocumentUri(TransferDestinationProvider.AUTHORITY, token)
+        }
+        try {
+            val ids = documents.zip(destinations).map { (document, destination) ->
+                val (name, content) = document
+                val (token, uri) = destination
+                resolver.call(uri, "create", token, Bundle().apply { putString("package", context.packageName) })
+                requireNotNull(f.manager.download("workspace", null, name, name, FileContent("text", content),
+                    raw = false, destination = uri))
+            }
+            runBlocking {
+                withTimeout(10_000) { f.manager.downloads.first { items -> ids.all { id -> items.any { it.id == id && it.available } } } }
+            }
+            val current = mutableStateOf(f.manager)
+            compose.setContent {
+                OpenCodeTheme(darkTheme = true, amoledDark = true) {
+                    GlobalFileTransfers(current.value, false, {}) { TransferEntry("Workspace") }
+                }
+            }
+            compose.onNodeWithText(text(R.string.global_transfers_details)).performClick()
+            documents.forEach { (name, _) -> compose.onNodeWithText(name).assertIsDisplayed() }
+            val remove = hasText(text(R.string.global_transfers_dismiss))
+            compose.onAllNodes(remove).assertCountEquals(2)
+            compose.onNodeWithContentDescription(text(R.string.downloads_delete_local)).assertDoesNotExist()
+            f.captureAmoledDownloads("01-two-downloads")
+
+            compose.onNode(remove and hasAnyAncestor(hasTestTag("downloadRow:${ids[0]}"))).performClick()
+            compose.waitUntil(10_000) { f.manager.downloads.value.none { it.id == ids[0] } }
+            compose.onNodeWithText(documents[0].first).assertDoesNotExist()
+            compose.onNodeWithText(documents[1].first).assertIsDisplayed()
+            assertEquals(listOf(ids[1]), f.catalogueEntries().map { it.id })
+            assertEquals(listOf(ids[1]), f.manager.transfers.value.map { it.id })
+
+            compose.onNodeWithContentDescription(text(R.string.close)).performClick()
+            f.recreate()
+            compose.runOnIdle { current.value = f.manager }
+            compose.onNodeWithText(text(R.string.global_transfers_details)).performClick()
+            compose.onNodeWithText(documents[0].first).assertDoesNotExist()
+            compose.onNodeWithText(documents[1].first).assertIsDisplayed()
+            compose.onAllNodes(remove).assertCountEquals(1)
+            f.captureAmoledDownloads("02-one-download-after-recreation")
+
+            documents.zip(destinations).forEach { (document, destination) ->
+                val (token, uri) = destination
+                assertArrayEquals(document.second.toByteArray(), resolver.openInputStream(uri)!!.use { it.readBytes() })
+                val stats = resolver.call(uri, "stats", token, null)!!
+                assertTrue(stats.getBoolean("exists"))
+                assertEquals(1, stats.getInt("writes"))
+                assertEquals(0, stats.getInt("deletes"))
+            }
+            assertEquals(2, f.admissions.get())
+        } finally {
+            f.close()
+            destinations.forEach { (token, uri) -> resolver.call(uri, "remove", token, null) }
+        }
+    }
+
+    @Test fun failedCatalogueRemovalKeepsCompletedDownloadForRetry() {
+        val f = Fixture()
+        val token = UUID.randomUUID().toString()
+        val uri = DocumentsContract.buildDocumentUri(TransferDestinationProvider.AUTHORITY, token)
+        val resolver = context.contentResolver
+        val payload = byteArrayOf(4, 2)
+        resolver.call(uri, "create", token, Bundle().apply { putString("package", context.packageName) })
+        try {
+            val id = requireNotNull(f.manager.saveImage("workspace", uri, payload, "retry.conf", "text/plain"))
+            runBlocking { withTimeout(10_000) { f.manager.downloads.first { it.any { file -> file.id == id && file.available } } } }
+            val current = mutableStateOf(f.manager)
+            compose.setContent {
+                MaterialTheme { GlobalFileTransfers(current.value, true, {}) { TransferEntry("Workspace") } }
+            }
+            val rollback = f.blockCatalogueRemoval(id)
+            try {
+                compose.onNodeWithText(text(R.string.global_transfers_dismiss)).performClick()
+                val failure = text(R.string.global_transfers_action_failed)
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("retry.conf").assertIsDisplayed()
+                assertEquals(GlobalTransferStatus.COMPLETED, f.manager.transfers.value.single().status)
+                assertArrayEquals(payload, resolver.openInputStream(uri)!!.use { it.readBytes() })
+            } finally { rollback() }
+            assertEquals(id, f.catalogueEntries().single().id)
+            f.recreate()
+            compose.runOnIdle { current.value = f.manager }
+            compose.onNodeWithText("retry.conf").assertIsDisplayed()
+            compose.onNodeWithText(text(R.string.global_transfers_dismiss)).performClick()
+            compose.waitUntil(10_000) { f.manager.downloads.value.isEmpty() }
+            compose.onNodeWithText("retry.conf").assertDoesNotExist()
+            assertTrue(f.catalogueEntries().isEmpty())
+            assertArrayEquals(payload, resolver.openInputStream(uri)!!.use { it.readBytes() })
+        } finally {
+            f.close()
+            resolver.call(uri, "remove", token, null)
+        }
+    }
+
+    @Test fun appOwnedDownloadKeepsDeleteInsteadOfRemoveFromList() = runBlocking {
+        val f = Fixture()
+        try {
+            val id = requireNotNull(f.manager.download("workspace", null, "cached.conf", "cached.conf",
+                FileContent("text", "cache=owned\n"), raw = false, destination = null))
+            val file = withTimeout(10_000) {
+                f.manager.downloads.first { it.any { download -> download.id == id && download.available } }
+            }.single { it.id == id }
+            compose.setContent {
+                MaterialTheme { GlobalFileTransfers(f.manager, true, {}) { TransferEntry("Workspace") } }
+            }
+            compose.onNodeWithContentDescription(text(R.string.downloads_delete_local)).assertIsDisplayed()
+            compose.onNodeWithText(text(R.string.global_transfers_dismiss)).assertDoesNotExist()
+            assertFalse(f.manager.removeFromList(file))
+            assertEquals("cache=owned\n", context.contentResolver.openInputStream(Uri.parse(file.uri))!!
+                .bufferedReader().use { it.readText() })
+        } finally { f.close() }
+    }
+
     @Test fun temporarilyUnreadableSavedDocumentIsHiddenWithoutLosingItsCatalogueOrPausedTransfer() = runBlocking {
         val f = Fixture(paused = true)
         val token = UUID.randomUUID().toString()
@@ -378,6 +505,7 @@ class GlobalTransferPresentationTest {
             assertTrue(File(f.spoolRoot, "${f.pausedId}.json").isFile)
             compose.onNodeWithText("partial.bin").assertDoesNotExist()
             compose.onNodeWithTag("activeTransferBar").assertDoesNotExist()
+            compose.onNodeWithText(text(R.string.global_transfers_dismiss)).assertDoesNotExist()
             compose.onNodeWithText(text(R.string.global_transfers_empty)).assertIsDisplayed()
             assertEquals(0, f.admissions.get())
         } finally { f.close() }
@@ -394,7 +522,7 @@ class GlobalTransferPresentationTest {
         }
         private val settings = SettingsRepository(preferences, json, context)
         private val api = OpenCodeApi(client, json, settings, MessageImageCache(context))
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val root = File(context.cacheDir, "workspace/presentation-${UUID.randomUUID()}")
         val spoolRoot = File(context.noBackupFilesDir, "presentation-${UUID.randomUUID()}")
         private val catalogueRoot = File(context.noBackupFilesDir, "presentation-catalogue-${UUID.randomUUID()}").apply {
@@ -418,15 +546,49 @@ class GlobalTransferPresentationTest {
                 store.checkpoint(pausedId)
             }
         }
-        val manager = GlobalFileTransferManager(context, api, ServerConnectionStateRepository(), object : TransferForeground {
+        var manager = createManager()
+            private set
+
+        private fun createManager() = GlobalFileTransferManager(context, api, ServerConnectionStateRepository(), object : TransferForeground {
             override fun start(id: String) { admissions.incrementAndGet() }
             override suspend fun awaitReady(id: String) { admission.await() }
             override fun finished(id: String) = Unit
         }, scope, spools = ResumableDownloadStore(spoolRoot, json), completedCache = TransferFileCache(root),
-            localCatalogue = LocalDownloadStore(catalogueRoot))
-        init { manager.setAppForeground(true) }
+            localCatalogue = LocalDownloadStore(catalogueRoot)).also { it.setAppForeground(true) }
 
         fun catalogueEntries() = LocalDownloadStore(catalogueRoot).load()
+
+        fun blockCatalogueRemoval(id: String): () -> Unit {
+            val record = File(catalogueRoot, "$id.properties")
+            val data = record.readBytes()
+            check(record.delete() && record.mkdir())
+            val obstruction = File(record, "block-delete").apply { check(createNewFile()) }
+            return {
+                check(obstruction.delete() && record.delete())
+                record.writeBytes(data)
+            }
+        }
+
+        fun recreate() = runBlocking {
+            check(manager.transfers.value.none { it.active })
+            stopManager()
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            manager = createManager()
+            withTimeout(10_000) {
+                manager.localFilesReady.first { it }
+                manager.isRestoring.first { !it }
+            }
+        }
+
+        fun captureAmoledDownloads(name: String) {
+            if (InstrumentationRegistry.getArguments().getString("downloadsCapture") != "true") return
+            compose.waitForIdle()
+            val frame = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            try {
+                File(context.cacheDir, "downloads-capture/$name.png").apply { parentFile!!.mkdirs() }
+                    .outputStream().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally { frame.recycle() }
+        }
 
         fun releaseAdmission() { admission.complete(Unit) }
 
@@ -437,12 +599,16 @@ class GlobalTransferPresentationTest {
         fun close() = runBlocking {
             manager.transfers.value.filter { it.active }.forEach { manager.cancel(it.id) }
             withTimeout(10_000) { manager.transfers.first { items -> items.none { it.active } } }
-            scope.cancel()
-            withTimeout(10_000) { scope.coroutineContext[Job]!!.join() }
+            stopManager()
             client.close()
             root.deleteRecursively()
             spoolRoot.deleteRecursively()
             catalogueRoot.deleteRecursively()
+        }
+
+        private suspend fun stopManager() {
+            scope.cancel()
+            withTimeout(10_000) { scope.coroutineContext[Job]!!.join() }
         }
     }
 }

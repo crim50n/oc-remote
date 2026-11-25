@@ -9,8 +9,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -18,6 +22,35 @@ import org.junit.rules.TemporaryFolder
 
 class VoicePreferencesTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun assistantModelConfigurationObservesOnlySupportedAudioPreferenceWithoutMigrating(): Unit = runBlocking {
+        val owner = SupervisorJob()
+        val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
+            temporary.root.resolve("audio-configuration.preferences_pb")
+        }
+        val legacyModel = stringPreferencesKey("server_model")
+        val audioModel = stringPreferencesKey("phone_model")
+        try {
+            withTimeout(5000) {
+                store.edit { it[legacyModel] = "gpt-live-1" }
+                val values = Channel<Boolean>()
+                val observation = launch { VoicePreferences(store).hasAudioModel.collect { values.send(it) } }
+                try {
+                    assertFalse(values.receive())
+                    assertEquals("gpt-live-1", store.data.first()[legacyModel])
+                    store.edit { it[audioModel] = "gpt-live-1.1" }
+                    assertTrue(values.receive())
+                    store.edit { it[audioModel] = "gpt-realtime" }
+                    assertFalse(values.receive())
+                    assertEquals("gpt-live-1", store.data.first()[legacyModel])
+                } finally {
+                    observation.cancelAndJoin()
+                }
+            }
+        } finally {
+            owner.cancelAndJoin()
+        }
+    }
 
     @Test fun apiModelSurvivesReentryWithoutPersistingAnySourceTargetOrKey(): Unit = runBlocking {
         val file = temporary.root.resolve("voice.preferences_pb")

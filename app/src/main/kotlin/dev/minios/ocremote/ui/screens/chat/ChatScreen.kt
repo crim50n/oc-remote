@@ -31,7 +31,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -57,8 +56,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -108,6 +106,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
@@ -115,7 +114,9 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
@@ -181,10 +182,13 @@ import dev.minios.ocremote.data.api.ProviderInfo
 import dev.minios.ocremote.data.api.ProviderModel
 import dev.minios.ocremote.MainActivity
 import dev.minios.ocremote.ui.theme.CodeTypography
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import java.util.Locale
@@ -195,6 +199,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlin.math.roundToInt
 import kotlin.math.abs
 
+import android.Manifest
 import android.net.Uri
 import android.content.Intent
 import android.content.res.Configuration
@@ -221,6 +226,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.ProviderIcon
+import dev.minios.ocremote.ui.components.AppCardShape
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppHaptics
 import dev.minios.ocremote.ui.components.AppHapticConfig
@@ -860,10 +866,23 @@ private suspend fun buildAttachmentFromUri(
     uri: Uri,
     compressImages: Boolean,
     maxLongSidePx: Int = 1440,
-    webpQuality: Int = 60
+    webpQuality: Int = 60,
+    pastedImage: Boolean = false,
+    declaredImageMime: String? = null,
+    cameraCapture: Boolean = false,
 ): PreparedAttachment? = withContext(Dispatchers.IO) {
-    val (originalFilename, declaredSize) = attachmentMetadata(contentResolver, uri)
-    var mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
+    var mimeType = contentResolver.getType(uri) ?: declaredImageMime ?: "application/octet-stream"
+    if (pastedImage && mimeType in setOf("application/octet-stream", "image/*")) {
+        mimeType = declaredImageMime ?: return@withContext null
+    }
+    if (pastedImage && !mimeType.startsWith("image/")) return@withContext null
+    val (originalFilename, declaredSize) = if (pastedImage) {
+        // Some keyboard clipboard providers expose a stream but not OpenableColumns.
+        runCatching { attachmentMetadata(contentResolver, uri) }
+            .getOrElse { "image.${mimeType.substringAfter('/')}" to null }
+    } else {
+        attachmentMetadata(contentResolver, uri)
+    }
     val extension = originalFilename.substringAfterLast('.', "").lowercase()
     if (mimeType == "application/octet-stream" && extension in TEXT_FILE_EXTENSIONS) mimeType = "text/plain"
     if (validateLocalAttachment(mimeType, originalFilename, declaredSize ?: 0) != LocalAttachmentValidation.ACCEPTED) {
@@ -874,6 +893,18 @@ private suspend fun buildAttachmentFromUri(
     )
     val byteLimit = if (isText) MAX_TEXT_ATTACHMENT_BYTES else MAX_DOCUMENT_ATTACHMENT_BYTES
     val bytes = contentResolver.openInputStream(uri)?.use { readBytesLimited(it, byteLimit) } ?: return@withContext null
+    if (pastedImage && bytes.isEmpty()) return@withContext null
+    val captureBounds = if (cameraCapture) {
+        BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, this)
+            if (outWidth <= 0 || outHeight <= 0) return@withContext null
+            mimeType = outMimeType?.takeIf { it.startsWith("image/") } ?: return@withContext null
+        }
+    } else null
+    val filename = if (cameraCapture && mimeType != "image/jpeg") {
+        originalFilename.substringBeforeLast('.') + "." + extensionForMime(mimeType)
+    } else originalFilename
 
     val shouldOptimize = compressImages && (mimeType == "image/png" || mimeType == "image/jpeg")
     if (!shouldOptimize) {
@@ -882,29 +913,40 @@ private suspend fun buildAttachmentFromUri(
             attachment = ImageAttachment(
                 uri = uri,
                 mime = mimeType,
-                filename = originalFilename,
+                filename = filename,
                 dataUrl = "data:$mimeType;base64,$base64",
                 sizeBytes = bytes.size,
             )
         )
     }
 
-    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    val decodeOptions = captureBounds?.let { bounds ->
+        BitmapFactory.Options().apply {
+            // For optimized camera attachments, avoid allocating the original full-resolution bitmap.
+            val longSide = maxOf(bounds.outWidth, bounds.outHeight)
+            inSampleSize = 1
+            if (maxLongSidePx > 0) {
+                while (longSide / inSampleSize / 2 >= maxLongSidePx) inSampleSize *= 2
+            }
+        }
+    }
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
     if (bitmap == null) {
+        if (cameraCapture) return@withContext null
         val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         return@withContext PreparedAttachment(
             attachment = ImageAttachment(
                 uri = uri,
                 mime = mimeType,
-                filename = originalFilename,
+                filename = filename,
                 dataUrl = "data:$mimeType;base64,$base64",
                 sizeBytes = bytes.size,
             )
         )
     }
 
-    val srcWidth = bitmap.width
-    val srcHeight = bitmap.height
+    val srcWidth = captureBounds?.outWidth ?: bitmap.width
+    val srcHeight = captureBounds?.outHeight ?: bitmap.height
     val longSide = maxOf(srcWidth, srcHeight)
     val resizeEnabled = maxLongSidePx > 0
     val scale = if (resizeEnabled && longSide > maxLongSidePx) {
@@ -915,6 +957,9 @@ private suspend fun buildAttachmentFromUri(
     val outWidth = (srcWidth * scale).toInt().coerceAtLeast(1)
     val outHeight = (srcHeight * scale).toInt().coerceAtLeast(1)
     val resizedBitmap = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, outWidth, outHeight, true) else bitmap
+    val outputBitmap = if (cameraCapture && mimeType == "image/jpeg") {
+        orientChatCameraBitmap(resizedBitmap, bytes)
+    } else resizedBitmap
 
     val output = java.io.ByteArrayOutputStream()
     @Suppress("DEPRECATION")
@@ -923,7 +968,10 @@ private suspend fun buildAttachmentFromUri(
     } else {
         Bitmap.CompressFormat.WEBP
     }
-    val compressed = resizedBitmap.compress(format, webpQuality.coerceIn(1, 100), output)
+    val compressed = outputBitmap.compress(format, webpQuality.coerceIn(1, 100), output)
+    if (outputBitmap !== resizedBitmap) {
+        outputBitmap.recycle()
+    }
     if (resizedBitmap !== bitmap) {
         resizedBitmap.recycle()
     }
@@ -935,7 +983,7 @@ private suspend fun buildAttachmentFromUri(
             attachment = ImageAttachment(
                 uri = uri,
                 mime = mimeType,
-                filename = originalFilename,
+                filename = filename,
                 dataUrl = "data:$mimeType;base64,$base64",
                 sizeBytes = bytes.size,
             )
@@ -949,14 +997,14 @@ private suspend fun buildAttachmentFromUri(
             attachment = ImageAttachment(
                 uri = uri,
                 mime = mimeType,
-                filename = originalFilename,
+                filename = filename,
                 dataUrl = "data:$mimeType;base64,$base64",
                 sizeBytes = bytes.size,
             )
         )
     }
     val base64 = Base64.encodeToString(webpBytes, Base64.NO_WRAP)
-    val optimizedFilename = originalFilename.substringBeforeLast('.', originalFilename) + ".webp"
+    val optimizedFilename = filename.substringBeforeLast('.', filename) + ".webp"
     return@withContext PreparedAttachment(
         attachment = ImageAttachment(
             uri = uri,
@@ -997,6 +1045,7 @@ fun ChatScreen(
     onOpenServerFile: (directory: String, href: String, workspaceId: String?) -> Unit = { _, _, _ -> },
     onManageModels: () -> Unit = {},
     onVoiceControl: (dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch) -> Unit = {},
+    voiceAssistantAvailable: Boolean = false,
     initialSharedAttachments: List<Uri> = emptyList(),
     onSharedAttachmentsConsumed: () -> Unit = {},
     startInTerminalMode: Boolean = false,
@@ -1013,6 +1062,7 @@ fun ChatScreen(
     val draftText by viewModel.draftText.collectAsState()
     val draftAttachmentUris by viewModel.draftAttachmentUris.collectAsState()
     var inputText by remember { mutableStateOf(TextFieldValue("")) }
+    var composerDraftRevision by remember { mutableIntStateOf(0) }
     // Sync inputText once from draft on first composition
     var draftTextInitialized by remember { mutableStateOf(false) }
     if (!draftTextInitialized && draftText.isNotEmpty()) {
@@ -1130,15 +1180,17 @@ fun ChatScreen(
     val serverFileUriHandler = remember(externalUriHandler, viewModel) {
         object : androidx.compose.ui.platform.UriHandler {
             override fun openUri(uri: String) {
-                if (dev.minios.ocremote.data.api.parseServerFileLink(uri) != null) {
-                    coroutineScope.launch {
-                        val location = viewModel.resolvedSessionContext()
-                        if (location != null) currentOpenServerFile(location.first, uri, location.second)
-                        else snackbarHostState.showSnackbar(context.getString(R.string.workspace_context_unavailable))
-                    }
-                } else if (!uri.startsWith("file:", ignoreCase = true)) {
-                    externalUriHandler.openUri(uri)
-                }
+                dev.minios.ocremote.ui.components.openMarkdownLink(
+                    uri,
+                    openWorkspace = { file ->
+                        coroutineScope.launch {
+                            val location = viewModel.resolvedSessionContext()
+                            if (location != null) currentOpenServerFile(location.first, file, location.second)
+                            else snackbarHostState.showSnackbar(context.getString(R.string.workspace_context_unavailable))
+                        }
+                    },
+                    openExternal = externalUriHandler::openUri,
+                )
             }
         }
     }
@@ -1250,7 +1302,6 @@ fun ChatScreen(
     val desktopFullWidthChat by viewModel.desktopFullWidthChat.collectAsState()
     val chatWidthModifier = if (desktopTabsVisible && desktopFullWidthChat) Modifier.fillMaxWidth()
         else Modifier.readableContentWidth(960.dp)
-    val queuedInbox by viewModel.queuedInbox.collectAsState()
     val inboxActions by viewModel.inboxActions.collectAsState()
     val imageAttachmentMaxLongSide by viewModel.imageAttachmentMaxLongSide.collectAsState()
     val imageAttachmentWebpQuality by viewModel.imageAttachmentWebpQuality.collectAsState()
@@ -1543,6 +1594,123 @@ fun ChatScreen(
 
     // Image attachments — backed by ViewModel URIs for draft persistence
     val attachments = remember { mutableStateListOf<ImageAttachment>() }
+    var pendingImagePastes by remember(viewModel) { mutableIntStateOf(0) }
+    var pendingCameraOutput by rememberSaveable(viewModel.workspaceKey) { mutableStateOf<Uri?>(null) }
+    var importingCameraPhoto by remember(viewModel) { mutableStateOf(false) }
+    var requestingLocationPermission by rememberSaveable(viewModel.workspaceKey) { mutableStateOf(false) }
+    var lookingUpLocation by remember(viewModel) { mutableStateOf(false) }
+    fun attachmentInputPending() = pendingImagePastes != 0 || pendingCameraOutput != null || importingCameraPhoto ||
+        requestingLocationPermission || lookingUpLocation
+
+    fun showAttachmentError(message: Int) {
+        coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(message)) }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(remember { ChatTakePicture() }) { captured ->
+        val output = pendingCameraOutput ?: return@rememberLauncherForActivityResult
+        pendingCameraOutput = null
+        if (!captured) {
+            releaseChatCameraOutput(context, output)
+            return@rememberLauncherForActivityResult
+        }
+        importingCameraPhoto = true
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val prepared = buildAttachmentFromUri(
+                    contentResolver = context.contentResolver,
+                    uri = output,
+                    compressImages = compressImageAttachments,
+                    maxLongSidePx = imageAttachmentMaxLongSide,
+                    webpQuality = imageAttachmentWebpQuality,
+                    cameraCapture = true,
+                )
+                if (prepared == null) {
+                    showAttachmentError(R.string.chat_attach_camera_failed)
+                } else {
+                    // The draft already supports inline images. Keep the prepared bytes, not the temporary capture URI.
+                    val attachment = prepared.attachment
+                    val draftUri = Uri.parse(attachment.dataUrl)
+                    attachments.add(attachment.copy(uri = draftUri))
+                    viewModel.addDraftAttachment(draftUri.toString())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("ChatCamera", "Could not import captured photo", e)
+                showAttachmentError(R.string.chat_attach_camera_failed)
+            } finally {
+                releaseChatCameraOutput(context, output)
+                importingCameraPhoto = false
+            }
+        }
+    }
+
+    fun requestCameraCapture() {
+        if (attachmentInputPending()) return
+        try {
+            val output = createChatCameraOutput(context)
+            pendingCameraOutput = output
+            cameraLauncher.launch(output)
+        } catch (e: Exception) {
+            pendingCameraOutput?.let { releaseChatCameraOutput(context, it) }
+            pendingCameraOutput = null
+            Log.e("ChatCamera", "Could not launch camera", e)
+            showAttachmentError(R.string.chat_attach_camera_unavailable)
+        }
+    }
+
+    fun requestApproximateCoordinates() {
+        if (lookingUpLocation) return
+        lookingUpLocation = true
+        coroutineScope.launch {
+            try {
+                val coordinates = findChatApproximateCoordinates(context)
+                if (coordinates == null) {
+                    showAttachmentError(R.string.chat_attach_location_unavailable)
+                } else if (inputMode == ChatInputMode.NORMAL.name && !isTerminalMode) {
+                    val existing = inputText.text
+                    val separator = if (existing.isEmpty() || existing.endsWith('\n')) "" else "\n"
+                    val updated = existing + separator + context.getString(R.string.chat_attach_location_draft, coordinates)
+                    composerDraftRevision++
+                    inputText = TextFieldValue(updated, TextRange(updated.length))
+                    viewModel.updateDraftText(updated)
+                    viewModel.clearFileSearch()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("ChatLocation", "Could not obtain approximate location", e)
+                showAttachmentError(R.string.chat_attach_location_unavailable)
+            } finally {
+                lookingUpLocation = false
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!requestingLocationPermission) return@rememberLauncherForActivityResult
+        requestingLocationPermission = false
+        if (granted) requestApproximateCoordinates()
+        else showAttachmentError(R.string.chat_attach_location_permission_needed)
+    }
+
+    fun requestCurrentLocation() {
+        if (attachmentInputPending()) return
+        if (hasChatLocationPermission(context)) {
+            requestApproximateCoordinates()
+        } else {
+            requestingLocationPermission = true
+            try {
+                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            } catch (e: Exception) {
+                requestingLocationPermission = false
+                Log.e("ChatLocation", "Could not request approximate location permission", e)
+                showAttachmentError(R.string.chat_attach_location_permission_needed)
+            }
+        }
+    }
 
     // Rebuild attachment objects from persisted draft URIs on first composition
     LaunchedEffect(draftAttachmentUris, compressImageAttachments, imageAttachmentMaxLongSide, imageAttachmentWebpQuality) {
@@ -1648,6 +1816,52 @@ fun ChatScreen(
                     )
                 )
             }
+        }
+    }
+
+    val receivePastedImage: ReceiveChatImage = { uri, mime, release ->
+        if (!coroutineScope.isActive) {
+            false
+        } else {
+            pendingImagePastes++
+            coroutineScope.launch {
+                val prepared = try {
+                    buildAttachmentFromUri(
+                        contentResolver = context.contentResolver,
+                        uri = uri,
+                        compressImages = compressImageAttachments,
+                        maxLongSidePx = imageAttachmentMaxLongSide,
+                        webpQuality = imageAttachmentWebpQuality,
+                        pastedImage = true,
+                        declaredImageMime = mime,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("ChatScreen", "Could not read pasted image (${e.javaClass.simpleName})")
+                    null
+                }
+                if (prepared == null) {
+                    // Don't keep the keyboard's URI grant alive while a snackbar is visible.
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(context.getString(R.string.chat_file_attachment_rejected, 1))
+                    }
+                } else {
+                    // Temporary IME or clipboard grants cannot be used to restore drafts.
+                    // Chat drafts already support inline image data (e.g. after recovering a prompt).
+                    val attachment = prepared.attachment
+                    val storedUri = Uri.parse(attachment.dataUrl)
+                    attachments.add(attachment.copy(uri = storedUri))
+                    viewModel.addDraftAttachment(storedUri.toString())
+                }
+            }.invokeOnCompletion {
+                try {
+                    release()
+                } finally {
+                    pendingImagePastes--
+                }
+            }
+            true
         }
     }
 
@@ -1935,11 +2149,6 @@ fun ChatScreen(
                 }))
             }
             SessionMenuAction.CAPABILITIES -> viewModel.sessionMenu.contextChanged()
-            SessionMenuAction.VOICE_CONTROL -> {
-                viewModel.sessionMenu.contextChanged()
-                val target = viewModel.sessionMenu.state.value.target
-                target.voiceSessionLaunch(viewModel.serverId, viewModel.sessionId)?.let(onVoiceControl)
-            }
             SessionMenuAction.SCHEDULES -> viewModel.openSchedules()
             SessionMenuAction.ARTIFACTS -> viewModel.openArtifacts()
             SessionMenuAction.SESSION_DETAILS -> viewModel.openSessionDetails()
@@ -1953,7 +2162,6 @@ fun ChatScreen(
             })) }
             SessionMenuAction.EXTENSIONS -> viewModel.openExtensions()
             SessionMenuAction.GUI_PROTOTYPE -> showGuiPrototype = true
-            SessionMenuAction.ATTACH -> { inputMode = ChatInputMode.NORMAL.name; showAttachmentOptions = true }
             SessionMenuAction.COMPRESS_IMAGES -> viewModel.setCompressImageAttachments(!compressImageAttachments)
             SessionMenuAction.TERMINAL -> if (desktopTabsVisible) { terminalDocked = true; isTerminalMode = false } else { isTerminalMode = true }
             SessionMenuAction.FILES -> coroutineScope.launch {
@@ -2271,6 +2479,7 @@ fun ChatScreen(
             val inputWidth = if (showDockedTerminal) (maxWidth - TerminalDividerWidth).coerceAtLeast(0.dp) * (1f - terminalPaneFraction) else maxWidth
             Box(Modifier.width(inputWidth)) {
             Column {
+                val showRootComposer = !isTerminalMode && uiState.sessionLoaded && uiState.parentSessionId == null
                 val runningTool = uiState.messages.any { message ->
                     message.parts.any { it is Part.Tool && it.state is ToolState.Running }
                 }
@@ -2280,31 +2489,34 @@ fun ChatScreen(
                 val showCommandActivity = showBackgroundCommandActivity(
                     uiState.sessionLoaded, isTerminalMode, foregroundActivity, backgroundCommands,
                 )
-                if (activity != ComposerActivity.HIDDEN || showCommandActivity) {
+                val foregroundStatus: @Composable () -> Unit = {
+                    if (activity == ComposerActivity.FOREGROUND) {
+                        val retry = uiState.sessionStatus as? SessionStatus.Retry
+                        if (retry != null) RetryStatusBanner(retry) else SessionActivityRow(uiState.messages)
+                    }
+                }
+                val backgroundBadges: @Composable () -> Unit = {
+                    if (activity == ComposerActivity.BACKGROUND || showCommandActivity) {
+                        BackgroundWorkActivityRow(
+                            if (activity == ComposerActivity.BACKGROUND) uiState.activeBackgroundSubagentCount else 0,
+                            backgroundCommands, backgroundCommandStrings, showCommandActivity, viewModel.backgroundCommands::open,
+                            onOpenAgents = { showBackgroundAgents = true },
+                        )
+                    }
+                }
+                if (!showRootComposer && (activity != ComposerActivity.HIDDEN || showCommandActivity)) {
                     val density = LocalDensity.current
                     val bottomInset = WindowInsets.navigationBars.getBottom(density)
                     Column(Modifier.then(acrylicModifier).then(chatWidthModifier).padding(
                         bottom = with(density) { (bottomInset * panelCollapse).toDp() },
                     )) {
-                        if (activity == ComposerActivity.FOREGROUND) {
-                            if (uiState.sessionStatus is SessionStatus.Retry) {
-                                RetryStatusBanner(uiState.sessionStatus as SessionStatus.Retry)
-                            } else {
-                                SessionActivityRow(uiState.messages)
-                            }
-                        }
-                        if (activity == ComposerActivity.BACKGROUND || showCommandActivity) {
-                            BackgroundWorkActivityRow(
-                                if (activity == ComposerActivity.BACKGROUND) uiState.activeBackgroundSubagentCount else 0,
-                                backgroundCommands, backgroundCommandStrings, showCommandActivity, viewModel.backgroundCommands::open,
-                                onOpenAgents = { showBackgroundAgents = true },
-                            )
-                        }
+                        foregroundStatus()
+                        backgroundBadges()
                     }
                 }
             ChatBottomPanel(
                 collapse = panelCollapse,
-                elevated = !isTerminalMode && uiState.sessionLoaded && uiState.parentSessionId == null,
+                elevated = showRootComposer,
                 backgroundModifier = if (!isTerminalMode) acrylicModifier else Modifier,
             ) {
             val modelLabel = if (uiState.selectedModelId != null && uiState.providers.isNotEmpty()) {
@@ -2312,24 +2524,19 @@ fun ChatScreen(
                 val model = provider?.models?.get(uiState.selectedModelId)
                 model?.name ?: uiState.selectedModelId ?: ""
             } else if (uiState.providers.isNotEmpty()) stringResource(R.string.chat_select_model) else ""
-            val hasRunningTool = uiState.messages.any { message ->
-                message.parts.any { part -> part is Part.Tool && part.state is ToolState.Running }
-            }
-
-            if (!isTerminalMode && uiState.sessionLoaded && uiState.parentSessionId == null) {
-            Column(chatWidthModifier.hideInAppScreenshots()) {
+            if (showRootComposer) {
+            Column(chatWidthModifier) {
+                backgroundBadges()
+            ComposerStatusFrame(status = foregroundStatus.takeIf { activity == ComposerActivity.FOREGROUND }) {
+            Column(Modifier.hideInAppScreenshots()) {
             val uncertainPrompts by viewModel.uncertainPrompts.collectAsState()
             UncertainPromptBar(uncertainPrompts, viewModel::copyPendingToDraft, viewModel::dismissPendingCopy)
-            InboxQueueBar(queuedInbox, inboxActions, isServerConnected) { id, delivery ->
-                viewModel.updateInboxItem(id, delivery) { success ->
-                    if (!success) coroutineScope.launch {
-                        snackbarHostState.showSnackbar(context.getString(R.string.chat_inbox_action_failed))
-                    }
-                }
-            }
+            val renderedDraftRevision = composerDraftRevision
             ChatInputBar(
                 textFieldValue = inputText,
                 onTextFieldValueChange = { newValue ->
+                    // An IME selection/composition update may still target the draft we just sent.
+                    if (renderedDraftRevision != composerDraftRevision) return@ChatInputBar
                     val shouldAutoShell = !isShellMode && newValue.text.startsWith("!")
                     val normalizedValue = if (shouldAutoShell) {
                         val stripped = newValue.text.drop(1).trimStart()
@@ -2364,6 +2571,7 @@ fun ChatScreen(
                     }
                 },
                 onSend = {
+                    if (attachmentInputPending()) return@ChatInputBar
                     // Resolve local intent before structured @file parts, attachments or confirmation staging.
                     val sideQuestion = if (!isShellMode) sideQuestionCommand(inputText.text) else null
                     if (sideQuestion != null) {
@@ -2376,6 +2584,7 @@ fun ChatScreen(
                             coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(issue)) }
                         } else if (viewModel.sideQuestions.open(sideQuestion.takeIf { it.isNotEmpty() })) {
                             // Text only: this flow never consumes or stages attachment drafts.
+                            composerDraftRevision++
                             inputText = TextFieldValue("")
                             viewModel.updateDraftText("")
                             viewModel.clearFileSearch()
@@ -2385,6 +2594,7 @@ fun ChatScreen(
                         return@ChatInputBar
                     }
                     val doSend = doSend@{
+                        if (attachmentInputPending()) return@doSend
                         AppHaptics.perform(
                             view,
                             AppHapticConfig(hapticEnabled, hapticDurationMillis, hapticAmplitude),
@@ -2415,6 +2625,7 @@ fun ChatScreen(
                                     }
                                 }
                             }
+                            composerDraftRevision++
                             inputText = TextFieldValue("")
                             if (isShellMode) {
                                 inputMode = ChatInputMode.NORMAL.name
@@ -2436,6 +2647,7 @@ fun ChatScreen(
                             )
                         }
                         if (viewModel.sendMessage(allParts, attachmentParts)) {
+                            composerDraftRevision++
                             inputText = TextFieldValue("")
                             attachments.clear()
                             viewModel.clearConfirmedPaths()
@@ -2459,9 +2671,18 @@ fun ChatScreen(
                 },
                 onStop = viewModel::abortSession,
                 isSending = uiState.isSending,
-                isBusy = isWorkingSessionStatus(uiState.sessionStatus) || hasRunningTool,
+                isBusy = isWorkingSessionStatus(uiState.sessionStatus) || runningTool,
                 attachments = attachments,
                 onAttach = { showAttachmentOptions = true },
+                onPasteImage = receivePastedImage,
+                importingImage = attachmentInputPending(),
+                onVoiceAssistant = if (voiceAssistantAvailable && menuCapabilities.target?.isVoiceReasoning != true) {
+                    {
+                        viewModel.sessionMenu.contextChanged()
+                        viewModel.sessionMenu.state.value.target
+                            .voiceSessionLaunch(viewModel.serverId, viewModel.sessionId)?.let(onVoiceControl)
+                    }
+                } else null,
                 onRemoveAttachment = { index ->
                     if (index in attachments.indices) {
                         attachments.removeAt(index)
@@ -2477,9 +2698,6 @@ fun ChatScreen(
                 agents = uiState.agents,
                 selectedAgent = uiState.selectedAgent,
                 onAgentSelect = { viewModel.selectAgent(it) },
-                variantNames = uiState.variantNames,
-                selectedVariant = uiState.selectedVariant,
-                onVariantSelect = { viewModel.selectVariant(it) },
                 commands = uiState.commands,
                 supportsSideQuestions = viewModel.supportsV2Features,
                 fileSearchResults = fileSearchResults,
@@ -2578,6 +2796,9 @@ fun ChatScreen(
                 lastContextTokens = uiState.lastContextTokens,
                 contextUsage = uiState.contextUsage,
                 isServerConnected = isServerConnected,
+                imeVisible = imeVisible,
+                mayClearEmptyImeFocus = !tabsOverlayVisible &&
+                    !showAttachmentOptions && !showModelPicker && !showSendConfirmDialog,
                 dictationSessionKey = viewModel.workspaceKey,
                 dictationEnabled = !tabsOverlayVisible && !showSendConfirmDialog,
                 dictationToggleMode = dictationToggleMode,
@@ -2599,6 +2820,8 @@ fun ChatScreen(
             }
             }
             }
+            }
+        }
         }
     ) { padding ->
         Row(Modifier.fillMaxSize().onSizeChanged { workspaceWidthPx = it.width.coerceAtLeast(1) }) {
@@ -3062,9 +3285,14 @@ fun ChatScreen(
                 else -> {
                     val messageSpacing = if (LocalCompactMessages.current) 4.dp else 12.dp
                     val chatTurns = remember(uiState.messages) { groupChatTurns(uiState.messages) }
+                    if (BuildConfig.DEBUG) DisposableEffect(Unit) {
+                        ChatTouchTraceWindow.attach()
+                        onDispose { ChatTouchTraceWindow.detach() }
+                    }
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().then(chatWidthModifier).haze(chatHaze).nestedScroll(readingScroll),
+                        modifier = Modifier.fillMaxSize().then(chatWidthModifier).haze(chatHaze)
+                            .nestedScroll(readingScroll).chatTouchTrace("timeline"),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp,
                             top = padding.calculateTopPadding() + 8.dp,
                             bottom = padding.calculateBottomPadding() + 8.dp),
@@ -3109,7 +3337,7 @@ fun ChatScreen(
                         ) { chatTurn ->
                             val chatMessage = chatTurn.messages.first()
                             // Detect compaction trigger messages (user messages with Part.Compaction)
-                            val isCompactionTrigger = chatMessage.isUser &&
+                            val isCompactionTrigger = chatMessage.isUser && chatMessage.pendingInboxDelivery == null &&
                                 chatMessage.parts.any { it is Part.Compaction }
 
                             // Show compact system-style divider for compaction triggers.
@@ -3173,7 +3401,17 @@ fun ChatScreen(
                             ChatMessageBubble(
                                 chatMessages = chatTurn.messages,
                                 onNavigateToChildSession = onNavigateToChildSession,
-                                onRevert = if (chatMessage.isUser) {
+                                inboxOwner = viewModel.workspaceKey,
+                                inboxWorking = chatMessage.message.id in inboxActions,
+                                inboxConnected = isServerConnected,
+                                onInboxAction = { delivery, cancel ->
+                                    viewModel.updateInboxItem(chatMessage.message.id, delivery, cancel) { success ->
+                                        if (!success) coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(context.getString(R.string.chat_inbox_action_failed))
+                                        }
+                                    }
+                                },
+                                onRevert = if (chatMessage.isUser && chatMessage.pendingInboxDelivery == null) {
                                     {
                                         val revertText = chatMessage.parts
                                             .filterIsInstance<Part.Text>()
@@ -3188,9 +3426,7 @@ fun ChatScreen(
                                     }
                                 } else null,
                                 onCopyText = {
-                                    val text = chatTurn.messages.flatMap { it.parts }
-                                        .filterIsInstance<Part.Text>()
-                                        .joinToString("\n") { it.text }
+                                    val text = chatClipboardText(chatTurn.messages.asSequence().flatMap { it.parts })
                                     if (text.isNotBlank()) {
                                         clipboardManager.setText(
                                             androidx.compose.ui.text.AnnotatedString(text)
@@ -3366,17 +3602,19 @@ fun ChatScreen(
                 showModelPicker = false
                 onManageModels()
             },
-            onDismiss = { showModelPicker = false }
+            onDismiss = { showModelPicker = false },
+            selectedVariant = uiState.selectedVariant,
+            onSelectVariant = viewModel::selectVariant,
         )
     }
 
-    // Rename dialog
     if (showAttachmentOptions) {
         val sheetColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surface
         val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         val sheetBorderColor = MaterialTheme.colorScheme.outlineVariant
         ModalBottomSheet(
             onDismissRequest = { showAttachmentOptions = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             dragHandle = null,
             shape = sheetShape,
             containerColor = sheetColor,
@@ -3425,7 +3663,7 @@ fun ChatScreen(
                         },
                     ),
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp)) {
                     Box(
                         modifier = Modifier.fillMaxWidth().height(32.dp),
                         contentAlignment = Alignment.Center,
@@ -3435,13 +3673,18 @@ fun ChatScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                             .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.chat_attach_title),
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+                        AttachmentSourceCard(
+                            icon = Lucide.Camera,
+                            title = stringResource(R.string.chat_attach_camera),
+                            description = stringResource(R.string.chat_attach_camera_hint),
+                            onClick = {
+                                showAttachmentOptions = false
+                                requestCameraCapture()
+                            },
                         )
                         AttachmentSourceCard(
                             icon = Lucide.Image,
@@ -3475,8 +3718,16 @@ fun ChatScreen(
                                 viewModel.searchFilesForMention("")
                             },
                         )
+                        AttachmentSourceCard(
+                            icon = Lucide.MapPin,
+                            title = stringResource(R.string.chat_attach_location),
+                            description = stringResource(R.string.chat_attach_location_hint),
+                            onClick = {
+                                showAttachmentOptions = false
+                                requestCurrentLocation()
+                            },
+                        )
                     }
-                    Spacer(Modifier.navigationBarsPadding().height(8.dp))
                 }
             }
         }
@@ -3682,6 +3933,8 @@ internal fun ModelPickerDialog(
     onDismiss: () -> Unit,
     showManageModels: Boolean = true,
     showModelIds: Boolean = false,
+    selectedVariant: String? = null,
+    onSelectVariant: ((providerId: String, modelId: String, variant: String?) -> Unit)? = null,
 ) {
     val isAmoled = isAmoledTheme()
     var search by rememberSaveable { mutableStateOf("") }
@@ -3721,7 +3974,10 @@ internal fun ModelPickerDialog(
         for ((provider, models) in modelGroups) {
             val modelIndex = models.indexOfFirst { provider.id == selectedProviderId && it.id == selectedModelId }
             if (modelIndex >= 0) {
-                listState.scrollToItem(listIndex + modelIndex + 1)
+                val targetIndex = listIndex + modelIndex + 1
+                if (onSelectVariant == null || listState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+                    listState.scrollToItem(targetIndex)
+                }
                 return@LaunchedEffect
             }
             listIndex += models.size + 1
@@ -3832,6 +4088,9 @@ internal fun ModelPickerDialog(
                         key = { "model_${provider.id}_${it.id}" }
                     ) { model ->
                         val isSelected = provider.id == selectedProviderId && model.id == selectedModelId
+                        val modelName = model.name.ifEmpty { model.id }
+                        val variants = model.variants?.keys.orEmpty()
+                        val showVariant = onSelectVariant != null && variants.isNotEmpty()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3849,36 +4108,60 @@ internal fun ModelPickerDialog(
                                         )
                                     } else Modifier,
                                 )
-                                .clickable { onSelect(provider.id, model.id) }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .then(
+                                    if (showVariant) Modifier else Modifier
+                                        .semantics { selected = isSelected }
+                                        .clickable { onSelect(provider.id, model.id) }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = model.name.ifEmpty { model.id },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (showModelIds) Text("${provider.id}/${model.id}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (isModelFree(provider.id, model)) {
+                            Row(
+                                modifier = Modifier.weight(1f).then(
+                                    if (!showVariant) Modifier else Modifier
+                                        .semantics { selected = isSelected }
+                                        .clickable(role = Role.Button) { onSelect(provider.id, model.id) }
+                                        .heightIn(min = 48.dp)
+                                        .padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = stringResource(R.string.chat_free_label),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f)
+                                        text = modelName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (showModelIds) Text("${provider.id}/${model.id}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (isModelFree(provider.id, model)) {
+                                        Text(
+                                            text = stringResource(R.string.chat_free_label),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f),
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        Lucide.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
                             }
-                            if (isSelected) {
-                                Icon(
-                                    Lucide.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                            if (showVariant && onSelectVariant != null) {
+                                ModelVariantMenu(
+                                    modelKey = "${provider.id}/${model.id}",
+                                    modelName = modelName,
+                                    variants = variants,
+                                    selectedVariant = selectedVariant.takeIf { isSelected },
+                                    onSelect = { onSelectVariant(provider.id, model.id, it) },
                                 )
                             }
                         }
@@ -3907,6 +4190,84 @@ internal fun ModelPickerDialog(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        }
+    }
+}
+
+@Composable
+private fun ModelVariantMenu(
+    modelKey: String,
+    modelName: String,
+    variants: Set<String>,
+    selectedVariant: String?,
+    onSelect: (String?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val reasoningLabel = stringResource(R.string.chat_context_reasoning)
+    val defaultLabel = stringResource(R.string.chat_default_variant)
+    // Some catalogs advertise "default" explicitly. Show it once, using its exact ID if advertised.
+    val defaultVariant = "default".takeIf { it in variants }
+    val chosenVariant = selectedVariant?.takeIf { it in variants } ?: defaultVariant
+    val shownVariant = chosenVariant?.takeUnless { it == defaultVariant }
+    val levelLabel = shownVariant?.replaceFirstChar { it.uppercase() } ?: defaultLabel
+
+    Box {
+        Row(
+            modifier = Modifier
+                .testTag("chat-model-variant:$modelKey")
+                .widthIn(min = 48.dp, max = 132.dp)
+                .clip(AppPickerItemShape)
+                .semantics { contentDescription = "$modelName, $reasoningLabel, $levelLabel" }
+                .clickable(onClickLabel = reasoningLabel, role = Role.Button) { expanded = true }
+                .heightIn(min = 48.dp)
+                .padding(start = 6.dp, end = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = levelLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (shownVariant != null) MaterialTheme.colorScheme.tertiary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                Lucide.ChevronDown,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 150.dp).appPopupBorder(),
+            containerColor = appPopupContainerColor(),
+        ) {
+            // Keep the server's variant order after Default.
+            (listOf(defaultVariant) + variants.filter { it != defaultVariant }).forEach { variant ->
+                val checked = chosenVariant == variant
+                val label = variant?.takeUnless { it == defaultVariant }?.replaceFirstChar { it.uppercase() }
+                    ?: defaultLabel
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        expanded = false
+                        onSelect(variant)
+                    },
+                    modifier = Modifier
+                        .testTag("chat-model-variant-option:$modelKey/${variant ?: "default"}")
+                        .semantics { selected = checked },
+                    leadingIcon = {
+                        Box(Modifier.size(18.dp)) {
+                            if (checked) Icon(Lucide.Check, contentDescription = null)
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -5025,11 +5386,15 @@ private fun resolveStepsStatus(stepParts: List<Part>): String {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun ChatMessageBubble(
+internal fun ChatMessageBubble(
     chatMessages: List<ChatMessage>,
     onRevert: (() -> Unit)? = null,
     onCopyText: (() -> Unit)? = null,
     onNavigateToChildSession: (String) -> Unit = {},
+    inboxOwner: String,
+    inboxWorking: Boolean,
+    inboxConnected: Boolean,
+    onInboxAction: (PendingInboxDelivery, Boolean) -> Unit,
 ) {
     val chatMessage = chatMessages.last()
     val isUser = chatMessage.isUser
@@ -5046,7 +5411,7 @@ private fun ChatMessageBubble(
     val visibleParts = if (isUser) {
         allParts.filter { part ->
             when (part) {
-                is Part.Text -> part.synthetic != true && part.ignored != true && part.text.isNotBlank()
+                is Part.Text -> part.isVisibleChatText()
                 else -> true
             }
         }
@@ -5084,11 +5449,12 @@ private fun ChatMessageBubble(
 
     val hasRenderableUserPart = contentParts.any(::isBubbleRenderablePart)
     val hasRenderableUserContent = !isUser || hasRenderableUserPart || userFallbackText != null || userCommandLabel != null
+    val inboxDelivery = chatMessage.pendingInboxDelivery
     val hasRenderableAssistantContent = isUser ||
             contentParts.isNotEmpty() ||
             stepParts.isNotEmpty() ||
             assistantErrorText != null
-    if (!hasRenderableUserContent || !hasRenderableAssistantContent) {
+    if ((!hasRenderableUserContent && inboxDelivery == null) || !hasRenderableAssistantContent) {
         return
     }
 
@@ -5111,11 +5477,11 @@ private fun ChatMessageBubble(
     }
 
     val bubbleContent: @Composable (Modifier) -> Unit = { modifier ->
-        Surface(
+        ChatBubbleSurface(
+            clipContent = !isUser,
             shape = conversationBubbleShape(isUser),
             color = backgroundColor,
             border = bubbleBorder,
-            tonalElevation = 0.dp,
             modifier = modifier.fillMaxWidth()
         ) {
             val compact = LocalCompactMessages.current
@@ -5260,14 +5626,31 @@ private fun ChatMessageBubble(
                         )
                     }
 
+                    if (!hasRenderableUserContent && inboxDelivery != null) {
+                        Text(
+                            text = stringResource(R.string.chat_inbox_pending_request),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = textColor,
+                        )
+                    }
+
                     MessageMetadataRow(
                         message = chatMessage.message,
                         textColor = textColor,
-                        delivery = chatMessage.delivery,
+                        delivery = chatMessage.delivery.takeIf { inboxDelivery == null },
+                        inboxStatus = inboxDelivery?.let { delivery ->
+                            {
+                                key(inboxOwner, chatMessage.message.id) {
+                                    PendingInboxStatus(delivery, inboxWorking, inboxConnected) { onInboxAction(delivery, it) }
+                                }
+                            }
+                        },
                         onRevert = if (isUser && onRevert != null) {
                             { showRevertConfirmation = true }
                         } else null,
-                        onCopyText = onCopyText,
+                        onCopyText = onCopyText?.takeIf {
+                            allParts.any { part -> part is Part.Text && part.isVisibleChatText() }
+                        },
                     )
                 }
             }
@@ -5283,10 +5666,33 @@ private fun ChatMessageBubble(
 }
 
 @Composable
+private fun ChatBubbleSurface(
+    clipContent: Boolean,
+    shape: androidx.compose.ui.graphics.Shape,
+    color: Color,
+    border: BorderStroke?,
+    modifier: Modifier,
+    content: @Composable () -> Unit,
+) {
+    if (clipContent) {
+        Surface(modifier = modifier, shape = shape, color = color, border = border, content = content)
+    } else {
+        // Keep the rounded drawing separate from the hit region of a tall user message.
+        // Its content and footer are already inset by conversationBubblePadding.
+        val outline = if (border == null) Modifier else Modifier.border(border, shape)
+        val contentColor = contentColorFor(color)
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Box(modifier.then(outline).background(color, shape), propagateMinConstraints = true) { content() }
+        }
+    }
+}
+
+@Composable
 private fun MessageMetadataRow(
     message: Message,
     textColor: Color,
     delivery: MessageDelivery?,
+    inboxStatus: (@Composable () -> Unit)?,
     onRevert: (() -> Unit)?,
     onCopyText: (() -> Unit)?,
 ) {
@@ -5313,11 +5719,12 @@ private fun MessageMetadataRow(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().chatTouchTrace("message-footer"),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(timestamp, style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.42f))
+        inboxStatus?.invoke()
         if (delivery != null) {
             Surface(
                 shape = RoundedCornerShape(5.dp),
@@ -5364,8 +5771,10 @@ private fun MessageMetadataRow(
             Box(
                 modifier = Modifier
                     .size(20.dp)
+                    .chatTouchTrace("revert")
                     .semantics { role = Role.Button }
                     .clickable {
+                        chatTouchTraceLog("revert onClick")
                         performHaptic(hapticView, hapticOn)
                         onRevert()
                     },
@@ -5384,8 +5793,13 @@ private fun MessageMetadataRow(
             Box(
                 modifier = Modifier
                     .size(20.dp)
+                    .chatTouchTrace("copy")
                     .semantics { role = Role.Button }
-                    .clickable { performHaptic(hapticView, hapticOn); onCopyText() },
+                    .clickable {
+                        chatTouchTraceLog("copy onClick")
+                        performHaptic(hapticView, hapticOn)
+                        onCopyText()
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -5521,7 +5935,7 @@ private fun PartContent(
     when (part) {
         is Part.Text -> {
             // Hide synthetic/ignored text parts (internal system content)
-            if (part.text.isNotBlank() && part.synthetic != true && part.ignored != true) {
+            if (part.isVisibleChatText()) {
                 MarkdownContent(
                     markdown = part.text,
                     textColor = textColor,
@@ -5644,16 +6058,17 @@ internal fun MarkdownContent(
     val requestSaveImage = LocalImageSaveRequest.current
     val coroutineScope = rememberCoroutineScope()
     val normalizedMarkdown = remember(markdown) {
-        normalizeTaskListMarkers(preserveRawHtmlPayload(markdown))
+        dev.minios.ocremote.ui.components.linkifyMarkdownBareWebText(
+            normalizeTaskListMarkers(preserveRawHtmlPayload(markdown)), ChatMarkdownFlavour,
+        )
     }
     val externalUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val uriHandler = remember(externalUriHandler, allowServerFileLinks) {
         if (allowServerFileLinks) externalUriHandler else object : androidx.compose.ui.platform.UriHandler {
             override fun openUri(uri: String) {
-                // Reference links and autolinks also pass here, after the renderer resolves their destination.
-                if (dev.minios.ocremote.data.api.parseServerFileLink(uri) != null ||
-                    uri.startsWith("file:", ignoreCase = true)) return
-                externalUriHandler.openUri(uri)
+                dev.minios.ocremote.ui.components.openMarkdownLink(
+                    uri, openWorkspace = {}, openExternal = externalUriHandler::openUri,
+                )
             }
         }
     }
@@ -8242,16 +8657,6 @@ private fun PermissionCard(
     }
 }
 
-/** Rotating placeholder hints for the input bar, similar to the WebUI prompt input. */
-private val placeholderHintResIds = listOf(
-    R.string.chat_hint_ask,
-    R.string.chat_hint_fix,
-    R.string.chat_hint_refactor,
-    R.string.chat_hint_tests,
-    R.string.chat_hint_explain,
-    R.string.chat_hint_help,
-)
-
 internal fun isWorkingSessionStatus(status: SessionStatus): Boolean =
     status is SessionStatus.Busy || status is SessionStatus.Retry
 
@@ -8380,6 +8785,9 @@ private fun ChatInputBar(
     isBusy: Boolean = false,
     attachments: List<ImageAttachment> = emptyList(),
     onAttach: () -> Unit = {},
+    onPasteImage: ReceiveChatImage? = null,
+    importingImage: Boolean = false,
+    onVoiceAssistant: (() -> Unit)? = null,
     onRemoveAttachment: (Int) -> Unit = {},
     onSaveAttachment: (bytes: ByteArray, mime: String, filename: String?) -> Unit = { _, _, _ -> },
     modelLabel: String = "",
@@ -8388,9 +8796,6 @@ private fun ChatInputBar(
     agents: List<AgentInfo> = emptyList(),
     selectedAgent: String = "build",
     onAgentSelect: (String) -> Unit = {},
-    variantNames: List<String> = emptyList(),
-    selectedVariant: String? = null,
-    onVariantSelect: (String?) -> Unit = {},
     commands: List<CommandInfo> = emptyList(),
     supportsSideQuestions: Boolean = false,
     fileSearchResults: List<String> = emptyList(),
@@ -8403,6 +8808,8 @@ private fun ChatInputBar(
     lastContextTokens: Int = 0,
     contextUsage: ContextUsageDetails = ContextUsageDetails(),
     isServerConnected: Boolean = true,
+    imeVisible: Boolean = false,
+    mayClearEmptyImeFocus: Boolean = false,
     dictationSessionKey: String = "",
     dictationEnabled: Boolean = false,
     dictationToggleMode: Boolean = false,
@@ -8413,6 +8820,9 @@ private fun ChatInputBar(
     val isShellMode = inputMode == ChatInputMode.SHELL
     var editorExpanded by remember(dictationSessionKey) { mutableStateOf(false) }
     val composerFocus = remember { FocusRequester() }
+    var fieldFocused by remember(dictationSessionKey) { mutableStateOf(false) }
+    var editingComposer by remember(dictationSessionKey) { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     var restoreComposerFocus by remember(dictationSessionKey) { mutableStateOf(false) }
     val composerKeyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(editorExpanded, restoreComposerFocus) {
@@ -8432,44 +8842,48 @@ private fun ChatInputBar(
     )
     val dictationState by dictation.controller.state.collectAsState()
     var dictationHoldActive by remember(dictation.controller) { mutableStateOf(false) }
+    var expandedBeforeDictation by remember(dictation.controller) { mutableStateOf(false) }
+    val recording = dictationState.phase != DictationPhase.IDLE
+    val text = textFieldValue.text
+    val emptyComposer = text.isEmpty() && attachments.isEmpty() && !isShellMode
+    val expanded = if (dictationHoldActive || recording) {
+        expandedBeforeDictation
+    } else {
+        editingComposer || !emptyComposer
+    }
+    var showContextDetails by remember { mutableStateOf(false) }
+    var previewAttachmentIndex by remember { mutableStateOf(-1) }
+    val trackImeDismissal = mayClearEmptyImeFocus && LocalWindowInfo.current.isWindowFocused &&
+        !editorExpanded && !showContextDetails && !recording && !dictationHoldActive
+    var sawComposerIme by remember(dictationSessionKey) { mutableStateOf(false) }
+    // Back is still handled by Android. Only clear an empty editor after its IME was
+    // actually visible in this window; neither initial focus nor a dialog should collapse it.
+    LaunchedEffect(fieldFocused, imeVisible, trackImeDismissal) {
+        when {
+            !fieldFocused || !trackImeDismissal -> sawComposerIme = false
+            imeVisible -> sawComposerIme = true
+            sawComposerIme -> {
+                sawComposerIme = false
+                if (emptyComposer) {
+                    editingComposer = false
+                    focusManager.clearFocus()
+                }
+            }
+        }
+    }
     val visibleWindow = dev.minios.ocremote.ui.components.rememberVisibleWindowSize()
     val compactHeight = visibleWindow.height < 480.dp
     val suggestionMaxHeight = dev.minios.ocremote.ui.components.composerExtraHeight(visibleWindow.height)
-    // Rotate placeholder hint every 4 seconds
-    val hintIndex = remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(4000)
-            hintIndex.intValue = (hintIndex.intValue + 1) % placeholderHintResIds.size
-        }
-    }
-    val placeholder = if (isShellMode) {
-        stringResource(R.string.chat_shell_placeholder)
-    } else {
-        stringResource(placeholderHintResIds[hintIndex.intValue])
-    }
-
-    val text = textFieldValue.text
-    val showInlineAttach = text.isEmpty() && !isShellMode
+    val placeholder = stringResource(if (isShellMode) R.string.chat_shell_placeholder else R.string.chat_input_hint)
     val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
     val action = if (isServerConnected) {
         composerAction(isBusy, isSending, hasDraft, isShellMode)
     } else {
         ComposerAction.DISABLED
     }
-    val canSend = action == ComposerAction.SEND
-    val showDictationAction = composerUsesDictationAction(
-        action = action,
-        text = text,
-        hasAttachments = attachments.isNotEmpty(),
-        isSending = isSending,
-        isShellMode = isShellMode,
-        dictationPhase = dictationState.phase,
-        holdActive = dictationHoldActive,
-    )
-    var showContextDetails by remember { mutableStateOf(false) }
-    var previewAttachmentIndex by remember { mutableStateOf(-1) }
-    var showVariantMenu by remember { mutableStateOf(false) }
+    val canSend = composerSendEnabled(action, dictationState.phase, dictationHoldActive, importingImage)
+    val showVoiceAssistant = onVoiceAssistant != null && emptyComposer && action == ComposerAction.DISABLED &&
+        !isBusy && !isSending && !importingImage && !recording && !dictationHoldActive
 
     // Build merged slash commands: client commands + server commands (deduplicated)
     val clientCmds = clientCommands(supportsSideQuestions)
@@ -8615,195 +9029,12 @@ private fun ChatInputBar(
             }
         }
 
-        // Working status row; context usage lives with the model controls below.
-        val showContext = contextWindow > 0 && lastContextTokens > 0
-        val contextPercentage = if (showContext) {
-            Math.round(lastContextTokens.toDouble() / contextWindow * 100).toInt()
-        } else {
-            0
-        }
-        val contextColor = when {
-            contextPercentage >= 90 -> MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-            contextPercentage >= 70 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
-            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
+                .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Agent + model + variant selectors followed by context usage.
-            if (modelLabel.isNotEmpty() || agents.size > 1 || showContext) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Keep the full selector sequence horizontally scrollable on narrow screens.
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        // Agent selector — single button, tap to cycle
-                        // Fixed width: all agent names rendered invisible to reserve max width
-                        if (agents.size > 1) {
-                            val agentColor = agentColor(selectedAgent, agents)
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(agentColor.copy(alpha = 0.18f))
-                                    .clickable {
-                                        val currentIndex = agents.indexOfFirst { it.name == selectedAgent }
-                                        val nextIndex = (currentIndex + 1) % agents.size
-                                        onAgentSelect(agents[nextIndex].name)
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 3.dp)
-                            ) {
-                                // Invisible ghost texts for all agent names — fixes width to the widest
-                                agents.forEach { agent ->
-                                    Text(
-                                        text = agent.name.replaceFirstChar { it.uppercase() },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.Transparent
-                                    )
-                                }
-                                // Visible label with accent color
-                                Text(
-                                    text = selectedAgent.replaceFirstChar { it.uppercase() },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = agentColor
-                                )
-                            }
-                        }
-
-                        // Model selector — SECOND
-                        if (modelLabel.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { onModelClick() }
-                                    .padding(horizontal = 3.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                if (selectedProviderId != null) {
-                                    ProviderIcon(
-                                        providerId = selectedProviderId,
-                                        size = 13.dp,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                    )
-                                }
-                                Text(
-                                    text = modelLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                )
-                                Icon(
-                                    Lucide.ChevronsUpDown,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                            }
-                        }
-
-                        // Variant selector (thinking effort) — THIRD
-                        if (variantNames.isNotEmpty()) {
-                            Box {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { showVariantMenu = true }
-                                        .padding(horizontal = 3.dp, vertical = 3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = selectedVariant?.replaceFirstChar { it.uppercase() }
-                                            ?: stringResource(R.string.chat_default_variant),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selectedVariant != null) {
-                                            MaterialTheme.colorScheme.tertiary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                        },
-                                    )
-                                    Icon(
-                                        Lucide.ChevronDown,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showVariantMenu,
-                                    onDismissRequest = { showVariantMenu = false },
-                                    modifier = Modifier
-                                        .widthIn(min = 150.dp)
-                                        .appPopupBorder(),
-                                    containerColor = appPopupContainerColor(),
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.chat_default_variant)) },
-                                        leadingIcon = {
-                                            if (selectedVariant == null) {
-                                                Icon(Lucide.Check, contentDescription = null)
-                                            }
-                                        },
-                                        onClick = {
-                                            onVariantSelect(null)
-                                            showVariantMenu = false
-                                        },
-                                    )
-                                    variantNames.forEach { variant ->
-                                        DropdownMenuItem(
-                                            text = { Text(variant.replaceFirstChar { it.uppercase() }) },
-                                            leadingIcon = {
-                                                if (selectedVariant == variant) {
-                                                    Icon(Lucide.Check, contentDescription = null)
-                                                }
-                                            },
-                                            onClick = {
-                                                onVariantSelect(variant)
-                                                showVariantMenu = false
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (showContext) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .clickable { showContextDetails = true },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(
-                                    progress = { (lastContextTokens.toFloat() / contextWindow).coerceIn(0f, 1f) },
-                                    modifier = Modifier.size(27.dp),
-                                    color = contextColor,
-                                    trackColor = contextColor.copy(alpha = 0.16f),
-                                    strokeWidth = 2.dp,
-                                )
-                                Text(
-                                    text = "$contextPercentage%",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                                    color = contextColor,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // Image attachment thumbnails
             if (attachments.isNotEmpty()) {
                 LazyRow(
@@ -8960,147 +9191,161 @@ private fun ChatInputBar(
                 }
             }
 
-            // Input row
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                // Text field — minimal style, no heavy outline
-                val mentionHighlightColor = MaterialTheme.colorScheme.primary
-                val mentionBgColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                val visualTransformation = remember(confirmedFilePaths, mentionHighlightColor, mentionBgColor) {
-                    if (isShellMode) {
-                        VisualTransformation.None
-                    } else {
-                        FileMentionVisualTransformation(confirmedFilePaths, mentionHighlightColor, mentionBgColor)
-                    }
+            val mentionHighlightColor = MaterialTheme.colorScheme.primary
+            val mentionBgColor = mentionHighlightColor.copy(alpha = 0.12f)
+            val visualTransformation = remember(isShellMode, confirmedFilePaths, mentionHighlightColor) {
+                if (isShellMode) {
+                    VisualTransformation.None
+                } else {
+                    FileMentionVisualTransformation(confirmedFilePaths, mentionHighlightColor, mentionBgColor)
                 }
+            }
+            val fieldShape = RoundedCornerShape(22.dp)
+            val fieldBorder = when {
+                isShellMode -> Modifier.border(
+                    width = if (isAmoled) 1.5.dp else 1.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (isAmoled) 0.9f else 0.65f),
+                    shape = fieldShape,
+                )
+                isAmoled -> Modifier.border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                    shape = fieldShape,
+                )
+                else -> Modifier
+            }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            if (isAmoled) {
-                                Color.Black
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            }
-                        )
-                        .then(
-                            when {
-                                isShellMode -> Modifier.border(
-                                    width = if (isAmoled) 1.5.dp else 1.dp,
-                                    color = if (isAmoled) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
-                                    } else {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                                    },
-                                    shape = RoundedCornerShape(22.dp)
-                                )
-                                isAmoled -> Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                                    shape = RoundedCornerShape(22.dp)
-                                )
-                                else -> Modifier
-                            }
-                        )
-                ) {
+            ChatComposerLayout(
+                expanded = expanded,
+                modifier = Modifier
+                    // Keep settings available when keyboard focus moves from the field to a control.
+                    .onFocusChanged { if (!it.hasFocus) editingComposer = false }
+                    .focusGroup(),
+                field = {
                     DictationComposerSlot(
-                        recording = dictationState.phase != DictationPhase.IDLE,
+                        recording = recording,
+                        modifier = Modifier
+                            .clip(fieldShape)
+                            .background(
+                                if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            )
+                            .then(fieldBorder),
                         recordingBar = {
-                            DictationRecordingBar(dictationState,
+                            DictationRecordingBar(
+                                dictationState,
                                 onCancel = { dictation.controller.cancel() },
-                                onStop = { dictation.controller.stop() }, showStop = false)
+                                onStop = { dictation.controller.stop() },
+                                showStop = false,
+                                showCancel = false,
+                            )
                         },
                     ) {
-                    BasicTextField(
-                        value = textFieldValue,
-                        enabled = dictationState.phase == DictationPhase.IDLE,
-                        onValueChange = { value ->
-                            // Retire synchronously before the parent converts "!…" to shell mode;
-                            // do not wait for recomposition to disable a late recognition callback.
-                            if (!isShellMode && value.text.startsWith("!")) {
-                                dictation.controller.cancel()
-                            }
-                            onTextFieldValueChange(value)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(composerFocus)
-                            .padding(
-                                start = 16.dp,
-                                end = if (showInlineAttach || text.isNotEmpty()) 48.dp else 16.dp,
-                                top = 10.dp,
-                                bottom = 10.dp,
-                            )
-                            .heightIn(min = 24.dp),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontFamily = if (isShellMode) FontFamily.Monospace else FontFamily.Default
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                        maxLines = 2,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        visualTransformation = visualTransformation,
-                        decorationBox = { innerTextField ->
-                            if (text.isEmpty()) {
-                                Text(
-                                    text = placeholder,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                            innerTextField()
-                        }
-                    )
-                    if (showInlineAttach) {
-                        Box(
-                            modifier = Modifier.matchParentSize(),
-                            contentAlignment = Alignment.CenterEnd,
+                        ChatImagePaste(
+                            enabled = onPasteImage != null && !recording && !isShellMode && !editorExpanded,
+                            onReceive = { uri, mime, release -> onPasteImage?.invoke(uri, mime, release) == true },
                         ) {
-                            IconButton(
-                                onClick = onAttach,
-                                modifier = Modifier.size(48.dp),
+                        BasicTextField(
+                            value = textFieldValue,
+                            enabled = !recording,
+                            onValueChange = { value ->
+                                // Retire synchronously before the parent converts "!…" to shell mode.
+                                if (!isShellMode && value.text.startsWith("!")) dictation.controller.cancel()
+                                onTextFieldValueChange(value)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .focusRequester(composerFocus)
+                                .onFocusChanged {
+                                    fieldFocused = it.isFocused
+                                    if (it.isFocused) editingComposer = true
+                                }
+                                .testTag("chat-composer-field"),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontFamily = if (isShellMode) FontFamily.Monospace else FontFamily.Default,
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                            maxLines = 2,
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            visualTransformation = visualTransformation,
+                            decorationBox = { innerTextField ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 16.dp,
+                                            end = if (text.isNotEmpty()) 48.dp else 16.dp,
+                                            top = 10.dp,
+                                            bottom = 10.dp,
+                                        ),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (text.isEmpty()) {
+                                        Text(
+                                            text = placeholder,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                        )
+                        }
+                        if (text.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier.matchParentSize(),
+                                contentAlignment = Alignment.CenterEnd,
                             ) {
-                                Icon(
-                                    Lucide.Paperclip,
-                                    contentDescription = stringResource(R.string.chat_attach),
-                                    modifier = Modifier.size(24.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                ComposerExpandButton(
+                                    text = text,
+                                    onExpand = {
+                                        // A late final must not replace the selection in the editor window.
+                                        dictation.controller.cancel()
+                                        editorExpanded = true
+                                    },
                                 )
                             }
                         }
                     }
-                    if (text.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier.matchParentSize(),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            ComposerExpandButton(
-                                text = text,
-                                onExpand = {
-                                    // Retire before opening a separate editing window, not after
-                                    // recomposition: a late final must not replace this selection.
-                                    dictation.controller.cancel()
-                                    editorExpanded = true
-                                },
-                            )
-                        }
+                },
+                attachment = {
+                    if (!isShellMode) {
+                        ComposerAttachmentButton(
+                            recording = recording,
+                            onAttach = onAttach,
+                            onCancel = { dictation.controller.cancel() },
+                            modifier = Modifier.testTag("chat-composer-attach"),
+                        )
                     }
-                    }
-                }
-
-                if (showDictationAction) {
+                },
+                settings = {
+                    ChatComposerSettings(
+                        agents = agents,
+                        selectedAgent = selectedAgent,
+                        onAgentSelect = onAgentSelect,
+                        modelLabel = modelLabel,
+                        selectedProviderId = selectedProviderId,
+                        onModelClick = onModelClick,
+                        contextWindow = contextWindow,
+                        lastContextTokens = lastContextTokens,
+                        onContextClick = { showContextDetails = true },
+                    )
+                },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!isShellMode) {
                     key(dictation.controller) {
                         DictationMicButton(
                             state = dictationState,
                             enabled = canDictate,
                             toggleMode = dictationToggleMode,
+                            iconSize = 18.dp,
+                            modifier = Modifier.testTag("chat-composer-dictation"),
                             readState = { dictation.controller.state.value },
                             onStart = dictation.start,
                             onRelease = { ticket ->
@@ -9112,6 +9357,7 @@ private fun ChatInputBar(
                             onActivate = {
                                 when (dictation.controller.state.value.phase) {
                                     DictationPhase.IDLE -> {
+                                        if (!dictationHoldActive) expandedBeforeDictation = expanded
                                         dictation.start()
                                         true
                                     }
@@ -9127,15 +9373,40 @@ private fun ChatInputBar(
                                 dictation.controller.cancel()
                                 true
                             },
-                            onHoldChange = { dictationHoldActive = it },
+                            onHoldChange = { held ->
+                                if (held && !recording) expandedBeforeDictation = expanded
+                                dictationHoldActive = held
+                            },
                         )
                     }
-                } else {
-                    // Same action slot — tap to send/stop, long-press toggles shell mode.
+                }
+                    // The primary action stays independent of the small dictation control.
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(ComposerActionTouchSize)
                             .clip(RoundedCornerShape(24.dp))
+                            .combinedClickable(
+                                role = Role.Button,
+                                onClick = {
+                                    when (action) {
+                                        ComposerAction.SEND -> {
+                                            if (canSend) {
+                                                dictation.controller.cancel()
+                                                onSend()
+                                            }
+                                        }
+                                        ComposerAction.STOP -> onStop()
+                                        ComposerAction.DISABLED -> if (showVoiceAssistant) onVoiceAssistant?.invoke() else Unit
+                                    }
+                                },
+                                onLongClick = if (recording || dictationHoldActive || importingImage) null else ({
+                                    dictation.controller.cancel()
+                                    onInputModeChange(
+                                        if (isShellMode) ChatInputMode.NORMAL else ChatInputMode.SHELL
+                                    )
+                                }),
+                            )
+                            .padding((ComposerActionTouchSize - ComposerActionCircleSize) / 2)
                             .background(
                                 if (action == ComposerAction.STOP) {
                                     if (isAmoled) Color.Transparent else MaterialTheme.colorScheme.errorContainer
@@ -9147,50 +9418,37 @@ private fun ChatInputBar(
                                     }
                                 } else {
                                     Color.Transparent
-                                }
+                                },
+                                CircleShape,
                             )
                             .then(
                                 if (action == ComposerAction.STOP && isAmoled) {
                                     Modifier.border(
                                         width = 1.2.dp,
                                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
-                                        shape = RoundedCornerShape(24.dp),
+                                        shape = CircleShape,
                                     )
                                 } else if (isShellMode && !isSending) {
                                     Modifier.border(
                                         width = if (isAmoled) 1.2.dp else 1.dp,
                                         color = MaterialTheme.colorScheme.primary.copy(alpha = if (isAmoled) 0.88f else 0.75f),
-                                        shape = RoundedCornerShape(24.dp),
+                                        shape = CircleShape,
                                     )
                                 } else {
                                     Modifier
                                 }
-                            )
-                            .combinedClickable(
-                                onClick = {
-                                    when (action) {
-                                        ComposerAction.SEND -> {
-                                            dictation.controller.cancel()
-                                            onSend()
-                                        }
-                                        ComposerAction.STOP -> onStop()
-                                        ComposerAction.DISABLED -> Unit
-                                    }
-                                },
-                                onLongClick = {
-                                    dictation.controller.cancel()
-                                    onInputModeChange(
-                                        if (isShellMode) ChatInputMode.NORMAL else ChatInputMode.SHELL
-                                    )
-                                }
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isSending) {
+                        if (isSending || (importingImage && action != ComposerAction.STOP)) {
                             BreathingCircleIndicator(
                                 size = 20.dp,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            if (importingImage && !isSending) {
+                                val loading = stringResource(R.string.loading)
+                                Spacer(Modifier.semantics { contentDescription = loading })
+                            }
                         } else if (action == ComposerAction.STOP) {
                             Icon(
                                 Lucide.Square,
@@ -9202,6 +9460,23 @@ private fun ChatInputBar(
                                     MaterialTheme.colorScheme.onErrorContainer
                                 },
                             )
+                        } else if (showVoiceAssistant) {
+                            Surface(
+                                modifier = Modifier.size(ComposerActionCircleSize),
+                                shape = CircleShape,
+                                color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.primary,
+                                border = if (isAmoled) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Lucide.AudioLines,
+                                        contentDescription = stringResource(R.string.voice_control),
+                                        tint = if (isAmoled) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         } else {
                             Icon(
                                 Lucide.SendHorizontal,
@@ -9234,6 +9509,7 @@ private fun ChatInputBar(
                 editorExpanded = false
                 restoreComposerFocus = restoreKeyboard
             },
+            onPasteImage = onPasteImage,
         )
     }
     if (showContextDetails) {
@@ -9242,6 +9518,140 @@ private fun ChatInputBar(
             contextWindow = contextWindow,
             onDismiss = { showContextDetails = false },
         )
+    }
+}
+
+@Composable
+private fun ChatComposerSettings(
+    agents: List<AgentInfo>,
+    selectedAgent: String,
+    onAgentSelect: (String) -> Unit,
+    modelLabel: String,
+    selectedProviderId: String?,
+    onModelClick: () -> Unit,
+    contextWindow: Int,
+    lastContextTokens: Int,
+    onContextClick: () -> Unit,
+) {
+    val showContext = contextWindow > 0 && lastContextTokens > 0
+    if (agents.size <= 1 && modelLabel.isEmpty() && !showContext) return
+
+    // Let long labels and large fonts scroll without moving the attachment or action targets.
+    Row(
+        modifier = Modifier
+            .testTag("chat-composer-settings")
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (agents.size > 1) {
+            val color = agentColor(selectedAgent, agents)
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 48.dp, max = 112.dp)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(role = Role.Button) {
+                        val currentIndex = agents.indexOfFirst { it.name == selectedAgent }
+                        onAgentSelect(agents[(currentIndex + 1) % agents.size].name)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .background(color.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Reserve a consistent width without exposing inactive labels to accessibility.
+                    agents.forEach { agent ->
+                        Text(
+                            text = agent.name.replaceFirstChar { it.uppercase() },
+                            modifier = Modifier.clearAndSetSemantics {},
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.Transparent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = selectedAgent.replaceFirstChar { it.uppercase() },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = color,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        if (modelLabel.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .testTag("chat-composer-model")
+                    .widthIn(min = 48.dp, max = 160.dp)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(role = Role.Button, onClick = onModelClick)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                if (selectedProviderId != null) {
+                    ProviderIcon(
+                        providerId = selectedProviderId,
+                        size = 13.dp,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    )
+                }
+                Text(
+                    text = modelLabel,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    Lucide.ChevronsUpDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                )
+            }
+        }
+
+        if (showContext) {
+            val percentage = (lastContextTokens.toDouble() / contextWindow * 100).roundToInt()
+            val color = when {
+                percentage >= 90 -> MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                percentage >= 70 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
+                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+            }
+            val label = stringResource(R.string.chat_context_details)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = label }
+                    .clickable(role = Role.Button, onClick = onContextClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    progress = { (lastContextTokens.toFloat() / contextWindow).coerceIn(0f, 1f) },
+                    modifier = Modifier.size(27.dp).clearAndSetSemantics {},
+                    color = color,
+                    trackColor = color.copy(alpha = 0.16f),
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = "$percentage%",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    color = color,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -9342,12 +9752,11 @@ private fun ContextTokenRow(label: String, tokens: Int, raw: Boolean = false, va
 /**
  * Card that displays a pending question from the server.
  *
- * Single-select: each option is an OutlinedButton that immediately submits.
- * Multi-select: checkboxes + Submit button.
+ * A standalone single choice submits immediately. Other choices are staged until Submit.
  * "Type your own answer" expands an inline text field.
  */
 @Composable
-private fun QuestionCard(
+internal fun QuestionCard(
     question: SseEvent.QuestionAsked,
     position: String,
     onSubmit: (answers: List<List<String>>, onResult: (Boolean) -> Unit) -> Unit,
@@ -9373,21 +9782,21 @@ private fun QuestionCard(
         }
     }
 
-    val containerColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceVariant
-    val contentColor = if (isAmoled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-    val accentColor = MaterialTheme.colorScheme.primary
+    val colors = MaterialTheme.colorScheme
+    val accentColor = colors.primary
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = if (isAmoled) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)) else null,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isAmoled) appPopupContainerColor() else colors.surfaceContainer,
+        ),
+        border = appAmoledBorder(),
+        shape = AppCardShape,
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Header row — matches PermissionCard style
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -9401,134 +9810,68 @@ private fun QuestionCard(
                 )
                 Text(
                     text = stringResource(R.string.chat_question_label),
+                    modifier = Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleSmall,
-                    color = contentColor
                 )
-                Spacer(Modifier.weight(1f))
-                Text(position, style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = 0.7f))
+                Text(position, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
 
             // Question sections
             question.questions.forEachIndexed { index, q ->
-                if (q.header.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (q.header.isNotBlank()) {
+                        Text(
+                            text = q.header,
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
                     Text(
-                        text = q.header,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = contentColor
+                        text = q.question,
+                        modifier = if (q.header.isBlank()) Modifier.semantics { heading() } else Modifier,
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                Text(
-                    text = q.question,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentColor.copy(alpha = 0.8f)
-                )
 
-                Spacer(Modifier.height(2.dp))
-
-                if (q.multiple) {
-                    // ── Multi-select: checkboxes ──
-                    val selectedLabels = remember { mutableStateListOf<String>() }
-
+                val selectedLabels = if (q.multiple) remember { mutableStateListOf<String>() } else null
+                Column(
+                    modifier = if (q.multiple || isSingle) Modifier else Modifier.selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     q.options.forEach { option ->
-                        val checked = option.label in selectedLabels
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (checked) accentColor.copy(alpha = 0.12f)
-                                    else Color.Transparent
-                                )
-                                .toggleable(
-                                    value = checked,
-                                    enabled = !submitted,
-                                    role = Role.Checkbox,
-                                    onValueChange = {
-                                        if (it) selectedLabels.add(option.label) else selectedLabels.remove(option.label)
-                                        if (index < answersPerQuestion.size) {
-                                            answersPerQuestion[index] = selectedLabels.toList()
-                                        }
-                                    }
-                                )
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = null,
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = accentColor,
-                                    uncheckedColor = contentColor.copy(alpha = 0.5f)
-                                )
-                            )
-                            Column {
-                                Text(
-                                    text = option.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = contentColor
-                                )
-                                if (option.description.isNotBlank()) {
-                                    Text(
-                                        text = option.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = contentColor.copy(alpha = 0.6f)
-                                    )
-                                }
-                            }
+                        val selected = when {
+                            selectedLabels != null -> option.label in selectedLabels
+                            isSingle -> null
+                            else -> index < answersPerQuestion.size && option.label in answersPerQuestion[index]
                         }
-                    }
-                } else {
-                    // ── Single-select: tappable option rows ──
-                    q.options.forEach { option ->
-                        val isSelected = index < answersPerQuestion.size && option.label in answersPerQuestion[index]
-                        Surface(
-                            onClick = {
-                                if (!submitted) {
+                        QuestionChoiceRow(
+                            label = option.label,
+                            description = option.description,
+                            selected = selected,
+                            multiple = q.multiple,
+                            enabled = !submitted,
+                            onClick = choice@{
+                                if (submitted) return@choice
+                                if (selectedLabels != null) {
+                                    if (option.label in selectedLabels) {
+                                        selectedLabels.remove(option.label)
+                                    } else {
+                                        selectedLabels.add(option.label)
+                                    }
+                                    if (index < answersPerQuestion.size) {
+                                        answersPerQuestion[index] = selectedLabels.toList()
+                                    }
+                                } else {
                                     performHaptic(hapticView, hapticOn)
                                     if (isSingle) {
                                         submitted = true
                                         onSubmit(listOf(listOf(option.label))) { submitted = false }
-                                    } else {
-                                        if (index < answersPerQuestion.size) {
-                                            answersPerQuestion[index] = listOf(option.label)
-                                        }
+                                    } else if (index < answersPerQuestion.size) {
+                                        answersPerQuestion[index] = listOf(option.label)
                                     }
                                 }
                             },
-                                enabled = !submitted,
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) accentColor.copy(alpha = 0.12f) else if (isAmoled) Color.Black else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                                border = if (!isSelected && isAmoled) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)) else null,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    if (isSelected) Lucide.CircleDot else Lucide.Circle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = if (isSelected) accentColor else accentColor.copy(alpha = 0.7f)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = option.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (isSelected) accentColor else contentColor
-                                    )
-                                    if (option.description.isNotBlank()) {
-                                        Text(
-                                            text = option.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = contentColor.copy(alpha = 0.6f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
                 }
 
@@ -9539,18 +9882,19 @@ private fun QuestionCard(
                     
                     if (customAnswer != null) {
                         // Show selected custom answer
-                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = accentColor.copy(alpha = 0.12f),
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = appSelectedItemColor(),
+                            border = BorderStroke(1.dp, if (submitted) colors.outline else accentColor),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(start = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    Lucide.CircleDot,
+                                    Lucide.Check,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                     tint = accentColor
@@ -9558,8 +9902,8 @@ private fun QuestionCard(
                                 Text(
                                     text = customAnswer,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = accentColor,
-                                    modifier = Modifier.weight(1f)
+                                    color = colors.onSurface,
+                                    modifier = Modifier.weight(1f).padding(vertical = 6.dp)
                                 )
                                 IconButton(
                                     onClick = {
@@ -9568,13 +9912,11 @@ private fun QuestionCard(
                                         }
                                     },
                                     enabled = !submitted,
-                                    modifier = Modifier.size(20.dp)
                                 ) {
                                     Icon(
                                         Lucide.X,
                                         contentDescription = stringResource(R.string.chat_clear),
                                         modifier = Modifier.size(16.dp),
-                                        tint = accentColor.copy(alpha = 0.7f)
                                     )
                                 }
                             }
@@ -9589,12 +9931,12 @@ private fun QuestionCard(
                                     isEditingCustom = true
                                 },
                                 enabled = !submitted,
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = Color.Transparent,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -9602,12 +9944,12 @@ private fun QuestionCard(
                                         Lucide.Pencil,
                                         contentDescription = null,
                                         modifier = Modifier.size(14.dp),
-                                        tint = accentColor.copy(alpha = 0.7f)
+                                        tint = accentColor,
                                     )
                                     Text(
                                         text = stringResource(R.string.question_custom_answer),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = accentColor.copy(alpha = 0.7f)
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = accentColor,
                                     )
                                 }
                             }
@@ -9624,8 +9966,8 @@ private fun QuestionCard(
                                 },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                shape = RoundedCornerShape(8.dp),
+                                textStyle = MaterialTheme.typography.bodyMedium,
+                                shape = MaterialTheme.shapes.small,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                 trailingIcon = {
                                     Row {

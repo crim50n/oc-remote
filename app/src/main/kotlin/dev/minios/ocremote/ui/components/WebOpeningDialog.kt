@@ -138,10 +138,15 @@ internal fun WebOpeningPreferenceDialog(
     busy: Boolean = false,
     failed: Boolean = false,
 ) {
-    AppDialog(onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.settings_web_opening), style = MaterialTheme.typography.titleLarge)
+    AppSettingsDialog(
+        title = stringResource(R.string.settings_web_opening),
+        onDismissRequest = { if (!busy) onDismiss() },
+        actions = {
+            TextButton(onClick = onDismiss, enabled = !busy) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    ) {
             if (failed) Text(stringResource(R.string.web_opening_save_failed), color = MaterialTheme.colorScheme.error)
             WebOpeningPreference.entries.forEach { preference ->
                 val icon = when (preference) {
@@ -151,9 +156,5 @@ internal fun WebOpeningPreferenceDialog(
                 }
                 WebOpeningRow(preference, icon, !busy, current == preference) { onSelected(preference) }
             }
-            TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
     }
 }

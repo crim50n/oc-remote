@@ -27,7 +27,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -160,6 +162,44 @@ class DurableDownloadManagerTest {
             assertFalse(File(f.spoolRoot, "$id.json").exists())
             manager.dismiss(id)
             assertArrayEquals(f.endpoint.payload, output.readBytes())
+        }
+    }
+
+    @Test fun removeDeliveredDownloadKeepsCatalogueUntilSpoolCleanupSucceeds() = runBlocking {
+        fixture { f ->
+            val output = f.output("retained.bin").apply { writeBytes(f.endpoint.payload) }
+            val id = f.deliveredCheckpoint(output)
+            val failSpoolSync = AtomicBoolean(true)
+            val store = ResumableDownloadStore(f.spoolRoot, f.json, syncParent = {
+                if (failSpoolSync.get()) throw IOException("Fixture cannot commit spool deletion")
+            })
+            val manager = f.manager(store = store)
+            withTimeout(TIMEOUT) { manager.isRestoring.first { !it } }
+            val local = withTimeout(TIMEOUT) { manager.downloads.first { it.any { file -> file.id == id && file.available } } }
+                .single { it.id == id }
+            assertTrue(manager.transfers.value.single().cleanupIncomplete)
+
+            assertFalse(manager.removeFromList(local))
+            assertEquals(id, manager.downloads.value.single().id)
+            assertEquals(id, manager.transfers.value.single().id)
+            assertEquals(id, f.catalogue.load().single().id)
+            assertArrayEquals(f.endpoint.payload, output.readBytes())
+
+            failSpoolSync.set(false)
+            assertTrue(manager.removeFromList(local))
+            assertTrue(manager.transfers.value.isEmpty())
+            assertTrue(f.catalogue.load().isEmpty())
+            f.dispose(manager)
+            val restored = f.manager()
+            withTimeout(TIMEOUT) {
+                restored.isRestoring.first { !it }
+                restored.localFilesReady.first { it }
+            }
+            assertTrue(restored.downloads.value.isEmpty())
+            assertTrue(restored.transfers.value.isEmpty())
+            assertArrayEquals(f.endpoint.payload, output.readBytes())
+            assertTrue(f.endpoint.allPaths.isEmpty())
+            assertEquals(0, f.admissions.get())
         }
     }
 
@@ -399,6 +439,8 @@ class DurableDownloadManagerTest {
         private val connections = ServerConnectionStateRepository()
         private val root = File(context.cacheDir, "workspace/durable-${UUID.randomUUID()}").apply { check(mkdirs()) }
         val spoolRoot = File(context.noBackupFilesDir, "durable-fixture-${UUID.randomUUID()}")
+        private val catalogueRoot = File(context.noBackupFilesDir, "durable-catalogue-${UUID.randomUUID()}")
+        val catalogue = LocalDownloadStore(catalogueRoot)
         val cacheRoot = File(root, "completed-cache")
         val initial = output("original.bin")
         lateinit var server: ServerConfig
@@ -410,7 +452,10 @@ class DurableDownloadManagerTest {
             connections.updateConfigurations(servers.servers.first())
             connections.updateConnectedServerIds(setOf(server.id))
         }
-        fun manager(cache: TransferFileCache = TransferFileCache(cacheRoot)): GlobalFileTransferManager {
+        fun manager(
+            cache: TransferFileCache = TransferFileCache(cacheRoot),
+            store: ResumableDownloadStore = ResumableDownloadStore(spoolRoot, json),
+        ): GlobalFileTransferManager {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val foreground = object : TransferForeground {
                 override fun start(id: String) { admissions.incrementAndGet() }
@@ -418,7 +463,7 @@ class DurableDownloadManagerTest {
                 override fun finished(id: String) = Unit
             }
             return GlobalFileTransferManager(context, api, connections, foreground, scope,
-                ResumableDownloadStore(spoolRoot, json), servers, V2RawFileRanges(raw, json), cache).also { managers[it] = scope }
+                store, servers, V2RawFileRanges(raw, json), cache, localCatalogue = catalogue).also { managers[it] = scope }
         }
         suspend fun start(manager: GlobalFileTransferManager, cached: Boolean = false,
             destination: Uri? = if (cached) null else uri(initial)): String {
@@ -492,7 +537,7 @@ class DurableDownloadManagerTest {
                 dispose(manager)
             }
             normal.close(); raw.close(); endpoint.close()
-            root.deleteRecursively(); spoolRoot.deleteRecursively()
+            root.deleteRecursively(); spoolRoot.deleteRecursively(); catalogueRoot.deleteRecursively()
         }
     }
     private class MemoryPreferences : DataStore<Preferences> {

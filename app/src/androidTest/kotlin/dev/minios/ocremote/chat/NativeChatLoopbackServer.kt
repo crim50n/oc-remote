@@ -2,6 +2,7 @@ package dev.minios.ocremote.chat
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -25,7 +26,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** Strict, device-local V2 peer. REST and SSE use separate actual OkHttp sockets. */
-internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
+internal class NativeChatLoopbackServer(
+    private val json: Json,
+    private val modelPickerChecks: Boolean = false,
+) : Closeable {
     data class Request(val method: String, val uri: URI, val headers: Map<String, String>, val body: String)
 
     private class Stream(val socket: Socket) {
@@ -51,6 +55,10 @@ internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
     private var interrupted = false
     private var recovered = false
     private var sequence = 0
+    private data class InboxEntry(val id: String, val delivery: String, val payload: JsonObject, val created: Long)
+    private val externalInbox = linkedMapOf<String, InboxEntry>()
+    val externalQueueMutation = CountDownLatch(1)
+    private val releaseExternalQueueMutation = CountDownLatch(1)
     @Volatile private var closed = false
 
     init {
@@ -132,10 +140,17 @@ internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
             return
         }
 
+        if (request.method == "PATCH" && request.uri.path == "$SESSION_PATH/inbox/$REST_QUEUE_ID") {
+            externalQueueMutation.countDown()
+            check(releaseExternalQueueMutation.await(30, TimeUnit.SECONDS))
+        }
+        val status = if (request.method == "GET" && request.uri.path == "$SESSION_PATH/message/$SSE_QUEUE_ID") {
+            "404 Not Found"
+        } else "200 OK"
         val response = synchronized(monitor) { route(request) }
         val bytes = response.toByteArray(Charsets.UTF_8)
         socket.getOutputStream().apply {
-            write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+            write(("HTTP/1.1 $status\r\nContent-Type: application/json\r\n" +
                 "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
             write(bytes)
             flush()
@@ -154,13 +169,46 @@ internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
             val item = prompt?.takeUnless { delivered }?.let {
                 """{"id":${it["id"]},"sessionID":"$SESSION_ID","type":"user","delivery":"steer","payload":{"text":${it["text"]}},"time":{"created":2000}}"""
             }
-            """{"data":[${item.orEmpty()}]}"""
+            val external = externalInbox.values.map {
+                """{"id":"${it.id}","sessionID":"$SESSION_ID","type":"user","delivery":"${it.delivery}","payload":${it.payload},"time":{"created":${it.created}}}"""
+            }
+            """{"data":[${(listOfNotNull(item) + external).joinToString(",")}]}"""
         }
-        "GET" to "/api/session/active" -> if (prompt != null && !interrupted)
+        "PATCH" to "$SESSION_PATH/inbox/$REST_QUEUE_ID" -> {
+            val delivery = json.parseToJsonElement(request.body).jsonObject.getValue("delivery").jsonPrimitive.content
+            check(delivery == "steer")
+            externalInbox[REST_QUEUE_ID] = externalInbox.getValue(REST_QUEUE_ID).copy(delivery = delivery)
+            emit("session.inbox.delivery.changed", """{"sessionID":"$SESSION_ID","inboxID":"$REST_QUEUE_ID","delivery":"$delivery"}""")
+            "{}"
+        }
+        "DELETE" to "$SESSION_PATH/inbox/$SSE_QUEUE_ID" -> {
+            checkNotNull(externalInbox.remove(SSE_QUEUE_ID))
+            "{}"
+        }
+        "GET" to "$SESSION_PATH/message/$SSE_QUEUE_ID" -> "{}"
+        "GET" to "/api/session/active" -> if ((prompt != null && !interrupted) || externalInbox.isNotEmpty())
             """{"data":{"$SESSION_ID":{"type":"running"}}}""" else """{"data":{}}"""
+        "GET" to "/api/experimental/job" -> {
+            val params = request.uri.rawQuery.orEmpty().split('&').toSet()
+            check("sessionID=$SESSION_ID" in params && "descendants=true" in params)
+            check("kind=subagent" in params || "kind=shell" in params)
+            """{"data":[]}"""
+        }
         "GET" to "/api/provider" -> """{"data":[{"id":"fixture","name":"Loopback only","activation":"enabled"}]}"""
-        "GET" to "/api/model" -> """{"data":[{"id":"controlled","providerID":"fixture","name":"Controlled fixture","enabled":true,"type":"chat","limit":{"context":8192,"output":1024}}]}"""
+        "GET" to "/api/model" -> if (modelPickerChecks) {
+            """{"data":[
+                {"id":"controlled","providerID":"fixture","name":"Controlled fixture","enabled":true,"type":"chat","variants":[{"id":"low"}]},
+                {"id":"reasoner","providerID":"fixture","name":"Reasoner fixture","enabled":true,"type":"chat","variants":[{"id":"high"},{"id":"medium"}]},
+                {"id":"plain","providerID":"fixture","name":"Plain fixture","enabled":true,"type":"chat"}
+            ]}"""
+        } else {
+            """{"data":[{"id":"controlled","providerID":"fixture","name":"Controlled fixture","enabled":true,"type":"chat","limit":{"context":8192,"output":1024}}]}"""
+        }
         "GET" to "/api/model/default" -> """{"data":{"providerID":"fixture","id":"controlled"}}"""
+        "POST" to "$SESSION_PATH/model" -> {
+            check(modelPickerChecks)
+            "{}"
+        }
         "GET" to "/api/config" -> "[]"
         "GET" to "/api/agent" -> """{"data":[{"id":"build","mode":"primary"}]}"""
         "GET" to "/api/command", "GET" to "/api/permission/request", "GET" to "/api/form" -> """{"data":[]}"""
@@ -183,9 +231,16 @@ internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
         else -> error("Unexpected native chat request: ${request.method} ${request.uri}")
     }
 
+    private var footerTestText: String? = null
+
+    fun seedFooterTestInput(text: String) = synchronized(monitor) { footerTestText = text }
+
     /** Until interrupt, no REST response contains the answer: displaying it proves SSE delivery. */
     private fun history(): String {
         val messages = mutableListOf(CACHED_MESSAGE)
+        footerTestText?.let {
+            messages += """{"id":"$FOOTER_TEST_ID","type":"user","text":${JsonPrimitive(it)},"time":{"created":1500}}"""
+        }
         if (delivered) messages += """{"id":${prompt!!["id"]},"type":"user","agent":"build","text":${prompt!!["text"]},"time":{"created":2000}}"""
         if (interrupted) messages += """{"id":"$ANSWER_ID","type":"assistant","agent":"build","model":{"providerID":"fixture","id":"controlled"},"time":{"created":3000,"completed":4000},"finish":"stop","content":[{"type":"text","text":"$STREAMED_TEXT"}]}"""
         if (recovered) messages += """{"id":"msg_recovered","type":"user","text":"$RECOVERED_TEXT","time":{"created":5000}}"""
@@ -202,11 +257,34 @@ internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
         emit("session.text.delta", """$TEXT_DATA,"delta":"$STREAMED_TEXT"}""")
     }
 
-    private fun emit(type: String, data: String) {
+    fun seedRestQueue(text: String) = synchronized(monitor) {
+        externalInbox[REST_QUEUE_ID] = InboxEntry(
+            REST_QUEUE_ID, "queue", buildJsonObject { put("text", text) }, System.currentTimeMillis(),
+        )
+    }
+
+    fun emitExternalSteer(text: String) = synchronized(monitor) {
+        // Skills are intentionally not representable by the local recovery store.
+        val payload = buildJsonObject {
+            put("text", text)
+            put("skills", json.parseToJsonElement("""[{"name":"review"}]"""))
+        }
+        externalInbox[SSE_QUEUE_ID] = InboxEntry(SSE_QUEUE_ID, "steer", payload, System.currentTimeMillis())
+        emit(
+            "session.inbox.enqueued",
+            """{"sessionID":"$SESSION_ID","inboxID":"$SSE_QUEUE_ID","item":{"type":"user","delivery":"steer","payload":$payload}}""",
+            timestamp = externalInbox.getValue(SSE_QUEUE_ID).created,
+        )
+        emit("session.execution.started", """{"sessionID":"$SESSION_ID"}""")
+    }
+
+    fun releaseQueueMutation() = releaseExternalQueueMutation.countDown()
+
+    private fun emit(type: String, data: String, timestamp: Long? = null) {
         val envelope = buildJsonObject {
             put("id", "evt_native_${++sequence}")
             put("type", type)
-            put("created", 3000L + sequence)
+            put("created", timestamp ?: 3000L + sequence)
             put("location", json.parseToJsonElement("""{"directory":"$DIRECTORY"}"""))
             put("data", json.parseToJsonElement(data))
         }
@@ -241,6 +319,7 @@ internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
 
     override fun close() {
         closed = true
+        releaseQueueMutation()
         listener.close()
         synchronized(monitor) { stream?.let { it.socket.close(); it.released.countDown() }; stream = null }
         sockets.forEach { it.close() }
@@ -277,6 +356,9 @@ internal class NativeChatLoopbackServer(private val json: Json) : Closeable {
     }
 
     companion object {
+        const val FOOTER_TEST_ID = "msg_fixture_footer"
+        const val REST_QUEUE_ID = "msg_fixture_rest_queue"
+        const val SSE_QUEUE_ID = "msg_fixture_sse_steer"
         const val SESSION_ID = "ses_native_fixture"
         const val SESSION_PATH = "/api/session/$SESSION_ID"
         const val DIRECTORY = "/native-chat-fixture"

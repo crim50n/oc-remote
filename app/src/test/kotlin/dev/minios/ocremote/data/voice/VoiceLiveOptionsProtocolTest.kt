@@ -33,4 +33,18 @@ class VoiceLiveOptionsProtocolTest {
         assertEquals(JsonPrimitive("marin"), realtime["audio"]?.jsonObject
             ?.get("output")?.jsonObject?.get("voice"))
     }
+
+    @Test fun textFirstOmitsSpeechWakeAndIdleTimeoutWithoutChangingSavedOptionsOrManualStart() {
+        val savedOptions = VoiceOptions("willow", standbyEnabled = true, standbyIdleTimeoutSeconds = 15)
+        val textFirst = voiceSession(VoiceEngine.LIVE, "", savedOptions.forCallStart(sendDraft = true))
+        assertEquals(JsonPrimitive("willow"), textFirst["audio"]?.jsonObject?.get("output")?.jsonObject?.get("voice"))
+        assertNull(textFirst["wake_policy"])
+        assertNull(textFirst["idle_timeout_s"])
+        assertNull(textFirst["input"]) // A draft must never be part of startup/signaling data.
+
+        val manualStart = voiceSession(VoiceEngine.LIVE, "", savedOptions.forCallStart(sendDraft = false))
+        assertEquals(JsonPrimitive("speech"), manualStart["wake_policy"]?.jsonObject?.get("type"))
+        assertEquals(JsonPrimitive(15), manualStart["idle_timeout_s"])
+        assertTrue(savedOptions.standbyEnabled)
+    }
 }

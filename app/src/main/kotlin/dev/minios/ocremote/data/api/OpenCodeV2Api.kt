@@ -42,7 +42,6 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     private val historyLimits: V2ResponseLimits = V2ResponseLimits(),
     private val maxHistoryBytes: Long = 128L * 1024 * 1024,
 ) {
-    private val forms = ConcurrentHashMap<Pair<ServerConnection, String>, JsonObject>()
     private data class CatalogContext(val conn: ServerConnection, val directory: String?)
     private val oauthAttempts = ConcurrentHashMap<Pair<CatalogContext, String>, Pair<String, String>>()
     private data class CatalogEntry(val value: ProviderCatalogResponse, val expiresAt: Long, val generation: Long)
@@ -382,16 +381,6 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     suspend fun statuses(conn: ServerConnection): Map<String, SessionStatus> =
         payload(conn, "/api/session/active").data().jsonObject.mapValues { V2Protocol.sessionStatus(it.value.jsonObject) }
 
-    suspend fun usageLimits(conn: ServerConnection, directory: String?): dev.minios.ocremote.domain.model.UsageLimits? {
-        val data = try {
-            payload(conn, "/api/experimental/usage/limits", directory = directory).data()
-        } catch (e: OpenCodeHttpException) {
-            if (e.statusCode == 404 || e.statusCode == 405) throw UnsupportedOperationException("Usage limits endpoint unavailable", e)
-            throw e
-        }
-        return if (data == JsonNull) null else json.decodeFromJsonElement(data)
-    }
-
     suspend fun session(conn: ServerConnection, sessionId: String): Session =
         V2Protocol.session(json, payload(conn, "/api/session/${id(sessionId)}").data().jsonObject)
 
@@ -563,32 +552,56 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         return true
     }
 
-    suspend fun questions(conn: ServerConnection, directory: String?): List<QuestionRequest> =
-        payload(conn, "/api/form", directory = directory).data().jsonArray.mapNotNull {
-            val form = it.jsonObject
-            forms[conn to form.str("id")] = form
-            V2Protocol.question(json, form)
-        }
+    private suspend fun pendingForms(conn: ServerConnection, directory: String?): List<JsonObject> =
+        payload(conn, "/api/form", directory = directory, query = mapOf("location[directory]" to directory))
+            .data().jsonArray.map { it.jsonObject }
 
-    private suspend fun pendingForm(conn: ServerConnection, requestId: String, directory: String?): JsonObject {
-        // An SSE form may not have been reconciled through REST yet.
-        forms.remove(conn to requestId)
-        questions(conn, directory)
-        return forms[conn to requestId] ?: error("OpenCode form is no longer pending")
+    suspend fun questions(conn: ServerConnection, directory: String?): List<QuestionRequest> =
+        pendingForms(conn, directory).mapNotNull { V2Protocol.question(json, it) }
+
+    private suspend fun pendingForm(
+        conn: ServerConnection, requestId: String, directory: String?, sessionId: String?,
+    ): JsonObject {
+        require(requestId.isNotBlank() && (sessionId == null || sessionId.isNotBlank()))
+        if (sessionId != null) {
+            val form = try {
+                payload(conn, "/api/session/${id(sessionId)}/form/${id(requestId)}", directory = directory)
+                    .data().jsonObject
+            } catch (e: OpenCodeHttpException) {
+                // An older server may not expose this read. Never fall back for a typed missing resource.
+                if (!(e.statusCode == 405 || e.statusCode == 404 && e.kind == null)) throw e
+                null
+            }
+            if (form != null) {
+                check(form.str("id") == requestId && form.str("sessionID") == sessionId) {
+                    "OpenCode returned a different form"
+                }
+                check((form["state"] as? JsonObject)?.str("status") == "pending") {
+                    "OpenCode form is no longer pending"
+                }
+                return form
+            }
+        }
+        return pendingForms(conn, directory).singleOrNull {
+            it.str("id") == requestId && it.str("sessionID").isNotBlank() &&
+                (sessionId == null || it.str("sessionID") == sessionId)
+        } ?: error("OpenCode form is no longer pending")
     }
 
-    suspend fun replyQuestion(conn: ServerConnection, requestId: String, answers: List<List<String>>, directory: String?): Boolean {
-        val form = pendingForm(conn, requestId, directory)
+    suspend fun replyQuestion(
+        conn: ServerConnection, requestId: String, answers: List<List<String>>, directory: String?, sessionId: String? = null,
+    ): Boolean {
+        val form = pendingForm(conn, requestId, directory, sessionId)
         val answer = v2FormAnswer(form, answers, canonical = true)
         action(conn, form.str("sessionID"), "form/${id(requestId)}/reply", buildJsonObject { put("answer", answer) })
-        forms.remove(conn to requestId)
         return true
     }
 
-    suspend fun rejectQuestion(conn: ServerConnection, requestId: String, directory: String?): Boolean {
-        val form = pendingForm(conn, requestId, directory)
+    suspend fun rejectQuestion(
+        conn: ServerConnection, requestId: String, directory: String?, sessionId: String? = null,
+    ): Boolean {
+        val form = pendingForm(conn, requestId, directory, sessionId)
         request(conn, "/api/session/${id(form.str("sessionID"))}/form/${id(requestId)}", HttpMethod.Delete)
-        forms.remove(conn to requestId)
         return true
     }
 

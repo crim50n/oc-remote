@@ -24,6 +24,7 @@ import dev.minios.ocremote.data.voice.VoiceFailure
 import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoicePreferences
 import dev.minios.ocremote.data.voice.VoicePreferenceSelection
+import dev.minios.ocremote.data.voice.forCallStart
 import dev.minios.ocremote.data.voice.OpenAiPhoneVoiceApi
 import dev.minios.ocremote.data.voice.voiceSession
 import dev.minios.ocremote.data.voice.voiceStage
@@ -91,7 +92,7 @@ internal class VoiceSessionOwner(
     private var pendingGrant: VoiceAssistantGrant? = null
     private val targetGuard = launch?.let(::VoiceSessionGuard)
     private var selection = VoicePreferenceSelection()
-    private val _setup = MutableStateFlow(VoiceSetupState(launch = launch, editing = launch == null))
+    private val _setup = MutableStateFlow(VoiceSetupState(launch = launch))
     val setup = _setup.asStateFlow()
     val connected = MutableStateFlow(true).asStateFlow()
     private val rejectionCapture = VoiceRejectionCapture({ context.noBackupFilesDir }, json)
@@ -141,6 +142,7 @@ internal class VoiceSessionOwner(
     fun foregroundStopped() {
         initialization.stop()
         refreshJob?.cancel()
+        controller.cancelStartText()
         // Only service-admitted calls survive screen detachment. A pending Start is canceled.
         if (!admittedCall()) {
             controller.stop()
@@ -235,11 +237,11 @@ internal class VoiceSessionOwner(
     }
 
     /** Start authorizes the application assistant; tool targets are resolved per request. */
-    fun requestStart(onPermission: (Long) -> Unit) {
-        if (setup.value.targetLoading || !canStart()) return
+    fun requestStart(sendDraft: Boolean, onPermission: (Long) -> Unit) {
+        if (setup.value.targetLoading || !canStart() || controller.hasPendingPermissionRequest()) return
         pendingGrant = voiceSetupGrant()
         controller.executionTarget(null)
-        controller.permissionRequest()?.let(onPermission)
+        controller.permissionRequest(sendDraft)?.let(onPermission)
     }
 
     fun permissionResult(token: Long, granted: Boolean) {
@@ -450,13 +452,13 @@ internal class VoiceSessionOwner(
         model: VoiceModel, transport: String, instructions: String, speaker: Boolean,
         current: () -> Boolean, ready: () -> Unit, transcript: (VoiceTranscriptUpdate) -> Unit,
     ): Unit = try {
-        val options = selection.options // Immutable voice and wake policy for this call.
+        val identity = requireNotNull(controller.activeCallIdentity())
+        val options = selection.options.forCallStart(sendDraft = controller.hasStartText(identity))
         val service = runtime ?: throw VoiceFailure(VoiceFailure.Reason.BACKGROUND_UNAVAILABLE)
         val grant = requireNotNull(pendingGrant)
         val picked = launch?.takeIf { grant.allowsSession(it.serverId, it.sessionId) }
         val defaultServer = picked?.serverId
         val originalServer = picked?.let { selected -> servers.singleOrNull { it.id == selected.serverId } }
-        val identity = requireNotNull(controller.activeCallIdentity())
         suspend fun resolveOriginal(): VoiceCodingTarget {
             val original = picked ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
             val server = originalServer ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.TARGET_CHANGED)
@@ -512,6 +514,11 @@ internal class VoiceSessionOwner(
 
     init {
         controller.textSender = { identity, id, text -> media.submitText(identity, id, text) }
+        controller.onStartTextSubmitted = { identity ->
+            // Show the just-submitted prompt even if Compose never drew the CONNECTING state.
+            transcriptOrbPlacement.bind(identity.id)
+            transcriptOrbPlacement.reveal.floatValue = 1f
+        }
         networkProxy?.let { proxy ->
             viewModelScope.launch { proxy.inspect() }
             runtime?.let { calls -> viewModelScope.launch {

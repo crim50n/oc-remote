@@ -2,6 +2,8 @@ package dev.minios.ocremote.ui.screens.chat
 
 import dev.minios.ocremote.data.api.PromptPart
 import dev.minios.ocremote.data.api.V2InboxItem
+import dev.minios.ocremote.data.repository.V2InboxInfo
+import dev.minios.ocremote.data.repository.V2InboxState
 import dev.minios.ocremote.domain.model.TimeInfo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -10,6 +12,32 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class V2InboxReconciliationTest {
+    @Test
+    fun `only queued user messages for the open session get a delivery control`() {
+        val item = V2InboxInfo("session", V2InboxState.QUEUED, "steer", itemType = "user")
+        assertEquals(PendingInboxDelivery.STEER, item.queuedUserDelivery("session"))
+        assertEquals(PendingInboxDelivery.QUEUE, item.copy(delivery = "queue").queuedUserDelivery("session"))
+        assertNull(item.queuedUserDelivery("different-session"))
+        assertNull(item.copy(state = V2InboxState.DELIVERED).queuedUserDelivery("session"))
+        assertNull(item.copy(state = V2InboxState.CANCELLED).queuedUserDelivery("session"))
+        assertNull(item.copy(itemType = "control").queuedUserDelivery("session"))
+    }
+
+    @Test
+    fun `a partial external prompt has a preview with the inbox identity but remains unrecoverable`() {
+        val item = inbox("""{"text":"Update the current answer","skills":[{"name":"review"}]}""")
+        val info = V2InboxInfo(item.sessionId, V2InboxState.QUEUED, item.delivery, item.payload,
+            item.time.created, item.type)
+
+        assertNull(item.toPendingPromptRecord())
+        val preview = info.toInboxPreview(item.id)
+        assertEquals(item.id, preview.messageId)
+        assertEquals(item.sessionId, preview.sessionId)
+        assertEquals(item.time.created, preview.createdAt)
+        assertEquals("Update the current answer", preview.parts.single().text)
+        assertEquals(emptyList<PromptPart>(), info.copy(payload = null).toInboxPreview(item.id).parts)
+    }
+
     @Test
     fun `file source survives inbox restoration serialization and resubmission`() {
         val item = inbox("""{"files":[{"uri":"media:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"file.txt","source":{"type":"file","path":"/original/file.txt","text":{"start":2,"end":8,"value":"source"}}}]}""")

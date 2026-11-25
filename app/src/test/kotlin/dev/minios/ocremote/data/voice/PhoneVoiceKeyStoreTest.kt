@@ -7,6 +7,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -29,18 +34,21 @@ class PhoneVoiceKeyStoreTest {
         var key: SecretKey? = null
         var creates = 0
         var createRequests = 0
+        var readRequests = 0
         var deletes = 0
         var fail = false
         var afterDelete: () -> Unit = {}
         override fun get(create: Boolean): SecretKey? {
             if (fail) error("sk_PHONE_SECRET should never escape")
-            if (create) createRequests++
+            if (create) createRequests++ else readRequests++
             if (key == null && create) {
                 creates++
                 key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
             }
             return key
         }
+        override fun hasEntry(): Boolean = key != null
+
         override fun delete() {
             key = null
             deletes++
@@ -88,6 +96,32 @@ class PhoneVoiceKeyStoreTest {
     }
 
     private fun root() = temporary.newFolder("no_backup")
+
+    @Test fun audioConfigurationTracksSeparateWriterWithoutLoadingKeyMaterial(): Unit = runBlocking {
+        withTimeout(5000) {
+            val directory = root()
+            val audioKeys = Keys()
+            val audioWriter = PhoneVoiceKeyStore(directory, audioKeys)
+            val audioObserver = PhoneVoiceKeyStore(directory, audioKeys)
+            val values = Channel<Boolean>()
+            val observation = launch { audioObserver.savedAudioKeyConfigured.collect { values.send(it) } }
+            try {
+                assertFalse(values.receive())
+                val reasoning = PhoneVoiceKeyStore(directory, Keys(), namespace = "voice-reasoning-credentials")
+                PhoneVoiceKey.fromUserInput("REASONING_ONLY".toCharArray()).use { reasoning.save(it) }
+                assertFalse(audioObserver.savedAudioKeyConfigured.first())
+
+                PhoneVoiceKey.fromUserInput("AUDIO_ONLY".toCharArray()).use { audioWriter.save(it) }
+                assertTrue(values.receive())
+                assertTrue(PhoneVoiceKeyStore(directory, audioKeys).savedAudioKeyConfigured.first())
+                audioWriter.delete()
+                assertFalse(values.receive())
+                assertEquals(0, audioKeys.readRequests)
+            } finally {
+                observation.cancelAndJoin()
+            }
+        }
+    }
 
     @Test fun reasoningAndAudioCiphertextAndRevocationAreIndependent(): Unit = runBlocking {
         val directory = root()

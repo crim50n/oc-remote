@@ -20,9 +20,13 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.ui.screens.chat.DictationComposerSlot
+import dev.minios.ocremote.ui.screens.chat.ComposerAttachmentButton
 import dev.minios.ocremote.ui.screens.chat.DictationPhase
 import dev.minios.ocremote.ui.screens.chat.DictationRecordingBar
 import dev.minios.ocremote.ui.screens.chat.DictationState
+import dev.minios.ocremote.ui.screens.chat.ChatComposerLayout
+import dev.minios.ocremote.ui.screens.chat.ComposerStatusFrame
+import dev.minios.ocremote.ui.screens.chat.SessionActivityRow
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -41,6 +45,7 @@ class DictationComposerLayoutTest {
         var stops = 0
         var edits = 0
         var actions = 0
+        var attachments = 0
     }
     private val phases = listOf(DictationPhase.PERMISSION, DictationPhase.PREPARING,
         DictationPhase.MODEL_PREPARING, DictationPhase.LISTENING, DictationPhase.FINISHING)
@@ -56,11 +61,17 @@ class DictationComposerLayoutTest {
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             val recording = f.phase != DictationPhase.IDLE
+                            ComposerAttachmentButton(
+                                recording = recording,
+                                onAttach = { f.attachments++ },
+                                onCancel = { f.cancels++; f.phase = DictationPhase.IDLE },
+                                modifier = Modifier.testTag("attachmentSlot"),
+                            )
                             DictationComposerSlot(recording, Modifier.weight(1f).testTag("composerSlot"),
                                 recordingBar = {
                                     DictationRecordingBar(DictationState(phase = f.phase, audioLevel = 0.6f),
                                         onCancel = { f.cancels++; f.phase = DictationPhase.IDLE },
-                                        onStop = { f.stops++ }, showStop = false)
+                                        onStop = { f.stops++ }, showStop = false, showCancel = false)
                                 }) {
                                 BasicTextField(f.draft, { f.edits++; f.draft = it }, enabled = !recording,
                                     modifier = Modifier.fillMaxWidth().testTag("dictationEditor")
@@ -95,28 +106,102 @@ class DictationComposerLayoutTest {
         }
     }
 
+    @Test fun composerGrowsThroughIntermediateFramesWithoutReplacingEditor() {
+        compose.mainClock.autoAdvance = false
+        var expanded by mutableStateOf(false)
+        var fieldCreations = 0
+        compose.setContent {
+            ChatComposerLayout(
+                expanded = expanded,
+                modifier = Modifier.width(320.dp).testTag("animatedComposer"),
+                field = {
+                    DisposableEffect(Unit) {
+                        fieldCreations++
+                        onDispose {}
+                    }
+                    BasicTextField("", {}, Modifier.fillMaxWidth().height(48.dp))
+                },
+                attachment = { Spacer(Modifier.size(48.dp)) },
+                settings = { Text("Model", Modifier.testTag("animatedSettings")) },
+                action = { Spacer(Modifier.size(96.dp, 48.dp)) },
+            )
+        }
+        settle()
+        val compact = bounds("animatedComposer").height
+        compose.onNodeWithTag("animatedSettings").assertDoesNotExist()
+        compose.runOnIdle { expanded = true }
+        compose.mainClock.advanceTimeBy(75)
+        val intermediate = bounds("animatedComposer").height
+        assertFalse(compose.onNodeWithTag("animatedSettings").isDisplayed())
+        settle()
+        val full = bounds("animatedComposer").height
+        assertTrue("Expansion should pass through an intermediate height", intermediate > compact && intermediate < full)
+        compose.onNodeWithTag("animatedSettings").assertIsDisplayed()
+        compose.runOnIdle { expanded = false }
+        settle()
+        assertEquals(compact, bounds("animatedComposer").height, 1f)
+        compose.runOnIdle { assertEquals(1, fieldCreations) }
+    }
+
+    @Test fun idleFrameKeepsStatusHeightWithCenteredControlsAndNoStatusText() {
+        var active by mutableStateOf(false)
+        val thinking = compose.activity.getString(R.string.chat_tool_thinking)
+        compose.setContent {
+            OpenCodeTheme {
+                val status: (@Composable () -> Unit)? = if (active) {
+                    { SessionActivityRow(emptyList()) }
+                } else null
+                ComposerStatusFrame(status, Modifier.testTag("composerFrame")) {
+                    Spacer(Modifier.fillMaxWidth().height(48.dp).testTag("frameControls"))
+                }
+            }
+        }
+        val idleFrame = bounds("composerFrame")
+        val idleControls = bounds("frameControls")
+        assertTrue(idleFrame.height > idleControls.height)
+        assertEquals(idleFrame.center.y, idleControls.center.y, 1f)
+        compose.onNodeWithText(thinking).assertDoesNotExist()
+
+        compose.runOnIdle { active = true }
+        val activeFrame = bounds("composerFrame")
+        assertEquals(idleFrame.height, activeFrame.height, 1f)
+        assertEquals(activeFrame.bottom, bounds("frameControls").bottom, 1f)
+        compose.onNodeWithText(thinking).assertIsDisplayed()
+    }
+
     @Test fun emptyComposerKeepsItsBoundsInEveryPhaseAndCancelRestoresEditing() {
         val f = Fixture()
         content(f)
         val field = bounds("composerSlot")
         val row = bounds("composerRow")
         val following = bounds("followingContent")
+        val attachment = bounds("attachmentSlot")
         for (phase in phases) {
             compose.runOnIdle { f.phase = phase }
             settle()
             sameBounds(field, bounds("composerSlot"))
             sameBounds(field, bounds("dictationRecordingBar"))
+            sameBounds(attachment, bounds("attachmentSlot"))
+            sameBounds(field, bounds("dictationWaveform"))
+            compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.dictation_cancel))
+                .assertCountEquals(1)
             sameBounds(row, bounds("composerRow"))
             sameBounds(following, bounds("followingContent"))
             compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         }
+        compose.runOnIdle { f.phase = DictationPhase.LISTENING }
+        settle()
+        capture("recording-expanded-wave.png")
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.dictation_cancel)).performClick()
         settle()
         sameBounds(field, bounds("composerSlot"))
         sameBounds(row, bounds("composerRow"))
+        sameBounds(attachment, bounds("attachmentSlot"))
         compose.onNodeWithTag("dictationEditor").assertIsEnabled()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.chat_attach)).performClick()
         compose.runOnIdle {
             assertEquals(1, f.cancels)
+            assertEquals(1, f.attachments)
             assertEquals(0, f.stops)
             assertEquals(0, f.edits)
             assertEquals(0, f.actions)
@@ -139,8 +224,7 @@ class DictationComposerLayoutTest {
                 settle()
                 sameBounds(field, bounds("composerSlot"))
                 sameBounds(field, bounds("dictationRecordingBar"))
-                val wave = bounds("dictationWaveform")
-                assertTrue(wave.top >= field.top && wave.bottom <= field.bottom)
+                sameBounds(field, bounds("dictationWaveform"))
             }
             compose.runOnIdle { f.phase = DictationPhase.IDLE }
             settle()

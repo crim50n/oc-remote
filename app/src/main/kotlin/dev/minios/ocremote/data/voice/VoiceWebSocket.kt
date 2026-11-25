@@ -2,6 +2,7 @@ package dev.minios.ocremote.data.voice
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.*
 import okhttp3.*
@@ -70,9 +71,11 @@ internal class VoiceWebSocket(private val json: Json, private val network: Voice
                 voiceStage(VoiceStage.AUDIO_PLAYBACK) { audio.play { outputStarted.complete(Unit) } }
             }
             audioJobs += launch(VoiceTrace(VoiceStage.AUDIO_CAPTURE)) {
-                voiceStage(VoiceStage.AUDIO_CAPTURE) { audio.capture({ inputStarted.complete(Unit) }) {
-                    if (muted?.value != true && live()) send(voiceAudio(engine, it))
-                } }
+                voiceStage(VoiceStage.AUDIO_CAPTURE) {
+                    captureVoiceSocketInput(muted, ::live, { inputStarted.complete(Unit) }, audio::capture) {
+                        send(voiceAudio(engine, it))
+                    }
+                }
             }
             voiceStage(VoiceStage.AUDIO_OPEN) { voiceTimeout(5000) { inputStarted.await(); outputStarted.await() } }
             ready()
@@ -97,4 +100,21 @@ internal class VoiceWebSocket(private val json: Json, private val network: Voice
             client.connectionPool.evictAll()
         }
     }
+}
+
+/** A listen-only start is ready without ever starting AudioRecord. No muted PCM reaches the socket. */
+internal suspend fun captureVoiceSocketInput(
+    muted: StateFlow<Boolean>?,
+    current: () -> Boolean,
+    ready: () -> Unit,
+    capture: suspend (() -> Unit, (ByteArray) -> Unit) -> Unit,
+    send: (ByteArray) -> Unit,
+) {
+    val initiallyMuted = muted?.value == true
+    if (muted != null && initiallyMuted) {
+        ready()
+        muted.first { !it }
+    }
+    if (!current()) throw CancellationException("Voice call invalidated")
+    capture(if (initiallyMuted) ({}) else ready) { if (current() && muted?.value != true) send(it) }
 }

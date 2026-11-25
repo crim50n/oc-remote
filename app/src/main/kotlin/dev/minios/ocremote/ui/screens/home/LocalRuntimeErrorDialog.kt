@@ -1,19 +1,15 @@
 package dev.minios.ocremote.ui.screens.home
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.LocalRuntimeIssue
 import dev.minios.ocremote.domain.model.LocalRuntimeIssueReason
 import dev.minios.ocremote.domain.model.LocalRuntimeIssueStage
-import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 
 internal fun localRuntimeIssueLabel(issue: LocalRuntimeIssue): Int = when (issue.reason) {
     LocalRuntimeIssueReason.PERMISSION_DENIED -> R.string.local_runtime_probe_permission
@@ -39,32 +35,33 @@ internal fun localRuntimeIssueLabel(issue: LocalRuntimeIssue): Int = when (issue
 internal fun LocalRuntimeErrorDialog(issue: LocalRuntimeIssue?, fallback: String?,
     onCheck: () -> Unit, onOpenTermux: () -> Unit, onDismiss: () -> Unit) {
     var details by remember(issue) { mutableStateOf(false) }
-    AppDialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.local_runtime_error_title), style = MaterialTheme.typography.titleMedium)
-            Text(issue?.let { stringResource(localRuntimeIssueLabel(it)) }
-                ?: fallback ?: stringResource(R.string.local_issue_unknown), style = MaterialTheme.typography.bodyMedium)
-            issue?.let {
-                val stage = stringResource(when (it.stage) {
-                    LocalRuntimeIssueStage.DISPATCH -> R.string.local_issue_stage_dispatch
-                    LocalRuntimeIssueStage.CALLBACK -> R.string.local_issue_stage_callback
-                    LocalRuntimeIssueStage.PROCESS_EXIT -> R.string.local_issue_stage_process
-                    LocalRuntimeIssueStage.READINESS -> R.string.local_issue_stage_readiness
-                })
-                Text(stage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                it.exitCode?.let { code -> Text(stringResource(R.string.local_issue_exit_code, code)) }
-                it.httpStatus?.let { code -> Text(stringResource(R.string.local_issue_http_code, code)) }
-                TextButton(onClick = { details = !details }) { Text(stringResource(R.string.local_runtime_diagnostics)) }
-                if (details) SelectionContainer { Text(it.diagnostic(), style = MaterialTheme.typography.bodySmall) }
+    AppSettingsDialog(
+        title = stringResource(R.string.local_runtime_error_title),
+        onDismissRequest = onDismiss,
+        actions = {
+            AppSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+        },
+    ) {
+        Text(issue?.let { stringResource(localRuntimeIssueLabel(it)) }
+            ?: fallback ?: stringResource(R.string.local_issue_unknown), style = MaterialTheme.typography.bodyMedium)
+        issue?.let {
+            val stage = stringResource(when (it.stage) {
+                LocalRuntimeIssueStage.DISPATCH -> R.string.local_issue_stage_dispatch
+                LocalRuntimeIssueStage.CALLBACK -> R.string.local_issue_stage_callback
+                LocalRuntimeIssueStage.PROCESS_EXIT -> R.string.local_issue_stage_process
+                LocalRuntimeIssueStage.READINESS -> R.string.local_issue_stage_readiness
+            })
+            Text(stage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            it.exitCode?.let { code -> Text(stringResource(R.string.local_issue_exit_code, code)) }
+            it.httpStatus?.let { code -> Text(stringResource(R.string.local_issue_http_code, code)) }
+            AppSecondaryButton(onClick = { details = !details }) {
+                Text(stringResource(R.string.local_runtime_diagnostics))
             }
-            Text(stringResource(R.string.local_issue_next_step), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = onCheck) { Text(stringResource(R.string.local_runtime_check)) }
-            TextButton(onClick = onOpenTermux) { Text(stringResource(R.string.local_runtime_open_termux)) }
-            TextButton(onClick = onDismiss, modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
-                Text(stringResource(R.string.close))
-            }
+            if (details) SelectionContainer { Text(it.diagnostic(), style = MaterialTheme.typography.bodySmall) }
         }
+        Text(stringResource(R.string.local_issue_next_step), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AppSecondaryButton(onClick = onCheck) { Text(stringResource(R.string.local_runtime_check)) }
+        AppSecondaryButton(onClick = onOpenTermux) { Text(stringResource(R.string.local_runtime_open_termux)) }
     }
 }

@@ -1,8 +1,6 @@
 package dev.minios.ocremote.ui.screens.server
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -10,8 +8,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -19,7 +17,9 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.nativeFormExternalUrl
 import dev.minios.ocremote.data.api.supportsNativeForm
 import dev.minios.ocremote.data.api.v2FormAnswer
-import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppPrimaryButton
+import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.screens.chat.NativeFormCard
 import dev.minios.ocremote.ui.screens.chat.TerminalKeyboardInput
 import kotlinx.serialization.json.*
@@ -39,9 +39,29 @@ internal fun McpOAuthDialog(state: McpOAuthUiState, controller: McpOAuthControll
         onDispose { lifecycle.removeObserver(observer); controller.setActive(false) }
     }
     LaunchedEffect(state.status) { if (state.status == "complete") { code = ""; secret = "" } }
-    AppDialog(onDismissRequest = controller::close) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(state.name, style = MaterialTheme.typography.titleLarge)
+    val challenge = state.challenge
+    val selected = state.selected
+    val enteringKey = challenge == null && selected?.let { it.type == "key" && it.form.isNullOrEmpty() } == true
+    AppSettingsDialog(
+        title = state.name,
+        onDismissRequest = controller::close,
+        actions = {
+            AppSecondaryButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
+            if (enteringKey) {
+                AppSecondaryButton(onClick = { controller.cancelMethod() }, enabled = !state.busy) { Text(stringResource(R.string.cancel)) }
+                AppPrimaryButton(onClick = { controller.begin(null, key = secret) }, enabled = connected && !state.busy && secret.isNotBlank()) {
+                    Text(stringResource(R.string.question_submit))
+                }
+            }
+            if (challenge != null && state.status == "pending" && challenge.mode != "command") {
+                AppPrimaryButton(onClick = { controller.complete(code) },
+                    enabled = connected && !state.busy && (code.isNotBlank() || challenge.mode == "auto")) {
+                    Text(stringResource(R.string.question_submit))
+                }
+            }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.busy) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
             if (!connected) Text(stringResource(R.string.chat_server_disconnected))
             if (state.error) {
@@ -49,7 +69,6 @@ internal fun McpOAuthDialog(state: McpOAuthUiState, controller: McpOAuthControll
                 else Text(stringResource(R.string.mcp_oauth_error), color = MaterialTheme.colorScheme.error)
             }
             state.message?.let { message -> androidx.compose.foundation.text.selection.SelectionContainer { Text(message) } }
-            val challenge = state.challenge
             if (challenge != null) {
                 if (challenge.instructions.isNotBlank()) Text(challenge.instructions)
                 nativeFormExternalUrl(challenge.url)?.let { url ->
@@ -70,11 +89,8 @@ internal fun McpOAuthDialog(state: McpOAuthUiState, controller: McpOAuthControll
                             submitEnabled = connected && !state.busy && code.isNotBlank(), onSubmit = { controller.complete(code) },
                             label = { Text(stringResource(R.string.mcp_oauth_code)) }, enabled = connected && !state.busy)
                     }
-                    if (challenge.mode != "command") TextButton(onClick = { controller.complete(code) }, enabled = connected && !state.busy &&
-                        (code.isNotBlank() || challenge.mode == "auto")) { Text(stringResource(R.string.question_submit)) }
                 }
             } else {
-                val selected = state.selected
                 if (selected?.type == "key") dev.minios.ocremote.ui.components.HardwareSubmitTextField(secret, { secret = it }, Modifier.fillMaxWidth(),
                     submitEnabled = connected && !state.busy && secret.isNotBlank() && selected.form.isNullOrEmpty(),
                     onSubmit = { controller.begin(null, key = secret) },
@@ -87,12 +103,7 @@ internal fun McpOAuthDialog(state: McpOAuthUiState, controller: McpOAuthControll
                             controller.begin(v2FormAnswer(form, answers, canonical = true), done, secret.takeIf { selected.type == "key" })
                         }, onReject = { done -> controller.cancelMethod(); done(true) }, singleCodeSubmit = true)
                     } else Text(stringResource(R.string.question_unsupported_form))
-                } else if (selected?.type == "key") {
-                    TextButton(onClick = { controller.begin(null, key = secret) }, enabled = connected && !state.busy && secret.isNotBlank()) {
-                        Text(stringResource(R.string.question_submit))
-                    }
-                    TextButton(onClick = { controller.cancelMethod() }, enabled = !state.busy) { Text(stringResource(R.string.cancel)) }
-                } else state.methods.forEach { method ->
+                } else if (!enteringKey) state.methods.forEach { method ->
                     TextButton(onClick = { controller.select(method) }, enabled = connected && !state.busy &&
                         method.type in setOf("key", "oauth", "external", "command")) { Text(method.label) }
                 }
@@ -102,7 +113,6 @@ internal fun McpOAuthDialog(state: McpOAuthUiState, controller: McpOAuthControll
                 if (state.error || state.methods.isEmpty()) TextButton(onClick = controller::retryMethods,
                     enabled = connected && !state.busy) { Text(stringResource(R.string.retry)) }
             }
-            TextButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
         }
     }
 }

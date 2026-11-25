@@ -94,7 +94,8 @@ class ResumableDownloadStore internal constructor(
                 check(root.mkdirs())
                 root.parentFile?.let(syncParent)
             }
-            val descriptors = root.listFiles().orEmpty().filter { it.name.endsWith(".json") && owned.matches(it.name.removeSuffix(".json")) }
+            val entries = root.listFiles() ?: throw IOException("Cannot list download spool directory")
+            val descriptors = entries.filter { it.name.endsWith(".json") && owned.matches(it.name.removeSuffix(".json")) }
                 .sortedBy { it.name }
             require(descriptors.size <= maxRecords) { "Too many download descriptors" }
             descriptors.forEach { file ->
@@ -112,7 +113,7 @@ class ResumableDownloadStore internal constructor(
                 records[record.id] = record.copy(restartRequired = record.restartRequired || damaged)
             }
             // A crash before the first descriptor commit can leave an unreferenced owned .part/.tmp.
-            root.listFiles().orEmpty().forEach { file ->
+            entries.forEach { file ->
                 val id = file.name.removeSuffix(".json.tmp").removeSuffix(".part")
                 if (owned.matches(id) && (file.name == "$id.json.tmp" || (file.name == "$id.part" && id !in records))) {
                     Files.deleteIfExists(file.toPath())

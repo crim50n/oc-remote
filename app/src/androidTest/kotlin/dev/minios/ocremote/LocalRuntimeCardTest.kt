@@ -123,7 +123,7 @@ class LocalRuntimeCardTest {
         compose.onNodeWithText(InstrumentationRegistry.getInstrumentation().targetContext.getString(
             R.string.local_runtime_upgrade_controls_confirm, state.selected.name)).assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, commands) }
-        compose.onNodeWithText(label(R.string.local_runtime_confirm_update)).performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithText(label(R.string.local_runtime_confirm_update)).assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, commands) }
     }
     @Test fun updateUsesInstalledBranchAndNeverShowsNextActionSelector() {
@@ -146,7 +146,7 @@ class LocalRuntimeCardTest {
         compose.onNodeWithText(label(R.string.local_runtime_maintenance_needs_controls)).assertDoesNotExist()
         compose.onNodeWithText(label(R.string.local_runtime_optional_launch_scripts)).assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, runs) }
-        compose.onNodeWithText(label(R.string.local_runtime_confirm_update)).performScrollTo().performClick()
+        compose.onNodeWithText(label(R.string.local_runtime_confirm_update)).performClick()
         compose.runOnIdle { assertEquals(1, runs) }
     }
 

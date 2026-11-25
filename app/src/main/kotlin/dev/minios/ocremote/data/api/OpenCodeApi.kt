@@ -101,7 +101,7 @@ class OpenCodeApi @Inject constructor(
     }
 
     private val v2 = OpenCodeV2Api(httpClient, json, messageImageCache)
-    internal val backgroundCommandsApi by lazy { BackgroundCommandsApi(httpClient, json) }
+    internal val backgroundCommandsApi by lazy { BackgroundCommandsApi(httpClient, json, cancellationClient = transferClient) }
     internal suspend fun listSubagentJobs(conn: ServerConnection, parentSessionId: String): List<SubagentJob>? {
         if (ServerProtocolRegistry.knownProtocol(conn) != ServerProtocol.V2) return null
         return listV2SubagentJobs(httpClient, json, conn, parentSessionId)
@@ -403,11 +403,6 @@ class OpenCodeApi @Inject constructor(
     suspend fun removeSavedPermission(conn: ServerConnection, id: String) {
         check(isV2(conn)) { "Saved permissions require V2" }
         v2.removeSavedPermission(conn, id)
-    }
-
-    suspend fun usageLimits(conn: ServerConnection, directory: String? = null): dev.minios.ocremote.domain.model.UsageLimits? {
-        if (!isV2(conn)) throw UnsupportedOperationException("Usage limits are unavailable in the V1 API")
-        return v2.usageLimits(conn, directory)
     }
 
     /** V2 has a server-wide session index; V1 needs each known checkout scope. */
@@ -1440,8 +1435,9 @@ class OpenCodeApi @Inject constructor(
         answers: List<List<String>>,
         directory: String? = null,
         workspaceId: String? = null,
+        sessionId: String? = null,
     ): Boolean {
-        if (isV2(conn)) return v2.replyQuestion(conn, requestId, answers, directory)
+        if (isV2(conn)) return v2.replyQuestion(conn, requestId, answers, directory, sessionId)
         val url = "${conn.baseUrl}/question/$requestId/reply"
         val bodyJson = json.encodeToString(QuestionReplyBody.serializer(), QuestionReplyBody(answers = answers))
         val result = httpClient.post(url) {
@@ -1467,8 +1463,9 @@ class OpenCodeApi @Inject constructor(
         requestId: String,
         directory: String? = null,
         workspaceId: String? = null,
+        sessionId: String? = null,
     ): Boolean {
-        if (isV2(conn)) return v2.rejectQuestion(conn, requestId, directory)
+        if (isV2(conn)) return v2.rejectQuestion(conn, requestId, directory, sessionId)
         val url = "${conn.baseUrl}/question/$requestId/reject"
         val result = httpClient.post(url) {
             conn.authHeader?.let { header("Authorization", it) }

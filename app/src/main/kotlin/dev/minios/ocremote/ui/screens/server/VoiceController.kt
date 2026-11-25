@@ -17,6 +17,9 @@ import dev.minios.ocremote.data.voice.VoiceFault
 import dev.minios.ocremote.data.voice.VoiceDiagnostic
 import dev.minios.ocremote.data.voice.VoiceAudioOutput
 import dev.minios.ocremote.data.voice.VoiceAudioRouteControl
+import dev.minios.ocremote.data.voice.VoiceLiveClientProtocol
+import dev.minios.ocremote.data.voice.VoiceTextProblem
+import dev.minios.ocremote.data.voice.validVoiceText
 import dev.minios.ocremote.data.voice.voiceFailure
 import dev.minios.ocremote.data.voice.voiceFailureLog
 import dev.minios.ocremote.data.api.PermissionRequest
@@ -26,6 +29,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 
 enum class VoicePhase { IDLE, LOADING, CONNECTING, ACTIVE, STOPPING }
@@ -66,10 +70,16 @@ data class VoiceUiState(
     val assistantWorking: Boolean = false,
     val liveStandby: Boolean = false,
     val liveCommandsReady: Boolean = true,
+    val startTextPending: Boolean = false,
 ) {
-    // Before a call this is a local preference; during a call only an observed route is shown.
-    val canToggleSpeaker get() = phase in setOf(VoicePhase.IDLE, VoicePhase.LOADING) ||
-        phase == VoicePhase.ACTIVE && speakerAvailable
+    internal val isPreCall get() = phase == VoicePhase.IDLE || phase == VoicePhase.LOADING
+    val canToggleMute get() = isPreCall || phase == VoicePhase.ACTIVE
+    // Before a call this is a local preference; in an active call only an observed route is shown.
+    val canToggleSpeaker get() = isPreCall || phase == VoicePhase.ACTIVE && speakerAvailable
+    internal val canEditText get() = phase == VoicePhase.IDLE ||
+        phase == VoicePhase.ACTIVE && (liveCommandsReady || liveStandby) && !startTextPending
+    internal val canSubmitActiveText get() = phase == VoicePhase.ACTIVE && liveCommandsReady &&
+        !startTextPending && !textSending
     val capabilities get() = voiceRouteCapabilities(VoiceEngine.of(selected.orEmpty()), transport)
     val transports: List<String> get() {
         val model = models.firstOrNull { it.model == selected && it.available && !modelCallStatus[it.model].blocked() } ?: return emptyList()
@@ -95,7 +105,10 @@ class VoiceController(
     private var job: Job? = null
     private var catalogRevision: Long? = null
     private var observedRevision = revision()
-    private var pendingPermission: Pair<Long, Long>? = null
+    private class PendingPermission(val token: Long, val revision: Long, val text: String?)
+    private var pendingPermission: PendingPermission? = null
+    private class StartText(val call: VoiceCallIdentity, val text: String)
+    private var startText: StartText? = null
     private var codingTarget: VoiceCodingTarget? = null
     private var execution: VoiceExecutionRunner? = null
     @Volatile private var activeIdentity: VoiceCallIdentity? = null
@@ -105,40 +118,53 @@ class VoiceController(
     private val _muted = MutableStateFlow(false)
     internal val microphoneMuted = _muted.asStateFlow()
     internal val audioRoutes = VoiceAudioRouteControl()
-    // Never save a system/headset observation as the next call's speaker request.
+    // Live controls and route observations must not overwrite explicit next-call choices.
+    private var preCallMuted = false
     private var preCallSpeaker = false
     internal var textSender: ((VoiceCallIdentity, String, String) -> Boolean)? = null
+    internal var onStartTextSubmitted: ((VoiceCallIdentity) -> Unit)? = null
     private var textRequestId: String? = null
     private var appendTranscript: ((VoiceTranscriptUpdate) -> Unit)? = null
     @Volatile private var appendBackend: Pair<VoiceCallIdentity, (dev.minios.ocremote.data.voice.VoiceBackendAnswer) -> Unit>? = null
 
     fun textDraft(value: String) {
-        if (_state.value.phase == VoicePhase.ACTIVE && _state.value.liveCommandsReady &&
-            value.length <= dev.minios.ocremote.data.voice.VoiceLiveClientProtocol.MAX_UTTERANCE && '\u0000' !in value)
+        if (_state.value.canEditText && value.length <= VoiceLiveClientProtocol.MAX_UTTERANCE && '\u0000' !in value)
             _state.update { it.copy(textDraft = value, textProblem = null) }
     }
 
-    /** Main-thread action; editing and submission require the same explicitly started active call. */
-    fun sendText(): Boolean {
+    /** Manual sends cannot overtake the explicit pre-call Send awaiting this call's writer. */
+    fun sendText(): Boolean = startText == null && submitText(_state.value.textDraft)
+
+    private fun submitText(text: String): Boolean {
         val state = _state.value
         val identity = activeIdentity ?: return false
         val append = appendTranscript ?: return false
-        if (state.phase != VoicePhase.ACTIVE || !state.liveCommandsReady || state.textSending ||
-            !dev.minios.ocremote.data.voice.validVoiceText(state.textDraft)) return false
+        if (!state.canSubmitActiveText || !validVoiceText(text)) return false
         val id = "text_" + java.util.UUID.randomUUID().toString().replace("-", "")
         textRequestId = id
         _state.update { it.copy(textSending = true, textProblem = null) }
-        if (textSender?.invoke(identity, id, state.textDraft) != true) {
+        if (textSender?.invoke(identity, id, text) != true) {
             textRequestId = null
-            _state.update { it.copy(textSending = false, textProblem = dev.minios.ocremote.data.voice.VoiceTextProblem.UNAVAILABLE) }
+            _state.update { it.copy(textSending = false, textProblem = VoiceTextProblem.UNAVAILABLE) }
             return false
         }
         append(VoiceTranscriptUpdate(dev.minios.ocremote.data.voice.VoiceTranscriptRole.USER,
-            state.textDraft, dev.minios.ocremote.data.voice.VoiceTranscriptChange.FINAL,
-            itemId = id, origin = dev.minios.ocremote.data.voice.VoiceTranscriptOrigin.TEXT))
-        _state.update { it.copy(textDraft = "", textSentCount = it.textSentCount + 1) }
+            text, dev.minios.ocremote.data.voice.VoiceTranscriptChange.FINAL,
+            itemId = id, origin = dev.minios.ocremote.data.voice.VoiceTranscriptOrigin.TEXT,
+            replyInText = state.liveStandby))
+        _state.update { it.copy(textDraft = if (it.textDraft == text) "" else it.textDraft, textSentCount = it.textSentCount + 1) }
         return true
     }
+
+    /** Losing the foreground retires the pending send even if the service can retain the call. */
+    internal fun cancelStartText() {
+        if (pendingPermission?.text != null) pendingPermission = null
+        if (startText == null) return
+        startText = null
+        _state.update { it.copy(startTextPending = false) }
+    }
+
+    internal fun hasStartText(call: VoiceCallIdentity) = startText?.call == call
 
     internal fun textResult(identity: VoiceCallIdentity, result: dev.minios.ocremote.data.voice.VoiceTextResult) {
         if (identity != activeIdentity || result.id != textRequestId) return
@@ -194,10 +220,13 @@ class VoiceController(
             it.copy(playbackLimited = true) else it }
     }
     fun mute() {
-        if (_state.value.phase != VoicePhase.ACTIVE) return
-        _muted.value = !_muted.value
-        _state.update { it.copy(muted = _muted.value) }
-        if (_muted.value) _audioLevels.update { it.copy(user = 0f) }
+        val state = _state.value
+        if (!state.canToggleMute) return
+        val muted = !state.muted
+        if (state.isPreCall) preCallMuted = muted
+        _muted.value = muted
+        _state.update { it.copy(muted = muted) }
+        if (muted) _audioLevels.update { it.copy(user = 0f) }
     }
 
     internal fun executionMode(enabled: Boolean) {
@@ -236,16 +265,16 @@ class VoiceController(
     fun stop() {
         generation++
         activeIdentity = null
+        cancelStartText()
         _audioLevels.value = dev.minios.ocremote.data.voice.VoiceAudioLevels()
         textRequestId = null
         appendTranscript = null
         appendBackend = null
         _state.update { it.copy(assistantWorking = false, liveStandby = false, liveCommandsReady = true, textSending = false, textProblem =
             if (it.textSending) dev.minios.ocremote.data.voice.VoiceTextProblem.UNCERTAIN else it.textProblem) }
-        _muted.value = false
         execution?.invalidate()
         pendingPermission = null
-        _state.update { it.copy(pendingPermissions = emptyList(), pendingQuestions = emptyList(), muted = false,
+        _state.update { it.copy(pendingPermissions = emptyList(), pendingQuestions = emptyList(),
             speakerAvailable = false, headphones = false) }
         job?.let { operation ->
             _state.update { it.copy(phase = VoicePhase.STOPPING) }
@@ -286,7 +315,7 @@ class VoiceController(
         if (job == null && value.length <= 8192) { pendingPermission = null; _state.update { it.copy(instructions = value) } }
     }
     fun speaker(value: Boolean) {
-        if (_state.value.phase in setOf(VoicePhase.IDLE, VoicePhase.LOADING)) {
+        if (_state.value.isPreCall) {
             // No audio focus, microphone, routing or provider work before explicit Start.
             preCallSpeaker = value
             _state.update { it.copy(speaker = value) }
@@ -338,23 +367,29 @@ class VoiceController(
     }
 
     /** Permission result is valid only for the exact explicit Start action and configuration. */
-    fun permissionRequest(): Long? {
+    fun permissionRequest(): Long? = permissionRequest(sendDraft = false)
+
+    internal fun hasPendingPermissionRequest(): Boolean = pendingPermission != null
+
+    internal fun permissionRequest(sendDraft: Boolean): Long? {
         val state = _state.value
-        if (!state.visible || !state.canStart || !connected() || catalogRevision != revision()) return null
+        if (pendingPermission != null || !state.visible || !state.canStart || !connected() || catalogRevision != revision())
+            return null
+        val text = if (sendDraft) state.textDraft.takeIf(::validVoiceText) ?: return null else null
         if (codingTarget?.let { execution?.isCurrent(it) != true } == true) {
             _state.update { it.copy(error = VoiceFailure.Reason.PROTOCOL) }
             _state.update { it.copy(codingProblem = VoiceCodingProblem.CHANGED) }
             return null
         }
         val token = ++generation
-        pendingPermission = token to revision()
+        pendingPermission = PendingPermission(token, revision(), text)
         _state.update { it.copy(permissionDenied = false, error = null) }
         return token
     }
 
     fun permissionResult(token: Long, granted: Boolean) {
         val pending = pendingPermission ?: return
-        if (pending.first != token || pending.second != revision() || token != generation) return
+        if (pending.token != token || pending.revision != revision() || token != generation) return
         pendingPermission = null
         if (!granted) { _state.update { it.copy(permissionDenied = true) }; return }
         val state = _state.value
@@ -362,30 +397,53 @@ class VoiceController(
         val model = state.models.firstOrNull { it.model == state.selected && it.available } ?: return
         val config = revision()
         val target = codingTarget
+        val initialSpeaker = preCallSpeaker
         val identity = VoiceCallIdentity(java.util.UUID.randomUUID().toString(), token)
         val trace = VoiceTrace(VoiceStage.CALL_SETUP)
         activeIdentity = identity
+        startText = pending.text?.let { StartText(identity, it) }
         fun current() = activeIdentity == identity && generation == token && revision() == config &&
             connected() && _state.value.visible
-        _muted.value = false
+        // Publish the input gate before the media operation can open either transport.
+        _muted.value = preCallMuted
         _state.update { it.copy(phase = VoicePhase.CONNECTING, transcript = emptyList(), backendAnswers = emptyList(),
             error = null, codingProblem = null,
             callGeneration = token, textSentCount = 0,
             playbackLimited = false, textSending = false, textProblem = null, assistantWorking = false,
             liveStandby = false, liveCommandsReady = true,
-            muted = false, speakerAvailable = false, headphones = false) }
+            muted = preCallMuted, speaker = initialSpeaker, speakerAvailable = false, headphones = false,
+            startTextPending = startText != null) }
+        fun finishCall(owner: Job) {
+            // stop() advances generation while audio teardown is still in progress. Release
+            // only this operation's state, without letting stale cleanup touch a newer call.
+            if (job !== owner) return
+            execution?.invalidate()
+            activeIdentity = null
+            _audioLevels.value = dev.minios.ocremote.data.voice.VoiceAudioLevels()
+            textRequestId = null
+            appendTranscript = null
+            appendBackend = null
+            startText = null
+            job = null
+            _muted.value = preCallMuted
+            _state.update { it.copy(phase = VoicePhase.IDLE, muted = preCallMuted, speaker = preCallSpeaker,
+                speakerAvailable = false, headphones = false, pendingPermissions = emptyList(),
+                pendingQuestions = emptyList(), textSending = false, assistantWorking = false,
+                liveStandby = false, liveCommandsReady = true, startTextPending = false,
+                textProblem = if (it.textSending) VoiceTextProblem.UNCERTAIN else it.textProblem) }
+        }
         val operation = scope.launch(trace, start = CoroutineStart.LAZY) {
             val owner = currentCoroutineContext().job
             try {
                 coroutineScope {
                     val routeObservation = launch {
                         audioRoutes.state.collect { route ->
-                            if (current()) _state.update { it.copy(
-                                // The initial empty observer emission is not a rejected choice.
-                                speaker = if (it.phase == VoicePhase.CONNECTING && route.output == VoiceAudioOutput.UNKNOWN)
-                                    it.speaker else route.output == VoiceAudioOutput.SPEAKER,
-                                speakerAvailable = route.canToggle, headphones = route.output == VoiceAudioOutput.EXTERNAL,
-                            ) }
+                            _state.update {
+                                if (current() && it.phase == VoicePhase.ACTIVE) it.copy(
+                                    speaker = route.output == VoiceAudioOutput.SPEAKER,
+                                    speakerAvailable = route.canToggle, headphones = route.output == VoiceAudioOutput.EXTERNAL,
+                                ) else it
+                            }
                         }
                     }
                     val watchdog = launch {
@@ -397,10 +455,15 @@ class VoiceController(
                         val ready = {
                             if (current()) {
                                 watchdog.cancel()
-                                val route = audioRoutes.state.value
-                                _state.update { it.copy(phase = VoicePhase.ACTIVE,
-                                    speaker = route.output == VoiceAudioOutput.SPEAKER, speakerAvailable = route.canToggle, headphones = route.output == VoiceAudioOutput.EXTERNAL,
-                                    modelCallStatus = it.modelCallStatus + (model.model to VoiceModelCallStatus.CONNECTED)) }
+                                _state.update {
+                                    if (!current() || it.phase != VoicePhase.CONNECTING) it else {
+                                        val route = audioRoutes.state.value
+                                        it.copy(phase = VoicePhase.ACTIVE,
+                                            speaker = route.output == VoiceAudioOutput.SPEAKER,
+                                            speakerAvailable = route.canToggle, headphones = route.output == VoiceAudioOutput.EXTERNAL,
+                                            modelCallStatus = it.modelCallStatus + (model.model to VoiceModelCallStatus.CONNECTED))
+                                    }
+                                }
                             }
                         }
                         val history = dev.minios.ocremote.data.voice.VoiceTranscript()
@@ -423,51 +486,51 @@ class VoiceController(
                                 }
                             }
                         }
-                        if (target == null) {
-                            call(model, state.transport, state.instructions, state.speaker, ::current, ready, transcript)
-                        } else {
-                            val runner = execution ?: throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
-                            runner.run(VoiceExecutionCall(target, identity, model, state.transport, state.instructions,
-                                state.speaker, ::current, ready, transcript,
-                                { event ->
-                                    if (current() && event.call == identity && event.serverId == target.serverId &&
-                                        event.sessionId == target.sessionId)
-                                        _state.update { it.copy(pendingPermissions = event.requests.permissions,
-                                            pendingQuestions = event.requests.questions) }
-                                },
-                                { scope.launch { if (current()) stop() } }))
+                        val sendOnReady = startText?.takeIf { it.call == identity }?.let { queued ->
+                            launch {
+                                // Readiness may originate off Main or follow the ACTIVE transition.
+                                _state.first { it.phase == VoicePhase.ACTIVE && it.liveCommandsReady }
+                                if (current() && startText === queued) {
+                                    cancelStartText() // One attempt, even when enqueue fails or ACK is lost.
+                                    if (submitText(queued.text)) onStartTextSubmitted?.invoke(identity)
+                                }
+                            }
                         }
+                        try {
+                            if (target == null) {
+                                call(model, state.transport, state.instructions, initialSpeaker, ::current, ready, transcript)
+                            } else {
+                                val runner = execution ?: throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)
+                                runner.run(VoiceExecutionCall(target, identity, model, state.transport, state.instructions,
+                                    initialSpeaker, ::current, ready, transcript,
+                                    { event ->
+                                        if (current() && event.call == identity && event.serverId == target.serverId &&
+                                            event.sessionId == target.sessionId)
+                                            _state.update { it.copy(pendingPermissions = event.requests.permissions,
+                                                pendingQuestions = event.requests.questions) }
+                                    },
+                                    { scope.launch { if (current()) stop() } }))
+                            }
+                        } finally { sendOnReady?.cancel() }
                     } finally { watchdog.cancel(); routeObservation.cancel() }
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { failure(e, ::current, trace, identity.id, state.credentialSource,
                 VoiceEngine.of(model.model), state.transport, target != null) }
-            finally {
-                // stop() advances generation while audio teardown is still in progress. Release
-                // only this operation's state, without letting stale cleanup touch a newer call.
-                if (job === owner) {
-                    execution?.invalidate()
-                    activeIdentity = null
-                    _audioLevels.value = dev.minios.ocremote.data.voice.VoiceAudioLevels()
-                    textRequestId = null
-                    appendTranscript = null
-                    appendBackend = null
-                    job = null
-                    _muted.value = false
-                    _state.update { it.copy(phase = VoicePhase.IDLE, muted = false, speaker = preCallSpeaker, speakerAvailable = false, headphones = false,
-                        pendingPermissions = emptyList(), pendingQuestions = emptyList(), textSending = false, assistantWorking = false,
-                        liveStandby = false, liveCommandsReady = true,
-                        textProblem = if (it.textSending) dev.minios.ocremote.data.voice.VoiceTextProblem.UNCERTAIN else it.textProblem) }
-                }
-            }
+            finally { finishCall(owner) }
         }
         job = operation
+        // If End/ON_STOP cancels an admitted permission result before the dispatched body
+        // starts, its finally block cannot run. Still restore the owner's idle draft/settings.
+        operation.invokeOnCompletion { cause ->
+            if (cause is CancellationException) scope.launch { finishCall(operation) }
+        }
         operation.start()
     }
 
     fun notificationsDenied(token: Long) {
         val pending = pendingPermission ?: return
-        if (pending.first != token || pending.second != revision() || token != generation) return
+        if (pending.token != token || pending.revision != revision() || token != generation) return
         pendingPermission = null
         _state.update { it.copy(error = VoiceFailure.Reason.NOTIFICATIONS_REQUIRED) }
     }

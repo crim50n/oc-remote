@@ -28,7 +28,7 @@ class VoiceComposerControllerTest {
         controller.open(); runCurrent()
         controller.textDraft("Проверь сессию, не меняя файлы.")
         assertFalse(controller.sendText()); assertEquals(0, calls); assertTrue(sent.isEmpty())
-        assertEquals("", controller.state.value.textDraft)
+        assertEquals("Проверь сессию, не меняя файлы.", controller.state.value.textDraft)
         controller.permissionResult(controller.permissionRequest()!!, true); runCurrent()
         controller.textDraft("Проверь сессию, не меняя файлы.")
         assertTrue(controller.sendText()); assertFalse(controller.sendText())
@@ -106,8 +106,8 @@ class VoiceComposerControllerTest {
         controller.assistantWorking(identity,true)
         assertEquals(dev.minios.ocremote.data.voice.VoiceAudioLevels(),controller.audioLevels.value)
         assertFalse(controller.state.value.assistantWorking)
-        controller.textDraft("Must not edit after End")
-        assertEquals("",controller.state.value.textDraft)
+        controller.textDraft("Prepare the next call")
+        assertEquals("Prepare the next call", controller.state.value.textDraft)
         controller.close();runCurrent()
     }
 

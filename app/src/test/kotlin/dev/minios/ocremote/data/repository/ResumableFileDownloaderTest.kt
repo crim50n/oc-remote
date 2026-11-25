@@ -32,6 +32,16 @@ class ResumableFileDownloaderTest {
     private val json = NetworkModule.provideJson()
     private val bytes = ByteArray(512 * 1024 + 73) { (it * 31 + 7).toByte() }
 
+    @Test fun unreadableSpoolDirectoryIsNotTreatedAsAnEmptyCatalogue() {
+        val folder = temporary.newFolder()
+        val store = ResumableDownloadStore(object : File(folder.path) {
+            override fun listFiles(): Array<File>? = null
+        }, json)
+        assertThrows(IOException::class.java) { store.load() }
+        assertThrows(IOException::class.java) { store.load() }
+        assertTrue(ResumableDownloadStore(folder, json).load().isEmpty())
+    }
+
     @Test fun droppedSocketRestoresCommittedPrefixAndResumesOnlyTheMissingBytes() = runBlocking {
         fixture { endpoint, store, id, source ->
             dropFirst(endpoint, store, id, source)

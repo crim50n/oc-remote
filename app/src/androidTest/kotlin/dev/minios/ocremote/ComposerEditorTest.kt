@@ -16,6 +16,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import android.graphics.Rect
+import android.graphics.Bitmap
 import android.util.Log
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -26,10 +27,12 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.espresso.Espresso
 import dev.minios.ocremote.ui.screens.chat.ComposerExpandButton
 import dev.minios.ocremote.ui.screens.chat.FullScreenComposerEditor
+import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.After
+import java.io.File
 
 /** Shared value/selection, real full-window editor; no chat server, recognizer or send operation. */
 class ComposerEditorTest {
@@ -83,8 +86,9 @@ class ComposerEditorTest {
 
     @Test fun clearedTextDoesNotDismissAnEditorOrLoseItsCurrentValue() {
         var value by mutableStateOf(TextFieldValue("draft"))
+        var amoled by mutableStateOf(false)
         compose.setContent {
-            MaterialTheme {
+            OpenCodeTheme(darkTheme = amoled, amoledDark = amoled) {
                 var expanded by remember { mutableStateOf(false) }
                 ComposerExpandButton(value.text) { expanded = true }
                 if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
@@ -93,9 +97,27 @@ class ComposerEditorTest {
         compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
         compose.onNodeWithTag("composer_fullscreen_text").performTextClearance()
         compose.onNodeWithTag("composer_fullscreen_text").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.chat_input_hint)).assertIsDisplayed()
+        captureDraftEditor("light")
+        compose.runOnIdle { amoled = true }
+        captureDraftEditor("amoled")
         compose.onNodeWithContentDescription(text(R.string.composer_collapse)).performClick()
         compose.onNodeWithContentDescription(text(R.string.composer_expand)).assertDoesNotExist()
         compose.runOnIdle { assertEquals("", value.text) }
+    }
+
+    private fun captureDraftEditor(theme: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureComposerUi") != "true") return
+        compose.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            File(instrumentation.targetContext.cacheDir, "chat-composer-editor-$theme.png").outputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     @Test fun touchSelectedWordRetainsSelectionWhenCollapsingAndReopening() {

@@ -47,7 +47,7 @@ import dev.minios.ocremote.ui.screens.chat.conversationBubbleBorder
 import dev.minios.ocremote.ui.screens.chat.conversationBubblePadding
 import dev.minios.ocremote.ui.screens.chat.conversationBodyMetrics
 
-/** One spoken conversation with optional final answers grouped by their original user request. */
+/** Voice and typed replies, with optional backend details grouped by their original request. */
 @Composable
 internal fun VoiceTranscriptMessages(
     messages: List<VoiceTranscriptMessage>,
@@ -58,9 +58,9 @@ internal fun VoiceTranscriptMessages(
     showBackendAnswers: Boolean = false,
     onAnswerInteraction: () -> Unit = {},
 ) {
-    val metrics = conversationBodyMetrics(fontSize)
     val displayedMessages = visibleVoiceTranscript(messages)
-    val answers = if (showBackendAnswers) backendAnswers.filter { it.text.isNotBlank() } else emptyList()
+    val answers = backendAnswers.filter { it.text.isNotBlank() }
+    val textReplies = answers.filter { it.replyInText }.groupBy { it.requestMessageId }
     val requestGroupEnds = buildMap<Long, Long> {
         var requestMessageId: Long? = null
         displayedMessages.forEach { message ->
@@ -68,29 +68,18 @@ internal fun VoiceTranscriptMessages(
             requestMessageId?.let { put(it, message.id) }
         }
     }
-    val supplemental = answers.groupBy { answer -> answer.requestMessageId?.let(requestGroupEnds::get) }
+    val supplemental = if (showBackendAnswers) answers.filterNot { it.replyInText }
+        .groupBy { answer -> answer.requestMessageId?.let(requestGroupEnds::get) } else emptyMap()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
         displayedMessages.forEach { message ->
             key(message.id) {
-                val user = message.role == VoiceTranscriptRole.USER
-                Surface(
-                    modifier = Modifier.fillMaxWidth().testTag("voiceTranscriptMessage-${message.id}")
-                        .semantics(mergeDescendants = true) {},
-                    shape = conversationBubbleShape(user), color = conversationBubbleColor(user),
-                    border = conversationBubbleBorder(user), contentColor = conversationBubbleTextColor(user), tonalElevation = 0.dp,
-                ) {
-                    Column(Modifier.padding(conversationBubblePadding(user, compact)),
-                        verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.Start) {
-                        SelectionContainer {
-                            Text(message.text.trim(), style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = metrics.first, lineHeight = metrics.second))
-                        }
-                        Text(stringResource(if (user) R.string.voice_transcript_user else R.string.voice_transcript_assistant),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = conversationBubbleTextColor(user).copy(alpha = 0.55f))
-                    }
-                }
+                VoiceConversationMessage(message.text.trim(), message.role == VoiceTranscriptRole.USER,
+                    fontSize, compact, Modifier.testTag("voiceTranscriptMessage-${message.id}"))
             }
+            textReplies[message.id].orEmpty().forEach { reply -> key(reply.requestId) {
+                VoiceConversationMessage(reply.text, false, fontSize, compact,
+                    Modifier.testTag("voiceTextReply-${reply.requestId}"))
+            } }
             supplemental[message.id].orEmpty().forEach { answer -> key(answer.requestId) {
                 VoiceBackendAnswer(answer, fontSize, requestAnchored = true,
                     onAnswerInteraction = onAnswerInteraction)
@@ -101,6 +90,30 @@ internal fun VoiceTranscriptMessages(
             VoiceBackendAnswer(answer, fontSize, requestAnchored = false,
                 onAnswerInteraction = onAnswerInteraction)
         } }
+    }
+}
+
+@Composable
+private fun VoiceConversationMessage(
+    text: String, user: Boolean, fontSize: String, compact: Boolean, modifier: Modifier,
+) {
+    val metrics = conversationBodyMetrics(fontSize)
+    Surface(
+        modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        shape = conversationBubbleShape(user), color = conversationBubbleColor(user),
+        border = conversationBubbleBorder(user), contentColor = conversationBubbleTextColor(user),
+        tonalElevation = 0.dp,
+    ) {
+        Column(Modifier.padding(conversationBubblePadding(user, compact)),
+            verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.Start) {
+            SelectionContainer {
+                Text(text, style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = metrics.first, lineHeight = metrics.second))
+            }
+            Text(stringResource(if (user) R.string.voice_transcript_user else R.string.voice_transcript_assistant),
+                style = MaterialTheme.typography.labelSmall,
+                color = conversationBubbleTextColor(user).copy(alpha = 0.55f))
+        }
     }
 }
 

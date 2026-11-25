@@ -1,19 +1,22 @@
 package dev.minios.ocremote
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.ui.screens.chat.ComposerDictation
-import dev.minios.ocremote.ui.screens.chat.ComposerAction
 import dev.minios.ocremote.ui.screens.chat.composerAction
-import dev.minios.ocremote.ui.screens.chat.composerUsesDictationAction
+import dev.minios.ocremote.ui.screens.chat.composerSendEnabled
 import dev.minios.ocremote.ui.screens.chat.DictationBackend
 import dev.minios.ocremote.ui.screens.chat.DictationMicButton
 import dev.minios.ocremote.ui.screens.chat.DictationPhase
@@ -66,9 +69,10 @@ class DictationMicButtonTest {
         f: Fixture,
         enabled: () -> Boolean = { true },
         visible: () -> Boolean = { true },
-        singleActionSlot: Boolean = false,
+        showPrimaryAction: Boolean = false,
         hasAttachments: () -> Boolean = { false },
         toggleMode: Boolean = false,
+        moveMicDuringHold: Boolean = false,
     ) {
         compose.setContent {
             MaterialTheme {
@@ -76,10 +80,7 @@ class DictationMicButtonTest {
                     val state by f.controller.state.collectAsState()
                     var held by remember { mutableStateOf(false) }
                     val action = composerAction(false, false, f.draft.text.isNotBlank() || hasAttachments(), false)
-                    val useMic = !singleActionSlot || composerUsesDictationAction(
-                        action, f.draft.text, hasAttachments(), false, false, state.phase, held,
-                    )
-                    if (useMic) {
+                    Row(Modifier.offset(y = if (moveMicDuringHold && held) 144.dp else 0.dp)) {
                         DictationMicButton(
                             state = state,
                             enabled = enabled(),
@@ -99,9 +100,13 @@ class DictationMicButtonTest {
                             onAccessibilityCancel = { f.controller.cancel(); true },
                             onHoldChange = { held = it },
                         )
-                    } else {
-                        IconButton(onClick = { f.sends++ }, enabled = action == ComposerAction.SEND) {
-                            Icon(Lucide.SendHorizontal, text(R.string.chat_send))
+                        if (showPrimaryAction) {
+                            IconButton(
+                                onClick = { f.sends++ },
+                                enabled = composerSendEnabled(action, state.phase, held),
+                            ) {
+                                Icon(Lucide.SendHorizontal, text(R.string.chat_send))
+                            }
                         }
                     }
                 }
@@ -141,6 +146,26 @@ class DictationMicButtonTest {
             assertEquals(1, f.backends.single().closes)
             f.backends.single().listener.final("cancelled")
             assertEquals(0, f.commits)
+        }
+    }
+
+    @Test fun stationaryFingerKeepsRecordingWhenButtonMovesAwayLikeAfterImeDismissal() {
+        val f = Fixture()
+        content(f, moveMicDuringHold = true)
+        val originalPoint = mic().fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(originalPoint) }
+        assertFalse(mic().fetchSemanticsNode().boundsInRoot.contains(originalPoint))
+        compose.onRoot().performTouchInput { moveTo(originalPoint + Offset(1f, 0f)) }
+        compose.runOnIdle {
+            assertEquals(DictationPhase.LISTENING, f.controller.state.value.phase)
+            assertEquals(0, f.backends.single().closes)
+        }
+        compose.onRoot().performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(1, f.backends.single().stops)
+            f.backends.single().listener.final("speech")
+            assertEquals(1, f.commits)
+            assertEquals(0, f.sends)
         }
     }
 
@@ -235,14 +260,14 @@ class DictationMicButtonTest {
         }
     }
 
-    @Test fun singleSlotKeepsHeldMicThroughDraftUpdatesAndFinalizationThenShowsSend() {
+    @Test fun heldMicStaysVisibleAndBlocksSendUntilFinalization() {
         val f = Fixture().also { it.draft = TextFieldValue("") }
-        content(f, singleActionSlot = true)
-        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertDoesNotExist()
+        content(f, showPrimaryAction = true)
+        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsNotEnabled()
         mic().performTouchInput { down(center) }
         compose.runOnIdle { f.draft = TextFieldValue("typed ", TextRange(6)) }
         mic().assertIsDisplayed().performTouchInput { up() }
-        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(1, f.backends.single().stops)
             f.backends.single().listener.final("spoken")
@@ -250,20 +275,20 @@ class DictationMicButtonTest {
             assertEquals(1, f.commits)
             assertEquals(0, f.sends)
         }
-        mic().assertDoesNotExist()
+        mic().assertIsDisplayed()
         compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, f.sends) }
     }
 
     @Test fun synchronousEarlyFinalCannotDisposeThePhysicalHoldOrBecomeAnAccidentalSend() {
         val f = Fixture().also { it.draft = TextFieldValue("") }
-        content(f, singleActionSlot = true)
+        content(f, showPrimaryAction = true)
         mic().performTouchInput { down(center) }
         compose.runOnIdle { f.backends.single().listener.final("early final") }
         mic().assertIsDisplayed()
-        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsNotEnabled()
         mic().performTouchInput { up() }
-        mic().assertDoesNotExist()
+        mic().assertIsDisplayed()
         compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(0, f.sends)
@@ -272,24 +297,24 @@ class DictationMicButtonTest {
         }
     }
 
-    @Test fun deletingTextRestoresMicButAttachmentOnlyDraftKeepsSend() {
+    @Test fun micStaysVisibleWithTextAndAttachmentOnlyDrafts() {
         val f = Fixture().also { it.draft = TextFieldValue("") }
         var attachments by mutableStateOf(false)
-        content(f, singleActionSlot = true, hasAttachments = { attachments })
+        content(f, showPrimaryAction = true, hasAttachments = { attachments })
         mic().assertIsDisplayed()
         compose.runOnIdle { f.draft = TextFieldValue("message") }
-        mic().assertDoesNotExist()
+        mic().assertIsDisplayed()
         compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsEnabled()
         compose.runOnIdle { f.draft = TextFieldValue("") }
         mic().assertIsDisplayed()
         compose.runOnIdle { attachments = true }
-        mic().assertDoesNotExist()
+        mic().assertIsDisplayed()
         compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsEnabled()
     }
 
     @Test fun toggleTapStartsThenStopsWithoutSendingAndKeepsMicThroughPartialAndDraftChanges() {
         val f = Fixture().also { it.draft = TextFieldValue("") }
-        content(f, singleActionSlot = true, toggleMode = true)
+        content(f, showPrimaryAction = true, toggleMode = true)
         toggleMic().performTouchInput { down(center) }
         compose.runOnIdle { assertTrue(f.backends.isEmpty()) }
         toggleMic().performTouchInput { up() }
@@ -299,7 +324,7 @@ class DictationMicButtonTest {
             f.backends.single().listener.partial("preview")
             f.draft = TextFieldValue("typed ", TextRange(6))
         }
-        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsNotEnabled()
         toggleMic().performTouchInput { click() }
         compose.runOnIdle {
             assertEquals(1, f.backends.single().stops)
@@ -307,14 +332,14 @@ class DictationMicButtonTest {
             assertEquals("typed ", f.draft.text)
         }
         toggleMic().assertIsDisplayed()
-        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsNotEnabled()
         compose.runOnIdle {
             f.backends.single().listener.final("spoken")
             assertEquals("typed spoken", f.draft.text)
             assertEquals(1, f.commits)
             assertEquals(0, f.sends)
         }
-        toggleMic().assertDoesNotExist()
+        toggleMic().assertIsDisplayed()
         compose.onNodeWithContentDescription(text(R.string.chat_send)).assertIsDisplayed()
     }
 
@@ -337,7 +362,7 @@ class DictationMicButtonTest {
 
     @Test fun toggleFinalBetweenSecondDownAndUpDoesNotRestartOrSend() {
         val f = Fixture().also { it.draft = TextFieldValue("") }
-        content(f, singleActionSlot = true, toggleMode = true)
+        content(f, showPrimaryAction = true, toggleMode = true)
         toggleMic().performTouchInput { click() }
         toggleMic().performTouchInput { down(center) }
         compose.runOnIdle { f.backends.single().listener.final("early") }

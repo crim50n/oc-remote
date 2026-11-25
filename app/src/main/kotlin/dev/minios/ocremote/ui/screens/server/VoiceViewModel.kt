@@ -69,7 +69,9 @@ class VoiceViewModel @Inject constructor(
     fun changeSetup() = owner.changeSetup()
     fun finishSetup(onFinished: () -> Unit = {}) = owner.finishSetup(onFinished)
     fun end() = owner.end()
-    fun requestStart(onPermission: (Long) -> Unit) = owner.requestStart(onPermission)
+    fun requestStart(onPermission: (Long) -> Unit) = owner.requestStart(sendDraft = false, onPermission = onPermission)
+    internal fun requestStartWithText(onPermission: (Long) -> Unit) =
+        owner.requestStart(sendDraft = true, onPermission = onPermission)
     fun permissionResult(token: Long, granted: Boolean) = owner.permissionResult(token, granted)
     fun notificationsDenied(token: Long) = owner.controller.notificationsDenied(token)
     fun modelReady() = owner.modelReady()
