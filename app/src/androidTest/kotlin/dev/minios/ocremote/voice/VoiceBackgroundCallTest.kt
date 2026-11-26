@@ -12,6 +12,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import dagger.hilt.android.EntryPointAccessors
 import dev.minios.ocremote.MainActivity
 import dev.minios.ocremote.R
@@ -35,7 +37,7 @@ class VoiceBackgroundCallTest {
     private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).use {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText()
     }
-    private suspend fun waitUntil(stage: String, predicate: () -> Boolean) {
+    private suspend fun waitUntil(stage: String, predicate: suspend () -> Boolean) {
         val reached = withTimeoutOrNull(15_000) {
             while (!predicate()) delay(50)
             true
@@ -136,9 +138,15 @@ class VoiceBackgroundCallTest {
             stillCapturing("Activity ON_STOP")
             scenario.moveToState(Lifecycle.State.RESUMED)
             scenario.recreate()
+            lateinit var recreatedActivity: MainActivity
+            scenario.onActivity { recreatedActivity = it }
+            // ActivityScenario.state cannot represent the transient AndroidX RESTARTED stage.
+            suspend fun activityAt(stage: Stage) = withContext(Dispatchers.Main.immediate) {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stage).any { it === recreatedActivity }
+            }
             stillCapturing("Activity recreation")
             shell("input keyevent 3")
-            waitUntil("Home") { scenario.state == Lifecycle.State.CREATED }
+            waitUntil("Home") { activityAt(Stage.STOPPED) }
             stillCapturing("Home / another window")
             shell("input keyevent 223")
             waitUntil("screen off") { !power.isInteractive }
@@ -159,17 +167,17 @@ class VoiceBackgroundCallTest {
                         android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
                 }.toBundle() else null
             notification()!!.contentIntent.send(context, 0, null, null, null, null, options)
-            waitUntil("return through the call notification") { scenario.state == Lifecycle.State.RESUMED }
+            waitUntil("return through the call notification") { activityAt(Stage.RESUMED) }
             assertEquals("Notification returned to the same call", originalCall, runtime.state.value!!.id)
             stillCapturing("return through notification")
 
             // Re-entering through the same ongoing notification a second time should neither
             // create new media nor release the original microphone foreground service.
             shell("input keyevent 3")
-            waitUntil("second Home") { scenario.state == Lifecycle.State.CREATED }
+            waitUntil("second Home") { activityAt(Stage.STOPPED) }
             stillCapturing("second Home before notification")
             notification()!!.contentIntent.send(context, 0, null, null, null, null, options)
-            waitUntil("second notification entry") { scenario.state == Lifecycle.State.RESUMED }
+            waitUntil("second notification entry") { activityAt(Stage.RESUMED) }
             assertEquals("Repeated notification retained call identity", originalCall, runtime.state.value!!.id)
             stillCapturing("second notification entry")
 
