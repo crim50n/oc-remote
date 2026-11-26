@@ -1,13 +1,16 @@
 package dev.minios.ocremote.chat
 
+import android.app.Activity
 import android.content.Context
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager as AndroidClipboardManager
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -18,7 +21,11 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputContentInfo
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -67,6 +74,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.ViewCompat.getWindowInsetsController
 import androidx.core.content.FileProvider
+import androidx.core.app.ActivityOptionsCompat
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -108,7 +116,8 @@ import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.SessionStatus
 import dev.minios.ocremote.domain.model.SseEvent
-import dev.minios.ocremote.ui.screens.chat.ChatScreen
+import dev.minios.ocremote.ui.screens.chat.ChatRoute
+import dev.minios.ocremote.ui.screens.chat.ChatSharedAttachmentDelivery
 import dev.minios.ocremote.ui.screens.chat.ChatUiState
 import dev.minios.ocremote.ui.screens.chat.ChatViewModel
 import dev.minios.ocremote.ui.screens.chat.PendingInboxDelivery
@@ -151,7 +160,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Native ChatScreen -> real ChatViewModel -> production REST/SSE/OkHttp -> loopback V2 peer.
+ * Native ChatRoute -> real ChatViewModel -> production REST/SSE/OkHttp -> loopback V2 peer.
  * The small collector below replaces connection-service orchestration, not the API or reducer.
  * Loss is a real close of the established SSE TCP socket, with REST deliberately still online.
  * This does not claim coverage of service backoff, Android connectivity loss or process death.
@@ -177,7 +186,7 @@ class NativeChatPathRegressionTest {
             compose.setContent {
                 val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
                 OpenCodeTheme(darkTheme = amoled.value, dynamicColor = false, amoledDark = amoled.value) {
-                    if (visible.value) ChatScreen(
+                    if (visible.value) ChatRoute(
                         onNavigateBack = {},
                         isServerConnected = fixture.server.id in connected,
                         onConnectServer = fixture::connectSse,
@@ -245,6 +254,282 @@ class NativeChatPathRegressionTest {
     }
 
     @Test
+    fun sendWaitsForPersistedAttachmentRestoration() {
+        val first = temporaryChatDocument()
+        val held = HeldChatDocument(InstrumentationRegistry.getInstrumentation().targetContext)
+        val draftUris = listOf(chatDocumentUri(first), held.uri).map(Uri::toString)
+        val fixture = Fixture(initialAttachmentUris = draftUris)
+        val visible = mutableStateOf(true)
+        try {
+            fixture.start()
+            configureComposerActivity()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                    if (visible.value) ChatRoute(
+                        onNavigateBack = {},
+                        isServerConnected = fixture.server.id in connected,
+                        onConnectServer = fixture::connectSse,
+                        viewModel = fixture.vm,
+                    )
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            fixture.awaitReady()
+            compose.waitUntil(TIMEOUT_MS) { held.isOpenRequested() }
+            val send = compose.onNodeWithContentDescription(label(R.string.chat_send))
+            send.assertDoesNotExist()
+            assertEquals(draftUris, fixture.vm.draftAttachmentUris.value)
+            assertEquals(0, fixture.promptWrites())
+
+            // A changed draft cancels the old restore. The canceled Binder read is still held;
+            // it must not keep Send blocked after the current draft is ready.
+            compose.runOnIdle { fixture.vm.removeDraftAttachment(1) }
+            compose.waitUntil(TIMEOUT_MS) {
+                compose.onAllNodesWithContentDescription(label(R.string.chat_send)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(first.name).assertIsDisplayed()
+            compose.onNodeWithText("held-attachment.txt").assertDoesNotExist()
+
+            compose.runOnIdle { fixture.vm.addDraftAttachment(held.uri.toString()) }
+            send.assertDoesNotExist()
+            held.release()
+            compose.waitUntil(TIMEOUT_MS) {
+                compose.onAllNodesWithContentDescription(label(R.string.chat_send)).fetchSemanticsNodes().isNotEmpty()
+            }
+            send.assertIsDisplayed()
+            compose.onNodeWithText("held-attachment.txt").assertIsDisplayed()
+            assertEquals(draftUris, fixture.vm.draftAttachmentUris.value)
+            assertEquals(0, fixture.promptWrites())
+        } finally {
+            held.release()
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally {
+                fixture.close()
+                held.close()
+                first.delete()
+            }
+        }
+    }
+
+    @Test
+    fun systemPickerCancelKeepsDraftAndSelectionImportsWithoutSending() {
+        val fixture = Fixture()
+        val visible = mutableStateOf(true)
+        val file = temporaryChatDocument()
+        val owner = ChatPickerRegistry(InstrumentationRegistry.getInstrumentation().targetContext)
+        val held = HeldChatDocument(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            fixture.start()
+            configureComposerActivity()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                        if (visible.value) ChatRoute(
+                            onNavigateBack = {},
+                            isServerConnected = fixture.server.id in connected,
+                            onConnectServer = fixture::connectSse,
+                            viewModel = fixture.vm,
+                        )
+                    }
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            fixture.awaitReady()
+            val original = fixture.vm.draftText.value
+            val send = compose.onNodeWithContentDescription(label(R.string.chat_send)).assertIsDisplayed()
+            fun pick(labelResource: Int) {
+                compose.onNodeWithContentDescription(label(R.string.chat_attach)).performClick()
+                compose.onNodeWithText(label(labelResource)).performScrollTo().performClick()
+            }
+            for ((labelResource, expectedAction) in listOf(
+                R.string.chat_attach_photo to Intent.ACTION_GET_CONTENT,
+                R.string.chat_attach_device_file to Intent.ACTION_OPEN_DOCUMENT,
+            )) {
+                pick(labelResource)
+                send.assertDoesNotExist()
+                compose.runOnIdle {
+                    assertEquals(expectedAction, owner.launchedIntent.action)
+                    owner.finish(emptyList())
+                    assertTrue(fixture.vm.draftAttachmentUris.value.isEmpty())
+                    assertEquals(original, fixture.vm.draftText.value)
+                }
+                send.assertIsDisplayed()
+            }
+            pick(R.string.chat_attach_device_file)
+            val uri = chatDocumentUri(file)
+            compose.runOnIdle { owner.finish(listOf(uri, held.uri)) }
+            compose.waitUntil(TIMEOUT_MS) { held.isOpenRequested() }
+            compose.runOnIdle { assertEquals(listOf(uri.toString()), fixture.vm.draftAttachmentUris.value) }
+            composer().assertTextEquals(original)
+            send.assertDoesNotExist()
+            assertEquals(0, fixture.promptWrites())
+
+            held.release()
+            compose.waitUntil(TIMEOUT_MS) { fixture.vm.draftAttachmentUris.value == listOf(uri, held.uri).map(Uri::toString) }
+            send.assertIsDisplayed()
+            compose.onNodeWithText(file.name).assertIsDisplayed()
+            composer().assertTextEquals(original)
+            assertEquals(0, fixture.promptWrites())
+            assertTrue(fixture.peer.requests.none { it.method == "POST" })
+        } finally {
+            held.release()
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally {
+                fixture.close()
+                held.close()
+                file.delete()
+            }
+        }
+    }
+
+    @Test
+    fun shareAcknowledgesEachUriOnceAndOnlyPopulatesTheDraft() {
+        val fixture = Fixture()
+        val accepted = temporaryChatDocument()
+        val rejected = temporaryChatDocument(suffix = ".bin")
+        val held = HeldChatDocument(InstrumentationRegistry.getInstrumentation().targetContext)
+        val validUris = listOf(chatDocumentUri(accepted), held.uri)
+        val uris = validUris + chatDocumentUri(rejected)
+        val pending = mutableStateOf(uris)
+        val visible = mutableStateOf(true)
+        val acknowledged = mutableListOf<Uri>()
+        var consumed = 0
+        val handingOff = mutableStateOf(false)
+        try {
+            fixture.start()
+            configureComposerActivity()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                    if (visible.value) ChatRoute(
+                        onNavigateBack = {},
+                        isServerConnected = fixture.server.id in connected,
+                        onConnectServer = fixture::connectSse,
+                        viewModel = fixture.vm,
+                        share = if (!handingOff.value) null else ChatSharedAttachmentDelivery(
+                            id = "share-fixture",
+                            uris = pending.value,
+                            onHandled = { uri ->
+                                acknowledged += uri
+                                pending.value = pending.value - uri
+                            },
+                            onConsumed = {
+                                consumed++
+                                handingOff.value = false
+                            },
+                        ),
+                    )
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            fixture.awaitReady()
+            val original = fixture.vm.draftText.value
+            val send = compose.onNodeWithContentDescription(label(R.string.chat_send)).assertIsDisplayed()
+            compose.runOnIdle { handingOff.value = true }
+            // Mutating snapshot state does not mean the Share effect has started. Drive Compose
+            // while waiting for the real Binder open rather than blocking the test on the provider.
+            compose.waitUntil(TIMEOUT_MS) { held.isOpenRequested() }
+            compose.runOnIdle {
+                assertEquals(validUris.take(1), acknowledged)
+                assertEquals(validUris.take(1).map(Uri::toString), fixture.vm.draftAttachmentUris.value)
+                assertEquals(uris.drop(1), pending.value)
+                assertEquals(0, consumed)
+            }
+            composer().assertTextEquals(original)
+            send.assertDoesNotExist()
+
+            held.release()
+            compose.waitUntil(TIMEOUT_MS) {
+                compose.onAllNodesWithText(compose.activity.getString(R.string.chat_file_attachment_rejected, 1))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            send.assertIsDisplayed() // The notice remains visible; it is not part of the import guard.
+            compose.runOnIdle {
+                assertEquals(validUris.map(Uri::toString), fixture.vm.draftAttachmentUris.value)
+                assertEquals(uris, acknowledged)
+                assertTrue(pending.value.isEmpty())
+                assertEquals(1, consumed)
+            }
+            composer().assertTextEquals(original)
+            assertTrue(fixture.peer.requests.none { it.method == "POST" })
+        } finally {
+            held.release()
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally {
+                fixture.close()
+                held.close()
+                accepted.delete()
+                rejected.delete()
+            }
+        }
+    }
+
+    private fun temporaryChatDocument(suffix: String = ".txt"): File {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "workspace").apply { check(mkdirs() || isDirectory) }
+        return File.createTempFile("chat-picker-", suffix, root).apply { writeText("Route attachment fixture") }
+    }
+
+    private fun chatDocumentUri(file: File): Uri {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    private class ChatPickerRegistry(private val context: Context) : ActivityResultRegistry(), ActivityResultRegistryOwner {
+        override val activityResultRegistry: ActivityResultRegistry get() = this
+        private var currentRequest: Int? = null
+        lateinit var launchedIntent: Intent
+            private set
+
+        override fun <I, O> onLaunch(
+            requestCode: Int,
+            contract: ActivityResultContract<I, O>,
+            input: I,
+            options: ActivityOptionsCompat?,
+        ) {
+            check(currentRequest == null)
+            currentRequest = requestCode
+            launchedIntent = contract.createIntent(context, input)
+        }
+
+        fun finish(uris: List<Uri>) {
+            val request = checkNotNull(currentRequest)
+            currentRequest = null
+            if (uris.isEmpty()) {
+                dispatchResult(request, Activity.RESULT_CANCELED, null)
+            } else {
+                val clip = ClipData.newRawUri("chat-picker", uris.first()).apply {
+                    uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+                }
+                dispatchResult(request, Activity.RESULT_OK, Intent().apply { clipData = clip })
+            }
+        }
+    }
+
+    private class HeldChatDocument(context: Context) {
+        private val resolver = context.contentResolver
+        private val id = UUID.randomUUID().toString()
+        val uri: Uri = Uri.Builder().scheme("content").authority(HeldChatAttachmentProvider.AUTHORITY).appendPath(id).build()
+
+        init {
+            checkNotNull(resolver.call(uri, "create", id, null))
+        }
+
+        fun isOpenRequested() = call("isOpenRequested").getBoolean("opened")
+        fun release() { call("release") }
+        fun close() { call("remove") }
+        private fun call(method: String) = checkNotNull(resolver.call(uri, method, id, null))
+    }
+
+    @Test
     fun nativeImagePasteCreatesDraftAttachmentsWithoutChangingTextOrSending() {
         val fixture = Fixture()
         val visible = mutableStateOf(true)
@@ -273,7 +558,7 @@ class NativeChatPathRegressionTest {
             configureComposerActivity()
             compose.setContent {
                 if (visible.value) OpenCodeTheme(darkTheme = false) {
-                    ChatScreen(onNavigateBack = {}, isServerConnected = false, viewModel = fixture.vm)
+                    ChatRoute(onNavigateBack = {}, isServerConnected = false, viewModel = fixture.vm)
                 }
             }
             fixture.awaitState { it.sessionLoaded && !it.isLoading }
@@ -354,7 +639,7 @@ class NativeChatPathRegressionTest {
             compose.setContent {
                 val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
                 OpenCodeTheme(darkTheme = amoled.value, dynamicColor = false, amoledDark = amoled.value) {
-                    if (visible.value) ChatScreen(
+                    if (visible.value) ChatRoute(
                         onNavigateBack = {},
                         isServerConnected = fixture.server.id in connected,
                         onConnectServer = fixture::connectSse,
@@ -425,7 +710,7 @@ class NativeChatPathRegressionTest {
                     OpenCodeTheme(darkTheme = false, dynamicColor = false) {
                         // Observe exactly what Copy writes without a system clipboard overlay covering the next run.
                         CompositionLocalProvider(LocalClipboardManager provides clipboard) {
-                            ChatScreen(
+                            ChatRoute(
                                 onNavigateBack = {},
                                 isServerConnected = fixture.server.id in connected,
                                 onConnectServer = fixture::connectSse,
@@ -652,7 +937,7 @@ class NativeChatPathRegressionTest {
             compose.setContent {
                 val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
                 OpenCodeTheme(darkTheme = false, dynamicColor = false) {
-                    if (visible.value) ChatScreen(
+                    if (visible.value) ChatRoute(
                         onNavigateBack = {},
                         isServerConnected = fixture.server.id in connected,
                         onConnectServer = fixture::connectSse,
@@ -763,7 +1048,7 @@ class NativeChatPathRegressionTest {
             compose.setContent {
                 OpenCodeTheme(darkTheme = theme.value != "light", dynamicColor = false,
                     amoledDark = theme.value == "amoled") {
-                    if (visible.value) ChatScreen(onNavigateBack = {}, isServerConnected = false, viewModel = fixture.vm)
+                    if (visible.value) ChatRoute(onNavigateBack = {}, isServerConnected = false, viewModel = fixture.vm)
                 }
             }
             fixture.awaitState { it.sessionLoaded && !it.isLoading }
@@ -831,7 +1116,7 @@ class NativeChatPathRegressionTest {
                 val connecting by fixture.connections.connectingServerIds.collectAsState()
                 MaterialTheme {
                     if (visible.value) {
-                        ChatScreen(
+                        ChatRoute(
                             onNavigateBack = {},
                             isServerConnected = fixture.server.id in connected,
                             isServerConnecting = fixture.server.id in connecting,
@@ -984,7 +1269,11 @@ class NativeChatPathRegressionTest {
         }
     }
 
-    private class Fixture(modelPickerChecks: Boolean = false, private val initialDraft: String = SAVED_DRAFT) {
+    private class Fixture(
+        modelPickerChecks: Boolean = false,
+        private val initialDraft: String = SAVED_DRAFT,
+        private val initialAttachmentUris: List<String> = emptyList(),
+    ) {
         private val context = IsolatedContext(InstrumentationRegistry.getInstrumentation().targetContext)
         val json = NetworkModule.provideJson()
         val peer = NativeChatLoopbackServer(json, modelPickerChecks)
@@ -1019,7 +1308,7 @@ class NativeChatPathRegressionTest {
             settings.setReadingAutoHide(false)
             settings.setReadingHideStatus(false)
             val key = "${server.id}:$SESSION_ID"
-            drafts.saveDraft(key, Draft(text = initialDraft))
+            drafts.saveDraft(key, Draft(text = initialDraft, imageUris = initialAttachmentUris))
             connections.updateConfigurations(listOf(server))
             events.setSessions(server.id, listOf(V2Protocol.session(json, json.parseToJsonElement(SESSION_JSON).jsonObject)))
             reducer.mergeMessages(SESSION_ID, listOf(requireNotNull(

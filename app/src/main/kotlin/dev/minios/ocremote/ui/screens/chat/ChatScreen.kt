@@ -1,13 +1,5 @@
 package dev.minios.ocremote.ui.screens.chat
 
-import dev.minios.ocremote.data.repository.LocalAttachmentValidation
-import dev.minios.ocremote.data.repository.MAX_DOCUMENT_ATTACHMENT_BYTES
-import dev.minios.ocremote.data.repository.MAX_TEXT_ATTACHMENT_BYTES
-import dev.minios.ocremote.data.repository.attachmentMetadata
-import dev.minios.ocremote.data.repository.isTextAttachment
-import dev.minios.ocremote.data.repository.readBytesLimited
-import dev.minios.ocremote.data.repository.validateLocalAttachment
-
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.readableContentWidth
@@ -78,10 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.drawscope.Stroke
-import dev.minios.ocremote.service.SessionNotificationCoordinator
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.LayoutDirection
@@ -90,9 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
@@ -100,23 +88,12 @@ import dev.minios.ocremote.domain.model.*
 import dev.minios.ocremote.data.api.PromptPart
 import dev.minios.ocremote.MainActivity
 import dev.minios.ocremote.ui.theme.CodeTypography
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 
-import android.Manifest
-import android.net.Uri
-import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.AudioManager
-import android.os.Build
 import android.util.Base64
 import dev.minios.ocremote.logging.AppLogger as Log
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -283,23 +260,6 @@ private fun buildPromptParts(
     return parts
 }
 
-/** An image attachment ready to send. */
-internal data class ImageAttachment(
-    val uri: Uri,
-    val mime: String,
-    val filename: String,
-    val dataUrl: String, // "data:<mime>;base64,..."
-    val sizeBytes: Int = 0,
-) {
-    val isImage: Boolean get() = mime.startsWith("image/")
-}
-
-private data class ImageSaveRequest(
-    val bytes: ByteArray,
-    val mime: String,
-    val filename: String,
-)
-
 internal fun resolveCachedMessageImage(url: String, appCacheDirectory: java.io.File): java.io.File? {
     if (!url.startsWith("file:", ignoreCase = true)) return null
     return try {
@@ -339,278 +299,66 @@ private fun partFileImageModel(file: Part.File, appCacheDirectory: java.io.File)
     return decodePartFileBytes(file, appCacheDirectory)
 }
 
-private fun extensionForMime(mime: String): String {
-    return when (mime.lowercase()) {
-        "image/jpeg", "image/jpg" -> "jpg"
-        "image/png" -> "png"
-        "image/webp" -> "webp"
-        "image/gif" -> "gif"
-        else -> "img"
-    }
-}
-
-private data class PreparedAttachment(
-    val attachment: ImageAttachment,
-    val comparison: AttachmentComparison? = null
-)
-
-private data class AttachmentComparison(
-    val originalBytes: Int,
-    val optimizedBytes: Int,
-    val originalEstimatedTokens: Int,
-    val optimizedEstimatedTokens: Int
-)
-
-private fun estimateVisionTokens(width: Int, height: Int): Int {
-    if (width <= 0 || height <= 0) return 0
-    return ((width.toLong() * height.toLong()) / 750.0).toInt()
-}
-
-internal fun formatFileSize(bytes: Int): String {
-    val value = bytes.toDouble()
-    return when {
-        value >= 1024.0 * 1024.0 -> String.format("%.2f MB", value / (1024.0 * 1024.0))
-        value >= 1024.0 -> String.format("%.1f KB", value / 1024.0)
-        else -> "$bytes B"
-    }
-}
-
-private suspend fun buildAttachmentFromUri(
-    contentResolver: android.content.ContentResolver,
-    uri: Uri,
-    compressImages: Boolean,
-    maxLongSidePx: Int = 1440,
-    webpQuality: Int = 60,
-    pastedImage: Boolean = false,
-    declaredImageMime: String? = null,
-    cameraCapture: Boolean = false,
-): PreparedAttachment? = withContext(Dispatchers.IO) {
-    var mimeType = contentResolver.getType(uri) ?: declaredImageMime ?: "application/octet-stream"
-    if (pastedImage && mimeType in setOf("application/octet-stream", "image/*")) {
-        mimeType = declaredImageMime ?: return@withContext null
-    }
-    if (pastedImage && !mimeType.startsWith("image/")) return@withContext null
-    val (originalFilename, declaredSize) = if (pastedImage) {
-        // Some keyboard clipboard providers expose a stream but not OpenableColumns.
-        runCatching { attachmentMetadata(contentResolver, uri) }
-            .getOrElse { "image.${mimeType.substringAfter('/')}" to null }
-    } else {
-        attachmentMetadata(contentResolver, uri)
-    }
-    if (mimeType == "application/octet-stream" && isTextAttachment(mimeType, originalFilename)) mimeType = "text/plain"
-    if (validateLocalAttachment(mimeType, originalFilename, declaredSize ?: 0) != LocalAttachmentValidation.ACCEPTED) {
-        return@withContext null
-    }
-    val byteLimit = if (isTextAttachment(mimeType, originalFilename)) {
-        MAX_TEXT_ATTACHMENT_BYTES
-    } else {
-        MAX_DOCUMENT_ATTACHMENT_BYTES
-    }
-    val bytes = contentResolver.openInputStream(uri)?.use { readBytesLimited(it, byteLimit) } ?: return@withContext null
-    if (pastedImage && bytes.isEmpty()) return@withContext null
-    val captureBounds = if (cameraCapture) {
-        BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, this)
-            if (outWidth <= 0 || outHeight <= 0) return@withContext null
-            mimeType = outMimeType?.takeIf { it.startsWith("image/") } ?: return@withContext null
-        }
-    } else null
-    val filename = if (cameraCapture && mimeType != "image/jpeg") {
-        originalFilename.substringBeforeLast('.') + "." + extensionForMime(mimeType)
-    } else originalFilename
-
-    val shouldOptimize = compressImages && (mimeType == "image/png" || mimeType == "image/jpeg")
-    if (!shouldOptimize) {
-        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        return@withContext PreparedAttachment(
-            attachment = ImageAttachment(
-                uri = uri,
-                mime = mimeType,
-                filename = filename,
-                dataUrl = "data:$mimeType;base64,$base64",
-                sizeBytes = bytes.size,
-            )
-        )
-    }
-
-    val decodeOptions = captureBounds?.let { bounds ->
-        BitmapFactory.Options().apply {
-            // For optimized camera attachments, avoid allocating the original full-resolution bitmap.
-            val longSide = maxOf(bounds.outWidth, bounds.outHeight)
-            inSampleSize = 1
-            if (maxLongSidePx > 0) {
-                while (longSide / inSampleSize / 2 >= maxLongSidePx) inSampleSize *= 2
-            }
-        }
-    }
-    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
-    if (bitmap == null) {
-        if (cameraCapture) return@withContext null
-        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        return@withContext PreparedAttachment(
-            attachment = ImageAttachment(
-                uri = uri,
-                mime = mimeType,
-                filename = filename,
-                dataUrl = "data:$mimeType;base64,$base64",
-                sizeBytes = bytes.size,
-            )
-        )
-    }
-
-    val srcWidth = captureBounds?.outWidth ?: bitmap.width
-    val srcHeight = captureBounds?.outHeight ?: bitmap.height
-    val longSide = maxOf(srcWidth, srcHeight)
-    val resizeEnabled = maxLongSidePx > 0
-    val scale = if (resizeEnabled && longSide > maxLongSidePx) {
-        maxLongSidePx.toFloat() / longSide.toFloat()
-    } else {
-        1f
-    }
-    val outWidth = (srcWidth * scale).toInt().coerceAtLeast(1)
-    val outHeight = (srcHeight * scale).toInt().coerceAtLeast(1)
-    val resizedBitmap = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, outWidth, outHeight, true) else bitmap
-    val outputBitmap = if (cameraCapture && mimeType == "image/jpeg") {
-        orientChatCameraBitmap(resizedBitmap, bytes)
-    } else resizedBitmap
-
-    val output = java.io.ByteArrayOutputStream()
-    @Suppress("DEPRECATION")
-    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Bitmap.CompressFormat.WEBP_LOSSY
-    } else {
-        Bitmap.CompressFormat.WEBP
-    }
-    val compressed = outputBitmap.compress(format, webpQuality.coerceIn(1, 100), output)
-    if (outputBitmap !== resizedBitmap) {
-        outputBitmap.recycle()
-    }
-    if (resizedBitmap !== bitmap) {
-        resizedBitmap.recycle()
-    }
-    bitmap.recycle()
-
-    if (!compressed) {
-        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        return@withContext PreparedAttachment(
-            attachment = ImageAttachment(
-                uri = uri,
-                mime = mimeType,
-                filename = filename,
-                dataUrl = "data:$mimeType;base64,$base64",
-                sizeBytes = bytes.size,
-            )
-        )
-    }
-
-    val webpBytes = output.toByteArray()
-    if (scale >= 0.999f && webpBytes.size >= bytes.size) {
-        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        return@withContext PreparedAttachment(
-            attachment = ImageAttachment(
-                uri = uri,
-                mime = mimeType,
-                filename = filename,
-                dataUrl = "data:$mimeType;base64,$base64",
-                sizeBytes = bytes.size,
-            )
-        )
-    }
-    val base64 = Base64.encodeToString(webpBytes, Base64.NO_WRAP)
-    val optimizedFilename = filename.substringBeforeLast('.', filename) + ".webp"
-    return@withContext PreparedAttachment(
-        attachment = ImageAttachment(
-            uri = uri,
-            mime = "image/webp",
-            filename = optimizedFilename,
-            dataUrl = "data:image/webp;base64,$base64",
-            sizeBytes = webpBytes.size,
-        ),
-        comparison = AttachmentComparison(
-            originalBytes = bytes.size,
-            optimizedBytes = webpBytes.size,
-            originalEstimatedTokens = estimateVisionTokens(srcWidth, srcHeight),
-            optimizedEstimatedTokens = estimateVisionTokens(outWidth, outHeight)
-        )
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ChatScreen(
-    tabsOverlayVisible: Boolean = false,
-    desktopTabsVisible: Boolean = false,
-    onTerminalFocusChange: (Boolean) -> Unit = {},
-    requestedTabAction: dev.minios.ocremote.ui.navigation.SessionTabAction? = null,
-    onTabActionHandled: () -> Unit = {},
-    onOpenAppSettings: () -> Unit = {},
-    onOpenServers: () -> Unit = {},
-    onOpenAbout: () -> Unit = {},
-    onAddServer: () -> Unit = {},
-    openTabCount: Int = 0,
-    onOpenTabs: () -> Unit = {},
+internal fun ChatScreen(
+    state: ChatPresentationState,
+    attachments: ChatAttachmentInput,
+    documents: ChatDocumentActions,
+    snackbarHostState: SnackbarHostState,
+    markdownLinks: androidx.compose.ui.platform.UriHandler,
+    composer: ChatComposerActions,
+    history: ChatHistoryActions,
+    session: ChatSessionActions,
+    terminal: ChatTerminalActions,
+    dialogs: ChatDialogActions,
+    tabsOverlayVisible: Boolean,
+    desktopTabsVisible: Boolean,
+    onTerminalFocusChange: (Boolean) -> Unit,
+    requestedTabAction: dev.minios.ocremote.ui.navigation.SessionTabAction?,
+    onTabActionHandled: () -> Unit,
+    openTabCount: Int,
+    onOpenTabs: () -> Unit,
     onNavigateBack: () -> Unit,
-    onNavigateToSession: (sessionId: String) -> Unit = {},
-    onOpenFork: (sessionId: String) -> Boolean = { false },
-    onNavigateToChildSession: (sessionId: String) -> Unit = {},
-    onOpenInWebView: (path: String) -> Unit = {},
-    onOpenWorkspace: (directory: String, workspaceId: String?) -> Unit = { _, _ -> },
-    onOpenServerFile: (directory: String, href: String, workspaceId: String?) -> Unit = { _, _, _ -> },
-    onManageModels: () -> Unit = {},
-    onVoiceControl: (dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch) -> Unit = {},
-    voiceAssistantAvailable: Boolean = false,
-    initialSharedAttachments: List<Uri> = emptyList(),
-    onSharedAttachmentsConsumed: () -> Unit = {},
-    sharedAttachmentDeliveryId: String? = null,
-    onSharedAttachmentHandled: (Uri) -> Unit = {},
-    startInTerminalMode: Boolean = false,
-    isServerConnected: Boolean = true,
-    isServerConnecting: Boolean = false,
-    onConnectServer: () -> Unit = {},
-    viewModel: ChatViewModel,
+    onNavigateToChildSession: (String) -> Unit,
+    startInTerminalMode: Boolean,
+    isServerConnected: Boolean,
+    isServerConnecting: Boolean,
+    onConnectServer: () -> Unit,
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val backgroundCommands by viewModel.backgroundCommands.state.collectAsState()
-    val menuCapabilities by viewModel.sessionMenu.state.collectAsState()
-    val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
-    val historyLoaded by viewModel.historyLoaded.collectAsState()
-    val draftText by viewModel.draftText.collectAsState()
-    val draftAttachmentUris by viewModel.draftAttachmentUris.collectAsState()
-    var inputText by remember { mutableStateOf(TextFieldValue("")) }
-    var composerDraftRevision by remember { mutableIntStateOf(0) }
-    // Sync inputText once from draft on first composition
-    var draftTextInitialized by remember { mutableStateOf(false) }
-    if (!draftTextInitialized && draftText.isNotEmpty()) {
-        inputText = TextFieldValue(draftText, TextRange(draftText.length))
-        draftTextInitialized = true
-    } else if (!draftTextInitialized) {
-        draftTextInitialized = true
+    val uiState = state.conversation
+    val backgroundCommands = state.dialogs.backgroundCommands
+    val menuCapabilities = state.dialogs.menu
+    val additionalApiFeatures = state.additionalApiFeatures
+    val historyLoaded = state.historyLoaded
+    var inputText by remember {
+        mutableStateOf(TextFieldValue(state.composer.savedText, TextRange(state.composer.savedText.length)))
     }
+    var composerDraftRevision by remember { mutableIntStateOf(0) }
     // Listen for revert events that should restore text to the input field
-    LaunchedEffect(Unit) {
-        viewModel.revertedDraftEvent.collect { payload ->
+    LaunchedEffect(composer.revertedDrafts) {
+        composer.revertedDrafts.collect { payload ->
             inputText = TextFieldValue(payload.text, TextRange(payload.text.length))
         }
     }
     val listState = rememberLazyListState()
     var showModelPicker by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
-    var showGuiPrototype by remember(viewModel.workspaceKey) { mutableStateOf(false) }
+    var showGuiPrototype by remember(state.workspaceKey) { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
-    var showSessionCapabilities by remember(viewModel.workspaceKey) { mutableStateOf(false) }
+    var showSessionCapabilities by remember(state.workspaceKey) { mutableStateOf(false) }
     var showAttachmentOptions by remember { mutableStateOf(false) }
     var showSubagentContextDetails by remember { mutableStateOf(false) }
-    var showBackgroundAgents by remember(viewModel.serverId, viewModel.sessionId) { mutableStateOf(false) }
-    var isTerminalMode by rememberSaveable { mutableStateOf(startInTerminalMode || viewModel.restoredView?.terminal == true) }
-    var terminalDocked by rememberSaveable { mutableStateOf(viewModel.restoredView?.terminalDocked ?: false) }
-    var terminalPaneFraction by rememberSaveable { mutableFloatStateOf((viewModel.restoredView?.terminalPaneFraction ?: 0.45f).coerceIn(0.25f, 0.65f)) }
+    var showBackgroundAgents by remember(state.workspaceKey) { mutableStateOf(false) }
+    var isTerminalMode by rememberSaveable { mutableStateOf(startInTerminalMode || state.restoredView?.terminal == true) }
+    var terminalDocked by rememberSaveable { mutableStateOf(state.restoredView?.terminalDocked ?: false) }
+    var terminalPaneFraction by rememberSaveable { mutableFloatStateOf((state.restoredView?.terminalPaneFraction ?: 0.45f).coerceIn(0.25f, 0.65f)) }
     var terminalInputFocused by remember { mutableStateOf(false) }
     val hardwareKeyboard = LocalConfiguration.current.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
         LocalConfiguration.current.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES
     val desktopTerminalControls = desktopTabsVisible || hardwareKeyboard
     val showDockedTerminal = desktopTabsVisible && terminalDocked && !isTerminalMode
-    var terminalExtraKeysOverride by rememberSaveable { mutableStateOf(viewModel.restoredView?.terminalExtraKeys) }
+    var terminalExtraKeysOverride by rememberSaveable { mutableStateOf(state.restoredView?.terminalExtraKeys) }
     val desktopExtraKeys = terminalExtraKeysOverride ?: !hardwareKeyboard
     var desktopTerminalPicker by remember { mutableStateOf(false) }
     val terminalViewports = remember { mutableMapOf<String, TerminalViewportState>() }
@@ -634,7 +382,6 @@ fun ChatScreen(
     }
     var showTerminalPanelHintOverlay by remember { mutableStateOf(false) }
     val terminalFocusRequester = remember { FocusRequester() }
-    val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val backgroundCommandStrings = BackgroundCommandsStrings(
@@ -660,7 +407,7 @@ fun ChatScreen(
         next = stringResource(R.string.workspace_next_page),
         scopeDescription = stringResource(R.string.background_commands_scope),
     )
-    BackgroundCommandsDialog(backgroundCommands, backgroundCommandStrings, viewModel.backgroundCommands)
+    BackgroundCommandsDialog(backgroundCommands, backgroundCommandStrings, dialogs.backgroundCommands)
     if (showBackgroundAgents) BackgroundAgentsDialog(
         jobs = uiState.activeBackgroundSubagents,
         onDismiss = { showBackgroundAgents = false },
@@ -672,60 +419,27 @@ fun ChatScreen(
             }
         },
     )
-    val currentOpenInWebView by rememberUpdatedState(onOpenInWebView)
-    val webOpening = remember(viewModel, coroutineScope, context) {
-        dev.minios.ocremote.ui.navigation.SessionWebOpeningController(
-            scope = coroutineScope,
-            currentTarget = viewModel::currentSessionWebOpeningTarget,
-            readPreference = viewModel::readWebOpeningPreference,
-            savePreference = viewModel::saveWebOpeningPreference,
-            openInApp = { currentOpenInWebView(it.path) },
-            openExternal = { context.startActivity(dev.minios.ocremote.ui.navigation.sessionWebBrowserIntent(it)) },
-            onFailure = { coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.web_opening_failed)) } },
-        )
-    }
-    val webOpeningState by webOpening.state.collectAsState()
+    val webOpeningState = state.dialogs.webOpening
     if (webOpeningState.choosing) dev.minios.ocremote.ui.components.WebOpeningChoiceDialog(
-        onChoose = webOpening::choose,
-        onDismiss = webOpening::dismiss,
+        onChoose = dialogs.chooseWeb,
+        onDismiss = dialogs.dismissWeb,
         busy = webOpeningState.busy,
         failed = webOpeningState.failed,
     )
-    val externalUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-    val currentOpenServerFile by rememberUpdatedState(onOpenServerFile)
-    val serverFileUriHandler = remember(externalUriHandler, viewModel) {
-        object : androidx.compose.ui.platform.UriHandler {
-            override fun openUri(uri: String) {
-                dev.minios.ocremote.ui.components.openMarkdownLink(
-                    uri,
-                    openWorkspace = { file ->
-                        coroutineScope.launch {
-                            val location = viewModel.resolvedSessionContext()
-                            if (location != null) currentOpenServerFile(location.first, file, location.second)
-                            else snackbarHostState.showSnackbar(context.getString(R.string.workspace_context_unavailable))
-                        }
-                    },
-                    openExternal = externalUriHandler::openUri,
-                )
-            }
-        }
-    }
     val isAmoled = isAmoledTheme()
     val keyboardController = LocalSoftwareKeyboardController.current
     val chatHaze = remember { HazeState() }
     val acrylicModifier = chatPanelBackground(chatHaze)
     ChatAcrylicSystemBars(enabled = (!isTerminalMode || desktopTabsVisible) && !tabsOverlayVisible, background = MaterialTheme.colorScheme.surface)
-    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboardManager = LocalClipboardManager.current
     val view = LocalView.current
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
-    val readingAutoHide by viewModel.readingAutoHide.collectAsState()
-    val readingHideStatus by viewModel.readingHideStatus.collectAsState()
-    val readingHideNavigation by viewModel.readingHideNavigation.collectAsState()
+    val readingAutoHide = state.preferences.readingAutoHide
     val touchExploration = rememberTouchExplorationEnabled()
     var readingProgress by remember { mutableFloatStateOf(0f) }
     var keepBottomDuringReveal by remember { mutableStateOf(false) }
-    var readingAnimation by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var readingAnimation by remember { mutableStateOf<Job?>(null) }
     fun revealReadingPanels(hidden: Boolean, keepBottom: Boolean = keepBottomDuringReveal || !listState.canScrollForward) {
         readingAnimation?.cancel()
         keepBottomDuringReveal = !hidden && keepBottom
@@ -791,48 +505,29 @@ fun ChatScreen(
             readingProgress = 0f
         }
     }
-    ReadingSystemBars(actualReadingHidden && !tabsOverlayVisible, readingHideStatus, readingHideNavigation)
+    ReadingSystemBars(actualReadingHidden && !tabsOverlayVisible, state.preferences.readingHideStatus, state.preferences.readingHideNavigation)
     BackHandler(enabled = panelCollapse > 0f || topPanelCollapse > 0f) { revealReadingPanels(false) }
     val usesGestureNavigation = WindowInsets.systemGestures.getLeft(density, LayoutDirection.Ltr) > 0
     var terminalOverlayHeightPx by remember { mutableStateOf(0) }
 
-    // @ file mention state
-    val fileSearchResults by viewModel.fileSearchResults.collectAsState()
-    val confirmedFilePaths by viewModel.confirmedFilePaths.collectAsState()
-
-    // Settings
-    val chatFontSize by viewModel.chatFontSize.collectAsState()
-    val codeWordWrap by viewModel.codeWordWrap.collectAsState()
-    val confirmBeforeSend by viewModel.confirmBeforeSend.collectAsState()
-    val dictationToggleMode by viewModel.dictationToggleMode.collectAsState()
-    val compactMessages by viewModel.compactMessages.collectAsState()
-    val collapseTools by viewModel.collapseTools.collectAsState()
-    val hideToolDetails by viewModel.hideToolDetails.collectAsState()
-    val expandReasoning by viewModel.expandReasoning.collectAsState()
-    val showTurnDividers by viewModel.showTurnDividers.collectAsState()
-    val hapticEnabled by viewModel.hapticFeedback.collectAsState()
-    val hapticDurationMillis by viewModel.hapticDurationMillis.collectAsState()
-    val hapticAmplitude by viewModel.hapticAmplitude.collectAsState()
-    val keepScreenOn by viewModel.keepScreenOn.collectAsState()
-    val compressImageAttachments by viewModel.compressImageAttachments.collectAsState()
-    val desktopFullWidthChat by viewModel.desktopFullWidthChat.collectAsState()
-    val chatWidthModifier = if (desktopTabsVisible && desktopFullWidthChat) Modifier.fillMaxWidth()
+    val preferences = state.preferences
+    val confirmedFilePaths = state.composer.confirmedFilePaths
+    val latestConfirmedFilePaths by rememberUpdatedState(confirmedFilePaths)
+    val latestHaptics by rememberUpdatedState(preferences.haptics)
+    val chatWidthModifier = if (desktopTabsVisible && preferences.desktopFullWidth) Modifier.fillMaxWidth()
         else Modifier.readableContentWidth(960.dp)
-    val inboxActions by viewModel.inboxActions.collectAsState()
-    val imageAttachmentMaxLongSide by viewModel.imageAttachmentMaxLongSide.collectAsState()
-    val imageAttachmentWebpQuality by viewModel.imageAttachmentWebpQuality.collectAsState()
-    val terminalVersion by viewModel.terminalVersion.collectAsState()
-    val terminalConnected by viewModel.terminalConnected.collectAsState()
-    val terminalTabs by viewModel.terminalTabs.collectAsState()
-    val activeTerminalTabId by viewModel.activeTerminalTabId.collectAsState()
+    val terminalVersion = state.terminal.version
+    val terminalConnected = state.terminal.connected
+    val terminalTabs = state.terminal.tabs
+    val activeTerminalTabId = state.terminal.activeId
     val activeTerminalTab = terminalTabs.firstOrNull { it.id == activeTerminalTabId }
-    val terminalFontSizeSp by viewModel.terminalFontSizeSp.collectAsState()
-    val terminalIsPersistent by viewModel.terminal.isPersistent.collectAsState()
-    val persistentState by viewModel.persistentTerminals.state.collectAsState()
-    val terminalBusy by viewModel.terminal.busy.collectAsState()
-    val terminalError by viewModel.terminal.error.collectAsState()
-    val terminalContextRevision by viewModel.terminal.contextRevision.collectAsState()
-    val terminalReady by viewModel.terminalReady.collectAsState()
+    val terminalFontSizeSp = state.terminal.fontSizeSp
+    val terminalIsPersistent = state.terminal.isPersistent
+    val persistentState = state.terminal.persistent
+    val terminalBusy = state.terminal.busy
+    val terminalError = state.terminal.error
+    val terminalContextRevision = state.terminal.contextRevision
+    val terminalReady = state.terminal.ready
     val terminalStatus = when {
         terminalBusy -> stringResource(R.string.terminal_checking_support)
         terminalError -> stringResource(R.string.terminal_support_unknown)
@@ -843,19 +538,19 @@ fun ChatScreen(
     var terminalRemoval by remember { mutableStateOf<Pair<TerminalTabUi, () -> Unit>?>(null) }
     val terminalDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var terminalRename by remember { mutableStateOf<TerminalRenameRequest?>(null) }
-    var showNewTerminal by remember(viewModel.workspaceKey) { mutableStateOf(false) }
+    var showNewTerminal by remember(state.workspaceKey) { mutableStateOf(false) }
     LaunchedEffect(terminalContextRevision) { terminalRemoval = null; terminalRename = null; showNewTerminal = false }
     fun createTerminal(kind: TerminalKind? = null) {
-        viewModel.createTerminalTab(kind) { ok ->
+        terminal.create(kind) { ok ->
             if (!ok) coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed)) }
         }
     }
     fun requestNewTerminal() {
         if (!isServerConnected || terminalBusy || persistentState.working) return
-        if (viewModel.supportsV2Features) showNewTerminal = true else createTerminal()
+        if (state.supportsV2) showNewTerminal = true else createTerminal()
     }
     if (showNewTerminal) NewTerminalDialog(
-        sessionAvailable = viewModel.supportsPersistentTerminals,
+        sessionAvailable = state.supportsPersistentTerminals,
         onChoose = { kind ->
             showNewTerminal = false
             if (isServerConnected) {
@@ -867,7 +562,7 @@ fun ChatScreen(
     )
     fun requestTerminalRemoval(id: String) {
         terminalTabs.firstOrNull { it.id == id }?.let { tab ->
-            terminalRemoval = tab to viewModel.terminal.removalAction(id)
+            terminalRemoval = tab to terminal.controller.removalAction(id)
         }
     }
     terminalRemoval?.let { (tab, remove) ->
@@ -880,18 +575,6 @@ fun ChatScreen(
         terminalViewports.keys.retainAll(retained)
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, viewModel) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) viewModel.setScreenActive(true)
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) viewModel.setScreenActive(false)
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        viewModel.setScreenActive(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.setScreenActive(false)
-        }
-    }
     var showSendConfirmDialog by remember { mutableStateOf(false) }
     // Pending send action: stored so the confirm dialog can trigger it
     var pendingSendAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -913,14 +596,14 @@ fun ChatScreen(
     LaunchedEffect(isTerminalMode, showDockedTerminal, isServerConnected, terminalContextRevision, terminalReady) {
         if ((isTerminalMode || showDockedTerminal) && isServerConnected) {
             if (!terminalReady) return@LaunchedEffect
-            if (!desktopTerminalControls && viewModel.shouldShowTerminalPanelHint() && TerminalPanelHintCoordinator.tryShow()) {
+            if (!desktopTerminalControls && terminal.shouldShowHint() && TerminalPanelHintCoordinator.tryShow()) {
                 showTerminalPanelHintOverlay = true
                 launch {
                     delay(8_000)
                     showTerminalPanelHintOverlay = false
                 }
             }
-            viewModel.openTerminalSession { ok ->
+            terminal.open { ok ->
                 if (!ok) {
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed))
@@ -928,7 +611,7 @@ fun ChatScreen(
                 }
             }
         } else {
-            viewModel.closeTerminalSession()
+            terminal.close()
             showTerminalPanelHintOverlay = false
             terminalCtrlLatched = false
             terminalAltLatched = false
@@ -937,42 +620,27 @@ fun ChatScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, isTerminalMode, showDockedTerminal, isServerConnected) {
-        fun update() = viewModel.terminal.setForeground((isTerminalMode || showDockedTerminal) && isServerConnected &&
+    DisposableEffect(lifecycleOwner, terminal.controller, isTerminalMode, showDockedTerminal, isServerConnected) {
+        fun update() = terminal.controller.setForeground((isTerminalMode || showDockedTerminal) && isServerConnected &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, _ -> update() }
         lifecycleOwner.lifecycle.addObserver(observer)
         update()
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); viewModel.terminal.setForeground(false) }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); terminal.controller.setForeground(false) }
     }
-    DisposableEffect(viewModel) { onDispose { viewModel.closeTerminalSession() } }
+    DisposableEffect(terminal.controller) { onDispose { terminal.close() } }
 
-    DisposableEffect(lifecycleOwner, viewModel.serverId, viewModel.sessionId) {
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            SessionNotificationCoordinator.activate(context, viewModel.serverId, viewModel.sessionId)
-        }
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    SessionNotificationCoordinator.activate(context, viewModel.serverId, viewModel.sessionId)
-                }
-                Lifecycle.Event.ON_PAUSE -> {
-                    SessionNotificationCoordinator.deactivate(viewModel.serverId, viewModel.sessionId)
-                }
-                Lifecycle.Event.ON_STOP -> {
-                    terminalCtrlLatched = false
-                    terminalAltLatched = false
-                    terminalVirtualCtrlDown = false
-                    terminalVirtualFnDown = false
-                }
-                else -> Unit
+            if (event == Lifecycle.Event.ON_STOP) {
+                terminalCtrlLatched = false
+                terminalAltLatched = false
+                terminalVirtualCtrlDown = false
+                terminalVirtualFnDown = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            SessionNotificationCoordinator.deactivate(viewModel.serverId, viewModel.sessionId)
-        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(isTerminalMode, desktopTerminalControls) {
@@ -1041,9 +709,9 @@ fun ChatScreen(
         if (!terminalConnected) return
         val clip = clipboardManager.getText()?.text ?: return
         if (clip.isEmpty()) return
-        val cleaned = terminalPaste(clip, viewModel.terminalEmulator.bracketedPasteEnabled)
+        val cleaned = terminalPaste(clip, terminal.controller.emulator.bracketedPasteEnabled)
         if (cleaned.isNotEmpty()) {
-            viewModel.sendTerminalInput(cleaned)
+            terminal.send(cleaned)
         }
     }
 
@@ -1065,7 +733,7 @@ fun ChatScreen(
         }
 
         val processed = if (terminalVirtualFnDown) {
-            val fnResult = applyTermuxFnBindings(chunk, viewModel.terminalEmulator.cursorKeysApplicationMode)
+            val fnResult = applyTermuxFnBindings(chunk, terminal.controller.emulator.cursorKeysApplicationMode)
             if (fnResult.showVolumeUi) {
                 val audio = context.getSystemService(AudioManager::class.java)
                 audio?.adjustSuggestedStreamVolume(
@@ -1092,15 +760,15 @@ fun ChatScreen(
         if (BuildConfig.DEBUG && processed.contains('~')) {
             Log.d("TerminalInput", "SENDING to server: '${processed.map { String.format("%04x", it.code) }}' fnDown=$terminalVirtualFnDown")
         }
-        viewModel.sendTerminalInput(processed)
+        terminal.send(processed)
         if (terminalCtrlLatched) terminalCtrlLatched = false
         if (terminalAltLatched) terminalAltLatched = false
     }
 
     // Keep screen on while on chat screen (if enabled in settings)
-    DisposableEffect(keepScreenOn) {
+    DisposableEffect(preferences.keepScreenOn) {
         val window = (context as? android.app.Activity)?.window
-        if (keepScreenOn) {
+        if (preferences.keepScreenOn) {
             window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
@@ -1108,440 +776,26 @@ fun ChatScreen(
         }
     }
 
-    // Image attachments — backed by ViewModel URIs for draft persistence
-    val attachments = remember { mutableStateListOf<ImageAttachment>() }
-    var pendingImagePastes by remember(viewModel) { mutableIntStateOf(0) }
-    var pendingCameraOutput by rememberSaveable(viewModel.workspaceKey) { mutableStateOf<Uri?>(null) }
-    var importingCameraPhoto by remember(viewModel) { mutableStateOf(false) }
-    var requestingLocationPermission by rememberSaveable(viewModel.workspaceKey) { mutableStateOf(false) }
-    var lookingUpLocation by remember(viewModel) { mutableStateOf(false) }
-    fun attachmentInputPending() = pendingImagePastes != 0 || pendingCameraOutput != null || importingCameraPhoto ||
-        requestingLocationPermission || lookingUpLocation
-
-    fun showAttachmentError(message: Int) {
-        coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(message)) }
-    }
-
-    val cameraLauncher = rememberLauncherForActivityResult(remember { ChatTakePicture() }) { captured ->
-        val output = pendingCameraOutput ?: return@rememberLauncherForActivityResult
-        pendingCameraOutput = null
-        if (!captured) {
-            releaseChatCameraOutput(context, output)
-            return@rememberLauncherForActivityResult
-        }
-        importingCameraPhoto = true
-        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                val prepared = buildAttachmentFromUri(
-                    contentResolver = context.contentResolver,
-                    uri = output,
-                    compressImages = compressImageAttachments,
-                    maxLongSidePx = imageAttachmentMaxLongSide,
-                    webpQuality = imageAttachmentWebpQuality,
-                    cameraCapture = true,
-                )
-                if (prepared == null) {
-                    showAttachmentError(R.string.chat_attach_camera_failed)
-                } else {
-                    // The draft already supports inline images. Keep the prepared bytes, not the temporary capture URI.
-                    val attachment = prepared.attachment
-                    val draftUri = Uri.parse(attachment.dataUrl)
-                    attachments.add(attachment.copy(uri = draftUri))
-                    viewModel.addDraftAttachment(draftUri.toString())
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("ChatCamera", "Could not import captured photo", e)
-                showAttachmentError(R.string.chat_attach_camera_failed)
-            } finally {
-                releaseChatCameraOutput(context, output)
-                importingCameraPhoto = false
+    val locationDraft = attachments.locationDraft.value
+    LaunchedEffect(locationDraft) {
+        if (locationDraft != null) {
+            if (inputMode == ChatInputMode.NORMAL.name && !isTerminalMode) {
+                val existing = inputText.text
+                val separator = if (existing.isEmpty() || existing.endsWith('\n')) "" else "\n"
+                val updated = existing + separator + locationDraft
+                composerDraftRevision++
+                inputText = TextFieldValue(updated, TextRange(updated.length))
+                composer.updateDraftText(updated)
+                composer.clearFileSearch()
             }
-        }
-    }
-
-    fun requestCameraCapture() {
-        if (attachmentInputPending()) return
-        try {
-            val output = createChatCameraOutput(context)
-            pendingCameraOutput = output
-            cameraLauncher.launch(output)
-        } catch (e: Exception) {
-            pendingCameraOutput?.let { releaseChatCameraOutput(context, it) }
-            pendingCameraOutput = null
-            Log.e("ChatCamera", "Could not launch camera", e)
-            showAttachmentError(R.string.chat_attach_camera_unavailable)
-        }
-    }
-
-    fun requestApproximateCoordinates() {
-        if (lookingUpLocation) return
-        lookingUpLocation = true
-        coroutineScope.launch {
-            try {
-                val coordinates = findChatApproximateCoordinates(context)
-                if (coordinates == null) {
-                    showAttachmentError(R.string.chat_attach_location_unavailable)
-                } else if (inputMode == ChatInputMode.NORMAL.name && !isTerminalMode) {
-                    val existing = inputText.text
-                    val separator = if (existing.isEmpty() || existing.endsWith('\n')) "" else "\n"
-                    val updated = existing + separator + context.getString(R.string.chat_attach_location_draft, coordinates)
-                    composerDraftRevision++
-                    inputText = TextFieldValue(updated, TextRange(updated.length))
-                    viewModel.updateDraftText(updated)
-                    viewModel.clearFileSearch()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("ChatLocation", "Could not obtain approximate location", e)
-                showAttachmentError(R.string.chat_attach_location_unavailable)
-            } finally {
-                lookingUpLocation = false
-            }
-        }
-    }
-
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (!requestingLocationPermission) return@rememberLauncherForActivityResult
-        requestingLocationPermission = false
-        if (granted) requestApproximateCoordinates()
-        else showAttachmentError(R.string.chat_attach_location_permission_needed)
-    }
-
-    fun requestCurrentLocation() {
-        if (attachmentInputPending()) return
-        if (hasChatLocationPermission(context)) {
-            requestApproximateCoordinates()
-        } else {
-            requestingLocationPermission = true
-            try {
-                locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-            } catch (e: Exception) {
-                requestingLocationPermission = false
-                Log.e("ChatLocation", "Could not request approximate location permission", e)
-                showAttachmentError(R.string.chat_attach_location_permission_needed)
-            }
-        }
-    }
-
-    // Rebuild attachment objects from persisted draft URIs on first composition
-    LaunchedEffect(draftAttachmentUris, compressImageAttachments, imageAttachmentMaxLongSide, imageAttachmentWebpQuality) {
-        // Only rebuild if attachments list doesn't match URIs (e.g. on session restore)
-        val currentUris = attachments.map { it.uri.toString() }.toSet()
-        val draftUriSet = draftAttachmentUris.toSet()
-        if (currentUris == draftUriSet) return@LaunchedEffect
-
-        val restored = mutableListOf<ImageAttachment>()
-        for (uriStr in draftAttachmentUris) {
-            // Skip URIs already present
-            if (uriStr in currentUris) {
-                val existing = attachments.first { it.uri.toString() == uriStr }
-                restored.add(existing)
-                continue
-            }
-            try {
-                val uri = android.net.Uri.parse(uriStr)
-                if (dev.minios.ocremote.data.api.mediaReferenceHash(uriStr) != null) {
-                    val original = uiState.messages.asSequence().flatMap { it.parts.asSequence() }
-                        .filterIsInstance<Part.File>().firstOrNull { it.url == uriStr }
-                    restored.add(ImageAttachment(uri = uri, mime = original?.mime ?: "image/*",
-                        filename = original?.filename ?: "image", dataUrl = uriStr))
-                    continue
-                }
-                if (uriStr.startsWith("data:image/", ignoreCase = true)) {
-                    val mime = uriStr.substringAfter("data:").substringBefore(';').ifBlank { "image/png" }
-                    val syntheticName = "image.${mime.substringAfter('/', "png")}".lowercase()
-                    restored.add(
-                        ImageAttachment(
-                            uri = uri,
-                            mime = mime,
-                            filename = syntheticName,
-                            dataUrl = uriStr,
-                        )
-                    )
-                    continue
-                }
-                val prepared = buildAttachmentFromUri(
-                    contentResolver = context.contentResolver,
-                    uri = uri,
-                    compressImages = compressImageAttachments,
-                    maxLongSidePx = imageAttachmentMaxLongSide,
-                    webpQuality = imageAttachmentWebpQuality
-                )
-                if (prepared != null) {
-                    restored.add(prepared.attachment)
-                }
-            } catch (e: Exception) {
-                Log.w("ChatScreen", "Failed to restore attachment $uriStr: ${e.message}")
-                // Remove invalid URI from draft
-                viewModel.removeDraftAttachment(draftAttachmentUris.indexOf(uriStr))
-            }
-        }
-        attachments.clear()
-        attachments.addAll(restored)
-    }
-
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
-    ) { uris: List<Uri> ->
-        coroutineScope.launch {
-            val optimizedComparisons = mutableListOf<AttachmentComparison>()
-            for (uri in uris) {
-                try {
-                    // Take persistable URI permission so the URI survives app restarts
-                    try {
-                        context.contentResolver.takePersistableUriPermission(
-                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    } catch (e: Exception) {
-                        // Not all URIs support persistable permissions — that's OK
-                    }
-
-                    val prepared = buildAttachmentFromUri(
-                        contentResolver = context.contentResolver,
-                        uri = uri,
-                        compressImages = compressImageAttachments,
-                        maxLongSidePx = imageAttachmentMaxLongSide,
-                        webpQuality = imageAttachmentWebpQuality
-                    ) ?: continue
-
-                    attachments.add(prepared.attachment)
-                    viewModel.addDraftAttachment(uri.toString())
-                    prepared.comparison?.let { optimizedComparisons.add(it) }
-                } catch (_: Exception) {
-                    // Skip files that fail to read
-                }
-            }
-            if (optimizedComparisons.isNotEmpty()) {
-                val totalOriginal = optimizedComparisons.sumOf { it.originalBytes }
-                val totalOptimized = optimizedComparisons.sumOf { it.optimizedBytes }
-                val totalTokensBefore = optimizedComparisons.sumOf { it.originalEstimatedTokens }
-                val totalTokensAfter = optimizedComparisons.sumOf { it.optimizedEstimatedTokens }
-                snackbarHostState.showSnackbar(
-                    context.getString(
-                        R.string.chat_images_optimized_summary,
-                        optimizedComparisons.size,
-                        formatFileSize(totalOriginal),
-                        formatFileSize(totalOptimized),
-                        totalTokensBefore,
-                        totalTokensAfter
-                    )
-                )
-            }
-        }
-    }
-
-    val receivePastedImage: ReceiveChatImage = { uri, mime, release ->
-        if (!coroutineScope.isActive) {
-            false
-        } else {
-            pendingImagePastes++
-            coroutineScope.launch {
-                val prepared = try {
-                    buildAttachmentFromUri(
-                        contentResolver = context.contentResolver,
-                        uri = uri,
-                        compressImages = compressImageAttachments,
-                        maxLongSidePx = imageAttachmentMaxLongSide,
-                        webpQuality = imageAttachmentWebpQuality,
-                        pastedImage = true,
-                        declaredImageMime = mime,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w("ChatScreen", "Could not read pasted image (${e.javaClass.simpleName})")
-                    null
-                }
-                if (prepared == null) {
-                    // Don't keep the keyboard's URI grant alive while a snackbar is visible.
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(context.getString(R.string.chat_file_attachment_rejected, 1))
-                    }
-                } else {
-                    // Temporary IME or clipboard grants cannot be used to restore drafts.
-                    // Chat drafts already support inline image data (e.g. after recovering a prompt).
-                    val attachment = prepared.attachment
-                    val storedUri = Uri.parse(attachment.dataUrl)
-                    attachments.add(attachment.copy(uri = storedUri))
-                    viewModel.addDraftAttachment(storedUri.toString())
-                }
-            }.invokeOnCompletion {
-                try {
-                    release()
-                } finally {
-                    pendingImagePastes--
-                }
-            }
-            true
-        }
-    }
-
-    val documentPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris: List<Uri> ->
-        coroutineScope.launch {
-            var rejected = 0
-            for (uri in uris) {
-                try {
-                    runCatching {
-                        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    val prepared = buildAttachmentFromUri(
-                        contentResolver = context.contentResolver,
-                        uri = uri,
-                        compressImages = compressImageAttachments,
-                        maxLongSidePx = imageAttachmentMaxLongSide,
-                        webpQuality = imageAttachmentWebpQuality,
-                    )
-                    if (prepared == null) {
-                        rejected++
-                    } else {
-                        attachments.add(prepared.attachment)
-                        viewModel.addDraftAttachment(uri.toString())
-                    }
-                } catch (e: Exception) {
-                    Log.w("ChatScreen", "Failed to attach document $uri", e)
-                    rejected++
-                }
-            }
-            if (rejected > 0) {
-                snackbarHostState.showSnackbar(context.getString(R.string.chat_file_attachment_rejected, rejected))
-            }
-        }
-    }
-
-    // Session export via SAF (Storage Access Framework)
-    val fileTransfer by viewModel.fileTransfers.state.collectAsState()
-    // Flow: menu click → SAF file picker → stream API responses directly to file
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri: Uri? ->
-        if (uri != null) {
-            viewModel.exportSession(context.applicationContext, uri)
-        }
-    }
-
-    var pendingImageSave by remember { mutableStateOf<ImageSaveRequest?>(null) }
-    var pendingMediaSave by remember { mutableStateOf<Part.File?>(null) }
-    val mediaSaveLauncher = rememberLauncherForActivityResult(
-        dev.minios.ocremote.ui.screens.files.WorkspaceDownloadContract(),
-    ) { uri ->
-        val file = pendingMediaSave
-        pendingMediaSave = null
-        if (uri != null && file != null) viewModel.saveMediaFile(uri, file)
-    }
-    val requestMediaSave: (Part.File) -> Unit = { file ->
-        if (fileTransfer?.active != true && isServerConnected) {
-            pendingMediaSave = file
-            mediaSaveLauncher.launch(dev.minios.ocremote.ui.screens.files.WorkspaceDownloadDestination(
-                file.filename ?: "attachment", file.mime))
-        }
-    }
-    val mediaImageLoader = remember(viewModel) { viewModel::loadMediaImage }
-    val saveImageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("image/*")
-    ) { uri: Uri? ->
-        val request = pendingImageSave
-        pendingImageSave = null
-        if (uri == null || request == null) return@rememberLauncherForActivityResult
-
-        viewModel.saveImage(uri, request.bytes, request.filename, request.mime)
-    }
-
-    val requestSaveImage: (ByteArray, String, String?) -> Unit = { bytes, mime, filenameHint ->
-        val baseName = filenameHint
-            ?.substringAfterLast('/')
-            ?.substringBeforeLast('.')
-            ?.takeIf { it.isNotBlank() }
-            ?: "image_${System.currentTimeMillis()}"
-        val fileName = "$baseName.${extensionForMime(mime)}"
-        pendingImageSave = ImageSaveRequest(bytes = bytes, mime = mime, filename = fileName)
-        saveImageLauncher.launch(fileName)
-    }
-
-    // Consume attachments shared from other apps via ACTION_SEND (one-shot)
-    LaunchedEffect(sharedAttachmentDeliveryId ?: initialSharedAttachments) {
-        if (initialSharedAttachments.isEmpty()) {
-            if (sharedAttachmentDeliveryId != null) onSharedAttachmentsConsumed()
-            return@LaunchedEffect
-        }
-        val optimizedComparisons = mutableListOf<AttachmentComparison>()
-        var rejected = 0
-        for (uri in initialSharedAttachments) {
-            try {
-                // Take persistable URI permission so the URI survives app restarts
-                try {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (e: Exception) {
-                    // Not all URIs support persistable permissions — that's OK
-                }
-
-                val prepared = buildAttachmentFromUri(
-                    contentResolver = context.contentResolver,
-                    uri = uri,
-                    compressImages = compressImageAttachments,
-                    maxLongSidePx = imageAttachmentMaxLongSide,
-                    webpQuality = imageAttachmentWebpQuality
-                )
-                if (prepared == null) {
-                    rejected++
-                } else {
-                    attachments.add(prepared.attachment)
-                    prepared.comparison?.let { optimizedComparisons.add(it) }
-                    viewModel.addDraftAttachment(uri.toString())
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w("ChatScreen", "Failed to read shared attachment: ${e.javaClass.simpleName}")
-                rejected++
-            }
-            onSharedAttachmentHandled(uri)
-        }
-        if (rejected > 0) {
-            snackbarHostState.showSnackbar(context.getString(R.string.chat_file_attachment_rejected, rejected))
-        }
-        if (optimizedComparisons.isNotEmpty()) {
-            val totalOriginal = optimizedComparisons.sumOf { it.originalBytes }
-            val totalOptimized = optimizedComparisons.sumOf { it.optimizedBytes }
-            val totalTokensBefore = optimizedComparisons.sumOf { it.originalEstimatedTokens }
-            val totalTokensAfter = optimizedComparisons.sumOf { it.optimizedEstimatedTokens }
-            snackbarHostState.showSnackbar(
-                context.getString(
-                    R.string.chat_images_optimized_summary,
-                    optimizedComparisons.size,
-                    formatFileSize(totalOriginal),
-                    formatFileSize(totalOptimized),
-                    totalTokensBefore,
-                    totalTokensAfter
-                )
-            )
-        }
-        onSharedAttachmentsConsumed()
-    }
-
-    // Show errors as snackbar when messages are already loaded
-    LaunchedEffect(uiState.error) {
-        val error = uiState.error
-        if (error != null && uiState.messages.isNotEmpty()) {
-            snackbarHostState.showSnackbar(
-                message = error,
-                duration = SnackbarDuration.Short
-            )
+            attachments.consumeLocationDraft()
         }
     }
 
     // Whether auto-scroll should follow new content.
     // Disabled when user manually scrolls up; re-enabled when user scrolls back to bottom.
-    var autoScrollEnabled by remember { mutableStateOf(viewModel.restoredView?.following ?: true) }
-    var viewRestored by remember { mutableStateOf(viewModel.restoredView?.following != false) }
+    var autoScrollEnabled by remember { mutableStateOf(state.restoredView?.following ?: true) }
+    var viewRestored by remember { mutableStateOf(state.restoredView?.following != false) }
     var restorationPages by remember { mutableIntStateOf(0) }
     var initialScrollDone by remember { mutableStateOf(false) }
     val latestFollowing by rememberUpdatedState(autoScrollEnabled)
@@ -1550,30 +804,27 @@ fun ChatScreen(
     val latestTerminalFraction by rememberUpdatedState(terminalPaneFraction)
     val latestTerminalExtraKeys by rememberUpdatedState(terminalExtraKeysOverride)
     val latestViewRestored by rememberUpdatedState(viewRestored)
-    LaunchedEffect(viewModel.workspaceKey) {
+    LaunchedEffect(state.workspaceKey) {
         snapshotFlow {
             ChatViewSnapshot(listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String,
                  listState.firstVisibleItemScrollOffset, latestFollowing, latestTerminalMode, latestTerminalDocked, latestTerminalFraction,
                  terminalExtraKeys = latestTerminalExtraKeys)
         }.collectLatest { snapshot ->
             kotlinx.coroutines.delay(400)
-            if (latestViewRestored) viewModel.saveView(snapshot)
+            if (latestViewRestored) history.saveView(snapshot)
         }
     }
-    DisposableEffect(viewModel.workspaceKey) {
+    DisposableEffect(state.workspaceKey) {
         onDispose {
             val item = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-            if (latestViewRestored) viewModel.saveView(ChatViewSnapshot(item?.key as? String,
+            if (latestViewRestored) history.saveView(ChatViewSnapshot(item?.key as? String,
                  listState.firstVisibleItemScrollOffset, latestFollowing, latestTerminalMode, latestTerminalDocked, latestTerminalFraction,
                  terminalExtraKeys = latestTerminalExtraKeys))
         }
     }
-    LaunchedEffect(uiState.sessionTitle) {
-        if (uiState.sessionLoaded) viewModel.saveWorkspaceTitle(uiState.sessionTitle)
-    }
     LaunchedEffect(historyLoaded, isServerConnected, uiState.isLoading, uiState.isLoadingOlder, uiState.messages.size) {
         if (viewRestored || (!historyLoaded && isServerConnected) || uiState.isLoading || uiState.isLoadingOlder) return@LaunchedEffect
-        val snapshot = viewModel.restoredView ?: return@LaunchedEffect
+        val snapshot = state.restoredView ?: return@LaunchedEffect
         val turns = groupChatTurns(uiState.messages)
         val index = turns.indexOfFirst { it.key == snapshot.itemKey }
         if (index >= 0) {
@@ -1582,7 +833,7 @@ fun ChatScreen(
             viewRestored = true
         } else if (isServerConnected && uiState.hasOlderMessages && restorationPages < 10) {
             restorationPages++
-            viewModel.loadOlderMessages()
+            history.loadOlder()
         } else {
             viewRestored = true
         }
@@ -1637,7 +888,7 @@ fun ChatScreen(
 
     // Also auto-scroll when first loading
     LaunchedEffect(uiState.isLoading) {
-        if (!initialScrollDone && !uiState.isLoading && messageCount > 0 && viewModel.restoredView?.following != false) {
+        if (!initialScrollDone && !uiState.isLoading && messageCount > 0 && state.restoredView?.following != false) {
             val lastIndex = listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1
             listState.scrollToItem(lastIndex)
             autoScrollEnabled = true
@@ -1646,127 +897,63 @@ fun ChatScreen(
     }
 
     fun sessionNotice(message: String) { coroutineScope.launch { snackbarHostState.showSnackbar(message) } }
-    fun sessionResult(ok: Boolean, success: Int, failure: Int) = sessionNotice(context.getString(if (ok) success else failure))
     fun performSessionAction(action: SessionMenuAction) {
         showMenu = false
         if (!sessionMenuActionEnabled(action, isServerConnected)) return
-        if (action.isAdditionalApiAction() && (!additionalApiFeatures || !viewModel.hasKnownProtocol)) return
-        val feature = when (action) {
-            SessionMenuAction.SCHEDULES -> dev.minios.ocremote.domain.model.ApiFeature.SCHEDULES
-            SessionMenuAction.ARTIFACTS -> dev.minios.ocremote.domain.model.ApiFeature.ARTIFACTS
-            else -> null
-        }
-        if (feature != null && !viewModel.sessionMenu.canOpen(feature)) return
+        if (!session.canOpen(action)) return
         showSessionCapabilities = action == SessionMenuAction.CAPABILITIES
-        if (!showSessionCapabilities) viewModel.sessionMenu.cancelRefresh()
+        if (!showSessionCapabilities) dialogs.menu.cancelRefresh()
         when (action) {
-            SessionMenuAction.COPY_ID -> {
-                val result = copySessionValue(action, viewModel.currentSessionCopyState()) {
-                    clipboardManager.setText(AnnotatedString(it))
-                }
-                sessionNotice(context.getString(when (result) {
-                    SessionCopyResult.COPIED -> R.string.chat_copied_clipboard
-                    SessionCopyResult.FAILED, SessionCopyResult.UNAVAILABLE -> R.string.session_copy_failed
-                }))
-            }
-            SessionMenuAction.CAPABILITIES -> viewModel.sessionMenu.contextChanged()
-            SessionMenuAction.SCHEDULES -> viewModel.openSchedules()
-            SessionMenuAction.ARTIFACTS -> viewModel.openArtifacts()
-            SessionMenuAction.SESSION_DETAILS -> viewModel.openSessionDetails()
-            SessionMenuAction.SHELL_JOBS -> viewModel.openSessionJobs()
-            SessionMenuAction.GENERATE_CONTEXT -> viewModel.openContextGeneration()
-            SessionMenuAction.BACKGROUND -> viewModel.backgroundSession { result -> sessionNotice(context.getString(when (result) {
-                dev.minios.ocremote.domain.model.SessionBackgroundResult.REQUESTED -> R.string.session_background_requested
-                dev.minios.ocremote.domain.model.SessionBackgroundResult.NO_ACTIVE_TASK -> R.string.session_background_none
-                dev.minios.ocremote.domain.model.SessionBackgroundResult.UNSUPPORTED -> R.string.session_background_unsupported
-                null -> R.string.session_background_failed
-            })) }
-            SessionMenuAction.EXTENSIONS -> viewModel.openExtensions()
             SessionMenuAction.GUI_PROTOTYPE -> showGuiPrototype = true
-            SessionMenuAction.COMPRESS_IMAGES -> viewModel.setCompressImageAttachments(!compressImageAttachments)
             SessionMenuAction.TERMINAL -> if (desktopTabsVisible) { terminalDocked = true; isTerminalMode = false } else { isTerminalMode = true }
-            SessionMenuAction.FILES -> coroutineScope.launch {
-                val location = viewModel.resolvedSessionContext()
-                if (location != null) onOpenWorkspace(location.first, location.second)
-                else sessionNotice(context.getString(R.string.workspace_context_unavailable))
-            }.let { Unit }
-            SessionMenuAction.WEB -> if (viewModel.currentSessionWebOpeningTarget() != null) webOpening.request()
-                else sessionNotice(context.getString(R.string.session_link_unavailable))
-            SessionMenuAction.RELOAD -> viewModel.reloadSession()
             SessionMenuAction.RENAME -> showRenameDialog = true
-            SessionMenuAction.NEW -> viewModel.createNewSession { session ->
-                if (session != null) onNavigateToSession(session.id) else sessionNotice(context.getString(R.string.chat_session_create_failed))
-            }
-            SessionMenuAction.FORK -> viewModel.openForkPicker()
-            SessionMenuAction.COMPACT -> viewModel.compactSession { sessionResult(it, R.string.chat_session_compacted, R.string.chat_session_compact_failed) }
-            SessionMenuAction.REVIEW -> viewModel.executeCommand("review") {
-                sessionNotice(context.getString(if (it) R.string.chat_command_executed else R.string.chat_command_failed, "review"))
-            }
-            SessionMenuAction.EXPORT -> {
-                val slug = uiState.sessionTitle.take(30).replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "session" }
-                exportLauncher.launch("$slug.json")
-            }
-            SessionMenuAction.FULL_WIDTH -> viewModel.setDesktopFullWidthChat(!desktopFullWidthChat)
-            SessionMenuAction.SETTINGS -> onOpenAppSettings()
-            SessionMenuAction.SERVERS -> onOpenServers()
-            SessionMenuAction.ABOUT -> onOpenAbout()
-            SessionMenuAction.ADD_SERVER -> onAddServer()
+            else -> session.perform(action)
         }
     }
     @Composable
     fun SessionMenu() {
-        val copyState by viewModel.sessionCopy.collectAsState()
         ChatSessionMenu(showMenu, { showMenu = false }, ::performSessionAction,
             sessionActions = uiState.sessionLoaded && uiState.parentSessionId == null,
             connected = isServerConnected,
-            desktop = desktopTabsVisible, fullWidth = desktopFullWidthChat,
-            v2Supported = viewModel.supportsV2Features,
-            compressImages = compressImageAttachments,
-            capabilities = menuCapabilities, copyState = copyState,
-            additionalFeatures = additionalApiFeatures && viewModel.hasKnownProtocol)
+            desktop = desktopTabsVisible, fullWidth = preferences.desktopFullWidth,
+            v2Supported = state.supportsV2,
+            compressImages = preferences.compressImages,
+            capabilities = menuCapabilities, copyState = state.dialogs.copy,
+            additionalFeatures = state.showAdditionalMenuActions)
     }
     if (showSessionCapabilities) SessionCapabilitiesDialog(
         state = menuCapabilities,
         sessionTitle = uiState.sessionTitle,
         connected = isServerConnected,
-        onRefresh = viewModel.sessionMenu::refresh,
-        onDismiss = { showSessionCapabilities = false; viewModel.sessionMenu.cancelRefresh() },
+        onRefresh = dialogs.menu::refresh,
+        onDismiss = { showSessionCapabilities = false; dialogs.menu.cancelRefresh() },
     )
-    val scheduleState by viewModel.schedules.state.collectAsState()
-    val artifactState by viewModel.artifacts.state.collectAsState()
-    val sessionDetailsState by viewModel.sessionDetails.state.collectAsState()
-    val sideQuestionState by viewModel.sideQuestions.state.collectAsState()
-    val sideQuestionTarget by viewModel.sideQuestions.target.collectAsState()
-    val forkState by viewModel.forks.state.collectAsState()
-    LaunchedEffect(forkState.autoOpenPending) {
-        if (forkState.autoOpenPending) viewModel.forks.openCreated(onOpenFork)
-    }
-    if (forkState.visible) ForkDialog(forkState, viewModel.forks, isServerConnected,
-        onOpenSaved = { viewModel.forks.openSaved(it, onOpenFork) },
-        onOpen = { viewModel.forks.openCreated(onOpenFork) })
+    val dialogState = state.dialogs
+    if (dialogState.fork.visible) ForkDialog(dialogState.fork, dialogs.forks, isServerConnected,
+        onOpenSaved = session.openSavedFork,
+        onOpen = session.openFork)
     if (showGuiPrototype) dev.minios.ocremote.ui.screens.guiplugin.GuiPluginPrototypeDialog(
-        sessionId = viewModel.sessionId,
+        sessionId = state.sessionId,
         state = uiState,
         connected = isServerConnected,
-        controller = viewModel.guiPlugins,
+        controller = dialogs.guiPlugins,
         onClose = { showGuiPrototype = false },
     )
-    if (sideQuestionState.visible) SideQuestionDialog(
-        sideQuestionState, sideQuestionTarget, viewModel.sideQuestions, isServerConnected)
-    if (sessionDetailsState.visible) dev.minios.ocremote.ui.screens.sessions.SessionDetailsDialog(sessionDetailsState, isServerConnected, viewModel.sessionDetails)
-    if (artifactState.visible) dev.minios.ocremote.ui.screens.sessions.ArtifactDialog(artifactState, isServerConnected, viewModel.artifacts)
-    if (scheduleState.visible) dev.minios.ocremote.ui.screens.sessions.ScheduleDialog(scheduleState, isServerConnected, viewModel.schedules)
-    val extensionsState by viewModel.extensions.state.collectAsState()
-    if (extensionsState.visible) dev.minios.ocremote.ui.screens.server.ServerExtensionsDialog(
-        extensionsState, viewModel.extensions, isServerConnected)
+    if (dialogState.sideQuestion.visible) SideQuestionDialog(
+        dialogState.sideQuestion, dialogState.sideQuestionTarget, dialogs.sideQuestions, isServerConnected)
+    if (dialogState.details.visible) dev.minios.ocremote.ui.screens.sessions.SessionDetailsDialog(dialogState.details, isServerConnected, dialogs.sessionDetails)
+    if (dialogState.artifact.visible) dev.minios.ocremote.ui.screens.sessions.ArtifactDialog(dialogState.artifact, isServerConnected, dialogs.artifacts)
+    if (dialogState.schedule.visible) dev.minios.ocremote.ui.screens.sessions.ScheduleDialog(dialogState.schedule, isServerConnected, dialogs.schedules)
+    if (dialogState.extensions.visible) dev.minios.ocremote.ui.screens.server.ServerExtensionsDialog(
+        dialogState.extensions, dialogs.extensions, isServerConnected)
     if (persistentState.visible && persistentState.mode != dev.minios.ocremote.ui.screens.terminal.PersistentPanel.TERMINALS)
-        dev.minios.ocremote.ui.screens.terminal.TerminalDiagnosticsDialog(persistentState, viewModel.persistentTerminals, isServerConnected)
+        dev.minios.ocremote.ui.screens.terminal.TerminalDiagnosticsDialog(persistentState, terminal.persistent, isServerConnected)
     LaunchedEffect(requestedTabAction, uiState.sessionLoaded, isServerConnected) {
         val action = requestedTabAction ?: return@LaunchedEffect
         if (action != dev.minios.ocremote.ui.navigation.SessionTabAction.OPEN_MENU && (!uiState.sessionLoaded || !isServerConnected)) return@LaunchedEffect
         when (action) {
             dev.minios.ocremote.ui.navigation.SessionTabAction.RENAME -> showRenameDialog = true
-            dev.minios.ocremote.ui.navigation.SessionTabAction.RELOAD -> viewModel.reloadSession()
+            dev.minios.ocremote.ui.navigation.SessionTabAction.RELOAD -> history.reload()
             dev.minios.ocremote.ui.navigation.SessionTabAction.OPEN_MENU -> showMenu = true
             else -> Unit
         }
@@ -1787,69 +974,65 @@ fun ChatScreen(
                     if (desktopExtraKeys) { terminalCtrlLatched = false; terminalAltLatched = false }
                     terminalFocusRequester.requestFocus()
                 },
-                onSelect = { id -> viewModel.switchTerminalTab(id); if (id == renderedTerminalId) terminalFocusRequester.requestFocus() },
+                onSelect = { id -> terminal.controller.select(id); if (id == renderedTerminalId) terminalFocusRequester.requestFocus() },
                 onNew = ::requestNewTerminal,
-                onRecover = { id -> viewModel.recoverTerminalTab(id) { if (!it) sessionNotice(context.getString(R.string.chat_terminal_connect_failed)) } },
+                onRecover = { id -> terminal.recover(id) { if (!it) sessionNotice(context.getString(R.string.chat_terminal_connect_failed)) } },
                 onClose = ::requestTerminalRemoval,
                 inputEnabled = terminalConnected,
                 status = terminalStatus,
                 extraActions = { dismiss -> if (terminalIsPersistent) UnifiedTerminalMenuItems(
-                    persistentState, isServerConnected, additionalApiFeatures, viewModel.terminal, dismiss,
-                    onRename = { terminalRename = viewModel.terminal.renameRequest() }) },
+                    persistentState, isServerConnected, additionalApiFeatures, terminal.controller, dismiss,
+                    onRename = { terminalRename = terminal.controller.renameRequest() }) },
                 onDock = { if (showDockedTerminal) isTerminalMode = true else { terminalDocked = true; isTerminalMode = false } },
                 onHide = { terminalDocked = false; isTerminalMode = false; terminalInputFocused = false },
                 onPaste = { pasteClipboardToTerminal(); terminalFocusRequester.requestFocus() },
                 onKeyboard = { terminalFocusRequester.requestFocus(); keyboardController?.show() },
-                onResetFont = { viewModel.setTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE_SP); terminalFocusRequester.requestFocus() },
+                onResetFont = { terminal.controller.setFont(DEFAULT_TERMINAL_FONT_SIZE_SP); terminalFocusRequester.requestFocus() },
             )
             TerminalConnectionStatus(terminalStatus, activeTerminalTab, isServerConnected,
-                onRecover = { id -> viewModel.recoverTerminalTab(id) { if (!it) sessionNotice(context.getString(R.string.chat_terminal_connect_failed)) } })
+                onRecover = { id -> terminal.recover(id) { if (!it) sessionNotice(context.getString(R.string.chat_terminal_connect_failed)) } })
             key(activeTerminalTabId) {
                 SessionTerminalInline(
-                    emulator = viewModel.terminalEmulator, terminalVersion = terminalVersion, connected = terminalConnected,
+                    emulator = terminal.controller.emulator, terminalVersion = terminalVersion, connected = terminalConnected,
                     focusRequester = terminalFocusRequester,
-                    onSendInput = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) sendTerminalChunk(it) },
-                    onSendRawInput = { text -> renderedTerminalId?.let { viewModel.sendTerminalTabInput(it, text) } },
+                    onSendInput = { if (terminal.controller.activeId.value == renderedTerminalId) sendTerminalChunk(it) },
+                    onSendRawInput = { text -> renderedTerminalId?.let { terminal.sendTo(it, text) } },
                     onPaste = ::pasteClipboardToTerminal,
-                    onResize = { cols, rows -> renderedTerminalId?.let { viewModel.terminal.resizeTo(it, cols, rows) } },
+                    onResize = { cols, rows -> renderedTerminalId?.let { terminal.controller.resizeTo(it, cols, rows) } },
                     fontSizeSp = terminalFontSizeSp, onFontSizeChange = { size ->
-                        if (viewModel.activeTerminalTabId.value == renderedTerminalId) viewModel.setTerminalFontSize(size)
+                        if (terminal.controller.activeId.value == renderedTerminalId) terminal.controller.setFont(size)
                     },
-                    desktopInput = true, onInputFocusChange = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) terminalInputFocused = it },
+                    desktopInput = true, onInputFocusChange = { if (terminal.controller.activeId.value == renderedTerminalId) terminalInputFocused = it },
                     viewport = terminalViewports.getOrPut(activeTerminalTabId ?: "pending") { TerminalViewportState() },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
             }
             if (desktopExtraKeys) TerminalKeyboardOverlay(
                 connected = terminalConnected, ctrlLatched = terminalCtrlLatched, altLatched = terminalAltLatched,
-                cursorApp = viewModel.terminalEmulator.cursorKeysApplicationMode,
+                cursorApp = terminal.controller.emulator.cursorKeysApplicationMode,
                 onToggleDrawer = { desktopTerminalPicker = true },
                 onToggleCtrl = { terminalCtrlLatched = !terminalCtrlLatched }, onToggleAlt = { terminalAltLatched = !terminalAltLatched },
-                onSendInput = ::sendTerminalChunk, onCtrlC = { viewModel.sendTerminalInput("\u0003") },
-                onClear = { viewModel.sendTerminalInput("\u000c") },
+                onSendInput = ::sendTerminalChunk, onCtrlC = { terminal.send("\u0003") },
+                onClear = { terminal.send("\u000c") },
             )
         }
     }
 
     CompositionLocalProvider(
-        LocalChatFontSize provides chatFontSize,
-        LocalCodeWordWrap provides codeWordWrap,
-        LocalCompactMessages provides compactMessages,
-        LocalCollapseTools provides collapseTools,
-        LocalHideToolDetails provides hideToolDetails,
+        LocalChatFontSize provides preferences.chatFontSize,
+        LocalCodeWordWrap provides preferences.codeWordWrap,
+        LocalCompactMessages provides preferences.compactMessages,
+        LocalCollapseTools provides preferences.collapseTools,
+        LocalHideToolDetails provides preferences.hideToolDetails,
         LocalSubagentActivities provides uiState.subagentActivities,
-        LocalExpandReasoning provides expandReasoning,
-        LocalShowTurnDividers provides showTurnDividers,
-        LocalHapticFeedbackEnabled provides AppHapticConfig(
-            enabled = hapticEnabled,
-            durationMillis = hapticDurationMillis,
-            amplitude = hapticAmplitude,
-        ),
-        LocalImageSaveRequest provides requestSaveImage,
-        LocalMediaImageLoader provides mediaImageLoader,
-        LocalMediaSaveRequest provides requestMediaSave,
+        LocalExpandReasoning provides preferences.expandReasoning,
+        LocalShowTurnDividers provides preferences.showTurnDividers,
+        LocalHapticFeedbackEnabled provides preferences.haptics,
+        LocalImageSaveRequest provides documents.saveImage,
+        LocalMediaImageLoader provides documents.loadMediaImage,
+        LocalMediaSaveRequest provides documents.saveMedia,
         LocalMediaConnected provides isServerConnected,
-        androidx.compose.ui.platform.LocalUriHandler provides serverFileUriHandler,
+        androidx.compose.ui.platform.LocalUriHandler provides markdownLinks,
     ) {
     Scaffold(
         modifier = Modifier.testTag("sessionChat"),
@@ -1884,7 +1067,7 @@ fun ChatScreen(
                             )
                         }
                         Text(dev.minios.ocremote.ui.navigation.LocalNavigationServer.current?.displayName
-                            ?: viewModel.serverName, style = MaterialTheme.typography.labelSmall,
+                            ?: state.serverName, style = MaterialTheme.typography.labelSmall,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // Subtitle: total tokens and cost for the session
@@ -1949,7 +1132,7 @@ fun ChatScreen(
                     }
                     Box {
                         val isAmoled = isAmoledTheme()
-                        IconButton(onClick = { showMenu = true }, enabled = viewModel.sessionId.isNotBlank()) {
+                        IconButton(onClick = { showMenu = true }, enabled = state.sessionId.isNotBlank()) {
                             Icon(Lucide.EllipsisVertical, contentDescription = stringResource(R.string.more_options))
                         }
                         if (inputText.text.isNotEmpty()) {
@@ -2022,7 +1205,7 @@ fun ChatScreen(
                     if (activity == ComposerActivity.BACKGROUND || showCommandActivity) {
                         BackgroundWorkActivityRow(
                             if (activity == ComposerActivity.BACKGROUND) uiState.activeBackgroundSubagentCount else 0,
-                            backgroundCommands, backgroundCommandStrings, showCommandActivity, viewModel.backgroundCommands::open,
+                            backgroundCommands, backgroundCommandStrings, showCommandActivity, dialogs.backgroundCommands::open,
                             onOpenAgents = { showBackgroundAgents = true },
                         )
                     }
@@ -2052,8 +1235,7 @@ fun ChatScreen(
                 backgroundBadges()
             ComposerStatusFrame(status = foregroundStatus.takeIf { activity == ComposerActivity.FOREGROUND }) {
             Column(Modifier.hideInAppScreenshots()) {
-            val uncertainPrompts by viewModel.uncertainPrompts.collectAsState()
-            UncertainPromptBar(uncertainPrompts, viewModel::copyPendingToDraft, viewModel::dismissPendingCopy)
+            UncertainPromptBar(state.composer.uncertainPrompts, composer.copyPending, composer.dismissPending)
             val renderedDraftRevision = composerDraftRevision
             ChatInputBar(
                 textFieldValue = inputText,
@@ -2077,9 +1259,9 @@ fun ChatScreen(
                     }
 
                     inputText = normalizedValue
-                    viewModel.updateDraftText(normalizedValue.text)
+                    composer.updateDraftText(normalizedValue.text)
                     if (isShellMode || shouldAutoShell) {
-                        viewModel.clearFileSearch()
+                        composer.clearFileSearch()
                         return@ChatInputBar
                     }
                     // Detect @query before cursor for file mention
@@ -2088,40 +1270,37 @@ fun ChatScreen(
                     val atMatch = Regex("@(\\S*)$").find(textBefore)
                     if (atMatch != null) {
                         val query = atMatch.groupValues[1]
-                        viewModel.searchFilesForMention(query)
+                        composer.searchFiles(query)
                     } else {
-                        viewModel.clearFileSearch()
+                        composer.clearFileSearch()
                     }
                 },
                 onSend = {
-                    if (attachmentInputPending()) return@ChatInputBar
+                    if (attachments.isPending()) return@ChatInputBar
                     // Resolve local intent before structured @file parts, attachments or confirmation staging.
                     val sideQuestion = if (!isShellMode) sideQuestionCommand(inputText.text) else null
                     if (sideQuestion != null) {
                         val issue = when {
-                            !viewModel.supportsV2Features -> R.string.side_question_unavailable
-                            attachments.isNotEmpty() || confirmedFilePaths.isNotEmpty() -> R.string.side_question_attachments
+                            !state.supportsV2 -> R.string.side_question_unavailable
+                            attachments.items.isNotEmpty() || confirmedFilePaths.isNotEmpty() -> R.string.side_question_attachments
                             else -> null
                         }
                         if (issue != null) {
                             coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(issue)) }
-                        } else if (viewModel.sideQuestions.open(sideQuestion.takeIf { it.isNotEmpty() })) {
+                        } else if (dialogs.sideQuestions.open(sideQuestion.takeIf { it.isNotEmpty() })) {
                             // Text only: this flow never consumes or stages attachment drafts.
                             composerDraftRevision++
                             inputText = TextFieldValue("")
-                            viewModel.updateDraftText("")
-                            viewModel.clearFileSearch()
+                            composer.updateDraftText("")
+                            composer.clearFileSearch()
                         } else {
                             coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.side_question_draft_kept)) }
                         }
                         return@ChatInputBar
                     }
                     val doSend = doSend@{
-                        if (attachmentInputPending()) return@doSend
-                        AppHaptics.perform(
-                            view,
-                            AppHapticConfig(hapticEnabled, hapticDurationMillis, hapticAmplitude),
-                        )
+                        if (attachments.isPending()) return@doSend
+                        AppHaptics.perform(view, latestHaptics)
                         val rawText = inputText.text
                         val shellCommand = when {
                             isShellMode -> rawText.trim()
@@ -2135,13 +1314,13 @@ fun ChatScreen(
                                 }
                                 return@doSend
                             }
-                            if (attachments.isNotEmpty()) {
+                            if (attachments.items.isNotEmpty()) {
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar(context.getString(R.string.chat_shell_attachments_unsupported))
                                 }
                                 return@doSend
                             }
-                            viewModel.runShellCommand(shellCommand) { ok ->
+                            composer.runShell(shellCommand) { ok ->
                                 if (!ok) {
                                     coroutineScope.launch {
                                         snackbarHostState.showSnackbar(context.getString(R.string.chat_shell_failed))
@@ -2153,15 +1332,15 @@ fun ChatScreen(
                             if (isShellMode) {
                                 inputMode = ChatInputMode.NORMAL.name
                             }
-                            viewModel.clearConfirmedPaths()
-                            viewModel.clearFileSearch()
-                            viewModel.clearDraft()
+                            composer.clearConfirmedPaths()
+                            composer.clearFileSearch()
+                            composer.clearDraft()
                             return@doSend
                         }
                         // Build prompt parts: split text around confirmed @file mentions
-                        val allParts = buildPromptParts(rawText, confirmedFilePaths, viewModel.getSessionDirectory())
+                        val allParts = buildPromptParts(rawText, latestConfirmedFilePaths, composer.getSessionDirectory())
                         // Add image attachments
-                        val attachmentParts = attachments.map { att ->
+                        val attachmentParts = attachments.items.map { att ->
                             PromptPart(
                                 type = "file",
                                 mime = att.mime,
@@ -2169,16 +1348,16 @@ fun ChatScreen(
                                 filename = att.filename
                             )
                         }
-                        if (viewModel.sendMessage(allParts, attachmentParts)) {
+                        if (composer.send(allParts, attachmentParts)) {
                             composerDraftRevision++
                             inputText = TextFieldValue("")
-                            attachments.clear()
-                            viewModel.clearConfirmedPaths()
-                            viewModel.clearFileSearch()
-                            viewModel.clearDraft()
+                            attachments.clearPreviews()
+                            composer.clearConfirmedPaths()
+                            composer.clearFileSearch()
+                            composer.clearDraft()
                         }
                     }
-                    if (confirmBeforeSend) {
+                    if (preferences.confirmBeforeSend) {
                         pendingSendAction = doSend
                         showSendConfirmDialog = true
                     } else {
@@ -2189,41 +1368,28 @@ fun ChatScreen(
                 onInputModeChange = {
                     inputMode = it.name
                     if (it == ChatInputMode.SHELL) {
-                        viewModel.clearFileSearch()
+                        composer.clearFileSearch()
                     }
                 },
-                onStop = viewModel::abortSession,
+                onStop = composer.stop,
                 isSending = uiState.isSending,
                 isBusy = isWorkingSessionStatus(uiState.sessionStatus) || runningTool,
-                attachments = attachments,
+                attachments = attachments.items,
                 onAttach = { showAttachmentOptions = true },
-                onPasteImage = receivePastedImage,
-                importingImage = attachmentInputPending(),
-                onVoiceAssistant = if (voiceAssistantAvailable && menuCapabilities.target?.isVoiceReasoning != true) {
-                    {
-                        viewModel.sessionMenu.contextChanged()
-                        viewModel.sessionMenu.state.value.target
-                            .voiceSessionLaunch(viewModel.serverId, viewModel.sessionId)?.let(onVoiceControl)
-                    }
-                } else null,
-                onRemoveAttachment = { index ->
-                    if (index in attachments.indices) {
-                        attachments.removeAt(index)
-                        viewModel.removeDraftAttachment(index)
-                    }
-                },
-                onSaveAttachment = { bytes, mime, filename ->
-                    requestSaveImage(bytes, mime, filename)
-                },
+                onPasteImage = attachments.receivePastedImage,
+                importingImage = attachments.isPending(),
+                onVoiceAssistant = session.launchVoice.takeIf { session.canLaunchVoice },
+                onRemoveAttachment = attachments.remove,
+                onSaveAttachment = documents.saveImage,
                 modelLabel = modelLabel,
                 selectedProviderId = uiState.selectedProviderId,
                 onModelClick = { showModelPicker = true },
                 agents = uiState.agents,
                 selectedAgent = uiState.selectedAgent,
-                onAgentSelect = { viewModel.selectAgent(it) },
+                onAgentSelect = composer.selectAgent,
                 commands = uiState.commands,
-                supportsSideQuestions = viewModel.supportsV2Features,
-                fileSearchResults = fileSearchResults,
+                supportsSideQuestions = state.supportsV2,
+                fileSearchResults = state.composer.fileSearchResults,
                 confirmedFilePaths = confirmedFilePaths,
                 onFileSelected = { path ->
                     // Replace @query with @path in text
@@ -2241,37 +1407,18 @@ fun ChatScreen(
                             selection = TextRange(newCursor)
                         )
                     }
-                    viewModel.confirmFilePath(path)
-                    viewModel.clearFileSearch()
+                    composer.confirmPath(path)
+                    composer.clearFileSearch()
                 },
                 onSlashCommand = slashCommand@ { cmd ->
                     if (dev.minios.ocremote.data.api.isObsoleteSessionSharingCommand(cmd.name)) return@slashCommand
                     when (cmd.name) {
-                        "btw" -> viewModel.openContextGeneration()
-                        "new" -> {
-                            // Create a new session and navigate to it
-                            viewModel.createNewSession { session ->
-                                if (session != null) {
-                                    onNavigateToSession(session.id)
-                                } else {
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.chat_session_create_failed))
-                                    }
-                                }
-                            }
-                        }
-                        "compact" -> {
-                            viewModel.compactSession { ok ->
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        if (ok) context.getString(R.string.chat_session_compacted) else context.getString(R.string.chat_session_compact_failed)
-                                    )
-                                }
-                            }
-                        }
-                        "fork" -> viewModel.openForkPicker()
+                        "btw" -> session.perform(SessionMenuAction.GENERATE_CONTEXT)
+                        "new" -> session.perform(SessionMenuAction.NEW)
+                        "compact" -> session.perform(SessionMenuAction.COMPACT)
+                        "fork" -> session.perform(SessionMenuAction.FORK)
                         "undo" -> {
-                            viewModel.undoMessage { ok ->
+                            history.undo { ok ->
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar(
                                         if (ok) context.getString(R.string.chat_message_undone) else context.getString(R.string.chat_message_undo_failed)
@@ -2280,7 +1427,7 @@ fun ChatScreen(
                             }
                         }
                         "redo" -> {
-                            viewModel.redoMessage { ok ->
+                            history.redo { ok ->
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar(
                                         if (ok) context.getString(R.string.chat_message_redone) else context.getString(R.string.chat_message_redo_failed)
@@ -2294,18 +1441,10 @@ fun ChatScreen(
                         "shell" -> {
                             inputMode = ChatInputMode.SHELL.name
                         }
-                        "review" -> {
-                            viewModel.executeCommand("review") { ok ->
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        if (ok) context.getString(R.string.chat_command_executed, "review") else context.getString(R.string.chat_command_failed, "review")
-                                    )
-                                }
-                            }
-                        }
+                        "review" -> session.perform(SessionMenuAction.REVIEW)
                         else -> {
                             // Server command — execute via API
-                            viewModel.executeCommand(cmd.name) { ok ->
+                            composer.executeCommand(cmd.name) { ok ->
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar(
                                         if (ok) context.getString(R.string.chat_command_executed, cmd.name) else context.getString(R.string.chat_command_failed, cmd.name)
@@ -2322,9 +1461,9 @@ fun ChatScreen(
                 imeVisible = imeVisible,
                 mayClearEmptyImeFocus = !tabsOverlayVisible &&
                     !showAttachmentOptions && !showModelPicker && !showSendConfirmDialog,
-                dictationSessionKey = viewModel.workspaceKey,
+                dictationSessionKey = state.workspaceKey,
                 dictationEnabled = !tabsOverlayVisible && !showSendConfirmDialog,
-                dictationToggleMode = dictationToggleMode,
+                dictationToggleMode = preferences.dictationToggleMode,
                 onDictationFailure = { reason ->
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar(context.getString(dictationFailureMessage(reason)))
@@ -2332,8 +1471,8 @@ fun ChatScreen(
                 },
                 onDictationFinal = { speech ->
                     inputText = insertDictation(inputText, speech)
-                    viewModel.updateDraftText(inputText.text)
-                    viewModel.clearFileSearch()
+                    composer.updateDraftText(inputText.text)
+                    composer.clearFileSearch()
                 },
             )
             }
@@ -2392,12 +1531,12 @@ fun ChatScreen(
                                             IconButton(onClick = { terminalMenu = true }, modifier = Modifier.testTag("terminalOverflow")) { Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options)) }
                                             AppDropdownMenu(terminalMenu, { terminalMenu = false }) {
                                                 if (terminalIsPersistent) UnifiedTerminalMenuItems(persistentState, isServerConnected,
-                                                    additionalApiFeatures, viewModel.terminal, dismiss = { terminalMenu = false },
-                                                    onRename = { terminalRename = viewModel.terminal.renameRequest() })
+                                                    additionalApiFeatures, terminal.controller, dismiss = { terminalMenu = false },
+                                                    onRename = { terminalRename = terminal.controller.renameRequest() })
                                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.terminal_extra_keys)) },
                                                     onClick = { terminalMenu = false; terminalExtraKeysOverride = !desktopExtraKeys })
                                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.terminal_zoom_reset)) },
-                                                    onClick = { terminalMenu = false; viewModel.setTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE_SP) })
+                                                    onClick = { terminalMenu = false; terminal.controller.setFont(DEFAULT_TERMINAL_FONT_SIZE_SP) })
                                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.terminal_hide)) },
                                                     onClick = { terminalMenu = false; isTerminalMode = false; terminalDocked = false })
                                             }
@@ -2486,7 +1625,7 @@ fun ChatScreen(
                                                                 )
                                                                 IconButton(
                                                                     onClick = {
-                                                                        viewModel.recoverTerminalTab(tab.id) { ok ->
+                                                                        terminal.recover(tab.id) { ok ->
                                                                             if (!ok) {
                                                                                 coroutineScope.launch {
                                                                                     snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed))
@@ -2560,7 +1699,7 @@ fun ChatScreen(
                                                         unselectedTextColor = MaterialTheme.colorScheme.onSurface
                                                     ),
                                                     onClick = {
-                                                        viewModel.switchTerminalTab(tab.id)
+                                                        terminal.controller.select(tab.id)
                                                         coroutineScope.launch { terminalDrawerState.close() }
                                                     },
                                                     modifier = Modifier.fillMaxWidth()
@@ -2635,27 +1774,27 @@ fun ChatScreen(
                          ) {
                             Column(Modifier.fillMaxSize()) {
                                 TerminalConnectionStatus(terminalStatus, activeTerminalTab, isServerConnected,
-                                    onRecover = { id -> viewModel.recoverTerminalTab(id) { ok ->
+                                    onRecover = { id -> terminal.recover(id) { ok ->
                                         if (!ok) coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed)) }
                                     } },
                                     onOpen = { coroutineScope.launch { terminalDrawerState.open() } })
                                 key(activeTerminalTabId) {
                                     val renderedTerminalId = activeTerminalTabId
                                     SessionTerminalInline(
-                                        emulator = viewModel.terminalEmulator,
+                                        emulator = terminal.controller.emulator,
                                         terminalVersion = terminalVersion,
                                         connected = terminalConnected,
                                         focusRequester = terminalFocusRequester,
-                                        onSendInput = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) sendTerminalChunk(it) },
+                                        onSendInput = { if (terminal.controller.activeId.value == renderedTerminalId) sendTerminalChunk(it) },
                                         onPaste = ::pasteClipboardToTerminal,
-                                        onSendRawInput = { text -> renderedTerminalId?.let { viewModel.sendTerminalTabInput(it, text) } },
-                                        onInputFocusChange = { if (viewModel.activeTerminalTabId.value == renderedTerminalId) terminalInputFocused = it },
+                                        onSendRawInput = { text -> renderedTerminalId?.let { terminal.sendTo(it, text) } },
+                                        onInputFocusChange = { if (terminal.controller.activeId.value == renderedTerminalId) terminalInputFocused = it },
                                         onResize = { cols, rows ->
-                                            renderedTerminalId?.let { viewModel.terminal.resizeTo(it, cols, rows) }
+                                            renderedTerminalId?.let { terminal.controller.resizeTo(it, cols, rows) }
                                         },
                                         fontSizeSp = terminalFontSizeSp,
                                         onFontSizeChange = { size ->
-                                            if (viewModel.activeTerminalTabId.value == renderedTerminalId) viewModel.setTerminalFontSize(size)
+                                            if (terminal.controller.activeId.value == renderedTerminalId) terminal.controller.setFont(size)
                                         },
                                         contentBottomPadding = overlayHeightDp,
                                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -2721,13 +1860,13 @@ fun ChatScreen(
                             connected = terminalConnected,
                             ctrlLatched = terminalCtrlLatched,
                             altLatched = terminalAltLatched,
-                            cursorApp = viewModel.terminalEmulator.cursorKeysApplicationMode,
+                            cursorApp = terminal.controller.emulator.cursorKeysApplicationMode,
                             onToggleDrawer = { coroutineScope.launch { terminalDrawerState.apply { if (isOpen) close() else open() } } },
                             onToggleCtrl = { terminalCtrlLatched = !terminalCtrlLatched },
                             onToggleAlt = { terminalAltLatched = !terminalAltLatched },
                             onSendInput = ::sendTerminalChunk,
-                            onCtrlC = { viewModel.sendTerminalInput("\u0003") },
-                            onClear = { viewModel.clearTerminalBuffer() },
+                            onCtrlC = { terminal.send("\u0003") },
+                            onClear = { terminal.controller.clear() },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .zIndex(1f)
@@ -2760,7 +1899,7 @@ fun ChatScreen(
                             textStyle = MaterialTheme.typography.bodyLarge,
                             textColor = MaterialTheme.colorScheme.error,
                         )
-                        AppPrimaryButton(onClick = { viewModel.retryLoading() }) {
+                        AppPrimaryButton(onClick = history.retry) {
                             Text(stringResource(R.string.retry))
                         }
                     }
@@ -2797,7 +1936,7 @@ fun ChatScreen(
                         )
                         if (uiState.hasOlderMessages) {
                             AppPrimaryButton(
-                                onClick = { viewModel.loadOlderMessages() },
+                                onClick = history.loadOlder,
                                 enabled = !uiState.isLoadingOlder,
                             ) {
                                 Text(stringResource(R.string.chat_load_earlier))
@@ -2846,7 +1985,7 @@ fun ChatScreen(
                                             )
                                         }
                                     } else {
-                                        TextButton(onClick = { viewModel.loadOlderMessages() }) {
+                                        TextButton(onClick = history.loadOlder) {
                                             Text(stringResource(R.string.chat_load_earlier))
                                         }
                                     }
@@ -2872,7 +2011,7 @@ fun ChatScreen(
                                         onDismiss = { showRevertDialog = false },
                                         onConfirm = {
                                             showRevertDialog = false
-                                            viewModel.revertMessage(chatMessage.message.id) { ok ->
+                                            history.revert(chatMessage.message.id, null) { ok ->
                                                 coroutineScope.launch {
                                                     snackbarHostState.showSnackbar(
                                                         if (ok) context.getString(R.string.chat_message_reverted) else context.getString(R.string.chat_message_revert_failed)
@@ -2924,11 +2063,11 @@ fun ChatScreen(
                             ChatMessageBubble(
                                 chatMessages = chatTurn.messages,
                                 onNavigateToChildSession = onNavigateToChildSession,
-                                inboxOwner = viewModel.workspaceKey,
-                                inboxWorking = chatMessage.message.id in inboxActions,
+                                inboxOwner = state.workspaceKey,
+                                inboxWorking = chatMessage.message.id in state.inboxActions,
                                 inboxConnected = isServerConnected,
                                 onInboxAction = { delivery, cancel ->
-                                    viewModel.updateInboxItem(chatMessage.message.id, delivery, cancel) { success ->
+                                    history.updateInbox(chatMessage.message.id, delivery, cancel) { success ->
                                         if (!success) coroutineScope.launch {
                                             snackbarHostState.showSnackbar(context.getString(R.string.chat_inbox_action_failed))
                                         }
@@ -2939,7 +2078,7 @@ fun ChatScreen(
                                         val revertText = chatMessage.parts
                                             .filterIsInstance<Part.Text>()
                                             .joinToString("\n") { it.text }
-                                        viewModel.revertMessage(chatMessage.message.id, revertText) { ok ->
+                                        history.revert(chatMessage.message.id, revertText) { ok ->
                                             coroutineScope.launch {
                                                 snackbarHostState.showSnackbar(
                                                     if (ok) context.getString(R.string.chat_message_reverted) else context.getString(R.string.chat_message_revert_failed)
@@ -2949,15 +2088,7 @@ fun ChatScreen(
                                     }
                                 } else null,
                                 onCopyText = {
-                                    val text = chatClipboardText(chatTurn.messages.asSequence().flatMap { it.parts })
-                                    if (text.isNotBlank()) {
-                                        clipboardManager.setText(
-                                            androidx.compose.ui.text.AnnotatedString(text)
-                                        )
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(context.getString(R.string.chat_copied_clipboard))
-                                        }
-                                    }
+                                    history.copyText(chatClipboardText(chatTurn.messages.asSequence().flatMap { it.parts }))
                                 }
                             )
                         }
@@ -2966,7 +2097,7 @@ fun ChatScreen(
                         if (uiState.revert != null) {
                             item(key = "revert_banner") {
                                 RevertBanner(onRedo = {
-                                    viewModel.redoMessage { ok ->
+                                    history.redo { ok ->
                                         coroutineScope.launch {
                                             snackbarHostState.showSnackbar(
                                                 if (ok) context.getString(R.string.chat_messages_restored) else context.getString(R.string.chat_message_redo_failed)
@@ -2985,7 +2116,7 @@ fun ChatScreen(
                                         permission = interaction.request,
                                         position = position,
                                         onReply = { reply, onResult ->
-                                            viewModel.replyToPermission(
+                                            history.replyToPermission(
                                                 interaction.sessionId,
                                                 interaction.id,
                                                 reply,
@@ -3041,7 +2172,7 @@ fun ChatScreen(
                                         question = interaction.request,
                                         position = position,
                                         onSubmit = { answers, onResult ->
-                                            viewModel.replyToQuestion(
+                                            history.replyToQuestion(
                                                 interaction.sessionId,
                                                 interaction.id,
                                                 answers,
@@ -3055,7 +2186,7 @@ fun ChatScreen(
                                             }
                                         },
                                         onReject = { onResult ->
-                                            viewModel.rejectQuestion(interaction.sessionId, interaction.id) { success ->
+                                            history.rejectQuestion(interaction.sessionId, interaction.id) { success ->
                                                 onResult(success)
                                                 if (!success) coroutineScope.launch {
                                                     snackbarHostState.showSnackbar(
@@ -3118,16 +2249,16 @@ fun ChatScreen(
             selectedProviderId = uiState.selectedProviderId,
             selectedModelId = uiState.selectedModelId,
             onSelect = { providerId, modelId ->
-                viewModel.selectModel(providerId, modelId)
+                composer.selectModel(providerId, modelId)
                 showModelPicker = false
             },
             onManageModels = {
                 showModelPicker = false
-                onManageModels()
+                session.manageModels()
             },
             onDismiss = { showModelPicker = false },
             selectedVariant = uiState.selectedVariant,
-            onSelectVariant = viewModel::selectVariant,
+            onSelectVariant = composer.selectVariant,
         )
     }
 
@@ -3206,7 +2337,7 @@ fun ChatScreen(
                             description = stringResource(R.string.chat_attach_camera_hint),
                             onClick = {
                                 showAttachmentOptions = false
-                                requestCameraCapture()
+                                attachments.takePhoto()
                             },
                         )
                         AttachmentSourceCard(
@@ -3215,7 +2346,7 @@ fun ChatScreen(
                             description = stringResource(R.string.chat_attach_photo_hint),
                             onClick = {
                                 showAttachmentOptions = false
-                                imagePickerLauncher.launch("image/*")
+                                attachments.pickPhotos()
                             },
                         )
                         AttachmentSourceCard(
@@ -3225,7 +2356,7 @@ fun ChatScreen(
                             description = stringResource(R.string.chat_attach_device_file_hint),
                             onClick = {
                                 showAttachmentOptions = false
-                                documentPickerLauncher.launch(arrayOf("*/*"))
+                                attachments.pickDocuments()
                             },
                         )
                         AttachmentSourceCard(
@@ -3237,8 +2368,8 @@ fun ChatScreen(
                                 inputMode = ChatInputMode.NORMAL.name
                                 val updated = if (inputText.text.isBlank()) "@" else inputText.text + " @"
                                 inputText = TextFieldValue(updated, TextRange(updated.length))
-                                viewModel.updateDraftText(updated)
-                                viewModel.searchFilesForMention("")
+                                composer.updateDraftText(updated)
+                                composer.searchFiles("")
                             },
                         )
                         AttachmentSourceCard(
@@ -3247,7 +2378,7 @@ fun ChatScreen(
                             description = stringResource(R.string.chat_attach_location_hint),
                             onClick = {
                                 showAttachmentOptions = false
-                                requestCurrentLocation()
+                                attachments.attachLocation()
                             },
                         )
                     }
@@ -3269,7 +2400,7 @@ fun ChatScreen(
         val submitRename = {
             if (showRenameDialog && renameText.isNotBlank()) {
                 showRenameDialog = false
-                viewModel.renameSession(renameText) { ok ->
+                session.rename(renameText) { ok ->
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar(
                             if (ok) context.getString(R.string.chat_session_renamed) else context.getString(R.string.chat_session_rename_failed)

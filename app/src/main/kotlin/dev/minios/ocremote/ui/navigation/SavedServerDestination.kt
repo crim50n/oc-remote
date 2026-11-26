@@ -163,23 +163,23 @@ internal fun NavGraphBuilder.serverDestination(
                         onEdit = { recovery.edit(current.server) },
                         onRetry = { recovery.reconnect(current.server.id) },
                     )
-                    return@key
-                }
-                val store = current.store
-                val owner = remember(entry, store) {
-                    object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
-                        override val viewModelStore = store
-                        override val defaultViewModelProviderFactory get() = entry.defaultViewModelProviderFactory
-                        // Keep route defaults and persistence; scoped ViewModel keys isolate each binding's handles.
-                        override val defaultViewModelCreationExtras get() = entry.defaultViewModelCreationExtras
+                } else {
+                    val store = current.store
+                    val owner = remember(entry, store) {
+                        object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+                            override val viewModelStore = store
+                            override val defaultViewModelProviderFactory get() = entry.defaultViewModelProviderFactory
+                            // Keep route defaults and persistence; scoped ViewModel keys isolate each binding's handles.
+                            override val defaultViewModelCreationExtras get() = entry.defaultViewModelCreationExtras
+                        }
                     }
-                }
-                CompositionLocalProvider(
-                    LocalNavigationServer provides current.server,
-                    LocalServerBindingNamespace provides current.namespace,
-                    LocalViewModelStoreOwner provides owner,
-                ) {
-                    content(entry, current.server)
+                    CompositionLocalProvider(
+                        LocalNavigationServer provides current.server,
+                        LocalServerBindingNamespace provides current.namespace,
+                        LocalViewModelStoreOwner provides owner,
+                    ) {
+                        content(entry, current.server)
+                    }
                 }
             }
         }

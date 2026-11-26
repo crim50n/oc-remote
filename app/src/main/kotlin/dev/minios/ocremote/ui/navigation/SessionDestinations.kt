@@ -1,10 +1,7 @@
 package dev.minios.ocremote.ui.navigation
 
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -16,8 +13,9 @@ import dev.minios.ocremote.data.voice.VoiceCallPhase
 import dev.minios.ocremote.data.voice.VoiceCallRuntime
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.VoiceSessionLaunch
-import dev.minios.ocremote.ui.screens.chat.ChatScreen
-import dev.minios.ocremote.ui.screens.chat.ChatViewModel
+import dev.minios.ocremote.ui.screens.chat.ChatReadTracking
+import dev.minios.ocremote.ui.screens.chat.ChatRoute
+import dev.minios.ocremote.ui.screens.chat.ChatSharedAttachmentDelivery
 import dev.minios.ocremote.ui.screens.files.WorkspaceFilesScreen
 import dev.minios.ocremote.ui.screens.sessions.CrossServerSessionsScreen
 import dev.minios.ocremote.ui.screens.sessions.SessionListScreen
@@ -138,9 +136,6 @@ internal fun NavGraphBuilder.sessionDestinations(
 
         // Acknowledge only this delivery to this exact session.
         val shareDelivery = shares.forSession(serverId, sessionId)
-        val chatViewModel = serverViewModel(ChatViewModel.Factory::create)
-        val readUiState by chatViewModel.uiState.collectAsState()
-        val readHistoryLoaded by chatViewModel.historyLoaded.collectAsState()
         val activeVoiceCall = remember(voiceCallRuntime) {
             voiceCallRuntime?.state?.map { it != null && it.status.phase != VoiceCallPhase.STOPPING }
                 ?.distinctUntilChanged()
@@ -150,25 +145,8 @@ internal fun NavGraphBuilder.sessionDestinations(
             it.serverId == serverId && it.id == sessionId && it.parentId == null &&
                 !it.isArchived && !it.isVoiceReasoning
         }
-        LaunchedEffect(
-            isForeground(), currentEntryId(), readHistoryLoaded,
-            readUiState.sessionLoaded, readUiState.isLoading, readUiState.error, readSession?.time,
-            isConnected(serverId),
-        ) {
-            if (isForeground() && nav.currentBackStackEntry?.id == entry.id &&
-                isConnected(serverId) && readHistoryLoaded && readUiState.sessionLoaded &&
-                !readUiState.isLoading && readUiState.error == null && readSession != null
-            ) {
-                withFrameNanos { }
-                if (isForeground() && nav.currentBackStackEntry?.id == entry.id) {
-                    settings.markSessionRead(serverId, sessionId, readSession.time.created, readSession.time.updated)
-                }
-            }
-        }
-
         val key = "$serverId:$sessionId"
-        ChatScreen(
-            viewModel = chatViewModel,
+        ChatRoute(
             requestedTabAction = chrome.requestedTabAction(key),
             onTabActionHandled = { chrome.onTabActionHandled(key) },
             onOpenAppSettings = { nav.navigate(Screen.Settings.route) { launchSingleTop = true } },
@@ -188,7 +166,7 @@ internal fun NavGraphBuilder.sessionDestinations(
             onOpenTabs = chrome.onOpenTabs,
             onNavigateBack = back,
             onNavigateToSession = { newSessionId ->
-                if (nav.currentBackStackEntry?.id != entry.id || newSessionId.isBlank()) return@ChatScreen
+                if (nav.currentBackStackEntry?.id != entry.id || newSessionId.isBlank()) return@ChatRoute
                 nav.leaveChildSessions()
                 nav.popBackStack()
                 nav.navigate(Screen.Chat.createRoute(serverId, newSessionId))
@@ -197,7 +175,7 @@ internal fun NavGraphBuilder.sessionDestinations(
             onNavigateToChildSession = { childSessionId ->
                 if (nav.currentBackStackEntry?.id != entry.id ||
                     childSessionId.isBlank() || childSessionId == sessionId
-                ) return@ChatScreen
+                ) return@ChatRoute
                 nav.navigate(
                     Screen.Chat.createRoute(
                         serverId = serverId,
@@ -207,11 +185,12 @@ internal fun NavGraphBuilder.sessionDestinations(
                 )
             },
             onOpenInWebView = { sessionPath ->
-                if (nav.currentBackStackEntry?.id != entry.id) return@ChatScreen
+                if (nav.currentBackStackEntry?.id != entry.id) return@ChatRoute
                 val route = sessionWebNavigationPath(sessionPath)?.let { Screen.WebView.createRoute(serverId, it) }
                 if (route != null) nav.navigate(route) else onWebOpeningFailed()
             },
             onOpenWorkspace = { directory, workspaceId ->
+                if (nav.currentBackStackEntry?.id != entry.id) return@ChatRoute
                 nav.navigate(
                     Screen.WorkspaceFiles.createRoute(
                         serverId = serverId,
@@ -224,10 +203,25 @@ internal fun NavGraphBuilder.sessionDestinations(
                 nav.openWorkspaceLink(entry, directory, href, workspaceId)
             },
             onManageModels = { nav.navigate(Screen.ServerModelFilter.createRoute(serverId)) },
-            initialSharedAttachments = shareDelivery?.uris.orEmpty(),
-            sharedAttachmentDeliveryId = shareDelivery?.id,
-            onSharedAttachmentHandled = { uri -> shareDelivery?.let { shares.handled(it.id, uri) } },
-            onSharedAttachmentsConsumed = { shareDelivery?.let { shares.clear(it.id) } },
+            share = shareDelivery?.let { delivery ->
+                ChatSharedAttachmentDelivery(
+                    id = delivery.id,
+                    uris = delivery.uris,
+                    onHandled = { uri -> shares.handled(delivery.id, uri) },
+                    onConsumed = { shares.clear(delivery.id) },
+                )
+            },
+            readTracking = readSession?.let {
+                ChatReadTracking(
+                    session = it,
+                    isForeground = isForeground,
+                    currentEntryId = currentEntryId,
+                    isCurrentEntry = { nav.currentBackStackEntry?.id == entry.id },
+                    markRead = { session ->
+                        settings.markSessionRead(serverId, sessionId, session.time.created, session.time.updated)
+                    },
+                )
+            },
             startInTerminalMode = openTerminal,
             isServerConnected = isConnected(serverId),
             isServerConnecting = isConnecting(serverId),

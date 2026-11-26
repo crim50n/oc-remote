@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
@@ -33,7 +34,7 @@ import dev.minios.ocremote.data.repository.*
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
-import dev.minios.ocremote.ui.screens.chat.ChatScreen
+import dev.minios.ocremote.ui.screens.chat.ChatRoute
 import dev.minios.ocremote.ui.screens.chat.ChatViewModel
 import dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry
 import dev.minios.ocremote.ui.navigation.Screen
@@ -50,7 +51,7 @@ import java.util.concurrent.CountDownLatch
 import dev.minios.ocremote.ui.screens.chat.TerminalTabState
 import dev.minios.ocremote.ui.screens.chat.TerminalRecoveryAction
 
-/** Production ChatScreen + ChatVM + transports against a real, process-free local PTY peer. */
+/** Production ChatRoute + ChatVM + transports against a real, process-free local PTY peer. */
 @OptIn(ExperimentalTestApi::class)
 class UnifiedTerminalIntegrationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -528,7 +529,7 @@ class UnifiedTerminalIntegrationTest {
                                 val model = remember(entry) {
                                     if (entry.arguments!!.getString("sessionId") == "ses_a") f.vm else f.model("ses_b").also { b = it }
                                 }
-                                ChatScreen(onNavigateBack = { navigation.popBackStack() }, isServerConnected = true,
+                                ChatRoute(onNavigateBack = { navigation.popBackStack() }, isServerConnected = true,
                                     startInTerminalMode = entry.arguments!!.getBoolean("openTerminal"), desktopTabsVisible = true, viewModel = model)
                             }
                         }
@@ -551,6 +552,37 @@ class UnifiedTerminalIntegrationTest {
         } finally { compose.runOnIdle { visible.value = false }; f.close() }
     }
 
+    @Test fun manuallyOpenedTerminalRestoresItsLayoutAndExistingPtyAfterSavedStateRecreation() {
+        val f = Fixture(UnifiedTerminalPeer().apply { seed("restored-terminal", "ses_a") })
+        val visible = mutableStateOf(true)
+        try {
+            f.start()
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent {
+                OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                    if (visible.value) ChatRoute(onNavigateBack = {}, viewModel = f.vm)
+                }
+            }
+            await { f.vm.uiState.value.sessionLoaded }
+            compose.onNodeWithTag("terminalViewport").assertDoesNotExist()
+            compose.onNodeWithContentDescription(label(R.string.more_options)).performClick()
+            compose.onNodeWithText(label(R.string.tool_terminal)).performScrollTo().performClick()
+            await { f.vm.terminalConnected.value }
+            val terminalId = requireNotNull(f.vm.activeTerminalTabId.value)
+            compose.onNodeWithTag("terminalViewport").assertIsDisplayed()
+
+            restoration.emulateSavedInstanceStateRestore()
+
+            compose.onNodeWithTag("terminalViewport").assertIsDisplayed()
+            await { f.vm.terminalConnected.value }
+            assertEquals(terminalId, f.vm.activeTerminalTabId.value)
+            assertFalse(f.peer.requests.any { it.method == "DELETE" || it.method == "POST" && it.uri.path.endsWith("/terminal") })
+        } finally {
+            compose.runOnIdle { visible.value = false }
+            f.close()
+        }
+    }
+
     private fun show(f: Fixture, visible: State<Boolean>, desktop: Boolean = true,
         tabAction: MutableState<dev.minios.ocremote.ui.navigation.SessionTabAction?> = mutableStateOf(null),
         foregroundBeforeOpen: Boolean = false,
@@ -564,7 +596,7 @@ class UnifiedTerminalIntegrationTest {
             }
             CompositionLocalProvider(LocalConfiguration provides configuration) {
             OpenCodeTheme(darkTheme = darkTheme, dynamicColor = false, amoledDark = true) {
-                if (visible.value) ChatScreen(onNavigateBack = {}, isServerConnected = true,
+                if (visible.value) ChatRoute(onNavigateBack = {}, isServerConnected = true,
                     desktopTabsVisible = desktop, startInTerminalMode = true, viewModel = f.vm,
                     requestedTabAction = tabAction.value, onTabActionHandled = { tabAction.value = null })
             }

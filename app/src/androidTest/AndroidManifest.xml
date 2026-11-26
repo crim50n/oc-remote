@@ -27,5 +27,10 @@
             android:authorities="dev.minios.ocremote.androidtest.generation-document"
             android:exported="true"
             android:process=":generationDocument" />
+        <provider
+            android:name="dev.minios.ocremote.chat.HeldChatAttachmentProvider"
+            android:authorities="dev.minios.ocremote.androidtest.held-chat-attachment"
+            android:exported="true"
+            android:process=":heldChatAttachment" />
     </application>
 </manifest>

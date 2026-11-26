@@ -55,7 +55,7 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Navigation + real ChatScreen/ViewModel/menu/clipboard callbacks. No socket or model calls. */
+/** Navigation + real ChatRoute/ViewModel/menu/clipboard callbacks. No socket or model calls. */
 class SessionCopyIntegrationTest {
     @get:Rule val compose = createComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
@@ -74,6 +74,8 @@ class SessionCopyIntegrationTest {
         var openedWebLink: String? = null
         try {
             fixture.confirmProtocol(protocol)
+            fixture.saveDraft("root", "Root draft")
+            fixture.saveDraft("child", "Child-only draft")
             compose.setContent {
                 if (visible.value) {
                     MaterialTheme {
@@ -84,7 +86,7 @@ class SessionCopyIntegrationTest {
                                 composable(Screen.Chat.routePattern, arguments = Screen.Chat.arguments) { entry ->
                                     val model = remember(entry) { fixture.model(entry) }
                                     SideEffect { models[entry.id] = model }
-                                    ChatScreen(desktopTabsVisible = desktop, viewModel = model,
+                                    ChatRoute(desktopTabsVisible = desktop, viewModel = model,
                                         requestedTabAction = request.value, onTabActionHandled = { request.value = null },
                                         onOpenInWebView = { path -> openedWebLink = path },
                                         onNavigateBack = { navigation.popBackStack() }, isServerConnected = false)
@@ -128,14 +130,23 @@ class SessionCopyIntegrationTest {
                 }
             }
             verify("root")
+            val rootComposer = compose.onNodeWithTag("chat-composer-field")
+            rootComposer.assertTextEquals("Root draft")
             compose.runOnIdle { navigation.navigate(fixture.route("child", "${fixture.serverId}:root")) }
             verify("child")
+            rootComposer.assertDoesNotExist()
+            compose.runOnIdle {
+                val entry = navigation.currentBackStackEntry!!
+                assertEquals("${fixture.serverId}:root", entry.arguments?.getString("ownerTabKey"))
+                assertEquals("Child-only draft", models.getValue(entry.id).draftText.value)
+            }
             compose.runOnIdle { navigation.navigate(fixture.route("nested", "${fixture.serverId}:root")) }
             verify("nested")
             compose.runOnIdle { navigation.popBackStack() }
             verify("child")
             compose.runOnIdle { navigation.popBackStack() }
             verify("root")
+            rootComposer.assertTextEquals("Root draft")
             openMenu()
             text(R.string.menu_open_in_web).performScrollTo().performClick()
             text(R.string.web_opening_in_app).assertIsEnabled()
@@ -172,7 +183,7 @@ class SessionCopyIntegrationTest {
                 if (visible.value) {
                     MaterialTheme {
                         CompositionLocalProvider(LocalClipboardManager provides clipboard) {
-                            ChatScreen(viewModel = model, onNavigateBack = {}, isServerConnected = false)
+                            ChatRoute(viewModel = model, onNavigateBack = {}, isServerConnected = false)
                         }
                     }
                 }
@@ -272,6 +283,8 @@ class SessionCopyIntegrationTest {
         }
 
         fun route(id: String, owner: String? = null) = Screen.Chat.createRoute(serverId, id, ownerTabKey = owner)
+
+        fun saveDraft(id: String, text: String) = drafts.saveDraft("$serverId:$id", Draft(text = text))
 
         fun retireConfiguration() = connections.updateConfigurations(emptyList())
 

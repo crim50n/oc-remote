@@ -16,7 +16,9 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.SessionDeepLink
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.logging.AppLogger as Log
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
@@ -78,16 +80,16 @@ internal fun SessionNotificationIngress(
     LaunchedEffect(deliveries, pending, foreground) {
         val attempt = pending?.takeIf { foreground && it != failed } ?: return@LaunchedEffect
         val result = resolveSessionNotification(attempt.link, readRegistry)
-        ensureActive()
-        if (!isForegroundNow()) return@LaunchedEffect
-        when (result) {
-            is SessionNotificationResolution.Found -> {
-                if (deliveries.consume(attempt)) open(result.target)
+        withContext(Dispatchers.Main.immediate) {
+            ensureActive()
+            if (!isForegroundNow()) return@withContext
+            when (result) {
+                is SessionNotificationResolution.Found -> {
+                    if (deliveries.consume(attempt)) open(result.target)
+                }
+                SessionNotificationResolution.Missing -> deliveries.consume(attempt)
+                SessionNotificationResolution.ReadUnavailable -> failed = attempt
             }
-            SessionNotificationResolution.Missing -> {
-                deliveries.consume(attempt)
-            }
-            SessionNotificationResolution.ReadUnavailable -> failed = attempt
         }
     }
     failed?.takeIf { it == pending }?.let { attempt ->
