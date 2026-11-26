@@ -3,7 +3,9 @@ package dev.minios.ocremote.webview
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.compose.runtime.mutableIntStateOf
@@ -152,6 +154,9 @@ class ScopedWebViewRegressionTest {
         Loopback(auth, challengeOnly = true).use { foreign ->
             Loopback(auth).use { server ->
                 server.foreign = foreign.base
+                val pageUrl = "${server.base}/page"
+                val foreignUrl = "${foreign.base}/docs?state=x%2Fy"
+                val instrumentation = InstrumentationRegistry.getInstrumentation()
                 val intents = CopyOnWriteArrayList<Intent>()
                 val failures = CopyOnWriteArrayList<String>()
                 var missingBrowser = true
@@ -160,32 +165,58 @@ class ScopedWebViewRegressionTest {
                     if (missingBrowser) throw ActivityNotFoundException("Fixture has no browser")
                 }, failedExternal = { url, _ -> failures += url })
                 mount { current }
-                load(current, "${server.base}/page", true)
+                load(current, pageUrl, true)
                 awaitTitle("cache-fixture")
-                compose.waitUntil(10_000) { foreign.requests.isNotEmpty() }
-                assertTrue("Foreign subresource auth challenge must never receive app credentials",
-                    foreign.requests.all { it.authorization == null })
-                fun tapLink() {
-                    val point = JSONArray(script("JSON.stringify((()=>{let r=document.getElementById('foreign').getBoundingClientRect();return [(r.x+r.width/2)*innerWidth/innerWidth,(r.y+r.height/2),innerWidth]})())").let { org.json.JSONTokener(it).nextValue() as String })
-                    compose.runOnIdle {
+                compose.waitUntil(10_000) { foreign.requests.any { it.path == "/challenge" } }
+                fun tapLink(): Long {
+                    val point = JSONArray(script("""
+                        (() => {
+                            const r = document.getElementById('foreign').getBoundingClientRect();
+                            return [r.x + r.width / 2, r.y + r.height / 2, innerWidth];
+                        })()
+                    """.trimIndent()))
+                    val (x, y) = compose.runOnIdle {
                         val wv = view.get()
+                        val location = IntArray(2).also { wv.getLocationOnScreen(it) }
                         val scale = wv.width.toFloat() / point.getDouble(2).toFloat()
-                        val x = point.getDouble(0).toFloat() * scale
-                        val y = point.getDouble(1).toFloat() * scale
-                        val now = SystemClock.uptimeMillis()
-                        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEachIndexed { index, action ->
-                            val event = MotionEvent.obtain(now, now + index * 80L, action, x, y, 0)
-                            wv.dispatchTouchEvent(event)
+                        (location[0] + point.getDouble(0).toFloat() * scale) to
+                            (location[1] + point.getDouble(1).toFloat() * scale)
+                    }
+                    val downTime = SystemClock.uptimeMillis()
+                    fun inject(action: Int, eventTime: Long) {
+                        val event = MotionEvent.obtain(downTime, eventTime, action, x, y, 0)
+                            .apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+                        try {
+                            assertTrue("Failed to inject link touch action $action",
+                                instrumentation.uiAutomation.injectInputEvent(event, true))
+                        } finally {
                             event.recycle()
                         }
                     }
+                    inject(MotionEvent.ACTION_DOWN, downTime)
+                    val upTime = SystemClock.uptimeMillis()
+                    inject(MotionEvent.ACTION_UP, upTime)
+                    return upTime
                 }
-                tapLink()
-                compose.waitUntil(10_000) { failures.size == 1 }
+                val firstRelease = tapLink()
+                compose.waitUntil(10_000) { failures.isNotEmpty() }
+                assertEquals(listOf(foreignUrl), failures.toList())
+                assertEquals(listOf(foreignUrl), intents.map { it.data.toString() })
                 assertEquals("cache-fixture", script("document.title").trim('"'))
-                missingBrowser = false
+                assertEquals(pageUrl, script("document.URL").trim('"'))
+                compose.runOnIdle { missingBrowser = false }
+                // A retry is a fresh gesture, not the second half of Chromium's double tap.
+                val retryAfter = firstRelease + ViewConfiguration.getDoubleTapTimeout() + 1L
+                SystemClock.sleep((retryAfter - SystemClock.uptimeMillis()).coerceAtLeast(0L))
                 tapLink()
-                compose.waitUntil(10_000) { intents.size == 2 }
+                compose.waitUntil(10_000) { intents.size >= 2 }
+                assertEquals(listOf(foreignUrl, foreignUrl), intents.map { it.data.toString() })
+                assertEquals(listOf(foreignUrl), failures.toList())
+                assertEquals(pageUrl, script("document.URL").trim('"'))
+                assertTrue("Foreign subresource auth challenge must never receive app credentials",
+                    foreign.requests.all { it.authorization == null })
+                assertFalse("External navigation must not fetch the link in WebView",
+                    foreign.requests.any { it.path.substringBefore('?') == "/docs" })
                 intents.forEach {
                     assertEquals(Intent.ACTION_VIEW, it.action)
                     assertTrue(it.categories.contains(Intent.CATEGORY_BROWSABLE))

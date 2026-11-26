@@ -8,8 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -95,6 +97,7 @@ class AdditionalApiSettingsTest {
 
     @Test fun disablingWhileSearchIsPendingKeepsDialogDraftAndCompletedResultThenBlocksReentry() =
         withFixture(online = true) { fixture ->
+            val query = "Keep this pending question"
             show(fixture)
             assertExtrasAbsent()
             compose.onNode(isToggleable()).performClick().assertIsOn()
@@ -102,28 +105,44 @@ class AdditionalApiSettingsTest {
             text(R.string.saved_permissions_title).assertExists()
             text(R.string.server_settings_providers).assertIsEnabled()
             text(R.string.websearch_title).performScrollTo().performClick()
-            compose.waitUntil(10_000) { fixture.search.state.value.providersLoaded }
-            text(R.string.websearch_query).performScrollTo().performTextInput("Keep this pending question")
-            text(R.string.websearch_search).performScrollTo().performClick()
-            runBlocking { withTimeout(10_000) { fixture.searchEntered.await() } }
+            compose.waitUntil(10_000) {
+                fixture.search.state.value.let { it.providersLoaded && !it.busy }
+            }
+            // Exercise the real form actions without relying on native IME/scroll timing.
+            compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.websearch_query)))
+                .performScrollTo()
+                .performSemanticsAction(SemanticsActions.SetText) { setText ->
+                    assertTrue(setText(AnnotatedString(query)))
+                }
+            val submit = hasClickAction() and hasText(context.getString(R.string.websearch_search))
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(submit and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            compose.onNode(submit).performScrollTo().assertIsDisplayed().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            runBlocking {
+                checkNotNull(withTimeoutOrNull(10_000) { fixture.searchEntered.await() }) {
+                    "Search did not reach the HTTP fixture; paths=${fixture.requests}"
+                }
+            }
             // Models another Settings window changing the shared installation preference while
             // this modal owns touch/focus. Do not dismiss/recreate the workflow to toggle it.
             fixture.enabled(false)
             compose.waitUntil(10_000) { !fixture.capabilities.additionalApiFeatures.value }
-            compose.onNodeWithText("Keep this pending question").assertExists()
+            compose.onNodeWithText(query).assertExists()
             assertTrue(fixture.search.state.value.visible)
             assertTrue(fixture.search.state.value.busy)
             fixture.releaseSearch.complete(Unit)
             compose.waitUntil(10_000) { fixture.search.state.value.response != null }
             compose.onNodeWithText("Retained fixture result").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Keep this pending question").performScrollTo().assertExists()
+            compose.onNodeWithText(query).performScrollTo().assertExists()
             text(R.string.close).assertIsDisplayed().performClick()
             assertExtrasAbsent()
             compose.runOnIdle { fixture.search.controller.open() }
             assertFalse(fixture.search.state.value.visible)
             compose.onNode(isToggleable()).performClick().assertIsOn()
             text(R.string.websearch_title).performScrollTo().performClick()
-            compose.onNodeWithText("Keep this pending question").assertExists()
+            compose.onNodeWithText(query).assertExists()
             assertEquals(1, fixture.requests.count { it == "/api/websearch" })
             assertTrue(fixture.requests.all {
                 it in setOf("/api/info", "/api/websearch/provider", "/api/websearch")
@@ -245,6 +264,7 @@ class AdditionalApiSettingsTest {
         private val conn = ServerConnection.from(server.url, server.username, server.password)
         private val connections = ServerConnectionStateRepository().apply {
             updateConfigurations(listOf(server))
+            if (online) updateConnectedServerIds(setOf(server.id))
         }
         lateinit var capabilities: ServerSettingsCapabilitiesViewModel
         lateinit var extensions: ServerExtensionsViewModel
@@ -252,7 +272,11 @@ class AdditionalApiSettingsTest {
         lateinit var search: WebSearchViewModel
 
         init {
-            runBlocking { withTimeout(10_000) { api.serverProtocol(conn) } }
+            runBlocking {
+                checkNotNull(withTimeoutOrNull(10_000) { api.serverProtocol(conn) }) {
+                    "Additional API fixture protocol negotiation timed out"
+                }
+            }
             runBlocking(Dispatchers.Main.immediate) {
                 // Protocol is cached before construction so each fixture resolves the intended UI.
                 capabilities = keep(ServerSettingsCapabilitiesViewModel(server, api, connections, settings))
@@ -263,7 +287,6 @@ class AdditionalApiSettingsTest {
                     keep(GenerationViewModel(server, api, GenerationFiles(context), connections, settings))
                     search = keep(WebSearchViewModel(client, json, api, connections, server, settings))
                 } else keep(LegacyDiagnosticsViewModel(server, api, connections, settings))
-                if (online) connections.updateConnectedServerIds(setOf(server.id))
             }
         }
 
@@ -276,7 +299,9 @@ class AdditionalApiSettingsTest {
             releaseSearch.complete(Unit)
             withContext(Dispatchers.Main.immediate) { viewModelStore.clear() }
             client.close()
-            withTimeout(10_000) { client.coroutineContext[Job]!!.join() }
+            checkNotNull(withTimeoutOrNull(10_000) { client.coroutineContext[Job]!!.join() }) {
+                "Additional API fixture client did not close"
+            }
             check(root.deleteRecursively())
         }
     }
