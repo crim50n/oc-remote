@@ -34,6 +34,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -276,8 +278,11 @@ internal fun ChatInputBar(
     val isAmoled = isAmoledTheme()
     val isShellMode = inputMode == ChatInputMode.SHELL
     var editorExpanded by remember(dictationSessionKey) { mutableStateOf(false) }
+    var composerCoordinates by remember(dictationSessionKey) { mutableStateOf<LayoutCoordinates?>(null) }
+    var composerPanelCoordinates by remember(dictationSessionKey) { mutableStateOf<LayoutCoordinates?>(null) }
     val composerFocus = remember { FocusRequester() }
     var fieldFocused by remember(dictationSessionKey) { mutableStateOf(false) }
+    var expandButtonFocused by remember(dictationSessionKey) { mutableStateOf(false) }
     var editingComposer by remember(dictationSessionKey) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     var restoreComposerFocus by remember(dictationSessionKey) { mutableStateOf(false) }
@@ -302,6 +307,8 @@ internal fun ChatInputBar(
     var expandedBeforeDictation by remember(dictation.controller) { mutableStateOf(false) }
     val recording = dictationState.phase != DictationPhase.IDLE
     val text = textFieldValue.text
+    // Keep the action present when Tab takes focus from the empty field to the expand button.
+    val showExpand = text.isNotEmpty() || fieldFocused || expandButtonFocused
     val emptyComposer = text.isEmpty() && attachments.isEmpty() && !isShellMode
     val expanded = if (dictationHoldActive || recording) {
         expandedBeforeDictation
@@ -489,6 +496,7 @@ internal fun ChatInputBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { composerPanelCoordinates = it }
                 .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -682,6 +690,7 @@ internal fun ChatInputBar(
                     DictationComposerSlot(
                         recording = recording,
                         modifier = Modifier
+                            .onGloballyPositioned { composerCoordinates = it }
                             .clip(fieldShape)
                             .background(
                                 if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -699,15 +708,19 @@ internal fun ChatInputBar(
                     ) {
                         ChatImagePaste(
                             enabled = onPasteImage != null && !recording && !isShellMode && !editorExpanded,
-                            onReceive = { uri, mime, release -> onPasteImage?.invoke(uri, mime, release) == true },
+                            onReceive = { uri, mime, release ->
+                                !editorExpanded && onPasteImage?.invoke(uri, mime, release) == true
+                            },
                         ) {
                         BasicTextField(
                             value = textFieldValue,
                             enabled = !recording,
                             onValueChange = { value ->
-                                // Retire synchronously before the parent converts "!…" to shell mode.
-                                if (!isShellMode && value.text.startsWith("!")) dictation.controller.cancel()
-                                onTextFieldValueChange(value)
+                                if (!editorExpanded) {
+                                    // Retire synchronously before the parent converts "!…" to shell mode.
+                                    if (!isShellMode && value.text.startsWith("!")) dictation.controller.cancel()
+                                    onTextFieldValueChange(value)
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -732,7 +745,7 @@ internal fun ChatInputBar(
                                         .fillMaxWidth()
                                         .padding(
                                             start = 16.dp,
-                                            end = if (text.isNotEmpty()) 48.dp else 16.dp,
+                                            end = if (showExpand) 48.dp else 16.dp,
                                             top = 10.dp,
                                             bottom = 10.dp,
                                         ),
@@ -753,14 +766,15 @@ internal fun ChatInputBar(
                             },
                         )
                         }
-                        if (text.isNotEmpty()) {
+                        if (showExpand) {
                             Box(
                                 modifier = Modifier.matchParentSize(),
                                 contentAlignment = Alignment.CenterEnd,
                             ) {
                                 ComposerExpandButton(
-                                    text = text,
-                                    onExpand = {
+                                    modifier = Modifier.onFocusChanged { expandButtonFocused = it.isFocused },
+                                    onExpand = expand@{
+                                        if (editorExpanded) return@expand
                                         // A late final must not replace the selection in the editor window.
                                         dictation.controller.cancel()
                                         editorExpanded = true
@@ -774,7 +788,7 @@ internal fun ChatInputBar(
                     if (!isShellMode) {
                         ComposerAttachmentButton(
                             recording = recording,
-                            onAttach = onAttach,
+                            onAttach = { if (!editorExpanded) onAttach() },
                             onCancel = { dictation.controller.cancel() },
                             modifier = Modifier.testTag("chat-composer-attach"),
                         )
@@ -844,7 +858,8 @@ internal fun ChatInputBar(
                             .clip(RoundedCornerShape(24.dp))
                             .combinedClickable(
                                 role = Role.Button,
-                                onClick = {
+                                onClick = actionClick@{
+                                    if (editorExpanded) return@actionClick
                                     when (action) {
                                         ComposerAction.SEND -> {
                                             if (canSend) {
@@ -958,16 +973,27 @@ internal fun ChatInputBar(
         }
     }
     if (editorExpanded) {
-        FullScreenComposerEditor(
-            value = textFieldValue,
-            onValueChange = onTextFieldValueChange,
-            isShellMode = isShellMode,
-            onClose = { restoreKeyboard ->
-                editorExpanded = false
-                restoreComposerFocus = restoreKeyboard
-            },
-            onPasteImage = onPasteImage,
-        )
+        key(dictationSessionKey) {
+            FullScreenComposerEditor(
+                value = textFieldValue,
+                onValueChange = onTextFieldValueChange,
+                isShellMode = isShellMode,
+                onClose = { restoreKeyboard ->
+                    editorExpanded = false
+                    restoreComposerFocus = restoreKeyboard
+                },
+                onPasteImage = onPasteImage,
+                inlineAnchor = {
+                    val field = composerCoordinates?.boundsOnScreen()
+                    val panel = composerPanelCoordinates?.boundsOnScreen()
+                    if (field != null && panel != null) {
+                        ComposerEditorAnchor(field, (panel.bottom - field.bottom).coerceAtLeast(0f))
+                    } else {
+                        null
+                    }
+                },
+            )
+        }
     }
     if (showContextDetails) {
         ContextUsageDialog(

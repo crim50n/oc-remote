@@ -682,6 +682,12 @@ class NativeChatPathRegressionTest {
             compose.onNodeWithTag(reasonerLevel).assertDoesNotExist()
             expectSelection("reasoner", "high")
             composer().performTextReplacement(PROMPT)
+            val replaced = hasSetTextAction() and SemanticsMatcher.expectValue(
+                SemanticsProperties.EditableText, AnnotatedString(PROMPT),
+            )
+            compose.waitUntil(TIMEOUT_MS) {
+                fixture.vm.draftText.value == PROMPT && compose.onAllNodes(replaced).fetchSemanticsNodes().size == 1
+            }
             compose.onNodeWithContentDescription(label(R.string.chat_send)).performClick()
             compose.waitUntil(TIMEOUT_MS) { fixture.promptWrites() == 1 }
             val change = fixture.peer.requests.single { it.method == "POST" && it.uri.path == "$SESSION_PATH/model" }

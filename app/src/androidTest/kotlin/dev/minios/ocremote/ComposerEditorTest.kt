@@ -1,14 +1,15 @@
 package dev.minios.ocremote
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -24,10 +25,12 @@ import android.util.Log
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inspector.WindowInspector
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.filters.SdkSuppress
 import androidx.test.espresso.Espresso
+import dev.minios.ocremote.ui.screens.chat.ChatInputBar
 import dev.minios.ocremote.ui.screens.chat.ComposerExpandButton
 import dev.minios.ocremote.ui.screens.chat.FullScreenComposerEditor
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
@@ -38,8 +41,10 @@ import org.junit.After
 import java.io.File
 
 /** Shared value/selection, real full-window editor; no chat server, recognizer or send operation. */
+@OptIn(ExperimentalTestApi::class)
 class ComposerEditorTest {
-    @get:Rule val compose = createComposeRule()
+    private val durationScale = ComposerTestDurationScale()
+    @get:Rule val compose = createComposeRule(effectContext = durationScale)
     private fun text(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
     private var originalAccessibilityFlags: Int? = null
     private var rotated = false
@@ -52,20 +57,48 @@ class ComposerEditorTest {
         if (rotated) automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
     }
 
-    @Test fun expansionAppearsOnlyWithTextAndCollapseRetainsEditedDraftAndSelection() {
+    @Test fun focusedEmptyComposerExpandsAndDoneRestoresInlineFocus() {
         var value by mutableStateOf(TextFieldValue(""))
         compose.setContent {
             MaterialTheme {
-                var expanded by remember { mutableStateOf(false) }
-                Column {
-                    BasicTextField(value, { value = it }, Modifier.testTag("normal_draft"))
-                    ComposerExpandButton(value.text) { expanded = true }
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+                    ChatInputBar(
+                        textFieldValue = value,
+                        onTextFieldValueChange = { value = it },
+                        onSend = { fail("Expanding and collapsing must never send") },
+                        onStop = {},
+                        isSending = false,
+                    )
                 }
+            }
+        }
+        val expand = compose.onNodeWithContentDescription(text(R.string.composer_expand))
+        val collapse = compose.onNodeWithContentDescription(text(R.string.composer_collapse))
+        val inline = compose.onNodeWithTag("chat-composer-field")
+        val editor = compose.onNodeWithTag("composer_fullscreen_text")
+        expand.assertDoesNotExist()
+        inline.performTouchInput { click() }
+        inline.assertIsFocused()
+        expand.assertIsDisplayed().performClick()
+        editor.assertIsDisplayed().assertIsFocused()
+            .assert(hasContentDescription(text(R.string.composer_editor_title)))
+        compose.onNodeWithText(text(R.string.composer_editor_title), useUnmergedTree = true).assertDoesNotExist()
+        collapse.assertHasClickAction().performClick()
+        editor.assertDoesNotExist()
+        inline.assertIsFocused()
+        expand.assertIsDisplayed()
+        compose.runOnIdle { assertEquals("", value.text) }
+    }
+
+    @Test fun collapseRetainsEditedDraftAndSelection() {
+        var value by mutableStateOf(TextFieldValue("hello\nworld"))
+        compose.setContent {
+            MaterialTheme {
+                var expanded by remember { mutableStateOf(false) }
+                ComposerExpandButton { expanded = true }
                 if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
             }
         }
-        compose.onNodeWithContentDescription(text(R.string.composer_expand)).assertDoesNotExist()
-        compose.onNodeWithTag("normal_draft").performTextInput("hello\nworld")
         compose.runOnIdle { value = value.copy(selection = TextRange(2, 8)) }
         compose.onNodeWithContentDescription(text(R.string.composer_expand)).assertIsDisplayed().performClick()
         compose.onNodeWithTag("composer_fullscreen_text").assertIsDisplayed()
@@ -93,7 +126,7 @@ class ComposerEditorTest {
         compose.setContent {
             OpenCodeTheme(darkTheme = amoled, amoledDark = amoled) {
                 var expanded by remember { mutableStateOf(false) }
-                ComposerExpandButton(value.text) { expanded = true }
+                if (value.text.isNotEmpty()) ComposerExpandButton { expanded = true }
                 if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
             }
         }
@@ -129,7 +162,7 @@ class ComposerEditorTest {
         compose.setContent {
             MaterialTheme {
                 var expanded by remember { mutableStateOf(false) }
-                ComposerExpandButton(value.text) { expanded = true }
+                ComposerExpandButton { expanded = true }
                 if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
             }
         }
@@ -158,7 +191,7 @@ class ComposerEditorTest {
             MaterialTheme {
                 var expanded by remember(session) { mutableStateOf(false) }
                 val owner = session
-                ComposerExpandButton(drafts.getValue(owner).text) { expanded = true }
+                ComposerExpandButton { expanded = true }
                 if (expanded) FullScreenComposerEditor(
                     drafts.getValue(owner), { drafts[owner] = it }, false, { expanded = false },
                 )
@@ -171,6 +204,96 @@ class ComposerEditorTest {
         compose.runOnIdle {
             assertEquals("changed first draft", drafts.getValue("first").text)
             assertEquals("second draft", drafts.getValue("second").text)
+        }
+    }
+
+    @Test fun collapseKeepsTheModalUntilItsExitFinishes() {
+        verifyExitTiming(expectAnimation = true)
+    }
+
+    @Test fun disabledAnimationScaleDoesNotHoldTheModalOpen() {
+        durationScale.scaleFactor = 0f
+        verifyExitTiming(expectAnimation = false)
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun doneKeepsLateImeCommitButNotSelectionCleanup() {
+        var value by mutableStateOf(TextFieldValue("teh", TextRange(3)))
+        var transferred: TextFieldValue? = null
+        compose.setContent {
+            MaterialTheme {
+                var expanded by remember { mutableStateOf(false) }
+                ComposerExpandButton { expanded = true }
+                if (expanded) {
+                    FullScreenComposerEditor(value, { value = it }, false, {
+                        transferred = value
+                        expanded = false
+                    })
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        compose.onNodeWithTag("composer_fullscreen_text").assertIsFocused()
+        val connection = compose.runOnIdle {
+            val root = WindowInspector.getGlobalWindowViews().single { it.hasWindowFocus() }
+            val focused = requireNotNull(root.findFocus())
+            requireNotNull(focused.onCreateInputConnection(EditorInfo()))
+        }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithContentDescription(text(R.string.composer_collapse)).performClick()
+            compose.mainClock.advanceTimeBy(64)
+            compose.runOnIdle {
+                assertNull("Done should still own the IME before transfer", transferred)
+                assertTrue(connection.setComposingRegion(0, 3))
+                assertTrue(connection.commitText("the", 1))
+                assertTrue(connection.setSelection(0, 0))
+            }
+            compose.runOnIdle {
+                assertEquals("the", value.text)
+                assertEquals(TextRange(3), value.selection)
+            }
+            compose.mainClock.advanceTimeBy(320)
+            compose.onNode(isDialog()).assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals("the", transferred?.text)
+                assertEquals(TextRange(3), transferred?.selection)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    private fun verifyExitTiming(expectAnimation: Boolean) {
+        var closed = 0
+        compose.setContent {
+            MaterialTheme {
+                var expanded by remember { mutableStateOf(false) }
+                ComposerExpandButton { expanded = true }
+                if (expanded) {
+                    FullScreenComposerEditor(TextFieldValue("test"), {}, false, { restoreKeyboard ->
+                        assertTrue(restoreKeyboard)
+                        closed++
+                        expanded = false
+                    })
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
+        compose.onNodeWithTag("composer_fullscreen_text").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithContentDescription(text(R.string.composer_collapse)).performClick()
+            compose.mainClock.advanceTimeBy(96)
+            compose.runOnIdle { assertEquals(if (expectAnimation) 0 else 1, closed) }
+            if (expectAnimation) {
+                compose.onNode(isDialog()).assertExists()
+                compose.mainClock.advanceTimeBy(260)
+            }
+            compose.onNode(isDialog()).assertDoesNotExist()
+            compose.runOnIdle { assertEquals(1, closed) }
+        } finally {
+            compose.mainClock.autoAdvance = true
         }
     }
 
@@ -208,7 +331,7 @@ class ComposerEditorTest {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color.Magenta)) {
                 clipboard = LocalClipboardManager.current
                 var expanded by remember { mutableStateOf(false) }
-                ComposerExpandButton(value.text) { expanded = true }
+                ComposerExpandButton { expanded = true }
                 if (expanded) FullScreenComposerEditor(value, { value = it }, false, { expanded = false })
             }
         }
@@ -323,3 +446,5 @@ class ComposerEditorTest {
         }
     }
 }
+
+private class ComposerTestDurationScale(override var scaleFactor: Float = 1f) : MotionDurationScale

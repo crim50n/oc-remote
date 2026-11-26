@@ -6,6 +6,9 @@ import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -22,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberUpdatedState
@@ -48,7 +52,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
@@ -62,15 +65,12 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Maximize
 import dev.minios.ocremote.R
-import dev.minios.ocremote.ui.components.AppDialogShape
 import dev.minios.ocremote.ui.components.AppSearchShape
-import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
 
 @Composable
-internal fun ComposerExpandButton(text: String, onExpand: () -> Unit) {
-    if (text.isEmpty()) return
-    IconButton(onClick = onExpand, modifier = Modifier.size(48.dp)) {
+internal fun ComposerExpandButton(modifier: Modifier = Modifier, onExpand: () -> Unit) {
+    IconButton(onClick = onExpand, modifier = modifier.size(48.dp)) {
         Icon(
             Lucide.Maximize,
             contentDescription = stringResource(R.string.composer_expand),
@@ -92,80 +92,109 @@ internal fun FullScreenComposerEditor(
     isShellMode: Boolean,
     onClose: (restoreKeyboard: Boolean) -> Unit,
     onPasteImage: ReceiveChatImage? = null,
+    inlineAnchor: () -> ComposerEditorAnchor? = { null },
 ) {
     val focus = remember { FocusRequester() }
     val scroll = rememberScrollState()
     var viewportHeight by remember { mutableIntStateOf(0) }
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var closing by remember { mutableStateOf(false) }
-    val close: (Boolean) -> Unit = {
-        closing = true
-        onClose(it)
+    val latestClose by rememberUpdatedState(onClose)
+    val progress = remember { Animatable(0f) }
+    val openingAnchor = remember { inlineAnchor() }
+    var anchor by remember { mutableStateOf(openingAnchor) }
+    var restoreKeyboardOnClose by remember { mutableStateOf<Boolean?>(null) }
+    var lastEditorText by remember { mutableStateOf(value.text) }
+    var acceptDoneCommits by remember { mutableStateOf(false) }
+    val closing = restoreKeyboardOnClose != null
+    SideEffect {
+        if (!closing) lastEditorText = value.text
     }
-    val title = stringResource(R.string.composer_editor_title)
+    fun requestClose(restoreKeyboard: Boolean) {
+        if (restoreKeyboardOnClose != null) return
+        anchor = inlineAnchor() ?: openingAnchor
+        acceptDoneCommits = restoreKeyboard
+        restoreKeyboardOnClose = restoreKeyboard
+    }
+    LaunchedEffect(restoreKeyboardOnClose) {
+        val restoreKeyboard = restoreKeyboardOnClose
+        val target = if (restoreKeyboard == null) 1f else 0f
+        if (progress.value != target) {
+            progress.animateTo(
+                target,
+                tween(durationMillis = if (restoreKeyboard == null) 280 else 220, easing = FastOutSlowInEasing),
+            )
+        }
+        if (restoreKeyboard != null) {
+            acceptDoneCommits = false
+            latestClose(restoreKeyboard)
+        }
+    }
+    val editorLabel = stringResource(R.string.composer_editor_title)
     ComposerEditorWindow(
         // Android dismisses the IME before delivering the next Back to this dialog.
-        onDismissRequest = { close(false) },
+        onDismissRequest = { requestClose(false) },
     ) {
         val keyboard = LocalSoftwareKeyboardController.current
         val amoled = isAmoledTheme()
         val scheme = MaterialTheme.colorScheme
         val bodyStyle = MaterialTheme.typography.bodyLarge
-        Box(
-            modifier = Modifier.fillMaxSize().systemBarsPadding().imePadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
+        ComposerEditorFrame(
+            fraction = { progress.value },
+            anchor = anchor,
+            closing = closing,
         ) {
-            Surface(
-                modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().fillMaxHeight(),
-                shape = AppDialogShape,
-                color = appDialogContainerColor(),
-                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (amoled) 0.65f else 0.45f)),
-                shadowElevation = if (amoled) 0.dp else 4.dp,
-            ) {
-                Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    IconButton(
+                        onClick = { requestClose(true) },
+                        enabled = !closing,
+                        modifier = Modifier.size(48.dp),
                     ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = { close(true) }, modifier = Modifier.size(48.dp)) {
-                            Box(
-                                modifier = Modifier.size(36.dp).background(
-                                    if (amoled) Color.Black else scheme.primaryContainer,
-                                    CircleShape,
-                                ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Lucide.Check,
-                                    contentDescription = stringResource(R.string.composer_collapse),
-                                    modifier = Modifier.size(21.dp),
-                                    tint = if (amoled) scheme.primary else scheme.onPrimaryContainer,
-                                )
-                            }
+                        Box(
+                            modifier = Modifier.size(36.dp).background(
+                                if (amoled) Color.Black else scheme.primaryContainer,
+                                CircleShape,
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Lucide.Check,
+                                contentDescription = stringResource(R.string.composer_collapse),
+                                modifier = Modifier.size(21.dp),
+                                tint = if (amoled) scheme.primary else scheme.onPrimaryContainer,
+                            )
                         }
                     }
-                    Surface(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        shape = AppSearchShape,
-                        color = if (amoled) Color.Black else scheme.surface,
-                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (amoled) 0.55f else 0.36f)),
+                }
+                Surface(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    shape = AppSearchShape,
+                    color = if (amoled) Color.Black else scheme.surface,
+                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (amoled) 0.55f else 0.36f)),
+                ) {
+                    ChatImagePaste(
+                        // Keep the IME connection stable while the card is animating out.
+                        enabled = !isShellMode && onPasteImage != null,
+                        onReceive = { uri, mime, release ->
+                            restoreKeyboardOnClose == null && !isShellMode &&
+                                onPasteImage?.invoke(uri, mime, release) == true
+                        },
                     ) {
-                        ChatImagePaste(
-                            enabled = !isShellMode && !closing && onPasteImage != null,
-                            onReceive = { uri, mime, release -> onPasteImage?.invoke(uri, mime, release) == true },
-                        ) {
                         BasicTextField(
                             value = value,
-                            // Focus cleanup during window removal must not overwrite the shared selection.
-                            onValueChange = { if (!closing) onValueChange(it) },
+                            onValueChange = {
+                                // Done keeps this IME session alive until transfer. Keep its genuine
+                                // text commits (e.g. autocorrect), but not selection/composition cleanup.
+                                if (restoreKeyboardOnClose == null ||
+                                    (acceptDoneCommits && it.text != lastEditorText)
+                                ) {
+                                    lastEditorText = it.text
+                                    onValueChange(it)
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -173,7 +202,7 @@ internal fun FullScreenComposerEditor(
                                 .verticalScroll(scroll)
                                 .focusRequester(focus)
                                 .testTag("composer_fullscreen_text")
-                                .semantics { contentDescription = title },
+                                .semantics { contentDescription = editorLabel },
                             textStyle = bodyStyle.copy(
                                 color = scheme.onSurface,
                                 fontFamily = if (isShellMode) FontFamily.Monospace else FontFamily.Default,
@@ -197,7 +226,6 @@ internal fun FullScreenComposerEditor(
                                 }
                             },
                         )
-                        }
                     }
                 }
             }
@@ -243,7 +271,9 @@ private fun ComposerEditorWindow(
             val editorWindow = requireNotNull(window)
             editorWindow.requestFeature(Window.FEATURE_NO_TITLE)
             editorWindow.setBackgroundDrawableResource(android.R.color.transparent)
-            editorWindow.setDimAmount(0.32f)
+            // Compose owns both directions of the transition and honors the duration scale.
+            editorWindow.setWindowAnimations(0)
+            editorWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             WindowCompat.setDecorFitsSystemWindows(editorWindow, false)
             editorWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             val parentFlags = (parent.rootView.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0
