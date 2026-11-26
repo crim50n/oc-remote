@@ -370,6 +370,10 @@ class NativeChatPathRegressionTest {
 
             held.release()
             compose.waitUntil(TIMEOUT_MS) { fixture.vm.draftAttachmentUris.value == listOf(uri, held.uri).map(Uri::toString) }
+            val sendDescription = label(R.string.chat_send)
+            compose.waitUntil(TIMEOUT_MS) {
+                compose.onAllNodesWithContentDescription(sendDescription).fetchSemanticsNodes().isNotEmpty()
+            }
             send.assertIsDisplayed()
             compose.onNodeWithText(file.name).assertIsDisplayed()
             composer().assertTextEquals(original)
