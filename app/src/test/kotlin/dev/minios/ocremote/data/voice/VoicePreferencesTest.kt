@@ -150,7 +150,7 @@ class VoicePreferencesTest {
         } finally { owner.cancelAndJoin() }
     }
 
-    @Test fun missingAndLegacySessionSourcesRequireAnExplicitChoice(): Unit = runBlocking {
+    @Test fun missingAndLegacySessionSourcesReadAsUnselectedWithoutMutatingStoredData(): Unit = runBlocking {
         val owner = SupervisorJob()
         val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
             temporary.root.resolve("legacy-reasoning.preferences_pb")
@@ -164,9 +164,8 @@ class VoicePreferencesTest {
             }
             val migrated = preferences.reasoning()
             assertEquals(VoiceReasoningSource.UNSELECTED, migrated.source)
-            assertFalse(dev.minios.ocremote.ui.screens.server.voiceReasoningSelectionReady(migrated,
-                dev.minios.ocremote.ui.screens.server.VoiceReasoningModels(loaded = true),
-                dev.minios.ocremote.ui.screens.server.VoicePhoneAccessState()))
+            assertEquals("old-session-model", migrated.serverModel)
+            assertEquals("SESSION_MODEL", store.data.first()[stringPreferencesKey("reasoning_source")])
             assertTrue(store.data.first().asMap().keys.none { it.name.contains("key") || it.name.contains("token") })
         } finally { owner.cancelAndJoin() }
     }

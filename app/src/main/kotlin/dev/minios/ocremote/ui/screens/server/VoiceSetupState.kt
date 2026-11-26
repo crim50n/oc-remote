@@ -5,7 +5,6 @@ import dev.minios.ocremote.data.voice.VoiceCodingTarget
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoiceEngine
 import dev.minios.ocremote.data.voice.VoiceOptions
-import dev.minios.ocremote.data.voice.VoiceReasoningSelection
 import dev.minios.ocremote.data.voice.VoiceAssistantScope
 import dev.minios.ocremote.data.voice.VoiceAssistantGrant
 
@@ -27,10 +26,6 @@ data class VoiceSetupState(
     val editing: Boolean = false,
     val proxyEditable: Boolean = true,
     val proxy: dev.minios.ocremote.data.voice.VoiceProxyStatus = dev.minios.ocremote.data.voice.VoiceProxyStatus(),
-    val reasoning: VoiceReasoningSelection = VoiceReasoningSelection(),
-    val reasoningLoaded: Boolean = false,
-    val reasoningModels: VoiceReasoningModels = VoiceReasoningModels(),
-    val subscription: dev.minios.ocremote.data.voice.PhoneSubscriptionState = dev.minios.ocremote.data.voice.PhoneSubscriptionState(),
 )
 
 /** A session launch is context only. The assistant always controls the whole application. */

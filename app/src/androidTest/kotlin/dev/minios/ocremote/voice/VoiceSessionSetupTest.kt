@@ -14,10 +14,17 @@ import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
+import dev.minios.ocremote.data.voice.PhoneVoiceKey
+import dev.minios.ocremote.data.voice.PhoneVoiceKeyRead
+import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
+import dev.minios.ocremote.data.voice.VoiceOptions
 import dev.minios.ocremote.data.voice.VoicePreferences
 import dev.minios.ocremote.data.voice.VoiceModel
 import dev.minios.ocremote.data.voice.VoiceModels
+import dev.minios.ocremote.data.voice.VoiceReasoningSelection
+import dev.minios.ocremote.data.voice.VoiceReasoningSource
+import dev.minios.ocremote.data.voice.VoiceTextProtocol
 import dev.minios.ocremote.ui.screens.server.VoiceController
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.ServerConfig
@@ -159,6 +166,52 @@ class VoiceSessionSetupTest {
         } finally { fixture.close() }
     }
 
+    @Test fun ownerUsesOnlyAudioKeyAndOptionsWhilePreservingStoredLegacySetup(): Unit = runBlocking {
+        val fixture = Fixture()
+        val legacy = VoiceReasoningSelection(
+            source = VoiceReasoningSource.PHONE_SUBSCRIPTION,
+            serverProvider = "old-provider", serverModel = "old-server-model",
+            phoneModel = "old-api-text-model", phoneEndpoint = "https://old.example/v1",
+            phoneProtocol = VoiceTextProtocol.CHAT_COMPLETIONS,
+            subscriptionAccount = "old-account", subscriptionModels = mapOf("old-account" to "old-subscription-model"),
+        )
+        val options = VoiceOptions(voice = "noeul", standbyEnabled = false, standbyIdleTimeoutSeconds = 60)
+        try {
+            fixture.preferences.reasoning(legacy)
+            fixture.preferences.model("gpt-live-1")
+            fixture.preferences.options(options)
+            fixture.seedReasoningKey()
+            val vm = fixture.create(fixture.left)
+            withContext(Dispatchers.Main.immediate) { vm.changeSetup(); vm.open() }
+            withTimeout(5_000) {
+                vm.controller.state.first { it.loaded && it.phase == VoicePhase.IDLE }
+                vm.phoneState.first { it.saved == VoiceSavedKeyStatus.MISSING && !it.busy }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                assertEquals("gpt-live-1", vm.controller.state.value.selected)
+                assertEquals(options, vm.setup.value.voiceOptions)
+                assertFalse(vm.setup.value.preferenceError)
+                assertFalse(vm.canStart())
+                vm.finishSetup { fail("The persisted reasoning credential must not authorize Done") }
+                assertTrue(vm.setup.value.editing)
+                vm.useKey("fixture-audio-key".toCharArray())
+            }
+            withTimeout(5_000) {
+                vm.controller.state.first { it.loaded && it.credentialReady && it.phase == VoicePhase.IDLE }
+            }
+            val finished = CompletableDeferred<Unit>()
+            withContext(Dispatchers.Main.immediate) { vm.finishSetup { finished.complete(Unit) } }
+            withTimeout(5_000) { finished.await() }
+            assertFalse(vm.setup.value.editing)
+            assertEquals(VoicePhase.IDLE, vm.controller.state.value.phase)
+            val saved = fixture.preferences.read()
+            assertEquals("gpt-live-1", saved.phoneModel)
+            assertEquals(options, saved.options)
+            assertEquals(legacy, fixture.preferences.reasoning())
+            fixture.assertReasoningKeyPreserved()
+        } finally { fixture.close() }
+    }
+
     @Test fun delayedPreferencesStopStartResumesProductionInitializationWithSameTargetAndModel(): Unit = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val fixture = Fixture(gate)
@@ -254,12 +307,29 @@ class VoiceSessionSetupTest {
 
         fun disconnectAll() = connections.updateConnectedServerIds(emptySet())
 
+        suspend fun seedReasoningKey() {
+            PhoneVoiceKey.fromUserInput(REASONING_KEY.toCharArray()).use { key ->
+                PhoneVoiceKeyStore(context, reasoning = true).save(key)
+            }
+        }
+
+        suspend fun assertReasoningKeyPreserved() {
+            val record = PhoneVoiceKeyStore(context, reasoning = true).read() as PhoneVoiceKeyRead.Available
+            record.key.use { key ->
+                val bytes = key.bytes()
+                try { assertArrayEquals(REASONING_KEY.toByteArray(Charsets.US_ASCII), bytes) }
+                finally { bytes.fill(0) }
+            }
+        }
+
         suspend fun clear() = withContext(Dispatchers.Main.immediate) { store.clear() }
         suspend fun close() {
             clear()
             owner.cancelAndJoin()
             client.close()
-            privateFiles.delete()
+            privateFiles.deleteRecursively()
         }
+
+        private companion object { const val REASONING_KEY = "fixture-distinct-reasoning-key" }
     }
 }

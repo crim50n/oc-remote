@@ -37,7 +37,8 @@ class PhoneSubscriptionPageTest {
             assertTrue(text.contains("Referrer-Policy: no-referrer"))
             assertTrue(text.contains("Content-Security-Policy:"))
             assertTrue(body.contains("Аккаунт подключён"))
-            assertTrue(body.contains("scheme=dev.minios.ocremote.debug"))
+            val returnLink = "intent://auth-return#Intent;scheme=dev.minios.ocremote.debug;package=dev.minios.ocremote.debug;end"
+            assertTrue(body.contains("href=\"$returnLink\""))
             assertTrue(text.contains("Content-Length: ${body.toByteArray(Charsets.UTF_8).size}\r\n"))
             for (secret in listOf("PRIVATE_CODE", "expected-state", "verifier", "nonce")) assertFalse(body.contains(secret))
             assertEquals("client" to "PRIVATE_CODE", accepted.await())

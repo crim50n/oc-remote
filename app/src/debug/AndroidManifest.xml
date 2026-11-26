@@ -6,5 +6,9 @@
             android:exported="false"
             android:theme="@android:style/Theme.Material.Light.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="dev.minios.ocremote.testing.BrowserReturnCallerActivity"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.test.browser_return" />
     </application>
 </manifest>

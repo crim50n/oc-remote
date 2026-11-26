@@ -24,25 +24,6 @@ class VoiceScopeSetupTest {
         assertSame(launch, application().copy(launch = launch).launch)
     }
 
-    @Test fun embeddedLiveReadinessIgnoresEveryLegacyTextRouteAndItsLoadingState() {
-        val selections = listOf(
-            VoiceReasoningSelection(),
-            VoiceReasoningSelection(source = VoiceReasoningSource.SERVER_MODEL,
-                serverProvider = "old-provider", serverModel = "old-text-model"),
-            VoiceReasoningSelection(source = VoiceReasoningSource.PHONE_RESPONSES, phoneModel = "old-text-model"),
-            VoiceReasoningSelection(source = VoiceReasoningSource.PHONE_SUBSCRIPTION,
-                subscriptionAccount = "signed-out-account",
-                subscriptionModels = mapOf("signed-out-account" to "old-text-model")),
-        )
-        for (selection in selections) {
-            val setup = application().copy(reasoning = selection, reasoningLoaded = false,
-                reasoningModels = VoiceReasoningModels(),
-                subscription = PhoneSubscriptionState(busy = true, loadingModels = true))
-            assertTrue(voiceCanFinishSetup(setup, state, ready))
-            assertEquals(selection, setup.reasoning)
-        }
-    }
-
     @Test fun serverAccessCannotReplaceTheApiCredential() {
         assertFalse(voiceCanFinishSetup(application(), state, VoicePhoneAccessState()))
         assertFalse(voiceCanFinishSetup(application(), state.copy(credentialReady = false), ready))

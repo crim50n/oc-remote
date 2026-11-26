@@ -40,26 +40,6 @@ internal fun VoiceSettingField(label: String, value: String, enabled: Boolean, o
     }
 }
 
-@Composable
-internal fun <T> VoiceSourceChoice(label: String, selected: T, choices: List<Pair<T, String>>,
-    enabled: Boolean, choose: (T) -> Unit, placeholder: String = "") {
-    var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(enabled, selected) { expanded = false }
-    VoiceSettingField(label, choices.singleOrNull { it.first == selected }?.second ?: placeholder, enabled, { expanded = true })
-    if (expanded && enabled) VoiceChoiceDialog(label, { expanded = false },
-        selectedIndex = choices.indexOfFirst { it.first == selected }) {
-        choices.forEach { (id, title) ->
-            item(key = id.toString()) {
-                VoiceChoiceRow(title, selected = id == selected, enabled = enabled) {
-                    expanded = false
-                    choose(id)
-                }
-            }
-        }
-    }
-}
-
-/** The same key UI for voice and text. Parent key(scope) binds every action to its credential store. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VoiceKeySettings(phone: VoicePhoneAccessState, enabled: Boolean,

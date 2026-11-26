@@ -3,17 +3,10 @@ package dev.minios.ocremote.voice
 import android.graphics.Bitmap
 import java.io.File
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
-import android.content.res.Configuration
-import java.util.Locale
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -38,53 +31,61 @@ class VoiceSettingsRevisionTest {
         val folder = File(context.cacheDir, "voice-settings-verification").also { it.mkdirs() }
         File(folder, name).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
-    private fun account(id: String) = PhoneSubscriptionAccountLabel(id, "Account $id", true, true)
-    private val first = VoiceReasoningSelection(source = VoiceReasoningSource.PHONE_SUBSCRIPTION,
-        subscriptionAccount = "a", subscriptionModels = mapOf("a" to "model-a", "b" to "model-b"))
-    private fun subscription() = PhoneSubscriptionState(accounts = listOf(account("a"), account("b")),
-        catalogAccount = "a", models = listOf(PhoneSubscriptionModel("model-a", "Model A")))
+    private val voiceModel = VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)
+    private val voice = VoiceUiState(
+        loaded = true, selected = voiceModel.model, models = listOf(voiceModel),
+        credentialSource = VoiceCredentialSource.PHONE_OPENAI_KEY, credentialReady = true,
+    )
+    private val ready = VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true)
 
-    @Test fun connectedAccountHasOneModelPickerAndNoRedundantLoginButton() {
-        var signIns = 0
-        compose.setContent { MaterialTheme { Column {
-            VoiceSubscriptionSetup(first, subscription(), true, {}, { signIns++ }, {}, {}, {}, {})
-        } } }
-        compose.onNodeWithText("Account a").assertIsDisplayed()
-        compose.onNodeWithText("Model A").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.voice_subscription_continue)).assertDoesNotExist()
-        compose.onAllNodesWithText(text(R.string.voice_subscription_using_plan)).assertCountEquals(1)
-        compose.runOnIdle { assertEquals(0, signIns) }
-    }
-    @Test fun staleAccountCatalogIsNotDisplayedAndOpenPickerCannotSelectAnotherAccountsModel() {
-        val selection = mutableStateOf(first)
-        val status = mutableStateOf(subscription())
-        var selections = 0
-        compose.setContent { MaterialTheme { Column {
-            VoiceSubscriptionSetup(selection.value, status.value, true, { selection.value = it; selections++ }, {}, {}, {}, {}, {})
-        } } }
-        compose.onNodeWithText("Model A").performClick()
-        compose.onNodeWithText(text(R.string.voice_reasoning_choose_model)).assertIsDisplayed()
-        compose.runOnIdle { selection.value = first.copy(subscriptionAccount = "b") }
-        compose.onNodeWithText(text(R.string.close)).assertDoesNotExist()
-        compose.onNodeWithText("Model A").assertDoesNotExist()
-        compose.onNodeWithText("model-b").assertIsNotEnabled()
-        compose.onNodeWithText(text(R.string.voice_reasoning_model_unavailable)).assertDoesNotExist()
-        compose.runOnIdle { assertEquals(0, selections) }
-    }
-    @Test fun deletedKeyDialogCannotFollowTheUserToAnotherEndpoint() {
-        val selection = mutableStateOf(VoiceReasoningSelection(source = VoiceReasoningSource.PHONE_RESPONSES, phoneModel = "gpt-6-luna"))
+    @Test fun keyDeleteConfirmationCannotSurviveSetupBecomingReadOnly() {
+        val setup = mutableStateOf(VoiceSetupState(preferencesLoaded = true))
         var deletes = 0
-        compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
-            VoiceReasoningSetup(selection.value, VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true),
-                VoiceReasoningModels(), true, { selection.value = it }, { input -> input.fill('\u0000') }, { deletes++ }, {})
-        } } }
+        compose.setContent { MaterialTheme {
+            VoiceSetupSurface(voice, setup.value, ready,
+                onClose = {}, onModel = {}, onRefresh = {}, onKey = { it.fill('\u0000') },
+                onDeleteKey = { deletes++ }, onDone = {})
+        } }
         compose.onNodeWithText(text(R.string.voice_delete_key)).performScrollTo().performClick()
-        compose.onNodeWithText(text(R.string.voice_reasoning_delete_key)).assertIsDisplayed()
-        compose.runOnIdle { selection.value = selection.value.copy(phoneEndpoint = "https://other.example/v1") }
-        compose.onNodeWithText(text(R.string.voice_reasoning_delete_key)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.delete)).assertDoesNotExist()
+        val confirmation = compose.onNodeWithTag("voiceSettingsDialog")
+        confirmation.assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.voice_delete_key_confirm)).assertIsDisplayed()
+        compose.runOnIdle { setup.value = setup.value.copy(targetLoading = true) }
+        confirmation.assertDoesNotExist()
+        compose.runOnIdle { setup.value = setup.value.copy(targetLoading = false) }
+        confirmation.assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, deletes) }
+        compose.onNodeWithText(text(R.string.voice_delete_key)).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.delete)).performClick()
+        compose.runOnIdle { assertEquals(1, deletes) }
     }
+
+    @Test fun refreshingTheActiveCatalogClosesThePickerAndDropsRemovedChoices() {
+        val alternate = voiceModel.copy(model = "gpt-live-1.1")
+        val state = mutableStateOf(voice.copy(models = listOf(voiceModel, alternate)))
+        val setup = VoiceSetupState(preferencesLoaded = true, preferredModel = voiceModel.model)
+        val chosen = mutableListOf<String>()
+        compose.setContent { MaterialTheme {
+            VoiceSetupSurface(state.value, setup, ready,
+                onClose = {}, onModel = { chosen.add(it) }, onRefresh = {}, onKey = { it.fill('\u0000') },
+                onDeleteKey = {}, onDone = {})
+        } }
+        val dialog = compose.onNodeWithTag("voiceSettingsDialog")
+        val field = compose.onNodeWithText(voiceModel.model)
+        field.performScrollTo().performClick()
+        dialog.assertIsDisplayed()
+        compose.onNodeWithText(alternate.model).assertIsDisplayed().assertIsEnabled()
+        compose.runOnIdle { state.value = voice.copy(phase = VoicePhase.LOADING, loaded = false, models = emptyList()) }
+        dialog.assertDoesNotExist()
+        compose.onNodeWithTag("voiceSetupDone").assertIsNotEnabled()
+        compose.runOnIdle { state.value = voice }
+        dialog.assertDoesNotExist()
+        field.performScrollTo().performClick()
+        dialog.assertIsDisplayed()
+        compose.onNodeWithText(alternate.model).assertDoesNotExist()
+        compose.runOnIdle { assertTrue(chosen.isEmpty()) }
+    }
+
     @Test fun proxyEditorValidatesBeforeSaveAndStoresOnlyExplicitSubmission() {
         var saved: VoiceProxyConfiguration? = null
         compose.setContent { MaterialTheme { Column {
@@ -102,69 +103,24 @@ class VoiceSettingsRevisionTest {
         compose.waitForIdle()
         compose.runOnIdle { assertEquals("http://proxy.example:3128", saved?.url); assertTrue(saved?.enabled == true) }
     }
-    @Test fun voiceKeyAndAnswerDisplaySettingsNeedNoIndependentTextBackend() {
+    @Test fun liveSetupShowsAudioKeyAnswerDisplayAndNetworkSettings() {
         val launch = VoiceSessionLaunch("server", "ses_session", "/repo", null, 1, 1)
-        val state = VoiceUiState(loaded = true, selected = "gpt-live-1", credentialReady = true,
-            models = listOf(VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)),
-            credentialSource = VoiceCredentialSource.PHONE_OPENAI_KEY)
-        val setup = VoiceSetupState(launch = launch, sessionTitle = "OC Remote", preferredModel = "gpt-live-1",
-            preferencesLoaded = true, reasoningLoaded = true, reasoning = first, subscription = subscription(), proxy = VoiceProxyStatus(loaded = true))
+        val setup = VoiceSetupState(launch = launch, sessionTitle = "OC Remote", preferredModel = voiceModel.model,
+            preferencesLoaded = true, proxy = VoiceProxyStatus(loaded = true))
         compose.setContent { MaterialTheme(colorScheme = darkColorScheme()) {
-            VoiceSetupSurface(state, setup, VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true),
+            VoiceSetupSurface(voice, setup, ready,
                 onClose = {}, onModel = {}, onRefresh = {}, onKey = { input -> input.fill('\u0000') },
                 onDeleteKey = {}, onDone = {})
         } }
         compose.onNodeWithText(text(R.string.voice_setup_title)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.voice_saved_selected)).performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText(text(R.string.voice_model_label)).assertCountEquals(1)
         capture("settings-voice.png")
-        compose.onNodeWithText("Model A").assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.voice_reasoning_choose_source)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.voice_subscription_continue)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.settings_show_voice_backend_answers)).performScrollTo().assertIsDisplayed()
         capture("settings-assistant.png")
         compose.onNodeWithText(text(R.string.voice_proxy_title)).performScrollTo().assertIsDisplayed()
         capture("settings-network.png")
         compose.onNodeWithText(text(R.string.voice_setup_done)).assertIsDisplayed().assertIsEnabled()
-    }
-    @Test fun signedOutAccountIsHiddenUntilExplicitReauthorizationAndDoesNotBecomeSelected() {
-        var signedIn: String? = null
-        var choices = 0
-        val state = PhoneSubscriptionState(accounts = listOf(account("a").copy(signedIn = false, planEnabled = false)))
-        compose.setContent { MaterialTheme { Column {
-            VoiceSubscriptionSetup(first, state, true, { choices++ }, { signedIn = it }, {}, {}, {}, {})
-        } } }
-        compose.onNodeWithText("Account a").assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.voice_account_label)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.voice_subscription_continue)).performClick()
-        compose.onNodeWithText("Account a").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals("a", signedIn); assertEquals(0, choices) }
-    }
-    @Test fun activeAccountPickerDoesNotOfferSignedOutRegistrations() {
-        val state = subscription().copy(accounts = listOf(account("a"), account("b").copy(signedIn = false, planEnabled = false)))
-        compose.setContent { MaterialTheme { Column {
-            VoiceSubscriptionSetup(first, state, true, {}, {}, {}, {}, {}, {})
-        } } }
-        compose.onNodeWithText("Account a").performClick()
-        compose.onNodeWithText("Account b").assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.voice_subscription_add_account)).assertIsDisplayed()
-    }
-
-    @Test fun russianAccountActionsKeepReadableWidthAtLargeFont() {
-        val config = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag("ru")) }
-        val localized = context.createConfigurationContext(config)
-        compose.setContent { CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides config,
-            LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
-            MaterialTheme(colorScheme = darkColorScheme()) { Surface(color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.width(320.dp).padding(16.dp).verticalScroll(rememberScrollState())) {
-                    VoiceSubscriptionSetup(first, subscription(), true, {}, {}, {}, {}, {}, {})
-                }
-            } }
-        } }
-        val logout = compose.onNodeWithText(localized.getString(R.string.voice_subscription_sign_out))
-        logout.performScrollTo().assertIsDisplayed()
-        val bounds = logout.getUnclippedBoundsInRoot()
-        assertTrue("Account action must not collapse into a narrow column", bounds.right - bounds.left >= 230.dp)
-        assertTrue("Russian logout label must not wrap into many lines", bounds.bottom - bounds.top <= 80.dp)
-        capture("settings-account-russian.png")
     }
     @Test fun modelDialogShowsWrappedDescriptionsInFullHeightRows() {
         val candidate = "gpt-realtime-2.1"
@@ -198,18 +154,6 @@ class VoiceSettingsRevisionTest {
         capture("settings-model-dialog.png")
         row.performClick()
         compose.runOnIdle { assertEquals(candidate, chosen) }
-    }
-
-    @Test fun unconfirmedRemoteLogoutKeepsUsageManagementWithoutOfferingSignedOutAccount() {
-        val state = PhoneSubscriptionState(accounts = listOf(account("a").copy(signedIn = false,
-            planEnabled = false, revocationUnconfirmed = true)), remoteRevocationUnconfirmed = true)
-        compose.setContent { MaterialTheme { Column {
-            VoiceSubscriptionSetup(first, state, true, {}, {}, {}, {}, {}, {})
-        } } }
-        compose.onNodeWithText("Account a").assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.voice_subscription_revocation_unconfirmed)).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.voice_subscription_manage_usage)).assertIsDisplayed().assertIsEnabled()
-        compose.onNodeWithText(text(R.string.voice_subscription_sign_out)).assertDoesNotExist()
     }
 
     @Test fun authenticatedProxyAcceptsRuntimeCidrListAndShowsErrorsOnTheRightField() {

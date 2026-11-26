@@ -38,21 +38,13 @@ class VoiceScopeSetupUiTest {
         } }
     }
 
-    private fun assertNoScopeOrServerSource() {
-        for (id in listOf(R.string.voice_scope_label, R.string.voice_scope_application,
-            R.string.voice_scope_server, R.string.voice_scope_session, R.string.voice_scope_server_select,
-            R.string.voice_source_server, R.string.voice_reasoning_choose_source)) {
-            compose.onNodeWithText(label(id)).assertDoesNotExist()
-        }
-    }
-
     @Test fun sessionEntryPreservesContextWithoutScopeOrCredentialSourceMenus() {
         val setup = VoiceSetupState(launch = launch, sessionTitle = "Original conversation",
             preferencesLoaded = true, preferredModel = model.model)
         var done = 0
         show(setup, done = { done++ })
         compose.onNodeWithText("Original conversation").assertIsDisplayed()
-        assertNoScopeOrServerSource()
+        compose.onAllNodesWithText(label(R.string.voice_model_label)).assertCountEquals(1)
         compose.onNodeWithText(label(R.string.voice_setup_done)).assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(1, done)
@@ -62,14 +54,12 @@ class VoiceScopeSetupUiTest {
     }
 
     @Test fun globalSetupFinishesWithOneApiKeyAndNoServerOrTextAccount() {
-        val setup = VoiceSetupState(preferencesLoaded = true, preferredModel = model.model,
-            subscription = PhoneSubscriptionState(busy = true, loadingModels = true))
+        val setup = VoiceSetupState(preferencesLoaded = true, preferredModel = model.model)
         var done = 0
         show(setup, done = { done++ })
-        assertNoScopeOrServerSource()
+        compose.onAllNodesWithText(label(R.string.voice_model_label)).assertCountEquals(1)
         compose.onNodeWithText(label(R.string.voice_setup_done)).assertIsEnabled().performClick()
         compose.onNodeWithText(label(R.string.voice_saved_selected)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(label(R.string.voice_subscription_continue)).assertDoesNotExist()
         compose.onNodeWithText(label(R.string.settings_show_voice_backend_answers)).performScrollTo().assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, done); assertNull(setup.launch) }
     }
@@ -77,7 +67,6 @@ class VoiceScopeSetupUiTest {
     @Test fun setupCannotUseServerCredentialsInPlaceOfTheApiKey() {
         show(VoiceSetupState(launch = launch, preferencesLoaded = true, preferredModel = model.model),
             phone = VoicePhoneAccessState())
-        assertNoScopeOrServerSource()
         compose.onNodeWithText(label(R.string.voice_setup_done)).assertIsNotEnabled()
     }
 }
