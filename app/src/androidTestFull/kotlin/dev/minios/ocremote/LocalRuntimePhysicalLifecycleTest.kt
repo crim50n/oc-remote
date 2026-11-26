@@ -89,7 +89,7 @@ class LocalRuntimePhysicalLifecycleTest {
                 localServer = runBlocking { service.serverRepository.servers.first { servers ->
                     servers.any { normalizeServerUrl(it.url) == normalizeServerUrl(LocalServerManager.LOCAL_SERVER_URL) }
                 }.first { normalizeServerUrl(it.url) == normalizeServerUrl(LocalServerManager.LOCAL_SERVER_URL) } }
-                service.connect(checkNotNull(localServer))
+                dev.minios.ocremote.service.AndroidServerConnectionCommands(context).connect(checkNotNull(localServer).id)
                 compose.waitUntil(45_000) { localServer!!.id in service.connectedServerIds.value }
                 capture("phone-local-server-before.png")
             }

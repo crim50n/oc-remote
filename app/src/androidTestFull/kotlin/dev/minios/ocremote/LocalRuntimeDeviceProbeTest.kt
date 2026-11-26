@@ -170,6 +170,7 @@ class LocalRuntimeDeviceProbeTest {
                         dev.minios.ocremote.data.repository.DiagnosticLogRepository(preferences, json, context),
                         dev.minios.ocremote.data.update.UpdateRepository(context, client, json, preferences),
                         service.eventReducer,
+                        dev.minios.ocremote.service.AndroidServerConnectionCommands(context.applicationContext),
                     ) as T
             }
             val vm = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {

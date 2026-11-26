@@ -94,7 +94,7 @@ class HomeToolbarCaptureTest {
             compose.runOnIdle {
                 model = HomeViewModel(app, repository, api, LocalServerManager(isolated, json), settings,
                     DiagnosticLogRepository(preferences, json, isolated), UpdateRepository(isolated, client, json, preferences),
-                    ServerEventStore(scope))
+                    ServerEventStore(scope), dev.minios.ocremote.service.AndroidServerConnectionCommands(app))
                 store.put("home-toolbar", model)
             }
             compose.setContent {

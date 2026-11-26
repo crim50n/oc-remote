@@ -3,14 +3,8 @@ package dev.minios.ocremote.ui.screens.home
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.content.ServiceConnection
-import android.os.Build
-import android.os.Bundle
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.os.ResultReceiver
 import dev.minios.ocremote.logging.AppLogger as Log
 import androidx.annotation.StringRes
 import dev.minios.ocremote.BuildConfig
@@ -40,17 +34,21 @@ import dev.minios.ocremote.domain.model.LocalRuntimeMaintenance
 import dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure
 import dev.minios.ocremote.domain.model.LocalServerChannel
 import dev.minios.ocremote.data.repository.ServerRepository
+import dev.minios.ocremote.data.repository.ServerProfileRevision
 import dev.minios.ocremote.data.repository.SavedServerRegistry
+import dev.minios.ocremote.data.repository.savedProfileRevision
 import dev.minios.ocremote.data.repository.shareHomeRegistry
 import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.DiagnosticLogRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
+import dev.minios.ocremote.data.repository.ServerConnectionCommands
 import dev.minios.ocremote.data.update.UpdateRepository
 import dev.minios.ocremote.data.update.UpdateState
 import dev.minios.ocremote.data.update.AvailableUpdate
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.hasSameConnectionIdentity
+import dev.minios.ocremote.service.AndroidServerConnectionCommands
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.service.CONFIGURATION_ADMISSION_TIMEOUT_MS
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -77,6 +75,7 @@ import javax.inject.Inject
 private const val TAG = "HomeViewModel"
 private const val LOCAL_SERVER_NAME = "Local OpenCode"
 private const val ADMISSION_ACK_TIMEOUT_MS = CONFIGURATION_ADMISSION_TIMEOUT_MS + 5_000L
+private const val DISCONNECT_ACK_TIMEOUT_MS = 5_000L
 
 enum class LocalRuntimeStatus {
     Unavailable,
@@ -134,6 +133,7 @@ class HomeViewModel @Inject constructor(
     private val diagnosticLogRepository: DiagnosticLogRepository,
     private val updateRepository: UpdateRepository,
     private val eventReducer: ServerEventStore,
+    private val connectionCommands: ServerConnectionCommands,
 ) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(HomeUiState().let { initial ->
@@ -180,6 +180,7 @@ class HomeViewModel @Inject constructor(
     private val localLifecycle: LocalRuntimeLifecycle = LocalRuntimeLifecycle(viewModelScope) { localRefresh.drain() }
     private var localStartAttemptId: String? = null
     private var localUnconfirmedStartAttemptId: String? = null
+    private var localClientAutoConnectProfile: ServerProfileRevision? = null
     private val localRefresh: LocalRuntimeRefreshQueue = LocalRuntimeRefreshQueue(
         scope = viewModelScope,
         allowed = { !localLifecycle.isActive && !_uiState.value.localControl.busy },
@@ -217,7 +218,7 @@ class HomeViewModel @Inject constructor(
             }
         }
         loadServers()
-        bindToService()
+        AndroidServerConnectionCommands.bindForObservation(application, serviceConnection)
         observeSettings()
         observeFavoriteSessions()
         viewModelScope.launch {
@@ -406,15 +407,6 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun bindToService() {
-        val intent = Intent(getApplication(), OpenCodeConnectionService::class.java)
-        getApplication<Application>().bindService(
-            intent,
-            serviceConnection,
-            Context.BIND_AUTO_CREATE
-        )
-    }
-
     fun showAddServerDialog() {
         serverForm.open()
     }
@@ -530,20 +522,7 @@ class HomeViewModel @Inject constructor(
                     return@launch
                 }
                 val admissionFinished = CompletableDeferred<Unit>()
-                val admissionCompleted = object : ResultReceiver(Handler(Looper.getMainLooper())) {
-                    override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                        admissionFinished.complete(Unit)
-                    }
-                }
-                val context = getApplication<Application>()
-                val intent = OpenCodeConnectionService.connectIntent(context, serverId, admissionCompleted)
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-
+                connectionCommands.connect(serverId) { admissionFinished.complete(Unit) }
                 // A rejected read may leave the service's connecting flow unchanged. Wait for
                 // this command's completion, then let the service own any accepted spinner.
                 withTimeoutOrNull(ADMISSION_ACK_TIMEOUT_MS) { admissionFinished.await() }
@@ -622,8 +601,7 @@ class HomeViewModel @Inject constructor(
                     localControl = it.localControl.copy(runningVersion = health.version)) }
                 val localServer = ensureLocalServerExists(configuration)
                 if (!current()) { localRefresh.request(); return@observation }
-                if (localServer.id !in _uiState.value.connectedServerIds &&
-                    localServer.id !in _uiState.value.connectingServerIds) connectToServer(localServer.id)
+                connectDiscoveredLocalClient(localServer)
             }
             // Retired health/config observations must not consume an explicit Check (including A→B→A).
             val inspectForced = forceLocalInspection
@@ -657,6 +635,7 @@ class HomeViewModel @Inject constructor(
             }
             snapshot?.let { localServerManager.observations.rememberProcess(it.runningState, it.residentBytes) }
             val observed = snapshot
+            if (!health.healthy && observed?.runningState == "stopped") localClientAutoConnectProfile = null
             val fresh = inspection.getOrNull()
             if (observed?.runningState == "stopped" ||
                 (localUnconfirmedStartAttemptId != null && fresh?.ownedProcess?.attemptId == localUnconfirmedStartAttemptId)) {
@@ -933,9 +912,7 @@ class HomeViewModel @Inject constructor(
                     ),
                     localRuntimeMessage = null,
                 ) }
-                if (localServer.id !in _uiState.value.connectedServerIds && localServer.id !in _uiState.value.connectingServerIds) {
-                    connectToServer(localServer.id)
-                }
+                connectDiscoveredLocalClient(localServer, explicitStart = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -957,6 +934,16 @@ class HomeViewModel @Inject constructor(
             localControl = it.localControl.copy(installed = it.localControl.installed.copy(lifecycleBusy = true), runningVersion = null),
             localRuntimeMessage = message ?: s(R.string.local_runtime_command_uncertain),
         ).withLocalControlOutcome(message ?: s(R.string.local_runtime_command_uncertain), issue = issue) }
+    }
+
+    private fun connectDiscoveredLocalClient(server: ServerConfig, explicitStart: Boolean = false) {
+        val profile = server.savedProfileRevision() ?: return
+        if (!explicitStart && localClientAutoConnectProfile == profile) return
+        if (_uiState.value.servers.singleOrNull { it.id == profile.id }?.savedProfileRevision() != profile) return
+        // Home re-entry/resume can probe the runtime again. Only a new discovery or explicit Start
+        // should dispatch; a rejected SSE admission is not a reason to replay on rotation or Back.
+        localClientAutoConnectProfile = profile
+        connectToServer(profile.id)
     }
 
     fun stopLocalServer(callerContext: Context) {
@@ -1038,13 +1025,22 @@ class HomeViewModel @Inject constructor(
     }
 
     /** Close local client streams before a requested Stop; retain active IDs for a failed/no-op operation. */
-    private fun disconnectLocalClients(): List<String> {
+    private suspend fun disconnectLocalClients(): List<String> {
         val state = _uiState.value
         val local = state.servers.filter {
             normalizeServerUrl(it.url) == normalizeServerUrl(LocalServerManager.LOCAL_SERVER_URL)
         }
         val resume = local.filter { it.id in state.connectedServerIds || it.id in state.connectingServerIds }.map { it.id }
-        local.forEach { disconnectFromServer(it.id) }
+        val completions = local.map {
+            CompletableDeferred<Unit>().also { finished ->
+                dispatchDisconnect(it.id) { finished.complete(Unit) }
+            }
+        }
+        // The Android command is asynchronous. Let the service cancel its streams before stopping the process.
+        check(withTimeoutOrNull(DISCONNECT_ACK_TIMEOUT_MS) {
+            completions.forEach { it.await() }
+            true
+        } == true) { "Local client disconnection was not acknowledged" }
         return resume
     }
 
@@ -1126,7 +1122,7 @@ class HomeViewModel @Inject constructor(
             preserveExisting = !updateCredentials,
         )
         result.removedServerIds.forEach { duplicateId ->
-            serviceBinder?.getService()?.disconnect(duplicateId)
+            disconnectFromServer(duplicateId)
         }
         return result.server
     }
@@ -1138,9 +1134,18 @@ class HomeViewModel @Inject constructor(
      * Disconnect from a specific server.
      */
     fun disconnectFromServer(serverId: String) {
+        try {
+            dispatchDisconnect(serverId)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Unable to dispatch server disconnection", e)
+            _uiState.update { it.copy(connectingServerIds = connectingIds()) }
+        }
+    }
+
+    private fun dispatchDisconnect(serverId: String, onProcessed: (() -> Unit)? = null) {
         connectionAttempts.retire(serverId)
         connectionAttemptJobs.remove(serverId)?.cancel()
-        serviceBinder?.getService()?.disconnect(serverId)
+        connectionCommands.disconnect(serverId, onProcessed)
         _uiState.update {
             it.copy(
                 connectedServerIds = it.connectedServerIds - serverId,
@@ -1158,7 +1163,7 @@ class HomeViewModel @Inject constructor(
         connectionAttemptJobs.values.toList().forEach { it.cancel() }
         connectionAttemptJobs.clear()
         try {
-            getApplication<Application>().unbindService(serviceConnection)
+            AndroidServerConnectionCommands.unbindFromObservation(getApplication(), serviceConnection)
         } catch (e: Exception) {
             // Service might not be bound
         }

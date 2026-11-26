@@ -1,14 +1,11 @@
 package dev.minios.ocremote.data.voice
 
 import android.content.Context
-import android.content.Intent
-import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.repository.*
 import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
-import dev.minios.ocremote.service.OpenCodeConnectionService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -65,6 +62,7 @@ class OpenCodeVoiceGlobalGateway @Inject constructor(
     private val connections: ServerConnectionStateRepository,
     private val local: LocalServerManager,
     private val settings: SettingsRepository,
+    private val connectionCommands: ServerConnectionCommands,
 ) : VoiceGlobalGateway {
     private suspend fun config(id: String) = servers.servers.first().singleOrNull { it.id == id }
     override suspend fun server(id: String): VoiceGlobalServer? {
@@ -94,7 +92,7 @@ class OpenCodeVoiceGlobalGateway @Inject constructor(
         if (config(id)?.let(identity::matches) != true) return false
         voiceRequireCurrentAdmission()
         // The service resolves the exact saved ID again after acknowledging foreground startup.
-        ContextCompat.startForegroundService(context, OpenCodeConnectionService.connectIntent(context, cfg.id))
+        connectionCommands.connect(cfg.id)
         return true // Intent dispatched; not evidence of a successful connection.
     }
     override suspend fun disconnect(id: String) = disconnectSaved(id, null)
@@ -103,11 +101,7 @@ class OpenCodeVoiceGlobalGateway @Inject constructor(
         val cfg = config(id) ?: return false
         if (expected != null && expected.configuration?.matches(cfg) != true) return false
         voiceRequireCurrentAdmission()
-        val intent = Intent(context, OpenCodeConnectionService::class.java).apply {
-            action = OpenCodeConnectionService.ACTION_DISCONNECT
-            putExtra(OpenCodeConnectionService.EXTRA_SERVER_ID, id)
-        }
-        ContextCompat.startForegroundService(context, intent)
+        connectionCommands.disconnect(cfg.id)
         return true // The connection service owns asynchronous disconnection, including pending starts.
     }
     override suspend fun runtime(): VoiceRuntimeInfo {

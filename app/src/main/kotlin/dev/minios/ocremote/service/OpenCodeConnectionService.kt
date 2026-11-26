@@ -350,6 +350,11 @@ class OpenCodeConnectionService : Service() {
         // Every foreground start is acknowledged before configuration IO, including rejected IDs.
         ensureForegroundStarted()
 
+        @Suppress("DEPRECATION")
+        val completion = when (action) {
+            ACTION_CONNECT, ACTION_DISCONNECT -> intent?.getParcelableExtra<ResultReceiver>(EXTRA_COMMAND_COMPLETED)
+            else -> null
+        }
         when (action) {
             ACTION_EXIT -> {
                 Log.i(TAG, "Exit requested via notification")
@@ -364,14 +369,13 @@ class OpenCodeConnectionService : Service() {
                     disconnect(serverId)
                 }
                 foregroundStarts.finishIfIdle()
+                completion?.send(0, null)
             }
             ACTION_CONNECT -> {
                 // A user-initiated connection can wake a registry observer that failed to read
                 // its first snapshot while another observer was able to display the Home list.
                 if (!configurationsReady.isCompleted) serverRepository.retrySavedServerRead()
-                @Suppress("DEPRECATION")
-                val admission = intent?.getParcelableExtra<ResultReceiver>(EXTRA_ADMISSION_COMPLETED)
-                foregroundStarts.startSaved(serverId.orEmpty(), onFinished = { admission?.send(0, null) }) { id ->
+                foregroundStarts.startSaved(serverId.orEmpty(), onFinished = { completion?.send(0, null) }) { id ->
                     // Read DataStore again for a warm service; the in-memory collector may still have
                     // an old configuration. Admission also checks the snapshot under the service lock.
                     exactSavedConnectionById(id, serverRepository.servers.first())
@@ -415,16 +419,7 @@ class OpenCodeConnectionService : Service() {
         serviceScope.cancel()
     }
 
-    // ============ Public API ============
-
-    /**
-     * Connect to an OpenCode server. If already connected to this server, no-op.
-     * Multiple servers can be connected simultaneously.
-     */
-    @Synchronized
-    fun connect(server: ServerConfig) {
-        foregroundStarts.start(server)
-    }
+    // ============ Connection ownership ============
 
     @Synchronized
     private fun connectInternal(requested: ServerConfig) {
@@ -470,7 +465,7 @@ class OpenCodeConnectionService : Service() {
      * Disconnect from a single server.
      */
     @Synchronized
-    fun disconnect(serverId: String) {
+    private fun disconnect(serverId: String) {
         if (BuildConfig.DEBUG) Log.d(TAG, "Disconnecting server $serverId")
 
         explicitlyDisconnectedServerIds.add(serverId)
@@ -499,7 +494,7 @@ class OpenCodeConnectionService : Service() {
     /**
      * Disconnect from all servers and stop the service.
      */
-    fun disconnectAll() {
+    private fun disconnectAll() {
         disconnectAllInternal(stopService = true)
     }
 
@@ -1040,7 +1035,7 @@ class OpenCodeConnectionService : Service() {
         const val ACTION_APP_EXIT = "dev.minios.ocremote.APP_EXIT"
         const val EXTRA_SERVER_ID = "server_id"
         const val EXTRA_SESSION_ID = "sessionId"
-        private const val EXTRA_ADMISSION_COMPLETED = "connection_admission_completed"
+        internal const val EXTRA_COMMAND_COMPLETED = "connection_admission_completed"
 
         internal fun sessionNotificationIntent(context: Context, serverId: String, sessionId: String?): Intent =
             Intent(context, MainActivity::class.java).apply {
@@ -1053,13 +1048,6 @@ class OpenCodeConnectionService : Service() {
                     putExtra(EXTRA_SERVER_ID, serverId)
                     putExtra(EXTRA_SESSION_ID, sessionId)
                 }
-            }
-
-        fun connectIntent(context: Context, serverId: String, admissionCompleted: ResultReceiver? = null): Intent =
-            Intent(context, OpenCodeConnectionService::class.java).apply {
-                action = ACTION_CONNECT
-                putExtra(EXTRA_SERVER_ID, serverId)
-                admissionCompleted?.let { putExtra(EXTRA_ADMISSION_COMPLETED, it) }
             }
     }
 

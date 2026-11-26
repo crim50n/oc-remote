@@ -43,6 +43,7 @@ import dev.minios.ocremote.data.repository.SessionTab
 import dev.minios.ocremote.data.repository.WorkspaceTab
 import dev.minios.ocremote.data.repository.PageTab
 import dev.minios.ocremote.data.repository.SavedServerRegistry
+import dev.minios.ocremote.data.repository.ServerConnectionCommands
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.savedProfileRevision
 import dev.minios.ocremote.data.repository.ServerEventStore
@@ -60,8 +61,6 @@ import dev.minios.ocremote.ui.components.AppPickerItemShape
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
 import dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay
-import dev.minios.ocremote.service.OpenCodeConnectionService
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.combine
@@ -171,6 +170,7 @@ internal fun NavGraph(
     settingsRepository: SettingsRepository,
     serverRepository: ServerRepository,
     connectionState: ServerConnectionStateRepository,
+    connectionCommands: ServerConnectionCommands,
     sessionWorkspace: SessionWorkspaceRepository,
     eventReducer: ServerEventStore,
     connectedServerIds: Set<String>,
@@ -221,11 +221,9 @@ internal fun NavGraph(
     tabsVisibility.targetState = showTabs && sessionFeatures.tabs
     var showClosedTabs by remember { mutableStateOf(false) }
     var pendingTabAction by remember { mutableStateOf<Pair<String, SessionTabAction>?>(null) }
-    fun connectServer(serverId: String) {
-        ContextCompat.startForegroundService(context, OpenCodeConnectionService.connectIntent(context, serverId))
-    }
+    fun connectServer(serverId: String) = connectionCommands.connect(serverId)
     val homeViewModel: HomeViewModel = hiltViewModel()
-    val recovery = remember(serverRepository, connectionState, homeViewModel, context) {
+    val recovery = remember(serverRepository, connectionState, homeViewModel, connectionCommands) {
         SavedServerRecovery(
             retryRead = serverRepository::retrySavedServerRead,
             authenticationRequired = connectionState.authenticationRequired,
@@ -321,13 +319,10 @@ internal fun NavGraph(
     }
 
     fun activateTab(tab: WorkspaceTab) {
+        // Changing the viewed tab is navigation only. Offline destinations offer explicit Connect.
         if (tab is PageTab) {
             val route = workspacePageRoute(tab, sharePickerServers) ?: return
             navController.leaveChildSessions()
-            val serverId = tab.serverId
-            if (serverId != null && serverId !in connectedServerIds && serverId !in connectingServerIds) {
-                connectServer(serverId)
-            }
             if (pageTabForEntry(navController.currentBackStackEntry, sharePickerServers, context)?.key != tab.key) {
                 // Different page keys can share a route definition (e.g. two project folders).
                 // They need separate SavedStateHandles/ViewModels, not singleTop argument replacement.
@@ -340,9 +335,6 @@ internal fun NavGraph(
         tab as SessionTab
         val serverId = exactNavigationServer(sharePickerServers, tab.serverId)?.id ?: return
         navController.leaveChildSessions()
-        if (serverId !in connectedServerIds && serverId !in connectingServerIds) {
-            connectServer(serverId)
-        }
         val route = Screen.Chat.createRoute(serverId, tab.sessionId)
         val entry = navController.currentBackStackEntry
         if (entry?.destination?.route == Screen.Chat.routePattern) {

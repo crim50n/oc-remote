@@ -1,8 +1,6 @@
 package dev.minios.ocremote.data.voice
 
-import android.content.ComponentName
 import android.content.ContextWrapper
-import android.content.Intent
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -34,7 +32,8 @@ class VoiceGlobalGatewayTest {
     ) {
         var beforeHealth: suspend () -> Unit = {}
         var onServiceStart: () -> Unit = {}
-        var serviceStarts = 0
+        val commands = mutableListOf<Pair<String, String>>()
+        val serviceStarts: Int get() = commands.size
     }
 
     private suspend fun fixture(block: suspend (Fixture) -> Unit) {
@@ -43,12 +42,18 @@ class VoiceGlobalGatewayTest {
         val context = object : ContextWrapper(null) {
             override fun getCacheDir() = temporary.root
             override fun getFilesDir() = temporary.root
-            override fun startService(service: Intent): ComponentName? {
-                fixture.serviceStarts++
+        }
+        val commands = object : ServerConnectionCommands {
+            override fun connect(serverId: String, onAdmissionFinished: (() -> Unit)?) {
+                assertNull(onAdmissionFinished)
+                fixture.commands += "connect" to serverId
                 fixture.onServiceStart()
-                return null
             }
-            override fun startForegroundService(service: Intent): ComponentName? = startService(service)
+            override fun disconnect(serverId: String, onProcessed: (() -> Unit)?) {
+                assertNull(onProcessed)
+                fixture.commands += "disconnect" to serverId
+                fixture.onServiceStart()
+            }
         }
         val store = object : DataStore<Preferences> {
             private val mutex = Mutex()
@@ -83,7 +88,7 @@ class VoiceGlobalGatewayTest {
                 updateConfigurations(servers.servers.first())
             }
             val gateway = OpenCodeVoiceGlobalGateway(context, servers, connections,
-                LocalServerManager(context, json), settings)
+                LocalServerManager(context, json), settings, commands)
             val events = ServerEventStore(scope)
             val reads = VoiceAppReadTools(api, servers, events, connections)
             val app = VoiceAppTools(servers, events, settings, VoiceAppLocationHub(),
@@ -128,7 +133,8 @@ class VoiceGlobalGatewayTest {
             assertEquals("disconnected", perform("disconnect_server")["state"]?.jsonPrimitive?.content)
             f.onServiceStart = { f.connections.updateConnectedServerIds(setOf(f.server.id)) }
             assertEquals("connected", perform("connect_server")["state"]?.jsonPrimitive?.content)
-            assertEquals(3, f.serviceStarts)
+            assertEquals(listOf("connect" to f.server.id, "disconnect" to f.server.id, "connect" to f.server.id),
+                f.commands)
             assertTrue(f.engine.requests.all { it.url.encodedPath in setOf("/api/info", "/global/health") })
         }
     }
@@ -144,7 +150,7 @@ class VoiceGlobalGatewayTest {
             assertFalse(f.gateway.health(f.server.id))
             val saved = requireNotNull(f.servers.getServer(f.server.id))
             assertNotEquals(f.server.localConnectionRevision, saved.localConnectionRevision)
-            assertEquals(replacement.copy(localConnectionRevision = saved.localConnectionRevision), saved)
+            assertEquals(replacement.copy(lastConnected = null, localConnectionRevision = saved.localConnectionRevision), saved)
             assertTrue(f.connections.connectedServerIds.value.isEmpty())
         }
     }
@@ -198,8 +204,10 @@ class VoiceGlobalGatewayTest {
             f.connections.updateConnectingServerIds(emptySet())
             f.connections.updateConnectedServerIds(setOf(f.server.id))
             assertTrue(f.gateway.connect(target))
+            assertTrue(f.gateway.disconnect(target))
 
-            assertEquals(2, f.serviceStarts)
+            assertEquals(listOf("connect" to selected.id, "connect" to selected.id, "disconnect" to selected.id),
+                f.commands)
             assertEquals(setOf(f.server.id), f.connections.connectedServerIds.value)
         }
     }
@@ -235,6 +243,21 @@ class VoiceGlobalGatewayTest {
             f.servers.updateServer(f.server.copy(password = "replacement-password"), f.server.localConnectionRevision)
             assertFalse(f.gateway.connect(expected))
             assertFalse(f.gateway.disconnect(expected))
+            assertEquals(0, f.serviceStarts)
+        }
+    }
+
+    @Test fun retiredVoiceAdmissionCannotDispatchEitherCommand() = runBlocking {
+        fixture { f ->
+            val expected = requireNotNull(f.gateway.server(f.server.id))
+            withContext(VoiceAdmissionContext { false }) {
+                val connect = runCatching { f.gateway.connect(expected) }.exceptionOrNull()
+                val disconnect = runCatching { f.gateway.disconnect(expected) }.exceptionOrNull()
+                assertEquals(VoiceDelegationFailure.Reason.NEW_INPUT_BEFORE_ADMISSION,
+                    (connect as? VoiceDelegationFailure)?.reason)
+                assertEquals(VoiceDelegationFailure.Reason.NEW_INPUT_BEFORE_ADMISSION,
+                    (disconnect as? VoiceDelegationFailure)?.reason)
+            }
             assertEquals(0, f.serviceStarts)
         }
     }

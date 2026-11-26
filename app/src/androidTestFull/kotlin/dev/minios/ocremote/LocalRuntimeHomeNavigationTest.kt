@@ -8,6 +8,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
+import android.os.ResultReceiver
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Button
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
@@ -36,6 +37,8 @@ import dev.minios.ocremote.data.repository.*
 import dev.minios.ocremote.data.update.UpdateRepository
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure
+import dev.minios.ocremote.service.AndroidServerConnectionCommands
+import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.ui.screens.home.HOME_TOOLBAR_OVERFLOW_TAG
 import dev.minios.ocremote.ui.screens.home.HomeScreen
 import dev.minios.ocremote.ui.screens.home.HomeViewModel
@@ -57,6 +60,7 @@ import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -507,6 +511,68 @@ class LocalRuntimeHomeNavigationTest {
         } finally { fixture.close() }
     }
 
+    @Test fun connectAdmissionAndDisconnectUseTheSelectedProfileAndDoNotClearAnotherSpinner() {
+        val fixture = Fixture(compose.activity, initiallyRunning = true, holdConnectionAdmission = true)
+        val store = ViewModelStore()
+        lateinit var home: HomeViewModel
+        try {
+            compose.runOnIdle { home = fixture.createHome(); store.put("home", home) }
+            compose.waitUntil(15_000) { fixture.connectionIntents.size == 1 }
+            val first = home.uiState.value.servers.single()
+            val second = fixture.saveSecondProfile(first.url)
+            compose.waitUntil(5_000) { home.uiState.value.servers.any { it.id == second.id } }
+
+            compose.runOnIdle {
+                home.connectToServer(second.id)
+                home.connectToServer(second.id)
+            }
+            compose.waitUntil(15_000) { fixture.connectionIntents.size == 2 }
+            assertEquals(setOf(first.id, second.id), home.uiState.value.connectingServerIds)
+            assertEquals(second.id, fixture.connectionIntents[1].getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID))
+
+            compose.runOnIdle {
+                home.disconnectFromServer(second.id)
+                home.connectToServer(second.id)
+            }
+            compose.waitUntil(15_000) { fixture.connectionIntents.size == 4 }
+            val disconnect = fixture.connectionIntents[2]
+            assertEquals(OpenCodeConnectionService.ACTION_DISCONNECT, disconnect.action)
+            assertEquals(second.id, disconnect.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID))
+            fixture.acknowledgeConnection(fixture.connectionIntents[1]) // Retired attempt.
+            compose.waitForIdle()
+            assertEquals(setOf(first.id, second.id), home.uiState.value.connectingServerIds)
+            fixture.acknowledgeConnection(fixture.connectionIntents[3])
+            compose.waitUntil(5_000) { home.uiState.value.connectingServerIds == setOf(first.id) }
+            fixture.acknowledgeConnection(fixture.connectionIntents[0])
+            compose.waitUntil(5_000) { home.uiState.value.connectingServerIds.isEmpty() }
+        } finally {
+            instrumentation.runOnMainSync { store.clear() }
+            fixture.close()
+        }
+    }
+
+    @Test fun rediscoveringTheSameRunningLocalProfileDoesNotReplayAnUnacceptedConnection() {
+        val fixture = Fixture(compose.activity, initiallyRunning = true)
+        val store = ViewModelStore()
+        lateinit var home: HomeViewModel
+        try {
+            compose.runOnIdle { home = fixture.createHome(); store.put("home", home) }
+            compose.waitUntil(15_000) {
+                fixture.connectionIntents.isNotEmpty() && home.uiState.value.localControl.legacyRunning &&
+                    home.uiState.value.connectingServerIds.isEmpty()
+            }
+            val discoveries = fixture.commands.get()
+            compose.runOnIdle { home.refreshLocalRuntimeState(force = true) }
+            compose.waitUntil(15_000) {
+                fixture.commands.get() > discoveries && !home.uiState.value.localControl.checking
+            }
+            assertEquals(1, fixture.connectionIntents.size)
+        } finally {
+            instrumentation.runOnMainSync { store.clear() }
+            fixture.close()
+        }
+    }
+
     private class MemoryPreferences : DataStore<Preferences> {
         override val data = MutableStateFlow(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
@@ -521,6 +587,7 @@ class LocalRuntimeHomeNavigationTest {
         private val managedControl: Boolean = false,
         initialVersion: String = "1.18.4",
         private val requireV2Auth: Boolean = false,
+        private val holdConnectionAdmission: Boolean = false,
     ) : ContextWrapper(base) {
         val commands = AtomicInteger()
         val httpAttempts = AtomicInteger()
@@ -530,6 +597,7 @@ class LocalRuntimeHomeNavigationTest {
         @Volatile var residentBytes = 384_000_000L
         val legacyStops = AtomicInteger()
         val legacyUpdates = AtomicInteger()
+        val connectionIntents = CopyOnWriteArrayList<Intent>()
         @Volatile private var installedVersion = initialVersion
         @Volatile var failNextLegacyUpdate = false
         @Volatile private var healthy = initiallyRunning
@@ -594,10 +662,23 @@ class LocalRuntimeHomeNavigationTest {
             override fun bindService(intent: Intent, connection: ServiceConnection, flags: Int) = false
             override fun unbindService(connection: ServiceConnection) = Unit
         }
-        fun createHome() = HomeViewModel(app, servers, api, manager, settings, logs, updates, events)
+        fun createHome() = HomeViewModel(app, servers, api, manager, settings, logs, updates, events,
+            AndroidServerConnectionCommands(app))
+
+        fun saveSecondProfile(url: String) = runBlocking { servers.addServer(url, username = "second", name = "Second") }
+
+        @Suppress("DEPRECATION")
+        fun acknowledgeConnection(intent: Intent) =
+            intent.getParcelableExtra<ResultReceiver>(OpenCodeConnectionService.EXTRA_COMMAND_COMPLETED)?.send(0, null)
 
         override fun startForegroundService(service: Intent): ComponentName {
-            if (service.component?.className == "dev.minios.ocremote.service.OpenCodeConnectionService") return service.component!!
+            if (service.component?.className == OpenCodeConnectionService::class.java.name) {
+                connectionIntents += service
+                if (!holdConnectionAdmission || service.action != OpenCodeConnectionService.ACTION_CONNECT) {
+                    acknowledgeConnection(service)
+                }
+                return service.component!!
+            }
             check(service.component?.packageName == "com.termux")
             val args = service.getStringArrayExtra("com.termux.RUN_COMMAND_ARGUMENTS")!!
             check(args.first() == "--noprofile") { "Only read-only discovery may be dispatched" }

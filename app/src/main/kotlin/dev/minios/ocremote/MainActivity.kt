@@ -28,6 +28,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import dev.minios.ocremote.data.repository.SettingsRepository
+import dev.minios.ocremote.data.repository.ServerConnectionCommands
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
@@ -92,6 +93,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var serverConnectionStateRepository: ServerConnectionStateRepository
+
+    @Inject
+    lateinit var serverConnectionCommands: ServerConnectionCommands
 
     @Inject
     lateinit var updateRepository: dev.minios.ocremote.data.update.UpdateRepository
@@ -249,6 +253,7 @@ class MainActivity : ComponentActivity() {
                             settingsRepository = settingsRepository,
                             serverRepository = serverRepository,
                             connectionState = serverConnectionStateRepository,
+                            connectionCommands = serverConnectionCommands,
                             sessionWorkspace = sessionWorkspace,
                             eventReducer = eventReducer,
                             connectedServerIds = connectedServerIds,
