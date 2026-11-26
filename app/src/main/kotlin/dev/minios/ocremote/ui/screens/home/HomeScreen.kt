@@ -131,10 +131,11 @@ fun HomeScreen(
     onNavigateToSettings: () -> Unit = {},
     onNavigateToAbout: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
+    authenticationRequired: (ServerConfig) -> Boolean = { false },
+    hostServerForm: Boolean = true,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val serverForm by viewModel.serverFormState.collectAsState()
     val sessionFeatures = dev.minios.ocremote.ui.components.LocalSessionFeatures.current
     val context = LocalContext.current
     val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
@@ -453,7 +454,9 @@ fun HomeScreen(
                                     server = server,
                                     isConnected = server.id in uiState.connectedServerIds,
                                     isConnecting = server.id in uiState.connectingServerIds,
-                                    connectionError = uiState.connectionErrors[server.id],
+                                    connectionError = if (authenticationRequired(server)) {
+                                        stringResource(R.string.home_server_auth_failed)
+                                    } else uiState.connectionErrors[server.id],
                                     showServerSettings = server.id in uiState.serverSettingsReadyIds,
                                     onConnect = { requestNotificationPermissionAndConnect(server.id) },
                                     onDisconnect = { viewModel.disconnectFromServer(server.id) },
@@ -469,20 +472,7 @@ fun HomeScreen(
             }
         }
 
-        // Add/Edit Server Dialog
-        if (serverForm.visible) key(serverForm.generation) {
-            val formGeneration = serverForm.generation
-            ServerDialog(
-                server = serverForm.editingServer,
-                saving = serverForm.isSaving,
-                saveFailed = serverForm.saveStatus == ServerFormSaveStatus.ERROR,
-                onDismiss = { viewModel.hideServerDialog(formGeneration) },
-                onPair = viewModel::redeemPairing,
-                onSave = { name, url, username, password, autoConnect ->
-                    viewModel.saveServer(name, url, username, password, autoConnect, formGeneration)
-                }
-            )
-        }
+        if (hostServerForm) HomeServerForm(viewModel)
 
         if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && showLocalLaunchOptionsDialog) {
             LocalServerLaunchOptionsDialog(

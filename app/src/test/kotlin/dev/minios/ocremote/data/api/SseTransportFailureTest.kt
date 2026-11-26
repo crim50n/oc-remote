@@ -234,7 +234,12 @@ class SseTransportFailureTest {
                             withTimeout(5_000) { SseClient(client, json).connectToGlobalEvents(fixture.conn).collect {} }
                             null
                         } catch (e: Exception) { e }
-                        assertTrue("status=$status discovery=$atDiscovery: $error", error is SseAuthException)
+                        if (status == 401) {
+                            assertTrue("discovery=$atDiscovery: $error", error is SseAuthException)
+                        } else {
+                            assertTrue("discovery=$atDiscovery: $error", error is SseConnectionException)
+                            assertTrue(!(error as SseConnectionException).retryable)
+                        }
                     }
                 }
             }

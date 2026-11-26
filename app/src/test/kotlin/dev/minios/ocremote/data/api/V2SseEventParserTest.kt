@@ -336,7 +336,7 @@ class V2SseEventParserTest {
     }
 
     @Test
-    fun authenticationFailureDuringNegotiationIsReportedAsNonRetryableSseAuthentication() = runBlocking {
+    fun onlyUnauthenticatedNegotiationIsReportedAsSseAuthentication() = runBlocking {
         for (status in listOf(401, 403)) {
             ServerProtocolRegistry.clear()
             val engine = FixtureEngine { FixtureResponse("{}", status) }
@@ -345,8 +345,13 @@ class V2SseEventParserTest {
                 val error = runCatching {
                     SseClient(client, json).connectToGlobalEvents(ServerConnection("https://auth.example", null)).toList()
                 }.exceptionOrNull()
-                assertTrue(error is SseAuthException)
-                assertEquals("Authentication failed ($status)", error?.message)
+                if (status == 401) {
+                    assertTrue(error is SseAuthException)
+                    assertEquals("Authentication failed (401)", error?.message)
+                } else {
+                    assertTrue(error is SseConnectionException)
+                    assertEquals("HTTP 403", error?.message)
+                }
                 assertEquals(listOf("/api/info"), engine.requests.map { it.url.encodedPath })
             } finally {
                 client.close()

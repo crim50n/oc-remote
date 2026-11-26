@@ -2142,4 +2142,5 @@
     <string name="chat_attach_location_unavailable">Не удалось определить ваше текущее местоположение</string>
     <string name="chat_attach_location_draft">Примерное местоположение: %1$s</string>
     <string name="sync_credentials_single_writer_warning">При использовании Gist или системного файлового провайдера синхронизируйте только с одного устройства одновременно и отключите автоматическую синхронизацию. Одновременная запись может привести к потере изменений, включая удаление API-ключей.</string>
+    <string name="saved_servers_read_unavailable">Не удалось прочитать сохранённые серверы. Попробуйте ещё раз.</string>
 </resources>

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -41,7 +42,9 @@ import dev.minios.ocremote.data.repository.SessionWorkspaceRepository
 import dev.minios.ocremote.data.repository.SessionTab
 import dev.minios.ocremote.data.repository.WorkspaceTab
 import dev.minios.ocremote.data.repository.PageTab
-import dev.minios.ocremote.SessionDeepLink
+import dev.minios.ocremote.data.repository.SavedServerRegistry
+import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
+import dev.minios.ocremote.data.repository.savedProfileRevision
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
@@ -49,6 +52,8 @@ import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.ui.screens.home.HomeScreen
+import dev.minios.ocremote.ui.screens.home.HomeServerForm
+import dev.minios.ocremote.ui.screens.home.HomeViewModel
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppPickerItemShape
@@ -159,12 +164,13 @@ internal fun buildSharePickerItems(
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun NavGraph(
-    deepLinkFlow: MutableSharedFlow<SessionDeepLink>,
+internal fun NavGraph(
+    sessionNotifications: SessionNotificationDelivery,
     syncSettingsFlow: MutableSharedFlow<Unit>,
     sharedAttachmentsFlow: MutableSharedFlow<dev.minios.ocremote.SharedAttachmentIntent>,
     settingsRepository: SettingsRepository,
     serverRepository: ServerRepository,
+    connectionState: ServerConnectionStateRepository,
     sessionWorkspace: SessionWorkspaceRepository,
     eventReducer: ServerEventStore,
     connectedServerIds: Set<String>,
@@ -218,6 +224,15 @@ fun NavGraph(
     fun connectServer(serverId: String) {
         ContextCompat.startForegroundService(context, OpenCodeConnectionService.connectIntent(context, serverId))
     }
+    val homeViewModel: HomeViewModel = hiltViewModel()
+    val recovery = remember(serverRepository, connectionState, homeViewModel, context) {
+        SavedServerRecovery(
+            retryRead = serverRepository::retrySavedServerRead,
+            authenticationRequired = connectionState.authenticationRequired,
+            edit = homeViewModel::showEditServerDialog,
+            reconnect = ::connectServer,
+        )
+    }
 
     // ============ Share Target Picker state ============
     var showSharePicker by rememberSaveable { mutableStateOf(false) }
@@ -234,7 +249,8 @@ fun NavGraph(
         openSessionPicker = false
         showTabs = true
     }
-    val sharePickerServers by serverRepository.servers.collectAsState(initial = emptyList())
+    val registry by homeViewModel.savedServerRegistry.collectAsState()
+    val sharePickerServers = (registry as? SavedServerRegistry.Available)?.profiles.orEmpty()
     val sharePickerSessions by eventReducer.sessions.collectAsState()
     // Navigation changes the viewed session but must never mutate the current coding target or
     // recreate the admitted foreground voice call. Do not include connection secrets in this view.
@@ -553,15 +569,24 @@ fun NavGraph(
         }
     }
 
-    SessionNotificationIngress(deepLinkFlow, serverRepository, onExternalIntentHandled) { target ->
+    SessionNotificationIngress(
+        deliveries = sessionNotifications,
+        foreground = navigationForeground,
+        isForegroundNow = {
+            navigationLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        },
+        read = { serverRepository.servers.first() },
+        retrySavedServerRead = serverRepository::retrySavedServerRead,
+    ) { target ->
         // Notification taps always open native chat. The web preference belongs to the chat menu.
+        connectServer(target.serverId)
         navController.leaveChildSessions()
         val route = Screen.Chat.createRoute(target.serverId, target.sessionId)
         val entry = navController.currentBackStackEntry
-        if (entry?.destination?.route == Screen.Chat.routePattern &&
-            (entry.arguments?.getString(ServerRouteArgument.SERVER_ID.key) != target.serverId ||
-                entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key) != target.sessionId)
-        ) {
+        if (entry?.destination?.route == Screen.Chat.routePattern) {
+            if (entry.arguments?.getString(ServerRouteArgument.SERVER_ID.key) == target.serverId &&
+                entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key) == target.sessionId
+            ) return@SessionNotificationIngress
             // Different targets must not share a Chat ViewModel/SavedStateHandle.
             navController.popBackStack()
             navController.navigate(route)
@@ -672,11 +697,16 @@ fun NavGraph(
                     navController = navController,
                     startDestination = Screen.Home.route,
                 ) {
-                    val savedServers = serverRepository.servers
+                    val savedServers = serverRepository.savedServerRegistry
                     globalSettingsDestinations(navController, showTopBar = { !desktopTabs || !sessionFeatures.tabs }) {
                         openVoice(settingsOnly = true)
                     }
                     composable(Screen.Home.route) {
+                        if (registry == SavedServerRegistry.Unavailable) {
+                            NavigationUnavailable(R.string.saved_servers_read_unavailable, onRetry = recovery.retryRead)
+                            return@composable
+                        }
+                        val rejected by connectionState.authenticationRequired.collectAsState()
                         HomeScreen(
                             desktopMode = desktopTabs,
                             onOpenUpdateDetails = {
@@ -696,6 +726,9 @@ fun NavGraph(
                             },
                             onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                             onNavigateToAbout = { navController.navigate(Screen.About.route) },
+                            authenticationRequired = { it.savedProfileRevision()?.let(rejected::contains) == true },
+                            hostServerForm = false,
+                            viewModel = homeViewModel,
                         )
                     }
                     voiceDialogDestination { entry ->
@@ -730,7 +763,7 @@ fun NavGraph(
                         )
                     }
                     serverSettingsDestinations(
-                        navController, savedServers,
+                        navController, savedServers, recovery,
                         isConnected = { it in currentConnectedServerIds },
                         isConnecting = { it in currentConnectingServerIds },
                         connect = ::connectServer,
@@ -738,6 +771,7 @@ fun NavGraph(
                     sessionDestinations(
                         nav = navController,
                         savedServers = savedServers,
+                        recovery = recovery,
                         isConnected = { it in currentConnectedServerIds },
                         isConnecting = { it in currentConnectingServerIds },
                         connect = ::connectServer,
@@ -819,6 +853,8 @@ fun NavGraph(
                 voiceUserApproval?.complete(request.id, allowed)
             }
         }
+        // Home and authentication recovery use the same editor and its revision-guarded save.
+        HomeServerForm(homeViewModel)
         NavigationWindowFeedback(
             desktopTabs = desktopTabs,
             tabs = windowTabs,

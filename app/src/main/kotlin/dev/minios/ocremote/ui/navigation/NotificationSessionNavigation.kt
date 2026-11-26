@@ -7,8 +7,8 @@ internal data class NotificationSessionTarget(val serverId: String, val sessionI
 
 /** The only input fields accepted from a session notification, including ones posted by older builds. */
 internal fun notificationSessionTarget(stringExtra: (String) -> String?): NotificationSessionTarget? {
-    val serverId = notificationId(stringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID)) ?: return null
-    val sessionId = notificationId(stringExtra(OpenCodeConnectionService.EXTRA_SESSION_ID)) ?: return null
+    val serverId = stringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID)?.takeIf(::isNotificationId) ?: return null
+    val sessionId = stringExtra(OpenCodeConnectionService.EXTRA_SESSION_ID)?.takeIf(::isNotificationId) ?: return null
     return NotificationSessionTarget(serverId, sessionId)
 }
 
@@ -17,5 +17,5 @@ internal fun notificationSessionServer(
     servers: List<ServerConfig>,
 ): ServerConfig? = servers.singleOrNull { it.id == target.serverId }
 
-private fun notificationId(value: String?): String? =
-    value?.takeUnless { it.isBlank() || it.any(Char::isISOControl) || it == "." || it == ".." }
+internal fun isNotificationId(value: String): Boolean =
+    value.isNotBlank() && value.none(Char::isISOControl) && value != "." && value != ".."

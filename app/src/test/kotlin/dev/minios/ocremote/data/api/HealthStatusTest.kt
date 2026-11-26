@@ -10,7 +10,7 @@ class HealthStatusTest {
     fun `health status preserves authentication and HTTP errors`() {
         assertNull(healthStatusException(200))
         assertTrue(healthStatusException(401) is ServerAuthenticationException)
-        assertTrue(healthStatusException(403) is ServerAuthenticationException)
+        assertEquals(403, (healthStatusException(403) as ServerHealthHttpException).statusCode)
         assertEquals(503, (healthStatusException(503) as ServerHealthHttpException).statusCode)
     }
 }

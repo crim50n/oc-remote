@@ -10,10 +10,10 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.repository.SavedServerRegistry
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.voice.VoiceCallPhase
 import dev.minios.ocremote.data.voice.VoiceCallRuntime
-import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.VoiceSessionLaunch
 import dev.minios.ocremote.ui.screens.chat.ChatScreen
@@ -60,7 +60,8 @@ internal fun NavHostController.leaveChildSessions() {
 /** Session lists, chat, and the web and file pages reached from chat share the caller's stack. */
 internal fun NavGraphBuilder.sessionDestinations(
     nav: NavHostController,
-    savedServers: Flow<List<ServerConfig>>,
+    savedServers: Flow<SavedServerRegistry>,
+    recovery: SavedServerRecovery,
     isConnected: (String) -> Boolean,
     isConnecting: (String) -> Boolean,
     connect: (String) -> Unit,
@@ -87,7 +88,7 @@ internal fun NavGraphBuilder.sessionDestinations(
         )
     }
 
-    serverDestination(Screen.WebView, savedServers, back) { entry, server ->
+    serverDestination(Screen.WebView, savedServers, back, recovery) { entry, server ->
         val baseUrl = sessionWebBaseUrl(server.url)
         val initialPath = baseUrl?.let {
             webViewPathForServer(it, entry.arguments?.getString(ServerRouteArgument.INITIAL_PATH.key).orEmpty())
@@ -109,7 +110,7 @@ internal fun NavGraphBuilder.sessionDestinations(
         )
     }
 
-    serverDestination(Screen.SessionList, savedServers, back) { entry, server ->
+    serverDestination(Screen.SessionList, savedServers, back, recovery) { entry, server ->
         val serverId = server.id
         SessionListScreen(
             isServerConnected = isConnected(serverId),
@@ -126,7 +127,7 @@ internal fun NavGraphBuilder.sessionDestinations(
         )
     }
 
-    serverDestination(Screen.Chat, savedServers, back) { entry, server ->
+    serverDestination(Screen.Chat, savedServers, back, recovery) { entry, server ->
         val serverId = server.id
         val sessionId = entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key)
         if (sessionId.isNullOrBlank() || sessionId.any(Char::isISOControl)) {
@@ -234,7 +235,7 @@ internal fun NavGraphBuilder.sessionDestinations(
         )
     }
 
-    serverDestination(Screen.WorkspaceFiles, savedServers, back) { _, server ->
+    serverDestination(Screen.WorkspaceFiles, savedServers, back, recovery) { _, server ->
         WorkspaceFilesScreen(
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),

@@ -3,7 +3,7 @@ package dev.minios.ocremote.ui.navigation
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
-import dev.minios.ocremote.domain.model.ServerConfig
+import dev.minios.ocremote.data.repository.SavedServerRegistry
 import dev.minios.ocremote.ui.screens.about.AboutScreen
 import dev.minios.ocremote.ui.screens.server.ServerMcpScreen
 import dev.minios.ocremote.ui.screens.server.ServerModelFilterScreen
@@ -47,13 +47,14 @@ internal fun NavGraphBuilder.globalSettingsDestinations(
 
 internal fun NavGraphBuilder.serverSettingsDestinations(
     nav: NavHostController,
-    servers: Flow<List<ServerConfig>>,
+    servers: Flow<SavedServerRegistry>,
+    recovery: SavedServerRecovery,
     isConnected: (String) -> Boolean,
     isConnecting: (String) -> Boolean,
     connect: (String) -> Unit,
 ) {
     val back: () -> Unit = { nav.popBackStack() }
-    serverDestination(Screen.ServerSettings, servers, back) { _, server ->
+    serverDestination(Screen.ServerSettings, servers, back, recovery) { _, server ->
         val id = server.id
         ServerSettingsScreen(
             isServerConnected = isConnected(id),
@@ -65,7 +66,7 @@ internal fun NavGraphBuilder.serverSettingsDestinations(
             onOpenMcp = { nav.navigate(Screen.ServerMcp.createRoute(id)) },
         )
     }
-    serverDestination(Screen.ServerProviders, servers, back) { _, server ->
+    serverDestination(Screen.ServerProviders, servers, back, recovery) { _, server ->
         ServerProvidersScreen(
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),
@@ -73,7 +74,7 @@ internal fun NavGraphBuilder.serverSettingsDestinations(
             onNavigateBack = back,
         )
     }
-    serverDestination(Screen.ServerModelFilter, servers, back) { _, server ->
+    serverDestination(Screen.ServerModelFilter, servers, back, recovery) { _, server ->
         ServerModelFilterScreen(
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),
@@ -81,7 +82,7 @@ internal fun NavGraphBuilder.serverSettingsDestinations(
             onNavigateBack = back,
         )
     }
-    serverDestination(Screen.ServerMcp, servers, back) { _, server ->
+    serverDestination(Screen.ServerMcp, servers, back, recovery) { _, server ->
         ServerMcpScreen(
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),

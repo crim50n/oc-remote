@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ForegroundConnectionStartsTest {
@@ -17,6 +18,8 @@ class ForegroundConnectionStartsTest {
         assertNull(exactSavedConnectionOwner(passwordless.copy(password = ""), listOf(passwordless)))
         assertNull(exactSavedConnectionOwner(saved.copy(username = "different"), listOf(saved)))
         assertNull(exactSavedConnectionOwner(passwordless.copy(password = "old"), listOf(passwordless)))
+        assertNull(exactSavedConnectionOwner(saved.copy(localConnectionRevision = "original"),
+            listOf(saved.copy(localConnectionRevision = "replacement"))))
     }
 
     @Test fun `ID start uses the current passwordless profile when another profile shares its URL`() = runTest {
@@ -63,8 +66,8 @@ class ForegroundConnectionStartsTest {
             exactSavedConnectionById(id, repositoryConfigurations)
         }
 
-        starter.startSaved("", resolve)
-        starter.startSaved(saved.id, resolve)
+        starter.startSaved("", resolve = resolve)
+        starter.startSaved(saved.id, resolve = resolve)
         ready.complete(Unit)
         runCurrent()
         assertEquals(listOf(saved.id), resolvedIds)
@@ -72,7 +75,7 @@ class ForegroundConnectionStartsTest {
         assertEquals(1, stops)
 
         repositoryConfigurations = listOf(changed, sibling)
-        starter.startSaved(saved.id, resolve)
+        starter.startSaved(saved.id, resolve = resolve)
         runCurrent()
         assertTrue(admitted.isEmpty())
         assertEquals(2, stops)
@@ -99,6 +102,48 @@ class ForegroundConnectionStartsTest {
         starter.startSaved(saved.id) { saved }
         runCurrent()
         assertEquals(listOf(saved.id), admitted)
+    }
+
+    @Test fun `fresh read rejection finishes only that admission and leaves an accepted connection running`() = runTest {
+        val allowRejectedRead = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val active = mutableSetOf<String>()
+        val starter = ForegroundConnectionStarts(backgroundScope, Any(), {}, {},
+            { active += it.id; events += "accepted" },
+            { if (active.isEmpty()) events += "stop" },
+            { events += "failed:${it.javaClass.simpleName}" })
+
+        starter.startSaved(saved.id, onFinished = { events += "finished:old" }) {
+            allowRejectedRead.await()
+            throw IOException("fixture")
+        }
+        starter.startSaved(saved.id, onFinished = { events += "finished:new" }) { saved }
+        runCurrent()
+        assertEquals(listOf("accepted", "finished:new"), events)
+
+        allowRejectedRead.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("accepted", "finished:new", "failed:IOException", "finished:old"), events)
+        assertEquals(setOf(saved.id), active)
+    }
+
+    @Test fun `canceled pending admission acknowledges exactly its own command`() = runTest {
+        val completed = mutableListOf<String>()
+        val allowOtherRead = CompletableDeferred<Unit>()
+        val starter = ForegroundConnectionStarts(backgroundScope, Any(), {}, {}, {}, {}, { throw it })
+        starter.startSaved(saved.id, onFinished = { completed += saved.id }) {
+            error("Canceled before its registry read")
+        }
+        starter.startSaved("other", onFinished = { completed += "other" }) {
+            allowOtherRead.await()
+            saved.copy(id = it)
+        }
+        starter.cancelPending(saved.id)
+        runCurrent()
+        assertEquals(listOf(saved.id), completed)
+        allowOtherRead.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(saved.id, "other"), completed)
     }
 
     @Test fun `foreground ack precedes delayed config and ownership is resolved only after wait`() = runTest {

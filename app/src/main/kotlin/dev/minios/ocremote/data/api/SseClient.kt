@@ -78,6 +78,9 @@ class SseClient @Inject constructor(
             ServerProtocolRegistry.resolve(httpClient, json, conn)
         } catch (error: ServerAuthenticationException) {
             throw SseAuthException("Authentication failed (${error.statusCode})")
+        } catch (error: ServerHealthHttpException) {
+            if (error.statusCode == 403) throw SseConnectionException("HTTP 403", retryable = false)
+            throw error
         }
         val sseUrl = "${conn.baseUrl}${sseEventPath(protocol)}"
         val toolNames = mutableMapOf<String, String>()
@@ -102,7 +105,7 @@ class SseClient @Inject constructor(
             val statusCode = response.status.value
             Log.i(TAG, "SSE response: status=$statusCode, contentType=${response.headers["content-type"]}")
 
-            if (statusCode == 401 || statusCode == 403) {
+            if (statusCode == 401) {
                 Log.e(TAG, "SSE authentication failed ($statusCode).")
                 throw SseAuthException("Authentication failed ($statusCode)")
             }

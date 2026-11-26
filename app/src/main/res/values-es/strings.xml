@@ -2140,4 +2140,5 @@ Espacio de trabajo: %2$s</string>
     <string name="chat_attach_location_unavailable">No se pudo obtener tu ubicación actual</string>
     <string name="chat_attach_location_draft">Ubicación aproximada: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Con Gist o un proveedor de archivos del sistema, sincroniza solo desde un dispositivo a la vez y desactiva la sincronización automática. Las escrituras simultáneas pueden sobrescribir cambios, incluyendo eliminaciones de claves API.</string>
+    <string name="saved_servers_read_unavailable">No se pudo leer los servidores guardados. Inténtalo de nuevo.</string>
 </resources>

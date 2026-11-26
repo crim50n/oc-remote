@@ -1,5 +1,6 @@
 package dev.minios.ocremote.data.repository
 
+import dev.minios.ocremote.domain.model.ServerConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,6 +12,33 @@ class ServerConnectionStateRepository @Inject constructor() {
     private val connectionRevisions = mutableMapOf<String, Long>()
     private val _connectionChanges = MutableStateFlow(0L)
     internal val connectionChanges = _connectionChanges.asStateFlow()
+    private var savedProfileRevisions = emptySet<ServerProfileRevision>()
+    private var nextAttempt = 0L
+    private val authenticationAttempts = mutableMapOf<String, ServerAuthenticationAttempt>()
+    private val _authenticationRequired = MutableStateFlow<Set<ServerProfileRevision>>(emptySet())
+    internal val authenticationRequired = _authenticationRequired.asStateFlow()
+
+    @Synchronized
+    internal fun beginAuthenticationAttempt(server: ServerConfig): ServerAuthenticationAttempt? {
+        val profile = server.savedProfileRevision()?.takeIf { it in savedProfileRevisions } ?: return null
+        _authenticationRequired.value = _authenticationRequired.value - profile
+        return ServerAuthenticationAttempt(profile, ++nextAttempt).also { authenticationAttempts[profile.id] = it }
+    }
+
+    @Synchronized
+    internal fun finishAuthenticationAttempt(attempt: ServerAuthenticationAttempt?, rejected: Boolean) {
+        if (attempt == null || authenticationAttempts[attempt.profile.id] != attempt ||
+            attempt.profile !in savedProfileRevisions
+        ) return
+        authenticationAttempts.remove(attempt.profile.id)
+        if (rejected) _authenticationRequired.value = _authenticationRequired.value + attempt.profile
+    }
+
+    @Synchronized
+    internal fun retireAuthentication(serverId: String) {
+        authenticationAttempts.remove(serverId)
+        _authenticationRequired.value = _authenticationRequired.value.filterNot { it.id == serverId }.toSet()
+    }
 
     /** Includes monotonic epochs so conflated disconnect/reconnect and configuration ABA are visible. */
     @Synchronized
@@ -37,8 +65,11 @@ class ServerConnectionStateRepository @Inject constructor() {
     }
 
     @Synchronized
-    fun updateConfigurations(servers: List<dev.minios.ocremote.domain.model.ServerConfig>) {
+    fun updateConfigurations(servers: List<ServerConfig>) {
         val next = servers.associate { it.id to dev.minios.ocremote.data.api.ServerConnection.from(it.url, it.username, it.password) }
+        savedProfileRevisions = servers.mapNotNull(ServerConfig::savedProfileRevision).toSet()
+        authenticationAttempts.values.removeAll { it.profile !in savedProfileRevisions }
+        _authenticationRequired.value = _authenticationRequired.value.intersect(savedProfileRevisions)
         val changed = configurations.orEmpty().keys.filter { configurations?.get(it) != next[it] }.toSet()
         _connectedServerIds.value = _connectedServerIds.value - changed
         _connectingServerIds.value = _connectingServerIds.value - changed
@@ -68,6 +99,13 @@ class ServerConnectionStateRepository @Inject constructor() {
         _connectingServerIds.value = serverIds
     }
 }
+
+internal data class ServerProfileRevision(val id: String, val revision: String)
+
+internal fun ServerConfig.savedProfileRevision(): ServerProfileRevision? =
+    localConnectionRevision?.takeIf(String::isNotBlank)?.let { ServerProfileRevision(id, it) }
+
+internal data class ServerAuthenticationAttempt(val profile: ServerProfileRevision, val generation: Long)
 
 internal data class ServerConnectionSnapshot(
     val matchesConfiguration: Boolean,

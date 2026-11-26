@@ -93,6 +93,20 @@ class ServerRepositoryHealthRaceTest {
     }
 
     @Test
+    fun `rename from an open form preserves a newer health result`() = runBlocking {
+        withFixture(FixtureResponse("""{"healthy":true}"""), original.copy(isHealthy = false)) { fixture ->
+            fixture.releaseHealth.complete(Unit)
+            assertTrue(fixture.repository.checkHealth(fixture.server).getOrThrow().healthy)
+            val checked = requireNotNull(fixture.repository.getServer(fixture.server.id))
+            val saved = fixture.repository.updateServer(
+                fixture.server.copy(name = "Saved after health check"),
+                fixture.server.localConnectionRevision,
+            )
+            assertEquals(checked.copy(name = "Saved after health check"), saved)
+        }
+    }
+
+    @Test
     fun `failed in flight check marks current connection unhealthy without reverting metadata or last success`() = runBlocking {
         withFixture(FixtureResponse(status = 503)) { fixture ->
             coroutineScope {
@@ -325,7 +339,7 @@ class ServerRepositoryHealthRaceTest {
             val repository = ServerRepository(dataStore, api, json)
             val server = repository.addServer(initial.url, initial.username, initial.password, initial.name)
                 .copy(lastConnected = initial.lastConnected, isHealthy = initial.isHealthy)
-            repository.updateServer(server, server.localConnectionRevision)
+            dataStore.edit { it[stringPreferencesKey("servers")] = json.encodeToString(listOf(server)) }
             withTimeout(5_000) {
                 block(Fixture(repository, server, healthStarted, releaseHealth, dataStore,
                     reopen = { ServerRepository(dataStore, api, json) }))

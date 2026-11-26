@@ -5,6 +5,8 @@ import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import kotlinx.coroutines.*
 
+internal const val CONFIGURATION_ADMISSION_TIMEOUT_MS = 15_000L
+
 internal fun exactSavedConnectionById(serverId: String, saved: Collection<ServerConfig>): ServerConfig? =
     serverId.takeIf { it.isNotBlank() }?.let { id ->
         saved.singleOrNull { it.id == id }?.takeIf { DistributionPolicy.allowsTransport(it.url) }
@@ -12,7 +14,8 @@ internal fun exactSavedConnectionById(serverId: String, saved: Collection<Server
 
 internal fun exactSavedConnectionOwner(requested: ServerConfig, saved: Collection<ServerConfig>): ServerConfig? =
     exactSavedConnectionById(requested.id, saved)?.takeIf { current ->
-        ServerConnection.from(current.url, current.username, current.password) ==
+        requested.localConnectionRevision == current.localConnectionRevision &&
+            ServerConnection.from(current.url, current.username, current.password) ==
             ServerConnection.from(requested.url, requested.username, requested.password)
     }
 
@@ -27,7 +30,7 @@ internal class ForegroundConnectionStarts(
     private val accept: (ServerConfig) -> Unit,
     private val stopIfIdle: () -> Unit,
     private val onFailure: (Exception) -> Unit,
-    private val configurationTimeoutMs: Long = 15_000,
+    private val configurationTimeoutMs: Long = CONFIGURATION_ADMISSION_TIMEOUT_MS,
 ) {
     private val pending = mutableMapOf<Job, String?>()
 
@@ -37,10 +40,17 @@ internal class ForegroundConnectionStarts(
             requested
         }
 
-    fun startSaved(serverId: String, resolve: suspend (String) -> ServerConfig?) =
-        enqueue(serverId) { resolve(serverId)?.takeIf { it.id == serverId } }
+    fun startSaved(
+        serverId: String,
+        onFinished: () -> Unit = {},
+        resolve: suspend (String) -> ServerConfig?,
+    ) = enqueue(serverId, onFinished) { resolve(serverId)?.takeIf { it.id == serverId } }
 
-    private fun enqueue(serverId: String?, resolve: suspend () -> ServerConfig?) = synchronized(lock) {
+    private fun enqueue(
+        serverId: String?,
+        onFinished: () -> Unit = {},
+        resolve: suspend () -> ServerConfig?,
+    ) = synchronized(lock) {
         acknowledge()
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
@@ -69,6 +79,8 @@ internal class ForegroundConnectionStarts(
             }
         }
         pending[job] = serverId
+        // Also completes the requester when a lazy admission is canceled before its body starts.
+        job.invokeOnCompletion { onFinished() }
         job.start()
         Unit
     }

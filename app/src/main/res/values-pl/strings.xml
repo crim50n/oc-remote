@@ -2142,4 +2142,5 @@ Odświeżenie listy nie testuje połączenia. Połączenia testowe mogą wiąza�
     <string name="chat_attach_location_unavailable">Nie udało się pobrać Twojej bieżącej lokalizacji</string>
     <string name="chat_attach_location_draft">Przybliżona lokalizacja: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Korzystając z Gist lub systemowego dostawcy plików, synchronizuj tylko z jednego urządzenia naraz i wyłącz automatyczną synchronizację. Jednoczesne zapisy mogą nadpisać zmiany, w tym usunięcia kluczy API.</string>
+    <string name="saved_servers_read_unavailable">Nie można odczytać zapisanych serwerów. Spróbuj ponownie.</string>
 </resources>

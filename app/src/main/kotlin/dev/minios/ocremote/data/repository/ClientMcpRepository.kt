@@ -31,7 +31,7 @@ class ClientMcpRepository @Inject constructor(api: OpenCodeApi, servers: ServerR
 
     init {
         scope.launch {
-            combine(desired, foreground, servers.servers, connections.connectedServerIds) { requests, active, configs, connected ->
+            combine(desired, foreground, servers.observedServers, connections.connectedServerIds) { requests, active, configs, connected ->
                 requests.mapNotNull { (id, request) ->
                     val server = configs.firstOrNull { it.id == id }
                     if (!active || id !in connected || server == null) null

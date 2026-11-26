@@ -31,20 +31,19 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.repository.SavedServerRegistry
+import dev.minios.ocremote.data.repository.ServerProfileRevision
+import dev.minios.ocremote.data.repository.savedProfileRevision
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.hasSameConnectionIdentity
-import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.io.IOException
 import java.util.UUID
 
-private const val TAG = "SavedServerDestination"
 private const val NAMESPACE_KEY = "serverBindingNamespace"
 private const val PROFILE_REVISION_KEY = "serverBindingProfileRevision"
 
@@ -54,6 +53,13 @@ internal fun exactNavigationServer(servers: List<ServerConfig>, serverId: String
 
 internal val LocalNavigationServer = staticCompositionLocalOf<ServerConfig?> { null }
 internal val LocalServerBindingNamespace = staticCompositionLocalOf<String?> { null }
+
+internal class SavedServerRecovery(
+    val retryRead: () -> Unit,
+    val authenticationRequired: StateFlow<Set<ServerProfileRevision>>,
+    val edit: (ServerConfig) -> Unit,
+    val reconnect: (String) -> Unit,
+)
 
 @Composable
 internal inline fun <reified VM : ViewModel> serverViewModelKey(): String? =
@@ -69,6 +75,7 @@ internal inline fun <reified VM : ViewModel, reified Factory> serverViewModel(
 
 private sealed interface ServerDestinationState {
     data object Loading : ServerDestinationState
+    data object ReadUnavailable : ServerDestinationState
     data object Missing : ServerDestinationState
     data class Bound(val server: ServerConfig, val namespace: String, val store: ViewModelStore) : ServerDestinationState
 }
@@ -76,7 +83,7 @@ private sealed interface ServerDestinationState {
 /** Retained by the entry, so a covered destination also retires obsolete network owners. */
 private class SavedServerBinding(
     serverId: String?,
-    savedServers: Flow<List<ServerConfig>>,
+    savedServers: Flow<SavedServerRegistry>,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
     private val _state = MutableStateFlow<ServerDestinationState>(ServerDestinationState.Loading)
@@ -84,15 +91,16 @@ private class SavedServerBinding(
 
     init {
         viewModelScope.launch {
-            savedServers.map { exactNavigationServer(it, serverId) }.distinctUntilChanged()
-                .catch { error ->
-                    if (error !is IOException) throw error
-                    Log.e(TAG, "Unable to read saved server for destination", error)
-                    emit(null)
-                }
-                .collect { server ->
+            savedServers.distinctUntilChanged()
+                .collect { registry ->
                     val state = _state.value
                     val previous = state as? ServerDestinationState.Bound
+                    if (registry !is SavedServerRegistry.Available) {
+                        previous?.store?.clear()
+                        _state.value = ServerDestinationState.ReadUnavailable
+                        return@collect
+                    }
+                    val server = exactNavigationServer(registry.profiles, serverId)
                     if (server != null && previous != null && previous.server.hasSameConnectionIdentity(server) &&
                         previous.server.localConnectionRevision == server.localConnectionRevision
                     ) {
@@ -100,9 +108,11 @@ private class SavedServerBinding(
                     } else {
                         previous?.store?.clear()
                         _state.value = if (server != null) {
-                            // A namespace from a past process is usable only for the same persisted profile revision.
+                            // Reuse the saved namespace after recreation or retry only for the same profile revision.
                             val revision = server.localConnectionRevision?.takeIf { it.isNotBlank() }
-                            val restored = if (state == ServerDestinationState.Loading && revision != null &&
+                            val restoring = state == ServerDestinationState.Loading ||
+                                state == ServerDestinationState.ReadUnavailable
+                            val restored = if (restoring && revision != null &&
                                 savedState.get<String>(PROFILE_REVISION_KEY) == revision
                             ) savedState.get<String>(NAMESPACE_KEY) else null
                             val namespace = restored ?: UUID.randomUUID().toString()
@@ -126,8 +136,9 @@ private class SavedServerBinding(
 
 internal fun NavGraphBuilder.serverDestination(
     screen: Screen.ServerScoped,
-    savedServers: Flow<List<ServerConfig>>,
+    savedServers: Flow<SavedServerRegistry>,
     onBack: () -> Unit,
+    recovery: SavedServerRecovery? = null,
     content: @Composable (NavBackStackEntry, ServerConfig) -> Unit,
 ) {
     composable(screen.routePattern, screen.arguments) { entry ->
@@ -136,10 +147,24 @@ internal fun NavGraphBuilder.serverDestination(
             SavedServerBinding(serverId, savedServers, createSavedStateHandle())
         }
         val state by binding.state.collectAsState()
+        val authenticationRequired = recovery?.authenticationRequired?.collectAsState()?.value.orEmpty()
         when (val current = state) {
             ServerDestinationState.Loading -> NavigationUnavailable(R.string.loading, onBack)
+            ServerDestinationState.ReadUnavailable -> NavigationUnavailable(
+                R.string.saved_servers_read_unavailable, onBack, onRetry = recovery?.retryRead,
+            )
             ServerDestinationState.Missing -> NavigationUnavailable(R.string.session_tabs_server_removed, onBack)
             is ServerDestinationState.Bound -> key(current.server.id, current.namespace) {
+                val rejected = current.server.savedProfileRevision()?.let(authenticationRequired::contains) == true
+                if (recovery != null && rejected) {
+                    NavigationUnavailable(
+                        R.string.home_server_auth_failed,
+                        onBack,
+                        onEdit = { recovery.edit(current.server) },
+                        onRetry = { recovery.reconnect(current.server.id) },
+                    )
+                    return@key
+                }
                 val store = current.store
                 val owner = remember(entry, store) {
                     object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
@@ -162,13 +187,20 @@ internal fun NavGraphBuilder.serverDestination(
 }
 
 @Composable
-internal fun NavigationUnavailable(message: Int, onBack: () -> Unit) {
+internal fun NavigationUnavailable(
+    message: Int,
+    onBack: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
+) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(stringResource(message))
-        TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
+        onEdit?.let { TextButton(onClick = it) { Text(stringResource(R.string.home_edit)) } }
+        onRetry?.let { TextButton(onClick = it) { Text(stringResource(R.string.retry)) } }
+        onBack?.let { TextButton(onClick = it) { Text(stringResource(R.string.back)) } }
     }
 }

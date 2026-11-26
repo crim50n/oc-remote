@@ -2140,4 +2140,5 @@ Workspace: %2$s</string>
     <string name="chat_attach_location_unavailable">Ihr aktueller Standort konnte nicht ermittelt werden</string>
     <string name="chat_attach_location_draft">Ungefährer Standort: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Bei Verwendung von Gist oder einem System-Dateianbieter synchronisieren Sie immer nur von einem Gerät gleichzeitig und deaktivieren Sie die automatische Synchronisierung. Gleichzeitige Schreibvorgänge können Änderungen überschreiben, einschließlich dem Löschen von API-Schlüsseln.</string>
+    <string name="saved_servers_read_unavailable">Gespeicherte Server konnten nicht gelesen werden. Bitte erneut versuchen.</string>
 </resources>

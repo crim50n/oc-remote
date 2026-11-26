@@ -2148,4 +2148,5 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="chat_attach_location_unavailable">Tidak dapat mendapatkan lokasi Anda saat ini</string>
     <string name="chat_attach_location_draft">Lokasi perkiraan: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Dengan Gist atau penyedia file sistem, sinkronkan hanya dari satu perangkat dalam satu waktu dan matikan sinkronisasi otomatis. Penulisan secara bersamaan dapat menimpa perubahan, termasuk penghapusan kunci API.</string>
+    <string name="saved_servers_read_unavailable">Tidak dapat membaca server yang tersimpan. Coba lagi.</string>
 </resources>

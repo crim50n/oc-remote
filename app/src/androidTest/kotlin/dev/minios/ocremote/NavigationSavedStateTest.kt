@@ -14,6 +14,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.minios.ocremote.data.repository.SavedServerRegistry
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.navigation.Screen
 import dev.minios.ocremote.ui.navigation.ServerRouteArgument
@@ -70,7 +71,7 @@ class NavigationSavedStateTest {
         val endpoint = "https://fixture.example"
         val a = ServerConfig(id = "profile-a", url = endpoint, password = "marker-a")
         val b = ServerConfig(id = "profile-b", url = endpoint, password = "marker-b")
-        val registry = MutableStateFlow(listOf(a, b))
+        val registry = MutableStateFlow<SavedServerRegistry>(SavedServerRegistry.Available(listOf(a, b)))
         val owners = CopyOnWriteArrayList<RouteFixtureOwner>()
         lateinit var nav: NavHostController
         compose.setContent {
@@ -85,12 +86,12 @@ class NavigationSavedStateTest {
         }
         compose.runOnIdle { nav.navigate(Screen.Chat.createRoute("profile-b", "shared")) }
         compose.onNodeWithText("Bound profile-b").assertIsDisplayed()
-        compose.runOnIdle { registry.value = listOf(a, b.copy(password = null)) }
+        compose.runOnIdle { registry.value = SavedServerRegistry.Available(listOf(a, b.copy(password = null))) }
         compose.waitUntil(5_000) { owners.size == 2 }
         compose.runOnIdle {
             assertTrue(owners.first().cleared)
             assertNull(owners.last().server.password)
-            registry.value = listOf(a)
+            registry.value = SavedServerRegistry.Available(listOf(a))
         }
         compose.waitUntil(5_000) { owners.lastOrNull()?.cleared == true }
         compose.runOnIdle { assertEquals(listOf("profile-b", "profile-b"), owners.map { it.server.id }) }

@@ -559,7 +559,7 @@ internal class VoiceSessionOwner(
             state.requests.lastOrNull { it.outcome != null }?.let { controller.executionResult(it.call, requireNotNull(it.outcome)) }
         } }
         serverRepository?.let { repository ->
-            viewModelScope.launch { repository.servers.collect { values ->
+            viewModelScope.launch { repository.observedServers.collect { values ->
                 servers = values
                 _setup.update { it.copy(mediaServerName = launch?.let { selected ->
                     values.singleOrNull { server -> server.id == selected.serverId }?.voiceName()

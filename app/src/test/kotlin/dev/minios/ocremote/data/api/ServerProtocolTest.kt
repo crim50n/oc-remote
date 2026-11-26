@@ -119,8 +119,11 @@ class ServerProtocolTest {
             try {
                 repeat(2) {
                     val error = runCatching { ServerProtocolRegistry.resolve(client, json, conn) }.exceptionOrNull()
-                    assertTrue(error is ServerAuthenticationException)
-                    assertEquals(status, (error as ServerAuthenticationException).statusCode)
+                    if (status == 401) {
+                        assertEquals(status, (error as ServerAuthenticationException).statusCode)
+                    } else {
+                        assertEquals(status, (error as ServerHealthHttpException).statusCode)
+                    }
                 }
                 assertEquals(listOf("/api/info", "/api/info"), engine.requests.map { it.url.encodedPath })
             } finally { client.close() }

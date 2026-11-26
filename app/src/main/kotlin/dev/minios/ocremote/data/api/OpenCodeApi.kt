@@ -62,7 +62,7 @@ class ServerHealthHttpException(val statusCode: Int) : Exception("Server health 
 
 internal fun healthStatusException(statusCode: Int): Exception? = when (statusCode) {
     in 200..299 -> null
-    401, 403 -> ServerAuthenticationException(statusCode)
+    401 -> ServerAuthenticationException(statusCode)
     else -> ServerHealthHttpException(statusCode)
 }
 

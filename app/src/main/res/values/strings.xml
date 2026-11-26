@@ -91,6 +91,7 @@
     <string name="session_tabs_updated">New activity</string>
     <string name="session_tabs_previous">Previous tab</string>
     <string name="session_tabs_server_removed">Server no longer configured</string>
+    <string name="saved_servers_read_unavailable">Could not read saved servers. Try again.</string>
     <string name="session_tabs_offline">Offline</string>
     <string name="session_tabs_attention">Waiting for your response</string>
     <string name="session_tabs_working">Working</string>

@@ -46,7 +46,7 @@ object ServerProtocolRegistry {
         return locks.getOrPut(conn) { Mutex() }.withLock {
             if (!refresh) entries[conn]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return@withLock it.protocol }
             val (status, info) = probe(httpClient, json, conn, "/api/info")
-            if (status.value == 401 || status.value == 403) {
+            if (status.value == 401) {
                 throw ServerAuthenticationException(status.value)
             }
             val version = (info?.get("version") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull

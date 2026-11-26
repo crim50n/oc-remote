@@ -13,11 +13,15 @@ import dev.minios.ocremote.domain.model.ServerHealth
 import dev.minios.ocremote.domain.model.hasSameConnectionIdentity
 import dev.minios.ocremote.data.sync.SyncServer
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -237,11 +241,20 @@ class ServerRepository @Inject constructor(
             if (current.any { it.localConnectionRevision.isNullOrBlank() }) writeServers(latest, current, current)
         })
     }.distinctUntilChanged()
+
+    private val readRetries = MutableStateFlow(0L)
+    internal val savedServerRegistry = observeSavedServerRegistry(servers, readRetries)
+    internal val observedServers = savedServerRegistry.filterIsInstance<SavedServerRegistry.Available>()
+        .map { it.profiles }.distinctUntilChanged()
+
+    internal fun retrySavedServerRead() {
+        readRetries.update { it + 1 }
+    }
     
     /**
      * Get all servers (alias for servers Flow)
      */
-    fun getAllServers(): Flow<List<ServerConfig>> = servers
+    fun getAllServers(): Flow<List<ServerConfig>> = observedServers
     
     /**
      * Add a new server
@@ -282,7 +295,17 @@ class ServerRepository @Inject constructor(
             if (match == null || expectedRevision.isNullOrBlank() ||
                 match.value.localConnectionRevision != expectedRevision
             ) throw StaleServerProfileException()
-            val updated = current.toMutableList().apply { this[match.index] = server }
+            val edited = match.value.copy(
+                url = server.url,
+                username = server.username,
+                password = server.password,
+                name = server.name,
+                autoConnect = server.autoConnect,
+            )
+            val updated = current.toMutableList().apply {
+                this[match.index] = if (match.value.hasSameConnectionIdentity(edited)) edited
+                    else edited.copy(isHealthy = false, lastConnected = null)
+            }
             saved = writeServers(preferences, current, updated)[match.index]
         }
         return saved
@@ -448,9 +471,9 @@ class ServerRepository @Inject constructor(
         val encoded = preferences[serversKey] ?: return emptyList()
         return try {
             json.decodeFromString<List<ServerConfig>>(encoded)
-        } catch (e: kotlinx.serialization.SerializationException) {
-            Log.e(TAG, "Failed to decode servers", e)
-            emptyList()
+        } catch (_: kotlinx.serialization.SerializationException) {
+            // Decode errors can include the serialized credentials in their message.
+            throw IOException("Failed to decode saved servers")
         }
     }
 }

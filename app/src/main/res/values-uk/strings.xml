@@ -2142,4 +2142,5 @@
     <string name="chat_attach_location_unavailable">Не вдалося визначити ваше поточне місцезнаходження</string>
     <string name="chat_attach_location_draft">Приблизне місцезнаходження: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Якщо використовуєте Gist або системний файловий провайдер, синхронізуйте лише з одного пристрою одночасно та вимкніть автоматичну синхронізацію. Одночасне редагування може призвести до перезапису змін, зокрема видалення API-ключів.</string>
+    <string name="saved_servers_read_unavailable">Не вдалося зчитати збережені сервери. Спробуйте ще раз.</string>
 </resources>

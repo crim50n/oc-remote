@@ -12,6 +12,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.ResultReceiver
 import android.os.SystemClock
 import dev.minios.ocremote.logging.AppLogger as Log
 import androidx.core.app.NotificationCompat
@@ -21,6 +22,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.SseClient
+import dev.minios.ocremote.data.repository.ServerAuthenticationAttempt
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -115,6 +118,7 @@ private data class ServerConnectionState(
     val config: ServerConfig,
     val conn: ServerConnection,
     val sseJob: Job,
+    val authenticationAttempt: ServerAuthenticationAttempt?,
     val isConnected: Boolean = false
 )
 
@@ -311,13 +315,15 @@ class OpenCodeConnectionService : Service() {
             }
         }
         serviceScope.launch {
-            serverRepository.servers.collect { servers ->
+            serverRepository.observedServers.collect { servers ->
                 synchronized(this@OpenCodeConnectionService) {
                     acceptedConfigurations = unambiguousSavedProfiles(servers)
                     serverConnectionStateRepository.updateConfigurations(acceptedConfigurations.values.toList())
                     connections.values.toList().forEach { state ->
                         val current = acceptedConfigurations[state.config.id]
-                        if (current == null || ServerConnection.from(current.url, current.username, current.password) != state.conn) {
+                        if (current == null || current.localConnectionRevision != state.config.localConnectionRevision ||
+                            ServerConnection.from(current.url, current.username, current.password) != state.conn
+                        ) {
                             permissionNotifications.configurationChanged(state.config.id)
                             disconnect(state.config.id)
                             eventReducer.clearForServer(state.config.id)
@@ -359,10 +365,17 @@ class OpenCodeConnectionService : Service() {
                 }
                 foregroundStarts.finishIfIdle()
             }
-            ACTION_CONNECT -> foregroundStarts.startSaved(serverId.orEmpty()) { id ->
-                // Read DataStore again for a warm service; the in-memory collector may still have
-                // an old configuration. Admission also checks the snapshot under the service lock.
-                exactSavedConnectionById(id, serverRepository.servers.first())
+            ACTION_CONNECT -> {
+                // A user-initiated connection can wake a registry observer that failed to read
+                // its first snapshot while another observer was able to display the Home list.
+                if (!configurationsReady.isCompleted) serverRepository.retrySavedServerRead()
+                @Suppress("DEPRECATION")
+                val admission = intent?.getParcelableExtra<ResultReceiver>(EXTRA_ADMISSION_COMPLETED)
+                foregroundStarts.startSaved(serverId.orEmpty(), onFinished = { admission?.send(0, null) }) { id ->
+                    // Read DataStore again for a warm service; the in-memory collector may still have
+                    // an old configuration. Admission also checks the snapshot under the service lock.
+                    exactSavedConnectionById(id, serverRepository.servers.first())
+                }
             }
             // A restart without a command lets auto-connect settle before removing an orphan FGS.
             null -> foregroundStarts.start(null) { autoConnectJob?.join() }
@@ -422,12 +435,15 @@ class OpenCodeConnectionService : Service() {
         var replacement: ServerConnectionState? = null
         var replaced: ServerConnectionState? = null
         connections.compute(server.id) { _, existing ->
-            if (existing != null && !existing.sseJob.isCompleted && existing.conn == conn) return@compute existing
+            if (existing != null && !existing.sseJob.isCompleted && existing.conn == conn &&
+                existing.config.localConnectionRevision == server.localConnectionRevision
+            ) return@compute existing
             replaced = existing
             ServerConnectionState(
                 config = server,
                 conn = conn,
                 sseJob = startSseConnection(server, conn),
+                authenticationAttempt = serverConnectionStateRepository.beginAuthenticationAttempt(server),
                 isConnected = false,
             ).also { replacement = it }
         }
@@ -459,6 +475,7 @@ class OpenCodeConnectionService : Service() {
 
         explicitlyDisconnectedServerIds.add(serverId)
         foregroundStarts.cancelPending(serverId)
+        serverConnectionStateRepository.retireAuthentication(serverId)
         val state = connections.remove(serverId)
         if (state == null) {
             foregroundStarts.finishIfIdle()
@@ -505,6 +522,7 @@ class OpenCodeConnectionService : Service() {
         _connectingServerIds.value = emptySet()
 
         for (serverId in serverIds) {
+            serverConnectionStateRepository.retireAuthentication(serverId)
             clearConnectionTransientState(serverId)
         }
 
@@ -597,7 +615,11 @@ class OpenCodeConnectionService : Service() {
             Log.i(TAG, "Recovering ${states.size} connection(s) after $reason")
             for (state in states) {
                 val job = startSseConnection(state.config, state.conn, preload = false)
-                val replacement = state.copy(sseJob = job, isConnected = false)
+                val replacement = state.copy(
+                    sseJob = job,
+                    isConnected = false,
+                    authenticationAttempt = serverConnectionStateRepository.beginAuthenticationAttempt(state.config),
+                )
                 if (!connections.replace(state.config.id, state, replacement)) {
                     job.cancel()
                     continue
@@ -645,7 +667,11 @@ class OpenCodeConnectionService : Service() {
                         for (directory in api.sessionListDirectories(conn, projects)) {
                             try {
                                 val sessions = api.listSessions(conn, directory)
-                                eventReducer.setSessions(server.id, sessions)
+                                synchronized(this@OpenCodeConnectionService) {
+                                    if (currentJob.isActive && connections[server.id]?.sseJob === currentJob) {
+                                        eventReducer.setSessions(server.id, sessions)
+                                    }
+                                }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -695,8 +721,15 @@ class OpenCodeConnectionService : Service() {
                 } catch (e: dev.minios.ocremote.data.api.SseAuthException) {
                     if (!isActive || connections[server.id]?.sseJob !== currentJob) return@launch
                     Log.e(TAG, "[${server.displayName}] Authentication failed; automatic reconnect stopped", e)
-                    updateServerConnected(server.id, false, currentJob)
-                    cleanupTerminatedConnection(server.id, currentJob)
+                    // Do not publish a late rejection while the configuration observer catches up to a save.
+                    val latest = try {
+                        serverRepository.getServer(server.id)
+                    } catch (error: IOException) {
+                        Log.w(TAG, "Could not confirm the saved profile for authentication recovery")
+                        null
+                    }
+                    val matches = latest != null && exactSavedConnectionOwner(server, listOf(latest)) != null
+                    cleanupTerminatedConnection(server.id, currentJob, authenticationRejected = matches)
                     break
                 } catch (e: dev.minios.ocremote.data.api.SseConnectionException) {
                     if (!isActive || connections[server.id]?.sseJob !== currentJob) return@launch
@@ -815,9 +848,10 @@ class OpenCodeConnectionService : Service() {
     }
 
     @Synchronized
-    private fun cleanupTerminatedConnection(serverId: String, job: Job) {
+    private fun cleanupTerminatedConnection(serverId: String, job: Job, authenticationRejected: Boolean = false) {
         val state = connections[serverId] ?: return
-        if (state.sseJob !== job || !connections.remove(serverId, state)) return
+        if (!job.isActive || state.sseJob !== job || !connections.remove(serverId, state)) return
+        serverConnectionStateRepository.finishAuthenticationAttempt(state.authenticationAttempt, authenticationRejected)
         reconciliationJobs.cancel(serverId)
 
         _connectedServerIds.update { it - serverId }
@@ -1006,6 +1040,7 @@ class OpenCodeConnectionService : Service() {
         const val ACTION_APP_EXIT = "dev.minios.ocremote.APP_EXIT"
         const val EXTRA_SERVER_ID = "server_id"
         const val EXTRA_SESSION_ID = "sessionId"
+        private const val EXTRA_ADMISSION_COMPLETED = "connection_admission_completed"
 
         internal fun sessionNotificationIntent(context: Context, serverId: String, sessionId: String?): Intent =
             Intent(context, MainActivity::class.java).apply {
@@ -1020,10 +1055,11 @@ class OpenCodeConnectionService : Service() {
                 }
             }
 
-        fun connectIntent(context: Context, serverId: String): Intent =
+        fun connectIntent(context: Context, serverId: String, admissionCompleted: ResultReceiver? = null): Intent =
             Intent(context, OpenCodeConnectionService::class.java).apply {
                 action = ACTION_CONNECT
                 putExtra(EXTRA_SERVER_ID, serverId)
+                admissionCompleted?.let { putExtra(EXTRA_ADMISSION_COMPLETED, it) }
             }
     }
 

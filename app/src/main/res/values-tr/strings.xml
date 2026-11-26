@@ -2142,4 +2142,5 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="chat_attach_location_unavailable">Mevcut konumunuz alınamadı</string>
     <string name="chat_attach_location_draft">Yaklaşık konum: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Gist veya bir sistem dosya sağlayıcısı ile, aynı anda yalnızca bir cihazdan senkronize edin ve otomatik senkronizasyonu kapatın. Eşzamanlı yazmalar, API anahtarı silmeleri dahil olmak üzere değişikliklerin üzerine yazabilir.</string>
+    <string name="saved_servers_read_unavailable">Kayıtlı sunucular okunamadı. Lütfen tekrar deneyin.</string>
 </resources>

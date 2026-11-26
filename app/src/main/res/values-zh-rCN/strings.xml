@@ -2140,4 +2140,5 @@
     <string name="chat_attach_location_unavailable">无法获取您的当前位置</string>
     <string name="chat_attach_location_draft">大致位置：%1$s</string>
     <string name="sync_credentials_single_writer_warning">使用 Gist 或系统文件提供程序时，请确保同一时间只在一台设备上同步，并关闭自动同步。多设备同时写入可能会覆盖更改，包括 API 密钥的删除。</string>
+    <string name="saved_servers_read_unavailable">无法读取已保存的服务器。请重试。</string>
 </resources>

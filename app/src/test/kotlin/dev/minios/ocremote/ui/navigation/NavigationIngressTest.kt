@@ -1,0 +1,72 @@
+package dev.minios.ocremote.ui.navigation
+
+import dev.minios.ocremote.SessionDeepLink
+import dev.minios.ocremote.domain.model.ServerConfig
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+class NavigationIngressTest {
+    private val link = SessionDeepLink("target", "session", "original-delivery")
+    private val sibling = ServerConfig("sibling", "https://same.test", password = "sibling-password")
+    private val target = sibling.copy(id = link.serverId, password = null)
+
+    @Test
+    fun registryFailureRetainsExactDeliveryAndRetryCanOnlyBeConsumedOnce() = runTest {
+        val deliveries = SessionNotificationDelivery()
+        deliveries.submit(link)
+        val initial = requireNotNull(deliveries.pending.value)
+        assertEquals(SessionNotificationResolution.ReadUnavailable, resolveSessionNotification(initial.link) {
+            throw IOException("fixture")
+        })
+        assertEquals(initial, deliveries.pending.value)
+        assertTrue(deliveries.retry(initial))
+        assertFalse(deliveries.retry(initial))
+        val retry = requireNotNull(deliveries.pending.value)
+        assertEquals(link, retry.link)
+        assertEquals(SessionNotificationResolution.Found(NotificationSessionTarget(target.id, link.sessionId)),
+            resolveSessionNotification(retry.link) { listOf(sibling, target) })
+        assertFalse(deliveries.consume(initial))
+        assertTrue(deliveries.consume(retry))
+        assertFalse(deliveries.consume(retry))
+        assertNull(deliveries.pending.value)
+    }
+
+    @Test
+    fun deletedIdIsMissingEvenWhenAnotherProfileStillSharesItsEndpoint() = runTest {
+        assertEquals(SessionNotificationResolution.Missing, resolveSessionNotification(link) { listOf(sibling) })
+        assertEquals(SessionNotificationResolution.Missing, resolveSessionNotification(link) {
+            listOf(target, target.copy(password = "ambiguous"), sibling)
+        })
+    }
+
+    @Test
+    fun newerTapCannotBeClaimedByAnOldHeldReadOrRetryCallback() = runTest {
+        val deliveries = SessionNotificationDelivery()
+        deliveries.submit(link)
+        val held = requireNotNull(deliveries.pending.value)
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val oldRead = async {
+            resolveSessionNotification(held.link) {
+                started.complete(Unit)
+                finish.await()
+                listOf(sibling, target)
+            }
+        }
+        started.await()
+        val latest = link.copy(serverId = sibling.id, deliveryId = "newer-delivery")
+        deliveries.submit(latest)
+        finish.complete(Unit)
+        assertTrue(oldRead.await() is SessionNotificationResolution.Found)
+        assertFalse(deliveries.consume(held))
+        assertFalse(deliveries.retry(held))
+        assertEquals(latest, deliveries.pending.value?.link)
+    }
+}

@@ -1,50 +1,109 @@
 package dev.minios.ocremote.ui.navigation
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import dev.minios.ocremote.R
 import dev.minios.ocremote.SessionDeepLink
-import dev.minios.ocremote.data.repository.ServerRepository
+import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.logging.AppLogger as Log
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
 
-/** Resolves external delivery against the current registry; only the graph can perform a transition. */
-@OptIn(ExperimentalCoroutinesApi::class)
+/** There is at most one pending tap. Retries keep its identity; late results cannot consume a newer tap. */
+internal class SessionNotificationDelivery {
+    data class Attempt(val link: SessionDeepLink, val retry: Int = 0)
+
+    private val _pending = MutableStateFlow<Attempt?>(null)
+    val pending = _pending.asStateFlow()
+
+    fun submit(link: SessionDeepLink) {
+        _pending.value = Attempt(link)
+    }
+
+    fun retry(attempt: Attempt): Boolean = _pending.compareAndSet(attempt, attempt.copy(retry = attempt.retry + 1))
+
+    fun consume(attempt: Attempt): Boolean = _pending.compareAndSet(attempt, null)
+}
+
+internal sealed interface SessionNotificationResolution {
+    data class Found(val target: NotificationSessionTarget) : SessionNotificationResolution
+    data object Missing : SessionNotificationResolution
+    data object ReadUnavailable : SessionNotificationResolution
+}
+
+internal suspend fun resolveSessionNotification(
+    event: SessionDeepLink,
+    read: suspend () -> List<ServerConfig>,
+): SessionNotificationResolution {
+    val target = NotificationSessionTarget(event.serverId, event.sessionId)
+    if (!isNotificationId(target.serverId) || !isNotificationId(target.sessionId)) {
+        return SessionNotificationResolution.Missing
+    }
+    return try {
+        if (notificationSessionServer(target, read()) == null) SessionNotificationResolution.Missing
+        else SessionNotificationResolution.Found(target)
+    } catch (error: IOException) {
+        Log.e("NavigationIngress", "Unable to read saved servers for session notification",
+            IOException(error.javaClass.simpleName))
+        SessionNotificationResolution.ReadUnavailable
+    }
+}
+
+/** The graph performs the transition only after the exact ID is resolved and the delivery is claimed. */
 @Composable
 internal fun SessionNotificationIngress(
-    events: MutableSharedFlow<SessionDeepLink>,
-    servers: ServerRepository,
-    onHandled: (String) -> Unit,
+    deliveries: SessionNotificationDelivery,
+    foreground: Boolean,
+    isForegroundNow: () -> Boolean,
+    read: suspend () -> List<ServerConfig>,
+    retrySavedServerRead: () -> Unit,
     onOpen: (NotificationSessionTarget) -> Unit,
 ) {
-    val handle by rememberUpdatedState(onHandled)
+    val pending by deliveries.pending.collectAsState()
+    val readRegistry by rememberUpdatedState(read)
     val open by rememberUpdatedState(onOpen)
-    LaunchedEffect(events, servers) {
-        // NavController and the activity's delivery acknowledgement both require Android's main thread.
-        withContext(Dispatchers.Main.immediate) {
-            events.collectLatest { event ->
-                events.resetReplayCache()
-                val target = NotificationSessionTarget(event.serverId, event.sessionId)
-                val profiles = try {
-                    servers.servers.first()
-                } catch (error: IOException) {
-                    Log.e("NavigationIngress", "Unable to read saved servers for session navigation", error)
-                    return@collectLatest
-                }
-                if (notificationSessionServer(target, profiles) != null &&
-                    target.sessionId.isNotBlank() && target.sessionId.none(Char::isISOControl)
-                ) {
-                    open(target)
-                }
-                handle(event.deliveryId)
+    var failed by remember(deliveries) { mutableStateOf<SessionNotificationDelivery.Attempt?>(null) }
+    LaunchedEffect(deliveries, pending, foreground) {
+        val attempt = pending?.takeIf { foreground && it != failed } ?: return@LaunchedEffect
+        val result = resolveSessionNotification(attempt.link, readRegistry)
+        ensureActive()
+        if (!isForegroundNow()) return@LaunchedEffect
+        when (result) {
+            is SessionNotificationResolution.Found -> {
+                if (deliveries.consume(attempt)) open(result.target)
             }
+            SessionNotificationResolution.Missing -> {
+                deliveries.consume(attempt)
+            }
+            SessionNotificationResolution.ReadUnavailable -> failed = attempt
         }
+    }
+    failed?.takeIf { it == pending }?.let { attempt ->
+        val dismiss: () -> Unit = { if (deliveries.consume(attempt)) failed = null }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            text = { Text(stringResource(R.string.saved_servers_read_unavailable)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (deliveries.retry(attempt)) {
+                        failed = null
+                        retrySavedServerRead()
+                    }
+                }) { Text(stringResource(R.string.retry)) }
+            },
+            dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }

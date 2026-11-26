@@ -35,6 +35,7 @@ import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoicePreferences
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.ui.navigation.NavGraph
+import dev.minios.ocremote.ui.navigation.SessionNotificationDelivery
 import dev.minios.ocremote.ui.navigation.notificationSessionTarget
 import dev.minios.ocremote.ui.screens.chat.ChatTouchTraceWindow
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
@@ -44,14 +45,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 
 private const val TAG = "MainActivity"
 
-/** Repository-validated target from a notification tap; the graph rechecks the IDs before routing. */
+/** Unresolved ID-only target from a notification tap. */
 data class SessionDeepLink(
     val serverId: String,
     val sessionId: String,
@@ -102,12 +102,7 @@ class MainActivity : ComponentActivity() {
 
     private var updateCheckJob: kotlinx.coroutines.Job? = null
     
-    /**
-     * Shared flow for deep-link events from notification taps.
-     * NavGraph subscribes and navigates to the target session when a value is emitted.
-     * Uses replay=1 so a cold-start deep-link is not lost before NavGraph starts collecting.
-     */
-    private val _deepLinkFlow = MutableSharedFlow<SessionDeepLink>(replay = 1)
+    private val sessionNotifications = SessionNotificationDelivery()
     private val _syncSettingsFlow = MutableSharedFlow<Unit>(replay = 1)
     private val _voiceCallFlow = MutableSharedFlow<String>(replay = 1)
     @Inject lateinit var voiceCalls: dev.minios.ocremote.data.voice.VoiceCallRuntime
@@ -130,7 +125,6 @@ class MainActivity : ComponentActivity() {
      * Uses replay=1 so a late subscriber (ChatScreen opened after share) still gets the URIs.
      */
     private val _sharedAttachmentsFlow = MutableSharedFlow<SharedAttachmentIntent>(replay = 1)
-    private var pendingSessionIntent: SessionDeepLink? = null
     private var pendingShareIntent: SharedAttachmentIntent? = null
 
     /** Language code applied via attachBaseContext for this Activity instance. */
@@ -248,12 +242,13 @@ class MainActivity : ComponentActivity() {
                             onOpenConsumed = { showFileTransfers.value = false },
                         ) {
                         NavGraph(
-                            deepLinkFlow = _deepLinkFlow,
+                            sessionNotifications = sessionNotifications,
                             syncSettingsFlow = _syncSettingsFlow,
                             sharedAttachmentsFlow = _sharedAttachmentsFlow,
                             onExternalIntentHandled = ::acknowledgeNavigation,
                             settingsRepository = settingsRepository,
                             serverRepository = serverRepository,
+                            connectionState = serverConnectionStateRepository,
                             sessionWorkspace = sessionWorkspace,
                             eventReducer = eventReducer,
                             connectedServerIds = connectedServerIds,
@@ -309,7 +304,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean(STATE_PENDING_SYNC, _syncSettingsFlow.replayCache.isNotEmpty())
         outState.putString(STATE_PENDING_CALL, _voiceCallFlow.replayCache.lastOrNull())
         outState.putBoolean(STATE_PENDING_TRANSFERS, showFileTransfers.value)
-        pendingSessionIntent?.let {
+        sessionNotifications.pending.value?.link?.let {
             outState.putStringArrayList(STATE_PENDING_SESSION, arrayListOf(it.deliveryId, it.serverId, it.sessionId))
         }
         pendingShareIntent?.let {
@@ -320,7 +315,7 @@ class MainActivity : ComponentActivity() {
 
     private fun restorePendingNavigation(state: Bundle?) {
         state?.getStringArrayList(STATE_PENDING_SESSION)?.takeIf { it.size == 3 }?.let {
-            publishSessionIntent(SessionDeepLink(serverId = it[1], sessionId = it[2], deliveryId = it[0]))
+            sessionNotifications.submit(SessionDeepLink(serverId = it[1], sessionId = it[2], deliveryId = it[0]))
         }
         state?.getStringArrayList(STATE_PENDING_SHARE)?.takeIf { it.size > 1 }?.let {
             publishSharedAttachments(SharedAttachmentIntent(it.first(), it.drop(1).map(Uri::parse)))
@@ -328,7 +323,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun acknowledgeNavigation(deliveryId: String) {
-        if (pendingSessionIntent?.deliveryId == deliveryId) pendingSessionIntent = null
         if (pendingShareIntent?.deliveryId == deliveryId) pendingShareIntent = null
     }
 
@@ -360,33 +354,7 @@ class MainActivity : ComponentActivity() {
     private fun handleSessionIntent(intent: Intent?, deliveryId: String) {
         if (intent?.action != OpenCodeConnectionService.ACTION_OPEN_SESSION) return
         val target = notificationSessionTarget(intent::getStringExtra) ?: return
-        publishSessionIntent(SessionDeepLink(target.serverId, target.sessionId, deliveryId))
-    }
-
-    private fun publishSessionIntent(target: SessionDeepLink) {
-        pendingSessionIntent?.let { acknowledgeNavigation(it.deliveryId) }
-        pendingSessionIntent = target
-        lifecycleScope.launch {
-            val savedServer = try {
-                serverRepository.getServer(target.serverId)
-            } catch (e: IOException) {
-                Log.e(TAG, "Could not read saved servers for session notification", e)
-                return@launch
-            } ?: run {
-                Log.w(TAG, "Session notification target is no longer configured")
-                acknowledgeNavigation(target.deliveryId)
-                return@launch
-            }
-            if (pendingSessionIntent?.deliveryId != target.deliveryId) return@launch
-
-            ContextCompat.startForegroundService(
-                this@MainActivity,
-                OpenCodeConnectionService.connectIntent(this@MainActivity, savedServer.id),
-            )
-
-            Log.i(TAG, "Session deep-link received (serverId=${savedServer.id})")
-            _deepLinkFlow.emit(target)
-        }
+        sessionNotifications.submit(SessionDeepLink(target.serverId, target.sessionId, deliveryId))
     }
 
     private fun handleSyncSettingsIntent(intent: Intent?) {

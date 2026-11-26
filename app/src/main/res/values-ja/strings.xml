@@ -2142,4 +2142,5 @@
     <string name="chat_attach_location_unavailable">現在地を取得できませんでした</string>
     <string name="chat_attach_location_draft">おおよその位置情報：%1$s</string>
     <string name="sync_credentials_single_writer_warning">Gist またはシステムファイルプロバイダーを使用する場合は、必ず1台のデバイスのみで同期し、自動同期をオフにしてください。同時に書き込みを行うと、変更内容（APIキーの削除を含む）が上書きされる可能性があります。</string>
+    <string name="saved_servers_read_unavailable">保存されたサーバーを読み込めませんでした。もう一度お試しください。</string>
 </resources>

@@ -2140,4 +2140,5 @@
     <string name="chat_attach_location_unavailable">현재 위치를 가져올 수 없습니다</string>
     <string name="chat_attach_location_draft">대략적인 위치: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Gist 또는 시스템 파일 공급자를 사용할 때는 한 번에 한 기기에서만 동기화하고 자동 동기화를 꺼주세요. 동시에 여러 기기에서 수정하면 변경 사항이 덮어써질 수 있으며, API 키 삭제도 포함됩니다.</string>
+    <string name="saved_servers_read_unavailable">저장된 서버를 불러올 수 없습니다. 다시 시도해 주세요.</string>
 </resources>

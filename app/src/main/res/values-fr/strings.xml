@@ -2139,4 +2139,5 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="chat_attach_location_unavailable">Impossible d’obtenir votre position actuelle</string>
     <string name="chat_attach_location_draft">Localisation approximative : %1$s</string>
     <string name="sync_credentials_single_writer_warning">Avec Gist ou un fournisseur de fichiers système, synchronisez depuis un seul appareil à la fois et désactivez la synchronisation automatique. Les écritures simultanées peuvent écraser des modifications, y compris la suppression de clés API.</string>
+    <string name="saved_servers_read_unavailable">Impossible de lire les serveurs enregistrés. Veuillez réessayer.</string>
 </resources>

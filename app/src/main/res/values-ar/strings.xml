@@ -2142,4 +2142,5 @@
     <string name="chat_attach_location_unavailable">تعذر الحصول على موقعك الحالي</string>
     <string name="chat_attach_location_draft">الموقع التقريبي: %1$s</string>
     <string name="sync_credentials_single_writer_warning">عند استخدام Gist أو موفر ملفات النظام، قم بالمزامنة من جهاز واحد فقط في كل مرة وأوقف المزامنة التلقائية. قد تؤدي الكتابة المتزامنة إلى استبدال التغييرات، بما في ذلك حذف مفاتيح API.</string>
+    <string name="saved_servers_read_unavailable">تعذّر قراءة الخوادم المحفوظة. يرجى المحاولة مرة أخرى.</string>
 </resources>

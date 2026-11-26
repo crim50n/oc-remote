@@ -55,7 +55,7 @@ class CrossServerSessionsViewModel @Inject constructor(
 ) : ViewModel() {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val preferencesByServer: Flow<Map<String, ServerSessionPreferences>> =
-        serverRepository.servers.flatMapLatest { servers ->
+        serverRepository.observedServers.flatMapLatest { servers ->
             if (servers.isEmpty()) {
                 flowOf(emptyMap())
             } else {
@@ -73,7 +73,7 @@ class CrossServerSessionsViewModel @Inject constructor(
         }
 
     private val sourceState = combine(
-        serverRepository.servers,
+        serverRepository.observedServers,
         eventReducer.sessions,
         eventReducer.serverSessions,
         eventReducer.sessionStatuses,

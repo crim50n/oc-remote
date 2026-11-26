@@ -6,7 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.ResultReceiver
 import dev.minios.ocremote.logging.AppLogger as Log
 import androidx.annotation.StringRes
 import dev.minios.ocremote.BuildConfig
@@ -36,6 +40,8 @@ import dev.minios.ocremote.domain.model.LocalRuntimeMaintenance
 import dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure
 import dev.minios.ocremote.domain.model.LocalServerChannel
 import dev.minios.ocremote.data.repository.ServerRepository
+import dev.minios.ocremote.data.repository.SavedServerRegistry
+import dev.minios.ocremote.data.repository.shareHomeRegistry
 import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.DiagnosticLogRepository
@@ -46,8 +52,11 @@ import dev.minios.ocremote.data.update.AvailableUpdate
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.hasSameConnectionIdentity
 import dev.minios.ocremote.service.OpenCodeConnectionService
+import dev.minios.ocremote.service.CONFIGURATION_ADMISSION_TIMEOUT_MS
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +66,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -65,6 +76,7 @@ import javax.inject.Inject
 
 private const val TAG = "HomeViewModel"
 private const val LOCAL_SERVER_NAME = "Local OpenCode"
+private const val ADMISSION_ACK_TIMEOUT_MS = CONFIGURATION_ADMISSION_TIMEOUT_MS + 5_000L
 
 enum class LocalRuntimeStatus {
     Unavailable,
@@ -143,6 +155,7 @@ class HomeViewModel @Inject constructor(
         )
     })
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+    internal val savedServerRegistry = serverRepository.savedServerRegistry.shareHomeRegistry(viewModelScope)
 
     private val serverForm = ServerFormController(
         scope = viewModelScope,
@@ -156,7 +169,7 @@ class HomeViewModel @Inject constructor(
     private var sseObserverJob: Job? = null
     private val serverSettingsCheckJobs = mutableMapOf<String, Job>()
     private val connectionAttemptJobs = mutableMapOf<String, Job>()
-    private val connectionAttemptGenerations = mutableMapOf<String, Int>()
+    private val connectionAttempts = HomeConnectionAttempts()
     private var localAutoStartTriggered: Boolean
         get() = localServerManager.observations.autoStartConsumed
         set(value) { localServerManager.observations.autoStartConsumed = value }
@@ -190,6 +203,7 @@ class HomeViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     connectedServerIds = emptySet(),
+                    connectingServerIds = connectingIds(),
                     serverSettingsReadyIds = emptySet(),
                 )
             }
@@ -252,7 +266,7 @@ class HomeViewModel @Inject constructor(
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun observeFavoriteSessions() {
         viewModelScope.launch {
-            serverRepository.servers.flatMapLatest { servers ->
+            savedServerRegistry.filterIsInstance<SavedServerRegistry.Available>().map { it.profiles }.flatMapLatest { servers ->
                 if (servers.isEmpty()) {
                     flowOf(false)
                 } else {
@@ -274,7 +288,7 @@ class HomeViewModel @Inject constructor(
         val ids = service.connectedServerIds.value
         if (ids.isNotEmpty()) {
             if (BuildConfig.DEBUG) Log.d(TAG, "Restoring connected state from service: serverIds=$ids")
-            _uiState.update { it.copy(connectedServerIds = ids) }
+            _uiState.update { it.copy(connectedServerIds = ids, connectingServerIds = connectingIds()) }
         }
     }
 
@@ -291,7 +305,9 @@ class HomeViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             connectedServerIds = ids,
-                            serverSettingsReadyIds = it.serverSettingsReadyIds.intersect(ids)
+                            connectingServerIds = connectingIds(),
+                            serverSettingsReadyIds = it.serverSettingsReadyIds.intersect(ids),
+                            connectionErrors = it.connectionErrors - ids,
                         )
                     }
                     refreshServerSettingsAvailability(ids)
@@ -301,22 +317,39 @@ class HomeViewModel @Inject constructor(
                 service.connectingServerIds.collect { ids ->
                     if (BuildConfig.DEBUG) Log.d(TAG, "Service connecting server IDs changed: $ids")
                     _uiState.update { state ->
-                        state.copy(connectingServerIds = (
-                            ids + connectionAttemptJobs.filterValues { it.isActive }.keys
-                        ) - service.connectedServerIds.value)
+                        state.copy(
+                            connectingServerIds = connectingIds(),
+                            connectionErrors = state.connectionErrors - ids,
+                        )
                     }
                 }
             }
         }
     }
 
+    private fun connectingIds(): Set<String> {
+        val service = serviceBinder?.getService()
+        return connectionAttempts.connectingIds(
+            service?.connectingServerIds?.value.orEmpty(),
+            service?.connectedServerIds?.value.orEmpty(),
+        )
+    }
+
     private fun loadServers() {
         viewModelScope.launch {
-            serverRepository.getAllServers().collect { servers ->
-                _uiState.update { 
-                    it.copy(
+            savedServerRegistry.filterIsInstance<SavedServerRegistry.Available>().collect { registry ->
+                val servers = registry.profiles
+                _uiState.update { state ->
+                    state.copy(
                         servers = servers,
-                        isLoading = false
+                        isLoading = false,
+                        connectionErrors = state.connectionErrors.filterKeys { id ->
+                            val previous = state.servers.singleOrNull { it.id == id }
+                            val current = servers.singleOrNull { it.id == id }
+                            previous != null && current != null &&
+                                previous.localConnectionRevision == current.localConnectionRevision &&
+                                previous.hasSameConnectionIdentity(current)
+                        },
                     )
                 }
                 refreshServerSettingsAvailability(_uiState.value.connectedServerIds)
@@ -467,29 +500,23 @@ class HomeViewModel @Inject constructor(
 
         if (serverId in state.connectedServerIds || serverId in state.connectingServerIds) return
 
+        val attempt = connectionAttempts.begin(serverId)
+        connectionAttemptJobs.remove(serverId)?.cancel()
         _uiState.update {
             it.copy(
-                connectingServerIds = it.connectingServerIds + serverId,
+                connectingServerIds = connectingIds(),
                 connectionErrors = it.connectionErrors - serverId
             )
         }
 
-        connectionAttemptJobs.remove(serverId)?.cancel()
-        val generation = (connectionAttemptGenerations[serverId] ?: 0) + 1
-        connectionAttemptGenerations[serverId] = generation
-        val job = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val healthResult = serverRepository.checkHealth(server)
                 val current = serverRepository.servers.first().singleOrNull { it.id == serverId }
-                if (connectionAttemptGenerations[serverId] != generation ||
-                    serverId !in _uiState.value.connectingServerIds
-                ) return@launch
+                if (!connectionAttempts.isCurrent(attempt) || serverId !in _uiState.value.connectingServerIds) return@launch
                 if (current == null || current.localConnectionRevision != server.localConnectionRevision ||
                     !current.hasSameConnectionIdentity(server)
-                ) {
-                    _uiState.update { it.copy(connectingServerIds = it.connectingServerIds - serverId) }
-                    return@launch
-                }
+                ) return@launch
                 if (healthResult.getOrNull()?.healthy != true) {
                     val error = healthResult.exceptionOrNull()
                     val message = when (error) {
@@ -498,15 +525,18 @@ class HomeViewModel @Inject constructor(
                         else -> s(R.string.home_server_not_responding)
                     }
                     _uiState.update {
-                        it.copy(
-                            connectingServerIds = it.connectingServerIds - serverId,
-                            connectionErrors = it.connectionErrors + (serverId to message)
-                        )
+                        it.copy(connectionErrors = it.connectionErrors + (serverId to message))
                     }
                     return@launch
                 }
+                val admissionFinished = CompletableDeferred<Unit>()
+                val admissionCompleted = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+                    override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                        admissionFinished.complete(Unit)
+                    }
+                }
                 val context = getApplication<Application>()
-                val intent = OpenCodeConnectionService.connectIntent(context, serverId)
+                val intent = OpenCodeConnectionService.connectIntent(context, serverId, admissionCompleted)
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
@@ -514,22 +544,30 @@ class HomeViewModel @Inject constructor(
                     context.startService(intent)
                 }
 
-                // Connection state will be updated by the service via
-                // observeServiceConnectionState() — no optimistic update needed.
+                // A rejected read may leave the service's connecting flow unchanged. Wait for
+                // this command's completion, then let the service own any accepted spinner.
+                withTimeoutOrNull(ADMISSION_ACK_TIMEOUT_MS) { admissionFinished.await() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (connectionAttemptGenerations[serverId] != generation) return@launch
-                _uiState.update {
-                    it.copy(
-                        connectingServerIds = it.connectingServerIds - serverId,
-                        connectionErrors = it.connectionErrors + (serverId to (e.message ?: "Connection failed"))
+                if (!connectionAttempts.isCurrent(attempt)) return@launch
+                _uiState.update { state ->
+                    val current = state.servers.singleOrNull { it.id == serverId }
+                    state.copy(
+                        connectionErrors = if (current != null && current.localConnectionRevision == server.localConnectionRevision &&
+                            current.hasSameConnectionIdentity(server)
+                        ) state.connectionErrors + (serverId to (e.message ?: "Connection failed")) else state.connectionErrors,
                     )
+                }
+            } finally {
+                if (connectionAttempts.finish(attempt)) {
+                    connectionAttemptJobs.remove(serverId)
+                    _uiState.update { it.copy(connectingServerIds = connectingIds()) }
                 }
             }
         }
         connectionAttemptJobs[serverId] = job
-        job.invokeOnCompletion { connectionAttemptJobs.remove(serverId, job) }
+        job.start()
     }
 
     fun refreshLocalRuntimeState(force: Boolean = false, includeMemory: Boolean = false) {
@@ -1100,7 +1138,7 @@ class HomeViewModel @Inject constructor(
      * Disconnect from a specific server.
      */
     fun disconnectFromServer(serverId: String) {
-        connectionAttemptGenerations[serverId] = (connectionAttemptGenerations[serverId] ?: 0) + 1
+        connectionAttempts.retire(serverId)
         connectionAttemptJobs.remove(serverId)?.cancel()
         serviceBinder?.getService()?.disconnect(serverId)
         _uiState.update {
@@ -1117,9 +1155,8 @@ class HomeViewModel @Inject constructor(
         sseObserverJob?.cancel()
         serverSettingsCheckJobs.values.forEach { it.cancel() }
         serverSettingsCheckJobs.clear()
-        connectionAttemptJobs.values.forEach { it.cancel() }
+        connectionAttemptJobs.values.toList().forEach { it.cancel() }
         connectionAttemptJobs.clear()
-        connectionAttemptGenerations.clear()
         try {
             getApplication<Application>().unbindService(serviceConnection)
         } catch (e: Exception) {
