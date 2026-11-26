@@ -44,6 +44,7 @@ import dev.minios.ocremote.data.update.UpdateRepository
 import dev.minios.ocremote.data.update.UpdateState
 import dev.minios.ocremote.data.update.AvailableUpdate
 import dev.minios.ocremote.domain.model.ServerConfig
+import dev.minios.ocremote.domain.model.hasSameConnectionIdentity
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -414,13 +415,12 @@ class HomeViewModel @Inject constructor(
                 name = name,
                 url = url,
                 username = username,
-                password = password,
+                password = if (password == editingServer.password.orEmpty()) editingServer.password
+                    else password.ifEmpty { null },
                 autoConnect = autoConnect
             )
-            val connectionChanged = editingServer.url != updatedServer.url ||
-                editingServer.username != updatedServer.username || editingServer.password != updatedServer.password
-            if (connectionChanged) disconnectFromServer(editingServer.id)
-            serverRepository.updateServer(updatedServer)
+            serverRepository.updateServer(updatedServer, expectedRevision = editingServer.localConnectionRevision)
+            if (!editingServer.hasSameConnectionIdentity(updatedServer)) disconnectFromServer(editingServer.id)
             if (
                 normalizeServerUrl(editingServer.url) != normalizeServerUrl(updatedServer.url) ||
                 editingServer.username != updatedServer.username
@@ -462,14 +462,10 @@ class HomeViewModel @Inject constructor(
      * Connect to a specific server. Multiple servers can be connected simultaneously.
      */
     fun connectToServer(serverId: String) {
-        val server = _uiState.value.servers.find { it.id == serverId } ?: return
+        val state = _uiState.value
+        val server = state.servers.singleOrNull { it.id == serverId } ?: return
 
-        // Already connected or connecting? No-op.
-        val equivalentServerIds = _uiState.value.servers
-            .filter { normalizeServerUrl(it.url) == normalizeServerUrl(server.url) }
-            .mapTo(mutableSetOf()) { it.id }
-        if (_uiState.value.connectedServerIds.any(equivalentServerIds::contains) ||
-            _uiState.value.connectingServerIds.any(equivalentServerIds::contains)) return
+        if (serverId in state.connectedServerIds || serverId in state.connectingServerIds) return
 
         _uiState.update {
             it.copy(
@@ -484,7 +480,16 @@ class HomeViewModel @Inject constructor(
         val job = viewModelScope.launch {
             try {
                 val healthResult = serverRepository.checkHealth(server)
-                if (connectionAttemptGenerations[serverId] != generation) return@launch
+                val current = serverRepository.servers.first().singleOrNull { it.id == serverId }
+                if (connectionAttemptGenerations[serverId] != generation ||
+                    serverId !in _uiState.value.connectingServerIds
+                ) return@launch
+                if (current == null || current.localConnectionRevision != server.localConnectionRevision ||
+                    !current.hasSameConnectionIdentity(server)
+                ) {
+                    _uiState.update { it.copy(connectingServerIds = it.connectingServerIds - serverId) }
+                    return@launch
+                }
                 if (healthResult.getOrNull()?.healthy != true) {
                     val error = healthResult.exceptionOrNull()
                     val message = when (error) {
@@ -500,16 +505,8 @@ class HomeViewModel @Inject constructor(
                     }
                     return@launch
                 }
-                if (serverId !in _uiState.value.connectingServerIds) return@launch
-
                 val context = getApplication<Application>()
-                val intent = Intent(context, OpenCodeConnectionService::class.java).apply {
-                    putExtra("server_id", server.id)
-                    putExtra("server_name", server.name)
-                    putExtra("server_url", server.url)
-                    putExtra("server_username", server.username)
-                    putExtra("server_password", server.password)
-                }
+                val intent = OpenCodeConnectionService.connectIntent(context, serverId)
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
@@ -698,7 +695,6 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun getLocalSetupCommand(): String = localServerManager.getSetupCommand(_uiState.value.localControl.selected)
 
     fun expectExternalLocalMaintenance() {
         if (dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) localServerManager.observations.invalidate()

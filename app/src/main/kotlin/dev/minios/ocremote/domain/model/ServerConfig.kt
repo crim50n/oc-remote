@@ -14,7 +14,9 @@ data class ServerConfig(
     val name: String? = null, // User-friendly name
     val autoConnect: Boolean = false,
     val lastConnected: Long? = null,
-    val isHealthy: Boolean = false
+    val isHealthy: Boolean = false,
+    /** Device-local opaque version; null only for legacy records and not part of portable sync. */
+    internal val localConnectionRevision: String? = null,
 ) {
     val displayName: String
         get() = name ?: url
@@ -39,6 +41,10 @@ data class ServerConfig(
             url.substringAfterLast(":").toIntOrNull() ?: 80
         }
 }
+
+internal fun ServerConfig.hasSameConnectionIdentity(other: ServerConfig): Boolean =
+    id == other.id && url.trimEnd('/') == other.url.trimEnd('/') &&
+        username == other.username && password == other.password
 
 /**
  * Server Health - result of health check

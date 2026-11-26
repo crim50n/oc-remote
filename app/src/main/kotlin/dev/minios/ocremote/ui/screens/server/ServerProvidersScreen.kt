@@ -68,7 +68,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.hilt.navigation.compose.hiltViewModel
+import dev.minios.ocremote.ui.navigation.serverViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.minios.ocremote.R
@@ -90,12 +90,13 @@ fun ServerProvidersScreen(
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
-    viewModel: ServerSettingsViewModel = hiltViewModel(),
-    capabilitiesViewModel: ServerSettingsCapabilitiesViewModel = hiltViewModel(),
+    viewModel: ServerSettingsViewModel = serverViewModel(ServerSettingsViewModel.Factory::create),
+    capabilitiesViewModel: ServerSettingsCapabilitiesViewModel =
+        serverViewModel(ServerSettingsCapabilitiesViewModel.Factory::create),
 ) {
     val capabilities by capabilitiesViewModel.capabilities.collectAsState()
     val additionalApiFeatures by capabilitiesViewModel.additionalApiFeatures.collectAsState()
-    val integrationsViewModel = if (capabilities.v2) hiltViewModel<IntegrationSourcesViewModel>() else null
+    val integrationsViewModel = if (capabilities.v2) serverViewModel(IntegrationSourcesViewModel.Factory::create) else null
     val uiState by viewModel.uiState.collectAsState()
     val integrationAuth by viewModel.integrationAuth.state.collectAsState()
     val integrations = integrationsViewModel?.controller?.state?.collectAsState()?.value

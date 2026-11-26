@@ -1,8 +1,10 @@
 package dev.minios.ocremote.ui.screens.server
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.api.McpStatus
 import dev.minios.ocremote.data.api.OpenCodeApi
@@ -24,7 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
-import javax.inject.Inject
+import dev.minios.ocremote.domain.model.ServerConfig
 import kotlinx.serialization.json.Json
 import dev.minios.ocremote.data.api.runtimeMcpConfig
 import dev.minios.ocremote.domain.model.McpResourceCatalog
@@ -61,21 +63,22 @@ internal fun mcpItems(statuses: Map<String, McpStatus>): List<McpServerItem> = s
     .map { (name, status) -> McpServerItem(name, status.status, status.error, status.title, status.integrationId) }
     .sortedBy { it.name.lowercase() }
 
-@HiltViewModel
-class ServerMcpViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+@HiltViewModel(assistedFactory = ServerMcpViewModel.Factory::class)
+class ServerMcpViewModel @AssistedInject constructor(
+    @Assisted server: ServerConfig,
     private val api: OpenCodeApi,
     private val connectionStateRepository: ServerConnectionStateRepository,
     private val json: Json,
     private val clientMcp: dev.minios.ocremote.data.repository.ClientMcpBridge,
     settingsRepository: dev.minios.ocremote.data.repository.SettingsRepository,
 ) : ViewModel() {
-    private val serverId = savedStateHandle.get<String>("serverId").orEmpty()
-    private val conn = ServerConnection.from(
-        savedStateHandle.get<String>("serverUrl").orEmpty(),
-        savedStateHandle.get<String>("username").orEmpty(),
-        savedStateHandle.get<String>("password").orEmpty().ifEmpty { null },
-    )
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): ServerMcpViewModel
+    }
+
+    private val serverId = server.id
+    private val conn = ServerConnection.from(server.url, server.username, server.password)
 
     private val _uiState = MutableStateFlow(ServerMcpUiState())
     val uiState: StateFlow<ServerMcpUiState> = _uiState.asStateFlow()

@@ -2,9 +2,11 @@ package dev.minios.ocremote.ui.screens.server
 
 import dev.minios.ocremote.logging.AppLogger as Log
 import dev.minios.ocremote.BuildConfig
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.api.AgentInfo
 import dev.minios.ocremote.data.api.OpenCodeApi
@@ -37,7 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import javax.inject.Inject
+import dev.minios.ocremote.domain.model.ServerConfig
 
 private const val TAG = "ServerSettingsViewModel"
 
@@ -116,22 +118,24 @@ data class ModelToggle(
     val visible: Boolean
 )
 
-@HiltViewModel
-class ServerSettingsViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+@HiltViewModel(assistedFactory = ServerSettingsViewModel.Factory::class)
+class ServerSettingsViewModel @AssistedInject constructor(
+    @Assisted server: ServerConfig,
     private val api: OpenCodeApi,
     private val settingsRepository: SettingsRepository,
     private val diagnosticLogRepository: DiagnosticLogRepository,
     private val connectionStateRepository: ServerConnectionStateRepository,
 ) : ViewModel() {
 
-    private val serverUrl: String = savedStateHandle.get<String>("serverUrl").orEmpty()
-    private val username: String = savedStateHandle.get<String>("username").orEmpty()
-    private val password: String = savedStateHandle.get<String>("password").orEmpty()
-    private val serverId: String = savedStateHandle.get<String>("serverId").orEmpty()
-    private val serverName: String = savedStateHandle.get<String>("serverName").orEmpty()
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): ServerSettingsViewModel
+    }
 
-    private val conn = ServerConnection.from(serverUrl, username, password.ifEmpty { null })
+    private val serverId = server.id
+    private val serverName = server.displayName
+
+    private val conn = ServerConnection.from(server.url, server.username, server.password)
     private fun isServerConnected(): Boolean = serverId in connectionStateRepository.connectedServerIdsFor(conn).value
     val integrationAuth = McpOAuthController(viewModelScope, api, conn, ::isServerConnected,
         onCompleted = { refreshProviderSettings() },
@@ -708,7 +712,7 @@ class ServerSettingsViewModel @Inject constructor(
         methodIndex: Int,
         error: Exception,
     ): Boolean {
-        val isLocal = serverUrl.trimEnd('/') == LocalServerManager.LOCAL_SERVER_URL
+        val isLocal = conn.baseUrl == LocalServerManager.LOCAL_SERVER_URL
         val proxyEnabled = settingsRepository.localProxyEnabled.first()
         val proxyConfigured = proxyEnabled && settingsRepository.localProxyUrl.first().isNotBlank()
         val statusCode = (error as? ProviderAuthException)?.statusCode

@@ -29,7 +29,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
-import java.net.URI
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -93,8 +92,7 @@ class PermissionNotifications @Inject internal constructor(
                 val token = UUID.randomUUID().toString()
                 PermissionNotificationRecord(token, server.id, event.sessionId, event.id, directory, workspaceId,
                     protocol.name, permissionConnectionDigest(token, conn), fingerprint, processId,
-                    connections.configurationRevision(server.id), System.currentTimeMillis(), event.always,
-                    safeServerUrl(server.url)).also(store::put)
+                    connections.configurationRevision(server.id), System.currentTimeMillis(), event.always).also(store::put)
             }
             publication.postIfRetained(record) {
                 publish(record, body, failed = false)
@@ -261,7 +259,6 @@ class PermissionNotifications @Inject internal constructor(
             data = Uri.parse(permissionActionIdentity(record.token, "open"))
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(OpenCodeConnectionService.EXTRA_SERVER_ID, record.serverId)
-            putExtra(OpenCodeConnectionService.EXTRA_SERVER_URL, record.safeServerUrl)
             putExtra(OpenCodeConnectionService.EXTRA_SESSION_ID, record.sessionId)
             // MainActivity resolves the saved configuration by ID, including cold starts and web mode.
         }
@@ -275,11 +272,6 @@ class PermissionNotifications @Inject internal constructor(
     private fun digest(request: PermissionRequest): String = permissionRequestDigest(json, request)
 
     private fun connection(server: ServerConfig) = ServerConnection.from(server.url, server.username, server.password)
-
-    private fun safeServerUrl(url: String): String {
-        val source = URI(url)
-        return URI(source.scheme, null, source.host, source.port, source.path, null, null).toASCIIString()
-    }
 }
 
 internal fun permissionActionIntent(context: Context, token: String, decision: PermissionNotificationDecision): Intent =

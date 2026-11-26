@@ -51,6 +51,27 @@ internal fun ServerSettingsTopBar(title: String, onBack: () -> Unit, actions: @C
 }
 
 @Composable
+internal fun ServerSettingDialogHeader(
+    title: String,
+    onClose: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title,
+            modifier = Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        actions()
+        IconButton(onClick = onClose) {
+            Icon(Lucide.X, stringResource(R.string.close), Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
 internal fun ServerSettingCard(inDialog: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),

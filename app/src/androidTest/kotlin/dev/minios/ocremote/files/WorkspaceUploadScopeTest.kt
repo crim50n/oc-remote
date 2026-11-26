@@ -251,8 +251,8 @@ class WorkspaceUploadScopeTest {
             connections.updateConnectedServerIds(setOf(serverA.id))
             onMain {
                 vm = WorkspaceFilesViewModel(
-                    SavedStateHandle(mapOf("serverId" to serverA.id, "serverUrl" to a.url, "directory" to "/project")),
-                    api, settings, connections, servers, events, context, transfers,
+                    SavedStateHandle(mapOf("serverId" to serverA.id, "directory" to "/project")),
+                    api, settings, connections, events, context, transfers, serverA,
                 )
                 viewModels.put("files", vm)
             }
@@ -266,7 +266,8 @@ class WorkspaceUploadScopeTest {
         suspend fun connect(server: ServerConfig) {
             val previousListing = a.listings.get()
             onMain {
-                servers.updateServer(server)
+                val current = requireNotNull(servers.getServer(server.id))
+                servers.updateServer(server, expectedRevision = current.localConnectionRevision)
                 connections.updateConfigurations(servers.servers.first())
                 connections.updateConnectedServerIds(setOf(serverA.id))
             }

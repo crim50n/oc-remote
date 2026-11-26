@@ -20,7 +20,7 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.ServerPlugin
 import dev.minios.ocremote.domain.model.ServerSkill
-import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
+import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.LoadingLine
 import dev.minios.ocremote.ui.components.backIcon
 import dev.minios.ocremote.ui.components.isAmoledTheme
@@ -57,97 +57,86 @@ internal fun ServerExtensionsDialog(
     val query = search.trim()
     val catalog = state.catalog
     val selected = state.selectedSkill.takeIf { catalog == ExtensionCatalog.SKILLS && !state.unsupported }
-    AppSettingsDialogLayout(
-        title = selected?.name ?: stringResource(if (state.v2) R.string.extensions_title else R.string.skills_title),
-        onDismissRequest = onClose,
-        actions = {
+    AppDialog(onDismissRequest = onClose, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (selected != null) {
-                IconButton(onClick = { onSelect(null) }, enabled = !state.working) {
-                    Icon(backIcon(), stringResource(R.string.back), Modifier.size(20.dp))
+                Row {
+                    IconButton(onClick = { onSelect(null) }, enabled = !state.working) {
+                        Icon(backIcon(), stringResource(R.string.back), Modifier.size(20.dp))
+                    }
+                    ServerSettingDialogHeader(selected.name, onClose) {
+                        IconButton(onClick = onRefresh, enabled = enabled) {
+                            Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh), Modifier.size(20.dp))
+                        }
+                    }
+                }
+            } else ServerSettingDialogHeader(stringResource(if (state.v2) R.string.extensions_title else R.string.skills_title), onClose) {
+                IconButton(onClick = onRefresh, enabled = enabled) {
+                    Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh), Modifier.size(20.dp))
                 }
             }
-            IconButton(onClick = onRefresh, enabled = enabled) {
-                Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh), Modifier.size(20.dp))
-            }
-            IconButton(onClick = onClose) { Icon(Lucide.X, stringResource(R.string.close), Modifier.size(20.dp)) }
-        },
-    ) {
-        val bodyModifier = Modifier.fillMaxWidth().weight(1f, fill = false).padding(horizontal = 16.dp)
-        val status: @Composable () -> Unit = {
             if (!connected) ServerSettingNote(stringResource(R.string.chat_server_disconnected), color = MaterialTheme.colorScheme.error)
             if (state.loading || state.working) LoadingLine(Modifier.fillMaxWidth())
             if (state.error) ServerSettingNote(stringResource(R.string.extensions_error), color = MaterialTheme.colorScheme.error)
-        }
-        if (selected != null) {
-            Column(
-                bodyModifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                status()
-                SkillDetails(state, selected, enabled, onActivate)
-            }
-        } else {
-            LazyColumn(
-                modifier = bodyModifier,
-                contentPadding = PaddingValues(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (!connected || state.loading || state.working || state.error) item("status") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { status() }
+            if (selected != null) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    SkillDetails(state, selected, enabled, onActivate)
                 }
-                if (state.v2) item("tabs") {
-                    TabRow(catalog.ordinal, containerColor = if (isAmoledTheme()) Color.Black else MaterialTheme.colorScheme.surface) {
-                        ExtensionCatalog.entries.forEach { tab ->
-                            Tab(selected = catalog == tab, onClick = { pluginMenu = false; onCatalog(tab) }, enabled = !state.working,
-                                text = { Text(stringResource(if (tab == ExtensionCatalog.SKILLS) R.string.skills_title else R.string.plugins_title)) })
+            } else {
+                if (state.v2) TabRow(catalog.ordinal, containerColor = if (isAmoledTheme()) Color.Black else MaterialTheme.colorScheme.surface) {
+                    ExtensionCatalog.entries.forEach { tab ->
+                        Tab(selected = catalog == tab, onClick = { pluginMenu = false; onCatalog(tab) }, enabled = !state.working,
+                            text = { Text(stringResource(if (tab == ExtensionCatalog.SKILLS) R.string.skills_title else R.string.plugins_title)) })
+                    }
+                }
+                if (state.unsupported) ServerSettingNote(stringResource(R.string.extensions_unsupported))
+                else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.weight(1f)) { ServerSettingSearch(search, { search = it }) }
+                    if (catalog == ExtensionCatalog.PLUGINS) Box {
+                        IconButton(onClick = { pluginMenu = true }, enabled = enabled && state.v2) {
+                            Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options), Modifier.size(20.dp))
+                        }
+                        DropdownMenu(expanded = pluginMenu && enabled && state.v2, onDismissRequest = { pluginMenu = false }) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.about_check_updates)) },
+                                leadingIcon = { Icon(Lucide.Download, null) },
+                                onClick = { pluginMenu = false; onCheckUpdates() })
                         }
                     }
                 }
-                if (state.unsupported) item("unsupported") { ServerSettingNote(stringResource(R.string.extensions_unsupported)) }
-                else item("search") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.weight(1f)) { ServerSettingSearch(search, { search = it }) }
-                        if (catalog == ExtensionCatalog.PLUGINS) Box {
-                            IconButton(onClick = { pluginMenu = true }, enabled = enabled && state.v2) {
-                                Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options), Modifier.size(20.dp))
-                            }
-                            DropdownMenu(expanded = pluginMenu && enabled && state.v2, onDismissRequest = { pluginMenu = false }) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.about_check_updates)) },
-                                    leadingIcon = { Icon(Lucide.Download, null) },
-                                    onClick = { pluginMenu = false; onCheckUpdates() })
-                            }
-                        }
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item("scope") {
+                        ServerSettingDirectory(state.directory, onDirectory.takeIf { state.session == null },
+                            enabled = connected && !state.working, onRefresh = onRefresh, refreshEnabled = enabled)
                     }
-                }
-                item("scope") {
-                    ServerSettingDirectory(state.directory, onDirectory.takeIf { state.session == null },
-                        enabled = connected && !state.working, onRefresh = onRefresh, refreshEnabled = enabled)
-                }
-                if (!state.unsupported) when (catalog) {
-                    ExtensionCatalog.SKILLS -> {
-                        val skills = state.skills.filter {
-                            it.name.contains(query, true) || it.description?.contains(query, true) == true ||
-                                it.sourcePath.contains(query, true)
-                        }
-                        if (state.loaded && !state.loading && skills.isEmpty()) item("empty") { CatalogEmpty(query) }
-                        items(skills) { skill ->
-                            ServerSettingCard(inDialog = true) {
-                                ServerSettingRow(skill.name, Modifier.clickable(enabled = !state.working) { onSelect(skill) }, Lucide.BookOpen,
-                                    subtitle = skill.description, heading = true, trailing = {
-                                        Icon(Lucide.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    })
+                    if (!state.unsupported) when (catalog) {
+                        ExtensionCatalog.SKILLS -> {
+                            val skills = state.skills.filter {
+                                it.name.contains(query, true) || it.description?.contains(query, true) == true ||
+                                    it.sourcePath.contains(query, true)
+                            }
+                            if (state.loaded && !state.loading && skills.isEmpty()) item("empty") { CatalogEmpty(query) }
+                            items(skills) { skill ->
+                                ServerSettingCard(inDialog = true) {
+                                    ServerSettingRow(skill.name, Modifier.clickable(enabled = !state.working) { onSelect(skill) }, Lucide.BookOpen,
+                                        subtitle = skill.description, heading = true, trailing = {
+                                            Icon(Lucide.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        })
+                                }
                             }
                         }
-                    }
-                    ExtensionCatalog.PLUGINS -> {
-                        val plugins = state.plugins.filter {
-                            pluginLabel(it).contains(query, true) || it.id?.contains(query, true) == true ||
-                                it.source.target?.contains(query, true) == true || it.source.path?.contains(query, true) == true
-                        }
-                        if (state.loaded && !state.loading && plugins.isEmpty()) item("empty") { CatalogEmpty(query) }
-                        items(plugins) { plugin ->
-                            key(plugin.id, plugin.source.target, plugin.source.path) {
-                                PluginCard(plugin, enabled = enabled, onUpdate = { onUpdate(plugin) })
+                        ExtensionCatalog.PLUGINS -> {
+                            val plugins = state.plugins.filter {
+                                pluginLabel(it).contains(query, true) || it.id?.contains(query, true) == true ||
+                                    it.source.target?.contains(query, true) == true || it.source.path?.contains(query, true) == true
+                            }
+                            if (state.loaded && !state.loading && plugins.isEmpty()) item("empty") { CatalogEmpty(query) }
+                            items(plugins) { plugin ->
+                                key(plugin.id, plugin.source.target, plugin.source.path) {
+                                    PluginCard(plugin, enabled = enabled, onUpdate = { onUpdate(plugin) })
+                                }
                             }
                         }
                     }

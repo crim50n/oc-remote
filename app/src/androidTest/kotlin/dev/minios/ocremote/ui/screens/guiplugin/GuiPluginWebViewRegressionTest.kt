@@ -12,6 +12,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -25,6 +26,7 @@ import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.minios.ocremote.BuildConfig
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.GuiPluginBundle
 import dev.minios.ocremote.data.api.GuiPluginSource
@@ -55,6 +57,8 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -128,20 +132,56 @@ class GuiPluginWebViewRegressionTest {
                 item.style.height = '24px';
                 const rect = root.getBoundingClientRect();
                 const center = rect.top + rect.height / 2;
-                const viewport = document.documentElement.clientHeight / 2;
-                const shortCentered = getComputedStyle(body).display === 'flex' &&
-                    getComputedStyle(body).justifyContent.includes('center') &&
-                    Math.abs(center - viewport) < 5;
+                const viewportHeight = document.documentElement.clientHeight;
+                const viewportCenter = viewportHeight / 2;
+                const { display, justifyContent, minHeight } = getComputedStyle(body);
+                const shortCentered = display === 'flex' && justifyContent.includes('center') &&
+                    Math.abs(center - viewportCenter) < 5;
                 item.style.height = '150vh';
                 const tallRect = root.getBoundingClientRect();
-                return shortCentered && tallRect.top >= -1 &&
-                    document.documentElement.scrollHeight > window.innerHeight;
+                const scrollHeight = document.documentElement.scrollHeight;
+                window.__geometryProbe = {
+                    display, justifyContent, minHeight, center, viewportCenter,
+                    tallHeight: tallRect.height, tallTop: tallRect.top,
+                    scrollHeight, innerHeight: window.innerHeight,
+                };
+                return shortCentered && tallRect.height > viewportHeight && tallRect.top >= -1 &&
+                    scrollHeight > window.innerHeight;
             })()
         """.trimIndent())
     }
 
     @Test
+    fun playRendersBundledPluginAndRejectsServerGuiRequests() {
+        assumeTrue("Play is the bundled-only distribution", BuildConfig.IS_PLAY)
+        val source = ServerSource()
+        val controller = serverController(source)
+        mountDialog(controller)
+        val bundled = captureWebView()
+        assertUsage(bundled, 140, 14, "Offline selected")
+        compose.onNodeWithText(compose.activity.getString(R.string.play_gui_bundled_only)).assertIsDisplayed()
+
+        // Even a connected controller that can open must not bypass the Play policy.
+        compose.runOnIdle {
+            controller.mode(true)
+            controller.refresh()
+            controller.load()
+        }
+        compose.waitForIdle()
+        for (action in listOf(R.string.gui_plugin_server, R.string.gui_plugin_catalog, R.string.gui_plugin_open)) {
+            compose.onNodeWithText(compose.activity.getString(action)).assertDoesNotExist()
+        }
+        assertFalse(controller.state.value.serverMode)
+        assertNull(controller.state.value.loaded)
+        assertTrue("Play must not read the server GUI catalog", source.catalogDirectories.isEmpty())
+        assertTrue("Play must not read a server GUI bundle", source.bundleIds.isEmpty())
+        assertSame(bundled, captureWebView())
+        assertUsage(bundled, 140, 14, "Offline selected")
+    }
+
+    @Test
     fun serverBundleExecutesSdkOptionsLiveSnapshotAndReloadsInOpaqueNetworkIsolatedRealm() {
+        assumeFalse("Server GUI is only available in Full", BuildConfig.IS_PLAY)
         val source = ServerSource()
         val controller = serverController(source)
         mountDialog(controller)
@@ -269,6 +309,7 @@ class GuiPluginWebViewRegressionTest {
 
     @Test
     fun serverUnknownModuleAndMainFailInActualEvaluatorWithoutPartialUiAndRecover() {
+        assumeFalse("Server GUI is only available in Full", BuildConfig.IS_PLAY)
         val source = ServerSource()
         val controller = serverController(source)
         mountDialog(controller)
@@ -303,6 +344,7 @@ class GuiPluginWebViewRegressionTest {
 
     @Test
     fun serverLateBundleAfterStopModeResetAndUnobservedConfigurationAbaCannotMount() {
+        assumeFalse("Server GUI is only available in Full", BuildConfig.IS_PLAY)
         val source = ServerSource()
         var configuration = 1L
         val controller = serverController(source) { configuration }
@@ -863,6 +905,7 @@ class GuiPluginWebViewRegressionTest {
         """.trimIndent()
 
         const val DIAGNOSTICS = "({url: location.href, origin: self.origin, probe: window.__networkProbe, " +
+            "geometry: window.__geometryProbe, " +
             "status: document.getElementById('status')?.outerHTML, " +
             "owner: window.OCPrototype?.inspect(), root: document.getElementById('root')?.textContent})"
 

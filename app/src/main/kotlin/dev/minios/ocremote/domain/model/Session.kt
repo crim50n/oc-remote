@@ -92,15 +92,3 @@ data class Session(
     val isVoiceReasoning: Boolean
         get() = metadata.ocRemoteVoiceReasoning
 }
-
-/**
- * Session with its current status and last message.
- */
-data class SessionWithStatus(
-    val session: Session,
-    val status: SessionStatus,
-    val lastMessageData: MessageWithParts? = null
-) {
-    val lastMessage: MessageWithParts?
-        get() = lastMessageData
-}

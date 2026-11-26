@@ -7,7 +7,6 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.PageTab
 import dev.minios.ocremote.data.repository.WorkspacePage
 import dev.minios.ocremote.data.repository.WorkspaceTab
-import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.domain.model.ServerConfig
 
 internal fun workspacePageIcon(page: WorkspacePage) = when (page) {
@@ -23,7 +22,8 @@ internal fun workspacePageIcon(page: WorkspacePage) = when (page) {
 }
 
 internal fun workspaceTabAvailable(tab: WorkspaceTab, servers: List<ServerConfig>): Boolean =
-    tab.serverId == null || servers.any { it.id == tab.serverId }
+    (!((tab as? PageTab)?.page?.serverScoped ?: true) && tab.serverId == null) ||
+        exactNavigationServer(servers, tab.serverId) != null
 
 private fun pageRouteName(page: WorkspacePage): String = when (page) {
     WorkspacePage.HOME -> Screen.Home.route
@@ -62,33 +62,33 @@ internal fun pageTabForEntry(entry: NavBackStackEntry?, servers: List<ServerConf
     val page = WorkspacePage.entries.firstOrNull { pageRouteName(it) == name } ?: return null
     val arguments = entry.arguments
     val serverId = if (page.serverScoped) {
-        arguments?.getString("serverId")?.takeIf { it.isNotBlank() }
-            ?: servers.firstOrNull { normalizeServerUrl(it.url) == normalizeServerUrl(arguments?.getString("serverUrl").orEmpty()) }?.id
+        exactNavigationServer(servers, arguments?.getString(ServerRouteArgument.SERVER_ID.key))?.id
             ?: return null
     } else null
-    val directory = if (page == WorkspacePage.FILES) arguments?.getString("directory").orEmpty() else ""
-    val filePath = if (page == WorkspacePage.FILES) arguments?.getString("filePath")?.takeIf { it.isNotBlank() } else null
+    val directory = if (page == WorkspacePage.FILES) arguments?.getString(ServerRouteArgument.DIRECTORY.key).orEmpty() else ""
+    val filePath = if (page == WorkspacePage.FILES)
+        arguments?.getString(ServerRouteArgument.FILE_PATH.key)?.takeIf { it.isNotBlank() } else null
     val fileName = filePath?.let { dev.minios.ocremote.data.api.parseServerFileLink(it)?.path }
         ?.replace('\\', '/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     val folderName = directory.replace('\\', '/').trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
     val title = if (page == WorkspacePage.FILES) fileName ?: folderName ?: context.getString(pageTitle(page))
         else context.getString(pageTitle(page))
-    val workspaceId = if (page == WorkspacePage.FILES) arguments?.getString("workspaceId")?.takeIf { it.isNotBlank() } else null
+    val workspaceId = if (page == WorkspacePage.FILES)
+        arguments?.getString(ServerRouteArgument.WORKSPACE_ID.key)?.takeIf { it.isNotBlank() } else null
     return PageTab(page, title, serverId, directory, filePath, workspaceId = workspaceId)
 }
 
-/** Resolve credentials at navigation time, never from persisted tab metadata. */
+/** A persisted page is restorable only while its exact saved server still exists. */
 internal fun workspacePageRoute(tab: PageTab, servers: List<ServerConfig>): String? {
     if (!tab.page.serverScoped) return pageRouteName(tab.page)
-    val server = servers.firstOrNull { it.id == tab.serverId } ?: return null
-    val password = server.password.orEmpty()
+    val serverId = exactNavigationServer(servers, tab.serverId)?.id ?: return null
     return when (tab.page) {
-        WorkspacePage.SESSIONS -> Screen.SessionList.createRoute(server.url, server.username, password, server.displayName, server.id)
-        WorkspacePage.SERVER_SETTINGS -> Screen.ServerSettings.createRoute(server.url, server.username, password, server.displayName, server.id)
-        WorkspacePage.PROVIDERS -> Screen.ServerProviders.createRoute(server.url, server.username, password, server.displayName, server.id)
-        WorkspacePage.MODELS -> Screen.ServerModelFilter.createRoute(server.url, server.username, password, server.displayName, server.id)
-        WorkspacePage.MCP -> Screen.ServerMcp.createRoute(server.url, server.username, password, server.displayName, server.id)
-        WorkspacePage.FILES -> Screen.WorkspaceFiles.createRoute(server.url, server.username, password, tab.directory, tab.filePath.orEmpty(), server.id, tab.workspaceId)
+        WorkspacePage.SESSIONS -> Screen.SessionList.createRoute(serverId)
+        WorkspacePage.SERVER_SETTINGS -> Screen.ServerSettings.createRoute(serverId)
+        WorkspacePage.PROVIDERS -> Screen.ServerProviders.createRoute(serverId)
+        WorkspacePage.MODELS -> Screen.ServerModelFilter.createRoute(serverId)
+        WorkspacePage.MCP -> Screen.ServerMcp.createRoute(serverId)
+        WorkspacePage.FILES -> Screen.WorkspaceFiles.createRoute(serverId, tab.directory, tab.filePath.orEmpty(), tab.workspaceId)
         else -> null
     }
 }

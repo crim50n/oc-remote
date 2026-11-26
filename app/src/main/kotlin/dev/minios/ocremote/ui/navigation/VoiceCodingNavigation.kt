@@ -2,7 +2,7 @@ package dev.minios.ocremote.ui.navigation
 
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
-import dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch
+import dev.minios.ocremote.domain.model.VoiceSessionLaunch
 import dev.minios.ocremote.ui.screens.server.voiceLaunchProblem
 
 internal sealed interface VoiceCodingNavigation {
@@ -21,6 +21,5 @@ internal fun voiceCodingNavigation(
     if (!targetCurrent || server == null || server.id != launch.serverId) return null
     if (voiceLaunchProblem(launch, sessions, launch.configurationRevision, launch.locationRevision) != null) return null
     if (previousMatches) return VoiceCodingNavigation.Pop
-    return VoiceCodingNavigation.Open(Screen.Chat.createRoute(
-        server.url, server.username, server.password.orEmpty(), server.displayName, server.id, launch.sessionId))
+    return VoiceCodingNavigation.Open(Screen.Chat.createRoute(server.id, launch.sessionId))
 }

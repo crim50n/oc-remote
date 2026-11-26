@@ -36,7 +36,7 @@ class ServerDialogHardwareSubmitTest {
         compose.setContent {
             MaterialTheme {
                 ServerDialog(
-                    server = if (editing) ServerConfig(id = "fixture", url = "http://before.example") else null,
+                    server = if (editing) ServerConfig(id = "fixture", url = "https://before.example") else null,
                     onDismiss = {},
                     onSave = { name, url, username, password, _ ->
                         if (!saving.value) {
@@ -50,7 +50,7 @@ class ServerDialogHardwareSubmitTest {
             }
         }
         field(R.string.server_name).performTextReplacement("Fixture")
-        field(R.string.server_url).performTextReplacement("fixture.example:4096")
+        field(R.string.server_url).performTextReplacement("https://fixture.example:4096")
         field(R.string.server_username).performTextReplacement("fixture-user")
         field(R.string.server_password).performTextReplacement("fixture-password")
         keys.focus(field(fieldId))
@@ -59,7 +59,7 @@ class ServerDialogHardwareSubmitTest {
         key(code, KeyEvent.ACTION_UP)
         compose.onNodeWithText(label(R.string.server_save)).assertIsNotEnabled().performClick()
         compose.runOnIdle {
-            assertEquals(listOf(listOf("Fixture", "http://fixture.example:4096", "fixture-user", "fixture-password")), saved)
+            assertEquals(listOf(listOf("Fixture", "https://fixture.example:4096", "fixture-user", "fixture-password")), saved)
         }
     }
 
@@ -83,13 +83,20 @@ class ServerDialogHardwareSubmitTest {
         compose.onNodeWithText(label(R.string.server_invalid_url)).assertIsDisplayed()
         compose.onNodeWithText(label(R.string.server_save)).assertIsEnabled()
         compose.runOnIdle { assertEquals(0, saved.size) }
-        field(R.string.server_url).performTextReplacement("retry.example:4096")
+        if (BuildConfig.IS_PLAY) {
+            field(R.string.server_url).performTextReplacement("http://retry.example:4096")
+            compose.onNodeWithText(label(R.string.server_save)).performClick()
+            compose.onNodeWithText(label(R.string.server_invalid_url)).performScrollTo().assertIsDisplayed()
+            compose.runOnIdle { assertEquals(0, saved.size) }
+        }
+        // Omitted schemes default to HTTP, allowed for an exact loopback host in both flavors.
+        field(R.string.server_url).performTextReplacement("127.0.0.1:4096")
         field(R.string.server_username).performTextReplacement("")
         keys.focus(field(R.string.server_username))
         key(KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.ACTION_DOWN)
         key(KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.ACTION_UP)
         compose.runOnIdle {
-            assertEquals(listOf(listOf("retry.example:4096", "http://retry.example:4096", "opencode")), saved)
+            assertEquals(listOf(listOf("127.0.0.1:4096", "http://127.0.0.1:4096", "opencode")), saved)
         }
     }
 
@@ -151,13 +158,14 @@ class ServerDialogHardwareSubmitTest {
                 }
             }
         }
-        field(R.string.server_url).performTextReplacement("retry.example:4096")
+        val retryUrl = "https://retry.example:4096"
+        field(R.string.server_url).performTextReplacement(retryUrl)
         field(R.string.server_password).performTextReplacement("retained-fixture-secret")
         compose.onNodeWithText(label(R.string.server_save)).performClick()
         compose.onNodeWithText(label(R.string.error_unknown)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Fixture credential-bearing error must not be displayed").assertDoesNotExist()
         compose.onNodeWithText(label(R.string.server_save)).assertIsEnabled()
-        keys.focus(field(R.string.server_url).assertTextContains("retry.example:4096"))
+        keys.focus(field(R.string.server_url).assertTextContains(retryUrl))
         key(KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.ACTION_DOWN)
         key(KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.ACTION_UP)
         compose.runOnIdle {

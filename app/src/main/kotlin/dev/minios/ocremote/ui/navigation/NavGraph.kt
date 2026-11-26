@@ -3,10 +3,7 @@ package dev.minios.ocremote.ui.navigation
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.ui.components.mirrorForRtl
 
-import android.net.Uri
-import android.content.Intent
 import dev.minios.ocremote.logging.AppLogger as Log
-import dev.minios.ocremote.BuildConfig
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
@@ -22,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -37,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -46,60 +41,33 @@ import dev.minios.ocremote.data.repository.SessionWorkspaceRepository
 import dev.minios.ocremote.data.repository.SessionTab
 import dev.minios.ocremote.data.repository.WorkspaceTab
 import dev.minios.ocremote.data.repository.PageTab
-import androidx.navigation.navArgument
 import dev.minios.ocremote.SessionDeepLink
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
-import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.data.repository.SettingsRepository
-import dev.minios.ocremote.data.voice.VoiceCallPhase
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionCategory
-import dev.minios.ocremote.ui.screens.chat.ChatScreen
-import dev.minios.ocremote.ui.screens.files.WorkspaceFilesScreen
 import dev.minios.ocremote.ui.screens.home.HomeScreen
-import dev.minios.ocremote.ui.screens.about.AboutScreen
-import dev.minios.ocremote.ui.screens.sessions.SessionListScreen
-import dev.minios.ocremote.ui.screens.sessions.CrossServerSessionsScreen
-import dev.minios.ocremote.ui.screens.settings.SettingsScreen
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppPickerItemShape
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
-import dev.minios.ocremote.ui.screens.settings.DiagnosticsScreen
-import dev.minios.ocremote.ui.screens.server.ServerModelFilterScreen
-import dev.minios.ocremote.ui.screens.server.ServerMcpScreen
-import dev.minios.ocremote.ui.screens.server.ServerProvidersScreen
-import dev.minios.ocremote.ui.screens.server.ServerSettingsScreen
 import dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay
-import dev.minios.ocremote.ui.screens.webview.WebViewScreen
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.*
 
 private const val TAG = "NavGraph"
 
-private data class NotificationWebNavigation(
-    val link: SessionWebLink,
-    val username: String,
-    val password: String,
-)
-
-/** The desktop Servers menu and fixed Home button share the same single-instance action. */
-internal fun androidx.navigation.NavHostController.openServersHome() {
-    navigate(Screen.Home.route) { popUpTo(Screen.Home.route); launchSingleTop = true }
-}
+// Older graph state contains credential arguments as well as incompatible destination IDs.
+private const val ID_ONLY_GRAPH_STATE_VERSION = "server-references-v1"
 
 internal fun connectedShareServers(
     servers: List<ServerConfig>,
@@ -194,7 +162,7 @@ internal fun buildSharePickerItems(
 fun NavGraph(
     deepLinkFlow: MutableSharedFlow<SessionDeepLink>,
     syncSettingsFlow: MutableSharedFlow<Unit>,
-    sharedAttachmentsFlow: SharedFlow<List<Uri>>,
+    sharedAttachmentsFlow: MutableSharedFlow<dev.minios.ocremote.SharedAttachmentIntent>,
     settingsRepository: SettingsRepository,
     serverRepository: ServerRepository,
     sessionWorkspace: SessionWorkspaceRepository,
@@ -209,8 +177,9 @@ fun NavGraph(
     voiceAppNavigation: dev.minios.ocremote.data.voice.VoiceAppNavigation? = null,
     voiceUserApproval: dev.minios.ocremote.data.voice.VoiceUserApproval? = null,
     voiceAssistantConfigured: Flow<Boolean>? = null,
+    onExternalIntentHandled: (String) -> Unit = {},
 ) {
-    val navController = rememberNavController()
+    val navController = key(ID_ONLY_GRAPH_STATE_VERSION) { rememberNavController() }
     val sessionFeatures = dev.minios.ocremote.ui.components.LocalSessionFeatures.current
     val context = LocalContext.current
     val navigationLifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -246,32 +215,25 @@ fun NavGraph(
     tabsVisibility.targetState = showTabs && sessionFeatures.tabs
     var showClosedTabs by remember { mutableStateOf(false) }
     var pendingTabAction by remember { mutableStateOf<Pair<String, SessionTabAction>?>(null) }
-    fun connectServer(serverId: String, serverName: String, serverUrl: String, username: String, password: String) {
-        val intent = Intent(context, OpenCodeConnectionService::class.java).apply {
-            putExtra("server_id", serverId)
-            putExtra("server_name", serverName)
-            putExtra("server_url", serverUrl)
-            putExtra("server_username", username)
-            putExtra("server_password", password)
-        }
-        ContextCompat.startForegroundService(context, intent)
+    fun connectServer(serverId: String) {
+        ContextCompat.startForegroundService(context, OpenCodeConnectionService.connectIntent(context, serverId))
     }
-    
-    // Use native UI by default (WebView is legacy)
-    val useNativeUi = true
-    
-    // Flow to tell the *existing* WebView to navigate to a new URL
-    // (used when deep-link arrives while WebView is already on screen)
-    val webViewNavigateFlow = remember { MutableSharedFlow<NotificationWebNavigation>(extraBufferCapacity = 1) }
 
     // ============ Share Target Picker state ============
-    var showSharePicker by remember { mutableStateOf(false) }
-    var pendingShareUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    // Target session that should receive the shared attachments (null = not yet chosen)
-    var pendingShareSessionId by remember { mutableStateOf<String?>(null) }
-    var pendingShareServerId by remember { mutableStateOf<String?>(null) }
-    var reopenSharePickerAfterConnect by remember { mutableStateOf(false) }
+    var showSharePicker by rememberSaveable { mutableStateOf(false) }
+    val shares = SharedDraftNavigation.remember()
+    val pendingShareUris = shares.delivery?.uris.orEmpty()
+    val pendingShareSessionId = shares.delivery?.sessionId
+    var reopenSharePickerAfterConnect by rememberSaveable { mutableStateOf(false) }
     var addServerRequest by remember { mutableIntStateOf(0) }
+    fun requestAddServer() {
+        addServerRequest++
+        navController.openServersHome()
+    }
+    fun openTabsOverlay() {
+        openSessionPicker = false
+        showTabs = true
+    }
     val sharePickerServers by serverRepository.servers.collectAsState(initial = emptyList())
     val sharePickerSessions by eventReducer.sessions.collectAsState()
     // Navigation changes the viewed session but must never mutate the current coding target or
@@ -282,13 +244,14 @@ fun NavGraph(
         Screen.Chat.routePattern -> dev.minios.ocremote.data.voice.VoiceAppPage.CHAT
         else -> dev.minios.ocremote.data.voice.VoiceAppPage.OTHER
     }
-    val activeServerId = currentEntry?.arguments?.getString("serverId").orEmpty()
-    val activeSessionId = currentEntry?.arguments?.getString("sessionId").orEmpty()
+    val activeServerId = currentEntry?.arguments?.getString(ServerRouteArgument.SERVER_ID.key).orEmpty()
+    val activeSessionId = currentEntry?.arguments?.getString(ServerRouteArgument.SESSION_ID.key).orEmpty()
+    val activeServer = exactNavigationServer(sharePickerServers, activeServerId)
     val observedSession = if (voicePage == dev.minios.ocremote.data.voice.VoiceAppPage.CHAT)
         sharePickerSessions.firstOrNull { it.id == activeSessionId &&
             (it.serverId == null || it.serverId == activeServerId) } else null
     val viewed = if (voicePage == dev.minios.ocremote.data.voice.VoiceAppPage.CHAT &&
-        activeServerId.isNotBlank() && activeSessionId.isNotBlank())
+        activeServer != null && activeSessionId.isNotBlank())
         dev.minios.ocremote.data.voice.VoiceViewedSession(
             activeServerId, activeSessionId,
             observedSession?.directory.orEmpty().filterNot(Char::isISOControl).take(4096),
@@ -327,42 +290,27 @@ fun NavGraph(
         }
     }
     val currentConnectedServerIds by rememberUpdatedState(connectedServerIds)
+    val currentConnectingServerIds by rememberUpdatedState(connectingServerIds)
 
     val currentPage = pageTabForEntry(currentEntry, sharePickerServers, context)
 
     fun chatTabKey(entry: androidx.navigation.NavBackStackEntry?): String? {
-        if (entry?.destination?.route?.startsWith("chat?") != true) return null
+        if (entry?.destination?.route != Screen.Chat.routePattern) return null
         val args = entry.arguments ?: return null
-        return args.getString("ownerTabKey")?.takeIf { it.isNotBlank() }
-            ?: "${args.getString("serverId")}:${args.getString("sessionId")}"
-    }
-
-    fun currentChildEntry(): androidx.navigation.NavBackStackEntry? = try {
-        navController.getBackStackEntry(Screen.Chat.routePattern)
-            .takeIf { !it.arguments?.getString("ownerTabKey").isNullOrBlank() }
-    } catch (_: IllegalArgumentException) {
-        null // No chat destination on the stack.
-    }
-
-    fun leaveChildSessions() {
-        // A file/settings page can cover a child chat. Browser-level switching discards
-        // that excursion too, while ordinary Back still walks the actual origin chain.
-        val child = currentChildEntry()
-        while (child != null && navController.currentBackStackEntry?.id != child.id) {
-            if (!navController.popBackStack()) break
-        }
-        while (!navController.currentBackStackEntry?.arguments?.getString("ownerTabKey").isNullOrBlank()) {
-            if (!navController.popBackStack()) break
-        }
+        val serverId = args.getString(ServerRouteArgument.SERVER_ID.key) ?: return null
+        val sessionId = args.getString(ServerRouteArgument.SESSION_ID.key) ?: return null
+        if (exactNavigationServer(sharePickerServers, serverId) == null || sessionId.isBlank()) return null
+        return args.getString(ServerRouteArgument.OWNER_TAB_KEY.key)?.takeIf { it.isNotBlank() }
+            ?: "$serverId:$sessionId"
     }
 
     fun activateTab(tab: WorkspaceTab) {
-        leaveChildSessions()
         if (tab is PageTab) {
             val route = workspacePageRoute(tab, sharePickerServers) ?: return
-            val server = sharePickerServers.firstOrNull { it.id == tab.serverId }
-            if (server != null && server.id !in connectedServerIds && server.id !in connectingServerIds) {
-                connectServer(server.id, server.displayName, server.url, server.username, server.password.orEmpty())
+            navController.leaveChildSessions()
+            val serverId = tab.serverId
+            if (serverId != null && serverId !in connectedServerIds && serverId !in connectingServerIds) {
+                connectServer(serverId)
             }
             if (pageTabForEntry(navController.currentBackStackEntry, sharePickerServers, context)?.key != tab.key) {
                 // Different page keys can share a route definition (e.g. two project folders).
@@ -374,16 +322,16 @@ fun NavGraph(
             return
         }
         tab as SessionTab
-        val server = sharePickerServers.firstOrNull { it.id == tab.serverId } ?: return
-        if (server.id !in connectedServerIds && server.id !in connectingServerIds) {
-            connectServer(server.id, server.displayName, server.url, server.username, server.password.orEmpty())
+        val serverId = exactNavigationServer(sharePickerServers, tab.serverId)?.id ?: return
+        navController.leaveChildSessions()
+        if (serverId !in connectedServerIds && serverId !in connectingServerIds) {
+            connectServer(serverId)
         }
-        val route = Screen.Chat.createRoute(server.url, server.username, server.password.orEmpty(),
-            server.displayName, server.id, tab.sessionId)
+        val route = Screen.Chat.createRoute(serverId, tab.sessionId)
         val entry = navController.currentBackStackEntry
-        if (entry?.destination?.route?.startsWith("chat?") == true) {
-            if (entry.arguments?.getString("serverId") == tab.serverId &&
-                entry.arguments?.getString("sessionId") == tab.sessionId) {
+        if (entry?.destination?.route == Screen.Chat.routePattern) {
+            if (entry.arguments?.getString(ServerRouteArgument.SERVER_ID.key) == serverId &&
+                entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key) == tab.sessionId) {
                 showTabs = false
                 return
             }
@@ -402,8 +350,8 @@ fun NavGraph(
 
     fun closeTabs(keys: Set<String>, keepSwitcher: Boolean = false, notify: Boolean = true) {
         if (keys.isEmpty()) return
-        val ownerClosed = currentChildEntry()?.arguments?.getString("ownerTabKey") in keys
-        if (ownerClosed) leaveChildSessions()
+        val ownerClosed = navController.currentChildEntry()?.arguments?.getString(ServerRouteArgument.OWNER_TAB_KEY.key) in keys
+        if (ownerClosed) navController.leaveChildSessions()
         val entry = navController.currentBackStackEntry
         val activeKey = pageTabForEntry(entry, sharePickerServers, context)?.key
             ?: chatTabKey(entry)
@@ -443,9 +391,10 @@ fun NavGraph(
             else -> {
                 val entry = navController.currentBackStackEntry
                 val displayedMenuKey = if (action == SessionTabAction.OPEN_MENU &&
-                    entry?.destination?.route?.startsWith("chat?") == true) {
-                    displayedSessionMenuKey(tab.key, entry.arguments?.getString("serverId"),
-                        entry.arguments?.getString("sessionId"), entry.arguments?.getString("ownerTabKey"))
+                    entry?.destination?.route == Screen.Chat.routePattern) {
+                    displayedSessionMenuKey(tab.key, entry.arguments?.getString(ServerRouteArgument.SERVER_ID.key),
+                        entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key),
+                        entry.arguments?.getString(ServerRouteArgument.OWNER_TAB_KEY.key))
                 } else null
                 if (displayedMenuKey != null) {
                     // Opening the current chat's menu must not activate its owner and pop children.
@@ -459,18 +408,18 @@ fun NavGraph(
         }
     }
 
-    LaunchedEffect(currentEntry, sessionFeatures.tabs) {
-        if (currentEntry?.destination?.route?.startsWith("chat?") != true) terminalModeActive = false
+    LaunchedEffect(currentEntry, sessionFeatures.tabs, activeServer?.id) {
+        if (currentEntry?.destination?.route != Screen.Chat.routePattern || activeServer == null) terminalModeActive = false
         if (!sessionFeatures.tabs) {
             showTabs = false
             return@LaunchedEffect
         }
         val entry = currentEntry ?: return@LaunchedEffect
-        if (!entry.arguments?.getString("ownerTabKey").isNullOrBlank()) return@LaunchedEffect
-        if (entry.destination.route?.startsWith("chat?") == true) {
-            val serverId = entry.arguments?.getString("serverId").orEmpty()
-            val sessionId = entry.arguments?.getString("sessionId").orEmpty()
-            if (serverId.isNotBlank() && sessionId.isNotBlank()) {
+        if (!entry.arguments?.getString(ServerRouteArgument.OWNER_TAB_KEY.key).isNullOrBlank()) return@LaunchedEffect
+        if (entry.destination.route == Screen.Chat.routePattern) {
+            val serverId = activeServer?.id ?: return@LaunchedEffect
+            val sessionId = entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key).orEmpty()
+            if (sessionId.isNotBlank()) {
                 sessionWorkspace.open(serverId, sessionId,
                     sharePickerSessions.firstOrNull { it.id == sessionId && it.serverId == serverId }?.title.orEmpty())
                 val retained = sessionWorkspace.tabs.filterIsInstance<SessionTab>().sortedByDescending { it.lastActive }
@@ -490,72 +439,31 @@ fun NavGraph(
         }
     }
 
-    @Composable
-    fun TabsOverlay() {
-    androidx.compose.animation.AnimatedVisibility(
-        visibleState = tabsVisibility,
-        modifier = Modifier.fillMaxSize(),
-        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
-            androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(220), initialScale = 0.97f),
-        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180)) +
-            androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(180), targetScale = 0.98f),
-    ) {
-        SessionTabsSheet(
-            tabs = openTabs.filterIsInstance<SessionTab>(),
-            servers = sharePickerServers,
-            sessions = sharePickerSessions,
-            statuses = sessionStatuses,
-            attentionSessionIds = attentionSessionKeys,
-            connectedServerIds = connectedServerIds,
-            activeKey = currentPage?.key ?: chatTabKey(currentEntry),
-            canUndo = workspace.closed.any { it.tab is SessionTab },
-            onSelect = { tab ->
-                insertionAnchor?.let { sessionWorkspace.openAfter(tab, it) }
-                insertionAnchor = null
-                activateTab(tab)
-            },
-            onClose = { tab -> closeTabs(setOf(tab.key), keepSwitcher = true, notify = false) },
-            onUndo = { restoreClosedTab(sessionsOnly = true) },
-            onMove = { tab, delta -> sessionWorkspace.moveSession(tab.key, delta) },
-            onAdd = {
-                showTabs = false
-                navController.navigate(Screen.Home.route) { popUpTo(Screen.Home.route); launchSingleTop = true }
-            },
-            onDismiss = { showTabs = false; insertionAnchor = null },
-            onOrder = sessionWorkspace::reorderSessions,
-            serverSessions = sharePickerServerSessions,
-            openSessionPicker = openSessionPicker,
-            onSessionPickerOpened = { openSessionPicker = false },
-            onPickerDismissed = { insertionAnchor = null },
-            onTabAction = ::tabAction,
-            onHistory = { showClosedTabs = true },
-        )
-    }
-    }
-
     // Listen for shared attachments
-    LaunchedEffect(Unit) {
-        sharedAttachmentsFlow.collect { uris ->
-            if (uris.isEmpty()) return@collect
-            Log.i(TAG, "Shared attachments received: ${uris.size} URIs")
-
-            // Store pending URIs (will be consumed by the target ChatScreen)
-            pendingShareUris = uris
-            pendingShareSessionId = null
-            pendingShareServerId = null
+    LaunchedEffect(sharedAttachmentsFlow) {
+        sharedAttachmentsFlow.collect { event ->
+            sharedAttachmentsFlow.resetReplayCache()
+            if (shares.delivery?.id == event.deliveryId) {
+                onExternalIntentHandled(event.deliveryId)
+                return@collect
+            }
+            shares.receive(event.uris, event.deliveryId)
+            onExternalIntentHandled(event.deliveryId)
+            if (shares.delivery?.id != event.deliveryId) return@collect
+            showSharePicker = false
             reopenSharePickerAfterConnect = false
 
             // If we're already in a ChatScreen, target the current session directly
             val currentRoute = navController.currentDestination?.route
-            if (currentRoute?.startsWith("chat") == true) {
+            if (currentRoute == Screen.Chat.routePattern) {
                 val currentSessionId = navController.currentBackStackEntry
-                    ?.arguments?.getString("sessionId")
+                    ?.arguments?.getString(ServerRouteArgument.SESSION_ID.key)
                 val currentServerId = navController.currentBackStackEntry
-                    ?.arguments?.getString("serverId")
-                if (currentSessionId != null && currentServerId in currentConnectedServerIds) {
-                    Log.i(TAG, "Already in ChatScreen for session $currentSessionId, targeting it directly")
-                    pendingShareSessionId = currentSessionId
-                    pendingShareServerId = currentServerId
+                    ?.arguments?.getString(ServerRouteArgument.SERVER_ID.key)
+                if (!currentSessionId.isNullOrBlank() && currentServerId != null &&
+                    currentServerId in currentConnectedServerIds &&
+                    exactNavigationServer(sharePickerServers, currentServerId) != null) {
+                    shares.select(currentServerId, currentSessionId)
                     return@collect
                 }
             }
@@ -605,35 +513,20 @@ fun NavGraph(
             onSelectSession = { server, session ->
                 showSharePicker = false
                 reopenSharePickerAfterConnect = false
-                pendingShareSessionId = session.id
-                pendingShareServerId = server.id
-                val route = Screen.Chat.createRoute(
-                    serverUrl = server.url,
-                    username = server.username,
-                    password = server.password ?: "",
-                    serverName = server.displayName,
-                    serverId = server.id,
-                    sessionId = session.id
-                )
+                shares.select(server.id, session.id)
+                val route = Screen.Chat.createRoute(server.id, session.id)
                 Log.i(TAG, "Share → navigating to session ${session.id} on ${server.displayName}")
-                leaveChildSessions()
-                if (navController.currentDestination?.route?.startsWith("chat?") == true) navController.popBackStack()
+                navController.leaveChildSessions()
+                if (navController.currentDestination?.route == Screen.Chat.routePattern) navController.popBackStack()
                 navController.navigate(route) { launchSingleTop = true }
             },
             onNewSession = { server ->
                 showSharePicker = false
                 reopenSharePickerAfterConnect = false
-                // Navigate to session list — user can create a new session there.
-                // Attachments remain pending and will be consumed when ChatScreen opens.
-                val route = Screen.SessionList.createRoute(
-                    serverUrl = server.url,
-                    username = server.username,
-                    password = server.password ?: "",
-                    serverName = server.displayName,
-                    serverId = server.id
-                )
+                val route = Screen.SessionList.createRoute(server.id)
                 Log.i(TAG, "Share → navigating to session list on ${server.displayName}")
                 navController.navigate(route) { launchSingleTop = true }
+                navController.currentBackStackEntry?.let { shares.select(server.id, creationEntryId = it.id) }
             },
             onManageServers = {
                 showSharePicker = false
@@ -647,83 +540,33 @@ fun NavGraph(
             onDismiss = {
                 showSharePicker = false
                 reopenSharePickerAfterConnect = false
-                pendingShareUris = emptyList()
+                shares.clear()
             }
         )
     }
 
-    // Listen for deep-link events from notification taps
-    LaunchedEffect(Unit) {
-        deepLinkFlow.collect { deepLink ->
-            // Consume the event so it's not replayed on recomposition
-            deepLinkFlow.resetReplayCache()
-            val currentRoute = navController.currentDestination?.route
-            val conn = dev.minios.ocremote.data.api.ServerConnection.from(
-                deepLink.serverUrl, deepLink.username, deepLink.password.ifEmpty { null })
-            val destination = notificationSessionDestination(useNativeUi, deepLink.serverUrl,
-                dev.minios.ocremote.data.api.ServerProtocolRegistry.knownProtocol(conn),
-                deepLink.sessionId, deepLink.sessionPath) ?: return@collect
-            // Notification taps keep their in-app destination, independent of the menu preference.
-            if (destination is NotificationSessionDestination.Native) {
-                // ---- Native UI path ----
-                val sessionId = destination.sessionId
+    val shareCreationEntry = shares.delivery?.creationEntryId
+    LaunchedEffect(shareCreationEntry, currentEntry?.id) {
+        val current = navController.currentBackStackEntry ?: return@LaunchedEffect
+        if (shareCreationEntry != null && current.id != shareCreationEntry) {
+            shares.delivery?.takeIf { it.creationEntryId == shareCreationEntry }?.let { shares.clear(it.id) }
+        }
+    }
 
-                leaveChildSessions()
-                // Navigate directly into the chat for this session
-                val route = Screen.Chat.createRoute(
-                    serverUrl = deepLink.serverUrl,
-                    username = deepLink.username,
-                    password = deepLink.password,
-                    serverName = deepLink.serverName,
-                    serverId = deepLink.serverId,
-                    sessionId = sessionId
-                )
-                val currentChatEntry = navController.currentBackStackEntry
-                val currentSessionId = currentChatEntry?.arguments?.getString("sessionId")
-
-                Log.i(
-                    TAG,
-                    "Deep-link → native Chat: targetSession=$sessionId currentSession=$currentSessionId"
-                )
-
-                if (currentChatEntry?.destination?.route?.startsWith("chat") == true && (currentSessionId != sessionId ||
-                        currentChatEntry.arguments?.getString("serverId") != deepLink.serverId ||
-                        currentChatEntry.arguments?.getString("serverUrl") != deepLink.serverUrl ||
-                        currentChatEntry.arguments?.getString("username") != deepLink.username ||
-                        currentChatEntry.arguments?.getString("password") != deepLink.password)) {
-                    // Replace current chat screen when switching sessions from notification.
-                    // launchSingleTop alone can keep the same top chat destination and skip
-                    // visible transition to a different session.
-                    navController.popBackStack()
-                    navController.navigate(route)
-                } else {
-                    navController.navigate(route) { launchSingleTop = true }
-                }
-            } else {
-                // ---- In-app WebView path ----
-                val webLink = (destination as NotificationSessionDestination.Web).link
-                val baseUrl = webLink.baseUrl
-                val initialPath = webLink.path
-                val isWebViewOnScreen = currentRoute?.startsWith("webview") == true
-                val currentArguments = navController.currentBackStackEntry?.arguments
-                if (isWebViewOnScreen && initialPath.isNotBlank() && notificationCanReuseWebView(
-                        currentArguments?.getString("serverUrl").orEmpty(),
-                        currentArguments?.getString("username").orEmpty(),
-                        currentArguments?.getString("password").orEmpty(),
-                        baseUrl, deepLink.username, deepLink.password)) {
-                    webViewNavigateFlow.tryEmit(NotificationWebNavigation(webLink, deepLink.username, deepLink.password))
-                } else {
-                    val route = Screen.WebView.createRoute(
-                        serverUrl = baseUrl,
-                        username = deepLink.username,
-                        password = deepLink.password,
-                        serverName = deepLink.serverName,
-                        initialPath = initialPath
-                    )
-                    // A different connection needs a fresh WebView/auth context, not top-entry reuse.
-                    navController.navigate(route)
-                }
-            }
+    SessionNotificationIngress(deepLinkFlow, serverRepository, onExternalIntentHandled) { target ->
+        // Notification taps always open native chat. The web preference belongs to the chat menu.
+        navController.leaveChildSessions()
+        val route = Screen.Chat.createRoute(target.serverId, target.sessionId)
+        val entry = navController.currentBackStackEntry
+        if (entry?.destination?.route == Screen.Chat.routePattern &&
+            (entry.arguments?.getString(ServerRouteArgument.SERVER_ID.key) != target.serverId ||
+                entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key) != target.sessionId)
+        ) {
+            // Different targets must not share a Chat ViewModel/SavedStateHandle.
+            navController.popBackStack()
+            navController.navigate(route)
+        } else {
+            navController.navigate(route) { launchSingleTop = true }
         }
     }
 
@@ -755,21 +598,20 @@ fun NavGraph(
             if (!voiceAppNavigation.isPending(command.id)) return@collect
             var opened = false
             try {
-                val server = serverRepository.servers.first().singleOrNull { it.id == command.serverId }
+                val server = exactNavigationServer(serverRepository.servers.first(), command.serverId)
                 val session = eventReducer.sessions.value.singleOrNull {
                     it.serverId == command.serverId && it.id == command.sessionId &&
                         !it.isArchived && !it.isVoiceReasoning && it.parentId == null
                 }
                 if (server != null && (session != null || command.verifiedRemoteRoot) &&
                     voiceAppNavigation.isPending(command.id)) {
-                    val route = Screen.Chat.createRoute(server.url, server.username,
-                        server.password.orEmpty(), server.displayName, server.id, command.sessionId)
-                    leaveChildSessions()
+                    val route = Screen.Chat.createRoute(server.id, command.sessionId)
+                    navController.leaveChildSessions()
                     navController.navigate(route)
                     val destination = navController.currentBackStackEntry
                     opened = destination?.destination?.route == Screen.Chat.routePattern &&
-                        destination.arguments?.getString("serverId") == server.id &&
-                        destination.arguments?.getString("sessionId") == command.sessionId
+                        destination.arguments?.getString(ServerRouteArgument.SERVER_ID.key) == server.id &&
+                        destination.arguments?.getString(ServerRouteArgument.SESSION_ID.key) == command.sessionId
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 voiceAppNavigation.acknowledge(command.id, false)
@@ -780,667 +622,211 @@ fun NavGraph(
             voiceAppNavigation.acknowledge(command.id, opened)
         }
     }
-    
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-    // Keep the desktop strip stable when the search field opens the soft keyboard.
-    val desktopTabs = maxWidth >= 840.dp
-    LaunchedEffect(currentPage, desktopTabs, sessionFeatures.tabs) {
-        if (desktopTabs && sessionFeatures.tabs && currentPage != null) sessionWorkspace.openPage(currentPage)
-    }
-    val sessionActive = currentEntry?.destination?.route?.startsWith("chat?") == true
-    val activeTabKey = currentPage?.key ?: chatTabKey(currentEntry)
-    val approval by voiceUserApproval?.pending?.collectAsState()
-        ?: remember { mutableStateOf(null) }
-    // The retained call owns media. The overlay only records the UI beneath its floating orb.
-    val ongoingCall = voiceCallRuntime?.state?.collectAsState()?.value
-    VoiceInAppOverlay(
-        snapshot = ongoingCall,
-        owners = voiceOwners,
-        enabled = currentEntry?.destination?.route != Screen.Voice.routePattern,
-        onOpen = { call -> openVoice(call.launch) },
-        onOpenIdle = { idle -> openVoice(idle.launch) },
-        confirmationPending = approval != null,
-    ) {
-    Row(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
-        if (!desktopTabs || !sessionFeatures.tabs || terminalModeActive || !event.isCtrlPressed || event.type != KeyEventType.KeyDown) false
-        else when (event.key) {
-            Key.Tab -> {
-                val available = openTabs.filter { workspaceTabAvailable(it, sharePickerServers) }
-                adjacentSessionTab(available, activeTabKey, event.isShiftPressed)?.let(::activateTab)
-                true
-            }
-            Key.W -> {
-                if (event.nativeKeyEvent.repeatCount == 0) openTabs.firstOrNull { it.key == activeTabKey }?.let { closeTabs(setOf(it.key)) }
-                true
-            }
-            Key.T -> if (event.isShiftPressed) { restoreClosedTab(); true } else false
-            else -> false
-        }
-    }) {
-    Column(Modifier.weight(1f).fillMaxHeight().then(if (desktopTabs) Modifier.statusBarsPadding() else Modifier)) {
-    if (desktopTabs) DesktopSessionTabs(
-        tabs = if (sessionFeatures.tabs) openTabs else emptyList(), servers = sharePickerServers, statuses = sessionStatuses,
-        attention = attentionSessionKeys, connected = connectedServerIds,
-        activeKey = activeTabKey, onSelect = ::activateTab, onClose = { closeTabs(setOf(it.key)) },
-        onOrder = sessionWorkspace::reorder,
-        onAdd = { insertionAnchor = null; openSessionPicker = true; showTabs = true },
-        onHistory = { showClosedTabs = true },
-        onMenu = { openTabs.firstOrNull { it.key == activeTabKey }?.let { tabAction(it, SessionTabAction.OPEN_MENU) } },
-        onTabAction = ::tabAction, canRestore = workspace.closed.isNotEmpty(), sessions = sharePickerSessions,
-        tabsEnabled = sessionFeatures.tabs, sessionActive = sessionActive,
-        homeActive = currentEntry?.destination?.route == Screen.Home.route,
-        onSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } },
-        onAbout = { navController.navigate(Screen.About.route) { launchSingleTop = true } },
-        onOpenVoice = { openVoice() },
-        onServers = { navController.openServersHome() },
-        onAddServer = {
-            addServerRequest++
-            navController.openServersHome()
-        },
-    )
-    NavHost(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-        navController = navController,
-        startDestination = Screen.Home.route
-    ) {
-        // ============ Home Screen ============
-        composable(Screen.UpdateDetails.route) {
-            dev.minios.ocremote.ui.screens.update.UpdateDetailsScreen(onNavigateBack = { navController.popBackStack() },
-                showTopBar = !desktopTabs || !sessionFeatures.tabs)
-        }
-        composable(Screen.Home.route) {
-            HomeScreen(
-                desktopMode = desktopTabs,
-                onOpenUpdateDetails = { navController.navigate(Screen.UpdateDetails.route) { launchSingleTop = true } },
-                onOpenVoice = { openVoice() },
-                openTabCount = openTabs.count { it is SessionTab },
-                onOpenTabs = { openSessionPicker = false; showTabs = true },
-                addServerRequest = addServerRequest,
-                onAddServerRequestHandled = { addServerRequest = 0 },
-                onNavigateToSessions = { serverUrl, username, password, serverName, serverId ->
-                    navController.navigate(
-                        Screen.SessionList.createRoute(serverUrl, username, password, serverName, serverId)
-                    )
-                },
-                onNavigateToCrossServerSessions = {
-                    navController.navigate(Screen.CrossServerSessions.route)
-                },
-                onNavigateToServerSettings = { serverUrl, username, password, serverName, serverId ->
-                    navController.navigate(
-                        Screen.ServerSettings.createRoute(serverUrl, username, password, serverName, serverId)
-                    )
-                },
-                onNavigateToSettings = {
-                    navController.navigate(Screen.Settings.route)
-                },
-                onNavigateToAbout = {
-                    navController.navigate(Screen.About.route)
-                }
-            )
-        }
 
-        composable(Screen.CrossServerSessions.route) {
-            CrossServerSessionsScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onOpenSession = { item ->
-                    navController.navigate(
-                        Screen.Chat.createRoute(
-                            serverUrl = item.server.url,
-                            username = item.server.username,
-                            password = item.server.password.orEmpty(),
-                            serverName = item.server.displayName,
-                            serverId = item.server.id,
-                            sessionId = item.session.id,
-                        ),
-                    )
-                },
-                onConnectServer = { server ->
-                    val intent = Intent(context, OpenCodeConnectionService::class.java).apply {
-                        putExtra("server_id", server.id)
-                        putExtra("server_name", server.name)
-                        putExtra("server_url", server.url)
-                        putExtra("server_username", server.username)
-                        putExtra("server_password", server.password)
-                    }
-                    ContextCompat.startForegroundService(context, intent)
-                },
-            )
+    NavigationWindow { desktopTabs ->
+        LaunchedEffect(currentPage, desktopTabs, sessionFeatures.tabs) {
+            if (desktopTabs && sessionFeatures.tabs && currentPage != null) sessionWorkspace.openPage(currentPage)
         }
-        
-        // ============ Settings Screen ============
-        composable(Screen.Settings.route) {
-            SettingsScreen(
-                showTopBar = !desktopTabs || !sessionFeatures.tabs,
-                onNavigateBack = {
-                    navController.popBackStack()
-                },
-                onNavigateToDiagnostics = { navController.navigate(Screen.Diagnostics.route) },
-                onNavigateToSync = { navController.navigate(Screen.SyncSettings.route) },
-                onNavigateToVoice = { openVoice(settingsOnly = true) },
-            )
-        }
-
-        composable(Screen.SyncSettings.route) {
-            dev.minios.ocremote.ui.screens.settings.SyncSettingsScreen(
-                showTopBar = !desktopTabs || !sessionFeatures.tabs,
-                onNavigateBack = { navController.popBackStack() },
-            )
-        }
-
-        composable(Screen.Diagnostics.route) {
-            DiagnosticsScreen(onNavigateBack = { navController.popBackStack() })
-        }
-
-        voiceDialogDestination { entry ->
-            dev.minios.ocremote.ui.screens.server.VoiceScreen(
-                settingsOnly = entry.arguments?.getBoolean("settingsOnly") == true,
-                callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
-                confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
-                onNavigateBack = { navController.popBackStack() },
-                onOpenSession = { launch ->
-                    val previous = navController.previousBackStackEntry
-                    val matchingChat = previous?.destination?.route == Screen.Chat.routePattern &&
-                        previous.arguments?.getString("serverId") == launch.serverId &&
-                        previous.arguments?.getString("sessionId") == launch.sessionId
-                    // VoiceScreen supplies only its retained guard's still-valid original launch.
-                    when (val destination = voiceCodingNavigation(launch,
-                        sharePickerServers.singleOrNull { it.id == launch.serverId },
-                        eventReducer.forServer(launch.serverId).sessions.value.map { it.copy(serverId = launch.serverId) },
-                        previousMatches = matchingChat, targetCurrent = true)) {
-                        VoiceCodingNavigation.Pop -> navController.popBackStack()
-                        is VoiceCodingNavigation.Open -> {
-                            navController.navigate(destination.route) { launchSingleTop = true }
-                            true
-                        }
-                        null -> false
-                    }
-                },
-            )
-        }
-
-        composable(
-            route = "server_settings?serverUrl={serverUrl}&username={username}&password={password}&serverName={serverName}&serverId={serverId}",
-            arguments = listOf(
-                navArgument("serverUrl") { type = NavType.StringType },
-                navArgument("username") { type = NavType.StringType },
-                navArgument("password") { type = NavType.StringType },
-                navArgument("serverName") { type = NavType.StringType },
-                navArgument("serverId") { type = NavType.StringType; defaultValue = "" },
-            )
+        val windowTabs = NavigationWindowTabs(
+            workspace = workspace,
+            servers = sharePickerServers,
+            sessions = sharePickerSessions,
+            statuses = sessionStatuses,
+            attention = attentionSessionKeys,
+            connected = connectedServerIds,
+            activeKey = currentPage?.key ?: chatTabKey(currentEntry),
+        )
+        val currentRoute = currentEntry?.destination?.route
+        val approval by voiceUserApproval?.pending?.collectAsState()
+            ?: remember { mutableStateOf(null) }
+        // The retained call owns media. The overlay only records the UI beneath its floating orb.
+        val ongoingCall = voiceCallRuntime?.state?.collectAsState()?.value
+        VoiceInAppOverlay(
+            snapshot = ongoingCall,
+            owners = voiceOwners,
+            enabled = currentRoute != Screen.Voice.routePattern,
+            onOpen = { call -> openVoice(call.launch) },
+            onOpenIdle = { idle -> openVoice(idle.launch) },
+            confirmationPending = approval != null,
         ) {
-            val serverUrl = it.arguments?.getString("serverUrl").orEmpty()
-            val username = it.arguments?.getString("username").orEmpty()
-            val password = it.arguments?.getString("password").orEmpty()
-            val serverName = it.arguments?.getString("serverName").orEmpty()
-            val serverId = it.arguments?.getString("serverId").orEmpty()
-            ServerSettingsScreen(
-                isServerConnected = serverId in connectedServerIds,
-                isServerConnecting = serverId in connectingServerIds,
-                onConnectServer = {
-                    connectServer(serverId, serverName, serverUrl, username, password)
-                },
-                onNavigateBack = { navController.popBackStack() },
-                onOpenProviders = {
-                    navController.navigate(
-                        Screen.ServerProviders.createRoute(
-                            serverUrl = serverUrl,
-                            username = username,
-                            password = password,
-                            serverName = serverName,
-                            serverId = serverId
-                        )
-                    )
-                },
-                onOpenModels = {
-                    navController.navigate(
-                        Screen.ServerModelFilter.createRoute(
-                            serverUrl = serverUrl,
-                            username = username,
-                            password = password,
-                            serverName = serverName,
-                            serverId = serverId
-                        )
-                    )
-                },
-                onOpenMcp = {
-                    navController.navigate(
-                        Screen.ServerMcp.createRoute(
-                            serverUrl = serverUrl,
-                            username = username,
-                            password = password,
-                            serverName = serverName,
-                            serverId = serverId,
-                        )
-                    )
-                }
-            )
-        }
-
-        composable(
-            route = "server_providers?serverUrl={serverUrl}&username={username}&password={password}&serverName={serverName}&serverId={serverId}",
-            arguments = listOf(
-                navArgument("serverUrl") { type = NavType.StringType },
-                navArgument("username") { type = NavType.StringType },
-                navArgument("password") { type = NavType.StringType },
-                navArgument("serverName") { type = NavType.StringType },
-                navArgument("serverId") { type = NavType.StringType; defaultValue = "" },
-            )
-        ) { backStackEntry ->
-            val serverUrl = backStackEntry.arguments?.getString("serverUrl").orEmpty()
-            val username = backStackEntry.arguments?.getString("username").orEmpty()
-            val password = backStackEntry.arguments?.getString("password").orEmpty()
-            val serverName = backStackEntry.arguments?.getString("serverName").orEmpty()
-            val serverId = backStackEntry.arguments?.getString("serverId").orEmpty()
-            ServerProvidersScreen(
-                isServerConnected = serverId in connectedServerIds,
-                isServerConnecting = serverId in connectingServerIds,
-                onConnectServer = {
-                    connectServer(serverId, serverName, serverUrl, username, password)
-                },
-                onNavigateBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(
-            route = "server_model_filter?serverUrl={serverUrl}&username={username}&password={password}&serverName={serverName}&serverId={serverId}",
-            arguments = listOf(
-                navArgument("serverUrl") { type = NavType.StringType },
-                navArgument("username") { type = NavType.StringType },
-                navArgument("password") { type = NavType.StringType },
-                navArgument("serverName") { type = NavType.StringType },
-                navArgument("serverId") { type = NavType.StringType },
-            )
-        ) { backStackEntry ->
-            val serverUrl = backStackEntry.arguments?.getString("serverUrl").orEmpty()
-            val username = backStackEntry.arguments?.getString("username").orEmpty()
-            val password = backStackEntry.arguments?.getString("password").orEmpty()
-            val serverName = backStackEntry.arguments?.getString("serverName").orEmpty()
-            val serverId = backStackEntry.arguments?.getString("serverId").orEmpty()
-            ServerModelFilterScreen(
-                isServerConnected = serverId in connectedServerIds,
-                isServerConnecting = serverId in connectingServerIds,
-                onConnectServer = {
-                    connectServer(serverId, serverName, serverUrl, username, password)
-                },
-                onNavigateBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(
-            route = "server_mcp?serverUrl={serverUrl}&username={username}&password={password}&serverName={serverName}&serverId={serverId}",
-            arguments = listOf(
-                navArgument("serverUrl") { type = NavType.StringType },
-                navArgument("username") { type = NavType.StringType },
-                navArgument("password") { type = NavType.StringType },
-                navArgument("serverName") { type = NavType.StringType },
-                navArgument("serverId") { type = NavType.StringType },
-            )
-        ) { backStackEntry ->
-            val serverUrl = backStackEntry.arguments?.getString("serverUrl").orEmpty()
-            val username = backStackEntry.arguments?.getString("username").orEmpty()
-            val password = backStackEntry.arguments?.getString("password").orEmpty()
-            val serverName = backStackEntry.arguments?.getString("serverName").orEmpty()
-            val serverId = backStackEntry.arguments?.getString("serverId").orEmpty()
-            ServerMcpScreen(
-                isServerConnected = serverId in connectedServerIds,
-                isServerConnecting = serverId in connectingServerIds,
-                onConnectServer = {
-                    connectServer(serverId, serverName, serverUrl, username, password)
-                },
-                onNavigateBack = { navController.popBackStack() },
-            )
-        }
-
-        // ============ About Screen ============
-        composable(Screen.About.route) {
-            AboutScreen(
-                showTopBar = !desktopTabs || !sessionFeatures.tabs,
-                onOpenUpdateDetails = { navController.navigate(Screen.UpdateDetails.route) { launchSingleTop = true } },
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-        
-        // ============ WebView Screen (legacy) ============
-        composable(
-            route = "webview?serverUrl={serverUrl}&username={username}&password={password}&serverName={serverName}&initialPath={initialPath}",
-            arguments = listOf(
-                navArgument("serverUrl") { 
-                    type = NavType.StringType
-                    nullable = false
-                },
-                navArgument("username") { 
-                    type = NavType.StringType
-                    nullable = false
-                },
-                navArgument("password") { 
-                    type = NavType.StringType
-                    nullable = false
-                },
-                navArgument("serverName") { 
-                    type = NavType.StringType
-                    nullable = false
-                },
-                navArgument("initialPath") {
-                    type = NavType.StringType
-                    defaultValue = ""
-                }
-            )
-        ) { backStackEntry ->
-            val serverUrl = backStackEntry.arguments?.getString("serverUrl").orEmpty()
-            val username = backStackEntry.arguments?.getString("username").orEmpty()
-            val password = backStackEntry.arguments?.getString("password").orEmpty()
-            val serverName = backStackEntry.arguments?.getString("serverName").orEmpty()
-            val initialPath = backStackEntry.arguments?.getString("initialPath").orEmpty()
-            val resolvedServer = sharePickerServers.firstOrNull {
-                notificationCanReuseWebView(it.url, it.username, it.password.orEmpty(), serverUrl, username, password)
-            }
-            val effectiveServerId = resolvedServer?.id.orEmpty()
-            // Covered/transitioning WebViews may still collect; each receives only its own context.
-            val navigation = remember(serverUrl, username, password) {
-                webViewNavigateFlow.filter {
-                    notificationCanReuseWebView(serverUrl, username, password,
-                        it.link.baseUrl, it.username, it.password)
-                }.map { it.link.url }
-            }
-            
-            WebViewScreen(
-                serverUrl = serverUrl,
-                username = username,
-                password = password,
-                serverName = serverName,
-                isServerConnected = effectiveServerId in connectedServerIds,
-                isServerConnecting = effectiveServerId in connectingServerIds,
-                canConnectServer = resolvedServer?.id?.isNotBlank() == true,
-                onConnectServer = {
-                    resolvedServer?.takeIf { it.id.isNotBlank() }?.let { server ->
-                        connectServer(server.id, server.displayName, server.url, server.username, server.password.orEmpty())
+            NavigationWindowContent(
+                nav = navController,
+                desktopTabs = desktopTabs,
+                tabsEnabled = sessionFeatures.tabs,
+                terminalModeActive = terminalModeActive,
+                tabs = windowTabs,
+                sessionActive = currentRoute == Screen.Chat.routePattern && activeServer != null,
+                homeActive = currentRoute == Screen.Home.route,
+                onSelect = ::activateTab,
+                onClose = { closeTabs(setOf(it.key)) },
+                onRestore = { restoreClosedTab() },
+                onOrder = sessionWorkspace::reorder,
+                onAdd = { insertionAnchor = null; openSessionPicker = true; showTabs = true },
+                onHistory = { showClosedTabs = true },
+                onTabAction = ::tabAction,
+                onOpenVoice = { openVoice() },
+                onAddServer = ::requestAddServer,
+            ) { hostModifier ->
+                NavHost(
+                    modifier = hostModifier,
+                    navController = navController,
+                    startDestination = Screen.Home.route,
+                ) {
+                    val savedServers = serverRepository.servers
+                    globalSettingsDestinations(navController, showTopBar = { !desktopTabs || !sessionFeatures.tabs }) {
+                        openVoice(settingsOnly = true)
                     }
-                },
-                initialPath = initialPath,
-                navigateUrlFlow = navigation,
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-        
-        // ============ Session List Screen (native) ============
-        composable(
-            route = "sessions?serverUrl={serverUrl}&username={username}&password={password}&serverName={serverName}&serverId={serverId}",
-            arguments = listOf(
-                navArgument("serverUrl") { type = NavType.StringType },
-                navArgument("username") { type = NavType.StringType },
-                navArgument("password") { type = NavType.StringType },
-                navArgument("serverName") { type = NavType.StringType },
-                navArgument("serverId") { type = NavType.StringType }
-            )
-        ) { backStackEntry ->
-            val serverUrl = backStackEntry.arguments?.getString("serverUrl").orEmpty()
-            val username = backStackEntry.arguments?.getString("username").orEmpty()
-            val password = backStackEntry.arguments?.getString("password").orEmpty()
-            val serverName = backStackEntry.arguments?.getString("serverName").orEmpty()
-            val serverId = backStackEntry.arguments?.getString("serverId").orEmpty()
-
-            SessionListScreen(
-                isServerConnected = serverId in connectedServerIds,
-                isServerConnecting = serverId in connectingServerIds,
-                onConnectServer = {
-                    connectServer(serverId, serverName, serverUrl, username, password)
-                },
-                onNavigateToChat = { sessionId, openTerminal ->
-                    navController.navigate(
-                        Screen.Chat.createRoute(
-                            serverUrl = serverUrl,
-                            username = username,
-                            password = password,
-                            serverName = serverName,
-                            serverId = serverId,
-                            sessionId = sessionId,
-                            openTerminal = openTerminal
+                    composable(Screen.Home.route) {
+                        HomeScreen(
+                            desktopMode = desktopTabs,
+                            onOpenUpdateDetails = {
+                                navController.navigate(Screen.UpdateDetails.route) { launchSingleTop = true }
+                            },
+                            onOpenVoice = { openVoice() },
+                            openTabCount = openTabs.count { it is SessionTab },
+                            onOpenTabs = ::openTabsOverlay,
+                            addServerRequest = addServerRequest,
+                            onAddServerRequestHandled = { addServerRequest = 0 },
+                            onNavigateToSessions = { serverId ->
+                                navController.navigate(Screen.SessionList.createRoute(serverId))
+                            },
+                            onNavigateToCrossServerSessions = { navController.navigate(Screen.CrossServerSessions.route) },
+                            onNavigateToServerSettings = { serverId ->
+                                navController.navigate(Screen.ServerSettings.createRoute(serverId))
+                            },
+                            onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                            onNavigateToAbout = { navController.navigate(Screen.About.route) },
                         )
-                    )
-                },
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-        
-        // ============ Chat Screen (native) ============
-        composable(
-            route = Screen.Chat.routePattern,
-            arguments = listOf(
-                navArgument("serverUrl") { type = NavType.StringType },
-                navArgument("username") { type = NavType.StringType },
-                navArgument("password") { type = NavType.StringType },
-                navArgument("serverName") { type = NavType.StringType },
-                navArgument("serverId") { type = NavType.StringType },
-                navArgument("sessionId") { type = NavType.StringType },
-                navArgument("openTerminal") { type = NavType.BoolType; defaultValue = false },
-                navArgument("ownerTabKey") { type = NavType.StringType; defaultValue = "" },
-            )
-        ) { backStackEntry ->
-            val serverUrl = backStackEntry.arguments?.getString("serverUrl").orEmpty()
-            val username = backStackEntry.arguments?.getString("username").orEmpty()
-            val password = backStackEntry.arguments?.getString("password").orEmpty()
-            val serverName = backStackEntry.arguments?.getString("serverName").orEmpty()
-            val serverId = backStackEntry.arguments?.getString("serverId").orEmpty()
-            val sessionId = backStackEntry.arguments?.getString("sessionId").orEmpty()
-            val openTerminal = backStackEntry.arguments?.getBoolean("openTerminal") ?: false
-
-            // Only pass shared attachments to the targeted session, then clear them
-            val attachmentsForThisSession = if (pendingShareSessionId == sessionId && pendingShareServerId == serverId && pendingShareUris.isNotEmpty()) {
-                pendingShareUris
-            } else {
-                emptyList()
-            }
-            
-            val chatViewModel: dev.minios.ocremote.ui.screens.chat.ChatViewModel =
-                androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
-            val readUiState by chatViewModel.uiState.collectAsState()
-            val readHistoryLoaded by chatViewModel.historyLoaded.collectAsState()
-            val activeVoiceCall = remember(voiceCallRuntime) {
-                voiceCallRuntime?.state?.map { it != null && it.status.phase != VoiceCallPhase.STOPPING }
-                    ?.distinctUntilChanged()
-            }?.collectAsState(initial = false)?.value == true
-            val voiceConfigured = voiceAssistantConfigured?.collectAsState(initial = false)?.value == true
-            val readSession = sharePickerSessions.singleOrNull {
-                it.serverId == serverId && it.id == sessionId && it.parentId == null &&
-                    !it.isArchived && !it.isVoiceReasoning
-            }
-            LaunchedEffect(navigationForeground, currentEntry?.id, readHistoryLoaded,
-                readUiState.sessionLoaded, readUiState.isLoading, readUiState.error, readSession?.time,
-                serverId in connectedServerIds) {
-                if (navigationForeground && navController.currentBackStackEntry?.id == backStackEntry.id &&
-                    serverId in connectedServerIds && readHistoryLoaded && readUiState.sessionLoaded &&
-                    !readUiState.isLoading && readUiState.error == null && readSession != null) {
-                    withFrameNanos { }
-                    if (navigationForeground && navController.currentBackStackEntry?.id == backStackEntry.id)
-                        settingsRepository.markSessionRead(serverId, sessionId,
-                            readSession.time.created, readSession.time.updated)
-                }
-            }
-
-            ChatScreen(
-                viewModel = chatViewModel,
-                requestedTabAction = pendingTabAction?.takeIf { it.first == "$serverId:$sessionId" }?.second,
-                onTabActionHandled = { if (pendingTabAction?.first == "$serverId:$sessionId") pendingTabAction = null },
-                onOpenAppSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } },
-                voiceAssistantAvailable = activeVoiceCall || voiceConfigured,
-                onVoiceControl = { target ->
-                    if (navController.currentBackStackEntry?.id == backStackEntry.id)
-                        openVoice(target)
-                },
-                onOpenServers = { navController.navigate(Screen.Home.route) { popUpTo(Screen.Home.route); launchSingleTop = true } },
-                onOpenAbout = { navController.navigate(Screen.About.route) { launchSingleTop = true } },
-                onAddServer = {
-                    addServerRequest++
-                    navController.navigate(Screen.Home.route) { popUpTo(Screen.Home.route); launchSingleTop = true }
-                },
-                desktopTabsVisible = desktopTabs,
-                onTerminalFocusChange = {
-                    if (navController.currentBackStackEntry?.id == backStackEntry.id) terminalModeActive = it
-                },
-                tabsOverlayVisible = tabsVisibility.currentState || tabsVisibility.targetState,
-                openTabCount = openTabs.count { it is SessionTab },
-                onOpenTabs = { openSessionPicker = false; showTabs = true },
-                onNavigateBack = {
-                    navController.popBackStack()
-                },
-                onNavigateToSession = { newSessionId ->
-                    leaveChildSessions()
-                    val route = Screen.Chat.createRoute(
-                        serverUrl = serverUrl,
-                        username = username,
-                        password = password,
-                        serverName = serverName,
-                        serverId = serverId,
-                        sessionId = newSessionId
-                    )
-                    navController.popBackStack()
-                    navController.navigate(route)
-                },
-                onOpenFork = { newSessionId ->
-                    navController.openForkSession(backStackEntry, newSessionId)
-                },
-                onNavigateToChildSession = { childSessionId ->
-                    if (navController.currentBackStackEntry?.id != backStackEntry.id || childSessionId == sessionId) return@ChatScreen
-                    navController.navigate(
-                        Screen.Chat.createRoute(
-                            serverUrl = serverUrl,
-                            username = username,
-                            password = password,
-                            serverName = serverName,
-                            serverId = serverId,
-                            sessionId = childSessionId,
-                            ownerTabKey = chatTabKey(backStackEntry),
-                        ),
-                    )
-                },
-                onOpenInWebView = { webBaseUrl, sessionPath ->
-                    val route = Screen.WebView.createRoute(
-                        serverUrl = webBaseUrl,
-                        username = username,
-                        password = password,
-                        serverName = serverName,
-                        initialPath = sessionPath
-                    )
-                    navController.navigate(route) { launchSingleTop = true }
-                },
-                onOpenWorkspace = { directory, workspaceId ->
-                    navController.navigate(
-                        Screen.WorkspaceFiles.createRoute(
-                            serverUrl = serverUrl,
-                            username = username,
-                            password = password,
-                            directory = directory,
-                            serverId = serverId,
-                            workspaceId = workspaceId,
-                        ),
-                    ) { launchSingleTop = true }
-                },
-                onOpenServerFile = { directory, href, workspaceId ->
-                    navController.openWorkspaceLink(backStackEntry, directory, href, workspaceId)
-                },
-                onManageModels = {
-                    navController.navigate(
-                        Screen.ServerModelFilter.createRoute(
-                            serverUrl = serverUrl,
-                            username = username,
-                            password = password,
-                            serverName = serverName,
-                            serverId = serverId,
-                        ),
-                    )
-                },
-                initialSharedAttachments = attachmentsForThisSession,
-                onSharedAttachmentsConsumed = {
-                    pendingShareUris = emptyList()
-                    pendingShareSessionId = null
-                    pendingShareServerId = null
-                },
-                startInTerminalMode = openTerminal,
-                isServerConnected = serverId in connectedServerIds,
-                isServerConnecting = serverId in connectingServerIds,
-                onConnectServer = {
-                    connectServer(serverId, serverName, serverUrl, username, password)
-                },
-            )
-        }
-
-        composable(
-            route = Screen.WorkspaceFiles.routePattern,
-            arguments = listOf(
-                navArgument("serverUrl") { type = NavType.StringType },
-                navArgument("username") { type = NavType.StringType },
-                navArgument("password") { type = NavType.StringType },
-                navArgument("directory") { type = NavType.StringType },
-                navArgument("filePath") { type = NavType.StringType; defaultValue = "" },
-                navArgument("serverId") { type = NavType.StringType; defaultValue = "" },
-                navArgument("workspaceId") { type = NavType.StringType; defaultValue = "" },
-            ),
-        ) { backStackEntry ->
-            val serverUrl = backStackEntry.arguments?.getString("serverUrl").orEmpty()
-            val username = backStackEntry.arguments?.getString("username").orEmpty()
-            val password = backStackEntry.arguments?.getString("password").orEmpty()
-            val binding = dev.minios.ocremote.ui.screens.files.workspaceFileServerBinding(
-                sharePickerServers,
-                backStackEntry.arguments?.getString("serverId").orEmpty(),
-                dev.minios.ocremote.data.api.ServerConnection.from(serverUrl, username.ifBlank { "opencode" }, password.ifEmpty { null }),
-                connectedServerIds, connectingServerIds,
-            )
-            WorkspaceFilesScreen(
-                isServerConnected = binding.connected,
-                isServerConnecting = binding.connecting,
-                onConnectServer = {
-                    binding.server?.let { server ->
-                        connectServer(server.id, server.displayName, server.url, server.username, server.password.orEmpty())
                     }
+                    voiceDialogDestination { entry ->
+                        dev.minios.ocremote.ui.screens.server.VoiceScreen(
+                            settingsOnly = entry.arguments?.getBoolean("settingsOnly") == true,
+                            callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
+                            confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenSession = { launch ->
+                                val previous = navController.previousBackStackEntry
+                                val matchingChat = previous?.destination?.route == Screen.Chat.routePattern &&
+                                    previous.arguments?.getString(ServerRouteArgument.SERVER_ID.key) == launch.serverId &&
+                                    previous.arguments?.getString(ServerRouteArgument.SESSION_ID.key) == launch.sessionId
+                                // VoiceScreen supplies only its retained guard's still-valid original launch.
+                                when (val destination = voiceCodingNavigation(
+                                    launch,
+                                    exactNavigationServer(sharePickerServers, launch.serverId),
+                                    eventReducer.forServer(launch.serverId).sessions.value.map {
+                                        it.copy(serverId = launch.serverId)
+                                    },
+                                    previousMatches = matchingChat,
+                                    targetCurrent = true,
+                                )) {
+                                    VoiceCodingNavigation.Pop -> navController.popBackStack()
+                                    is VoiceCodingNavigation.Open -> {
+                                        navController.navigate(destination.route) { launchSingleTop = true }
+                                        true
+                                    }
+                                    null -> false
+                                }
+                            },
+                        )
+                    }
+                    serverSettingsDestinations(
+                        navController, savedServers,
+                        isConnected = { it in currentConnectedServerIds },
+                        isConnecting = { it in currentConnectingServerIds },
+                        connect = ::connectServer,
+                    )
+                    sessionDestinations(
+                        nav = navController,
+                        savedServers = savedServers,
+                        isConnected = { it in currentConnectedServerIds },
+                        isConnecting = { it in currentConnectingServerIds },
+                        connect = ::connectServer,
+                        shares = shares,
+                        settings = settingsRepository,
+                        sessions = { sharePickerSessions },
+                        isForeground = { navigationForeground },
+                        currentEntryId = { currentEntry?.id },
+                        ownerTabKey = ::chatTabKey,
+                        voiceCallRuntime = voiceCallRuntime,
+                        voiceAssistantConfigured = voiceAssistantConfigured,
+                        openVoice = { openVoice(it) },
+                        chrome = SessionChatChrome(
+                            desktopTabs = desktopTabs,
+                            tabsOverlayVisible = { tabsVisibility.currentState || tabsVisibility.targetState },
+                            openTabCount = { openTabs.count { it is SessionTab } },
+                            requestedTabAction = { key -> pendingTabAction?.takeIf { it.first == key }?.second },
+                            onTabActionHandled = { key ->
+                                if (pendingTabAction?.first == key) pendingTabAction = null
+                            },
+                            onTerminalFocusChange = { terminalModeActive = it },
+                            onOpenTabs = ::openTabsOverlay,
+                            onAddServer = ::requestAddServer,
+                        ),
+                        onWebOpeningFailed = {
+                            navigationScope.launch { desktopSnackbar.showSnackbar(context.getString(R.string.web_opening_failed)) }
+                        },
+                    )
+                }
+            }
+            CompactTabsOverlay(
+                visibleState = tabsVisibility,
+                tabs = windowTabs,
+                serverSessions = sharePickerServerSessions,
+                sessionWorkspace = sessionWorkspace,
+                openSessionPicker = openSessionPicker,
+                onSelect = { tab ->
+                    insertionAnchor?.let { sessionWorkspace.openAfter(tab, it) }
+                    insertionAnchor = null
+                    activateTab(tab)
                 },
-                onNavigateBack = { navController.popBackStack() },
+                onClose = { tab -> closeTabs(setOf(tab.key), keepSwitcher = true, notify = false) },
+                onUndo = { restoreClosedTab(sessionsOnly = true) },
+                onAdd = { showTabs = false; navController.openServersHome() },
+                onDismiss = { showTabs = false; insertionAnchor = null },
+                onSessionPickerOpened = { openSessionPicker = false },
+                onPickerDismissed = { insertionAnchor = null },
+                onTabAction = ::tabAction,
+                onHistory = { showClosedTabs = true },
             )
         }
-    }
-    }
-    }
-    TabsOverlay()
-    }
-    val createdMessageNotice = voiceAppNavigation?.createdMessageNotice?.collectAsState()?.value
-    LaunchedEffect(createdMessageNotice?.id, navigationForeground) {
-        val notice = createdMessageNotice ?: return@LaunchedEffect
-        if (!navigationForeground) return@LaunchedEffect
-        val message = if (notice.recovery == dev.minios.ocremote.data.voice.VoiceCreatedMessageRecovery.NOT_SUBMITTED)
-            R.string.voice_created_message_not_submitted else R.string.voice_created_message_unconfirmed
-        val selected = desktopSnackbar.showSnackbar(context.getString(message), context.getString(R.string.open),
-            duration = SnackbarDuration.Long)
-        voiceAppNavigation?.acknowledgeCreatedMessageNotice(notice.id)
-        if (selected == SnackbarResult.ActionPerformed)
-            voiceAppNavigation?.open(notice.serverId, notice.sessionId, verifiedRemoteRoot = true)
-    }
-    val sessionDraft = voiceAppNavigation?.draft?.collectAsState()?.value
-    sessionDraft?.let { draft ->
-        dev.minios.ocremote.ui.screens.server.VoiceSessionDraftDialog(
-            draft = draft,
-            serverName = sharePickerServers.singleOrNull { it.id == draft.serverId }?.displayName ?: draft.serverId,
-            onShown = { voiceAppNavigation?.draftShown(draft.id) },
-            onDismiss = { voiceAppNavigation?.dismissDraft(draft.id) },
-            onSubmit = { title, text ->
-                navigationScope.launch { voiceAppNavigation?.submitDraft(draft.id, title, text) }
-            })
-    }
-    // Permission/form replies requested by a voice model are gated by a real visible
-    // app confirmation. The model has no path to complete this approval without UI input.
-    approval?.let { request ->
-        dev.minios.ocremote.ui.screens.server.VoiceApprovalDialog(request) { allowed ->
-            voiceUserApproval?.complete(request.id, allowed)
+        val createdMessageNotice = voiceAppNavigation?.createdMessageNotice?.collectAsState()?.value
+        LaunchedEffect(createdMessageNotice?.id, navigationForeground) {
+            val notice = createdMessageNotice ?: return@LaunchedEffect
+            if (!navigationForeground) return@LaunchedEffect
+            val message = if (notice.recovery == dev.minios.ocremote.data.voice.VoiceCreatedMessageRecovery.NOT_SUBMITTED)
+                R.string.voice_created_message_not_submitted else R.string.voice_created_message_unconfirmed
+            val selected = desktopSnackbar.showSnackbar(context.getString(message), context.getString(R.string.open),
+                duration = SnackbarDuration.Long)
+            voiceAppNavigation?.acknowledgeCreatedMessageNotice(notice.id)
+            if (selected == SnackbarResult.ActionPerformed)
+                voiceAppNavigation?.open(notice.serverId, notice.sessionId, verifiedRemoteRoot = true)
         }
-    }
-    if (showClosedTabs) ClosedTabsDialog(if (desktopTabs) workspace.closed else workspace.closed.filter { it.tab is SessionTab }, sharePickerServers,
-        onRestore = { showClosedTabs = false; restoreClosedTab(it) }, onDismiss = { showClosedTabs = false })
-    dev.minios.ocremote.ui.components.AppSnackbarHost(desktopSnackbar,
-        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = 560.dp))
+        val sessionDraft = voiceAppNavigation?.draft?.collectAsState()?.value
+        sessionDraft?.let { draft ->
+            dev.minios.ocremote.ui.screens.server.VoiceSessionDraftDialog(
+                draft = draft,
+                serverName = sharePickerServers.singleOrNull { it.id == draft.serverId }?.displayName ?: draft.serverId,
+                onShown = { voiceAppNavigation?.draftShown(draft.id) },
+                onDismiss = { voiceAppNavigation?.dismissDraft(draft.id) },
+                onSubmit = { title, text ->
+                    navigationScope.launch { voiceAppNavigation?.submitDraft(draft.id, title, text) }
+                })
+        }
+        // Permission/form replies requested by a voice model are gated by a real visible
+        // app confirmation. The model has no path to complete this approval without UI input.
+        approval?.let { request ->
+            dev.minios.ocremote.ui.screens.server.VoiceApprovalDialog(request) { allowed ->
+                voiceUserApproval?.complete(request.id, allowed)
+            }
+        }
+        NavigationWindowFeedback(
+            desktopTabs = desktopTabs,
+            tabs = windowTabs,
+            showClosedTabs = showClosedTabs,
+            onRestore = { showClosedTabs = false; restoreClosedTab(it) },
+            onDismiss = { showClosedTabs = false },
+            snackbar = desktopSnackbar,
+        )
     }
 }
 

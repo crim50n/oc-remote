@@ -10,8 +10,10 @@ import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.ServerHealth
+import dev.minios.ocremote.domain.model.hasSameConnectionIdentity
 import dev.minios.ocremote.data.sync.SyncServer
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -22,6 +24,8 @@ import javax.inject.Singleton
 
 private const val TAG = "ServerRepository"
 private const val SERVERS_KEY = "servers"
+
+internal class StaleServerProfileException : IllegalStateException("The saved server profile changed")
 
 internal fun normalizeServerUrl(url: String): String = url.trim().trimEnd('/')
 
@@ -225,14 +229,14 @@ class ServerRepository @Inject constructor(
      * Get all saved servers as Flow
      */
     val servers: Flow<List<ServerConfig>> = dataStore.data.map { preferences ->
-        val serversJson = preferences[serversKey] ?: "[]"
-        try {
-            json.decodeFromString<List<ServerConfig>>(serversJson)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to decode servers", e)
-            emptyList()
-        }
-    }
+        val observed = readServers(preferences)
+        if (observed.none { it.localConnectionRevision.isNullOrBlank() }) observed
+        else readServers(dataStore.edit { latest ->
+            // Initialize legacy profiles using the transaction's snapshot, not the stale emission.
+            val current = readServers(latest)
+            if (current.any { it.localConnectionRevision.isNullOrBlank() }) writeServers(latest, current, current)
+        })
+    }.distinctUntilChanged()
     
     /**
      * Get all servers (alias for servers Flow)
@@ -260,32 +264,28 @@ class ServerRepository @Inject constructor(
             lastConnected = null,
             isHealthy = false
         )
-        
+        lateinit var added: ServerConfig
         dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences) + server)
+            val current = readServers(preferences)
+            added = writeServers(preferences, current, current + server).last()
         }
-        
-        return server
+        return added
     }
     
-    /**
-     * Update a server
-     */
-    suspend fun updateServer(server: ServerConfig) {
+    /** The revision is captured when editing starts, never refreshed at save time. */
+    suspend fun updateServer(server: ServerConfig, expectedRevision: String?): ServerConfig {
         dev.minios.ocremote.distribution.DistributionPolicy.requireTransport(server.url)
+        lateinit var saved: ServerConfig
         dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences).map {
-                if (it.id == server.id) server else it
-            })
+            val current = readServers(preferences)
+            val match = current.withIndex().singleOrNull { it.value.id == server.id }
+            if (match == null || expectedRevision.isNullOrBlank() ||
+                match.value.localConnectionRevision != expectedRevision
+            ) throw StaleServerProfileException()
+            val updated = current.toMutableList().apply { this[match.index] = server }
+            saved = writeServers(preferences, current, updated)[match.index]
         }
-    }
-
-    suspend fun setAutoConnect(serverId: String, autoConnect: Boolean) {
-        dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences).map { server ->
-                if (server.id == serverId) server.copy(autoConnect = autoConnect) else server
-            })
-        }
+        return saved
     }
 
     suspend fun setServerOrder(expectedServerIds: List<String>, orderedServerIds: List<String>) {
@@ -297,7 +297,7 @@ class ServerRepository @Inject constructor(
                 orderedServerIds = orderedServerIds,
             )
             if (reordered != current) {
-                preferences[serversKey] = json.encodeToString(reordered)
+                writeServers(preferences, current, reordered)
             }
         }
     }
@@ -307,7 +307,8 @@ class ServerRepository @Inject constructor(
      */
     suspend fun deleteServer(serverId: String) {
         dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences).filter { it.id != serverId })
+            val current = readServers(preferences)
+            writeServers(preferences, current, current.filter { it.id != serverId })
         }
     }
     
@@ -315,66 +316,58 @@ class ServerRepository @Inject constructor(
      * Check server health
      */
     suspend fun checkHealth(server: ServerConfig): Result<ServerHealth> {
-        return try {
+        val current = getServer(server.id)
+        if (current == null || !current.matchesHealthTarget(server)) {
+            return Result.failure(StaleServerProfileException())
+        }
+        val result = try {
             val conn = ServerConnection.from(server.url, server.username, server.password)
-            val health = api.getHealth(conn)
-            
-            // Update server health status
-            updateHealthIfCurrent(server, health.healthy)
-            
-            Result.success(health)
+            Result.success(api.getHealth(conn))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Server health check failed", e)
-            
-            // Mark as unhealthy
-            updateHealthIfCurrent(server, false)
-            
-            Result.failure(e)
+            Result.failure<ServerHealth>(e)
         }
+        return if (updateHealthIfCurrent(server, result.getOrNull()?.healthy == true)) result
+        else Result.failure(StaleServerProfileException())
     }
 
-    private suspend fun updateHealthIfCurrent(checked: ServerConfig, healthy: Boolean) {
-        val connection = ServerConnection.from(checked.url, checked.username, checked.password)
+    private fun ServerConfig.matchesHealthTarget(checked: ServerConfig): Boolean =
+        !checked.localConnectionRevision.isNullOrBlank() &&
+            localConnectionRevision == checked.localConnectionRevision && hasSameConnectionIdentity(checked)
+
+    private suspend fun updateHealthIfCurrent(checked: ServerConfig, healthy: Boolean): Boolean {
+        var updated = false
         dataStore.edit { preferences ->
-            preferences[serversKey] = json.encodeToString(readServers(preferences).map { current ->
-                if (current.id == checked.id && ServerConnection.from(current.url, current.username, current.password) == connection)
-                    current.copy(isHealthy = healthy, lastConnected = if (healthy) System.currentTimeMillis() else current.lastConnected)
-                else current
-            })
+            val servers = readServers(preferences)
+            val match = servers.withIndex().singleOrNull { it.value.id == checked.id } ?: return@edit
+            val current = match.value
+            if (!current.matchesHealthTarget(checked)) return@edit
+            val checkedServers = servers.toMutableList().apply {
+                this[match.index] = current.copy(
+                    isHealthy = healthy,
+                    lastConnected = if (healthy) System.currentTimeMillis() else current.lastConnected,
+                )
+            }
+            writeServers(preferences, servers, checkedServers)
+            updated = true
         }
-    }
-    
-    /**
-     * Check server health (alias returning boolean)
-     */
-    suspend fun checkServerHealth(server: ServerConfig): Boolean {
-        return checkHealth(server).getOrNull()?.healthy == true
+        return updated
     }
     
     /**
      * Get server by ID
      */
     suspend fun getServer(serverId: String): ServerConfig? {
-        return servers.firstOrNull()?.find { it.id == serverId }
+        if (serverId.isBlank()) return null
+        return servers.firstOrNull()?.singleOrNull { it.id == serverId }
     }
-
-    suspend fun syncServersSnapshot(): List<SyncServer> = portableSyncServers(servers.firstOrNull() ?: emptyList())
 
     internal fun syncServersSnapshotFrom(preferences: Preferences): List<SyncServer> =
         portableSyncServers(readServers(preferences))
 
     internal fun serverConfigsFrom(preferences: Preferences): List<ServerConfig> = readServers(preferences)
-
-    /** Merges by normalized URL, intentionally retaining no remote runtime fields. */
-    suspend fun importSyncServers(remote: List<SyncServer>, passwords: Map<String, String>): Map<String, String> {
-        var mapping = emptyMap<String, String>()
-        dataStore.edit { preferences ->
-            mapping = importSyncServersTo(preferences, remote, passwords)
-        }
-        return mapping
-    }
 
     suspend fun upsertLocalServer(
         url: String,
@@ -385,23 +378,27 @@ class ServerRepository @Inject constructor(
     ): LocalServerUpsertResult {
         lateinit var result: LocalServerUpsertResult
         dataStore.edit { preferences ->
+            val current = readServers(preferences)
             if (preserveExisting) {
-                readServers(preferences).firstOrNull {
+                current.firstOrNull {
                     normalizeServerUrl(it.url) == normalizeServerUrl(url)
                 }?.let { existing ->
-                    result = LocalServerUpsertResult(existing, emptyList())
+                    val persisted = if (existing.localConnectionRevision.isNullOrBlank()) {
+                        writeServers(preferences, current, current)[current.indexOf(existing)]
+                    } else existing
+                    result = LocalServerUpsertResult(persisted, emptyList())
                     return@edit
                 }
             }
             val (servers, upsert) = upsertLocalServerConfig(
-                current = readServers(preferences),
+                current = current,
                 localUrl = url,
                 username = username,
                 password = password,
                 defaultName = defaultName,
             )
-            preferences[serversKey] = json.encodeToString(servers)
-            result = upsert
+            val written = writeServers(preferences, current, servers)
+            result = upsert.copy(server = written[servers.indexOf(upsert.server)])
         }
         return result
     }
@@ -411,8 +408,9 @@ class ServerRepository @Inject constructor(
         remote: List<SyncServer>,
         passwords: Map<String, String>,
     ): Map<String, String> {
-        val result = mergeSyncServers(readServers(preferences), remote, passwords)
-        preferences[serversKey] = json.encodeToString(result.servers)
+        val current = readServers(preferences)
+        val result = mergeSyncServers(current, remote, passwords)
+        writeServers(preferences, current, result.servers)
         return result.idMapping
     }
 
@@ -422,16 +420,37 @@ class ServerRepository @Inject constructor(
         passwords: Map<String, String>,
         passwordsAuthoritative: Boolean,
     ): Map<String, String> {
-        val result = replaceSyncServers(readServers(preferences), remote, passwords, passwordsAuthoritative)
-        preferences[serversKey] = json.encodeToString(result.servers)
+        val current = readServers(preferences)
+        val result = replaceSyncServers(current, remote, passwords, passwordsAuthoritative)
+        writeServers(preferences, current, result.servers)
         return result.idMapping
     }
     
-    // ============ Private ============
-    
+    /** All writers, including sync, stamp the new profiles in the same DataStore transaction. */
+    private fun writeServers(
+        preferences: MutablePreferences,
+        current: List<ServerConfig>,
+        updated: List<ServerConfig>,
+    ): List<ServerConfig> {
+        val byId = current.groupBy(ServerConfig::id)
+        val updatedCounts = updated.groupingBy(ServerConfig::id).eachCount()
+        val revised = updated.map { server ->
+            val oldRevision = byId[server.id]?.singleOrNull()
+                ?.takeIf { updatedCounts[server.id] == 1 && server.hasSameConnectionIdentity(it) }
+                ?.localConnectionRevision?.takeIf { it.isNotBlank() }
+            server.copy(localConnectionRevision = oldRevision ?: UUID.randomUUID().toString())
+        }
+        if (revised != current) preferences[serversKey] = json.encodeToString(revised)
+        return revised
+    }
+
     private fun readServers(preferences: Preferences): List<ServerConfig> {
-        return preferences[serversKey]?.let { encoded ->
-            runCatching { json.decodeFromString<List<ServerConfig>>(encoded) }.getOrDefault(emptyList())
-        }.orEmpty()
+        val encoded = preferences[serversKey] ?: return emptyList()
+        return try {
+            json.decodeFromString<List<ServerConfig>>(encoded)
+        } catch (e: kotlinx.serialization.SerializationException) {
+            Log.e(TAG, "Failed to decode servers", e)
+            emptyList()
+        }
     }
 }

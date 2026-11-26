@@ -2,6 +2,7 @@ package dev.minios.ocremote.voice
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -34,8 +35,12 @@ class VoiceBackgroundCallTest {
     private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).use {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText()
     }
-    private suspend fun waitUntil(predicate: () -> Boolean) = withTimeout(15_000) {
-        while (!predicate()) delay(50)
+    private suspend fun waitUntil(stage: String, predicate: () -> Boolean) {
+        val reached = withTimeoutOrNull(15_000) {
+            while (!predicate()) delay(50)
+            true
+        }
+        assertTrue("Timed out waiting for $stage", reached == true)
     }
 
     @Test fun realMicrophoneServiceSurvivesStoppedUiRecreationAndScreenOffAndNotificationEndsIt(): Unit = runBlocking {
@@ -52,14 +57,26 @@ class VoiceBackgroundCallTest {
         val ready = CompletableDeferred<Unit>()
         val power = context.getSystemService(android.os.PowerManager::class.java)
         val notifications = context.getSystemService(NotificationManager::class.java)
-        fun notification(): Notification? = notifications.activeNotifications
-            .singleOrNull { it.id == VoiceCallNotifications.NOTIFICATION_ID }?.notification
+        fun notification(): Notification? = notifications.activeNotifications.singleOrNull {
+            // Completed downloads can have the same numeric notification ID under a file tag.
+            it.id == VoiceCallNotifications.NOTIFICATION_ID && it.tag == null &&
+                it.notification.channelId == VoiceCallNotifications.CHANNEL
+        }?.notification
         val scenario = ActivityScenario.launch(MainActivity::class.java)
+        val collidingTag = "voice-test-tagged-download"
         var work: Deferred<Unit>? = null
         var callId: String? = null
         try {
             scenario.moveToState(Lifecycle.State.RESUMED)
             withContext(Dispatchers.Main.immediate) { check(runtime.state.value == null) }
+            notifications.createNotificationChannel(
+                NotificationChannel(collidingTag, "Voice test fixture", NotificationManager.IMPORTANCE_LOW),
+            )
+            notifications.notify(collidingTag, VoiceCallNotifications.NOTIFICATION_ID,
+                Notification.Builder(context, collidingTag).setSmallIcon(android.R.drawable.stat_sys_download_done).build())
+            waitUntil("the tagged download fixture") {
+                notifications.activeNotifications.any { it.tag == collidingTag }
+            }
             work = scope.async {
                 runtime.run(VoiceSessionLaunch("fixture", "fixture-session", "/fixture", null, 1, 0,
                     sessionCreatedAt = 1, sessionProjectId = "fixture"), status, {}, { muted ->
@@ -71,7 +88,7 @@ class VoiceBackgroundCallTest {
                     }
                     try {
                         focus.acquire(false)
-                    focus.awaitInitialRoute()
+                        focus.awaitInitialRoute()
                         withContext(Dispatchers.IO) {
                             val size = maxOf(4096, AudioRecord.getMinBufferSize(16000,
                                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT))
@@ -101,7 +118,8 @@ class VoiceBackgroundCallTest {
             }
             work!!.invokeOnCompletion { failure -> if (failure != null) ready.completeExceptionally(failure) }
             withTimeout(15_000) { ready.await() }
-            waitUntil { samples.get() >= 1600 && notification() != null }
+            waitUntil("first microphone samples") { samples.get() >= 1600 }
+            waitUntil("the voice call notification") { notification() != null }
             callId = runtime.state.value!!.id
             suspend fun stillCapturing(stage: String) {
                 val before = samples.get()
@@ -120,14 +138,14 @@ class VoiceBackgroundCallTest {
             scenario.recreate()
             stillCapturing("Activity recreation")
             shell("input keyevent 3")
-            waitUntil { scenario.state == Lifecycle.State.CREATED }
+            waitUntil("Home") { scenario.state == Lifecycle.State.CREATED }
             stillCapturing("Home / another window")
             shell("input keyevent 223")
-            waitUntil { !power.isInteractive }
+            waitUntil("screen off") { !power.isInteractive }
             stillCapturing("screen off")
             shell("input keyevent 224")
             shell("wm dismiss-keyguard")
-            waitUntil { power.isInteractive }
+            waitUntil("screen unlock") { power.isInteractive }
             stillCapturing("screen unlock")
             // Return through the actual call notification PendingIntent, not the launcher.
             // The process-owned call and its target must remain identical.
@@ -141,32 +159,36 @@ class VoiceBackgroundCallTest {
                         android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
                 }.toBundle() else null
             notification()!!.contentIntent.send(context, 0, null, null, null, null, options)
-            waitUntil { scenario.state == Lifecycle.State.RESUMED }
+            waitUntil("return through the call notification") { scenario.state == Lifecycle.State.RESUMED }
             assertEquals("Notification returned to the same call", originalCall, runtime.state.value!!.id)
             stillCapturing("return through notification")
 
             // Re-entering through the same ongoing notification a second time should neither
             // create new media nor release the original microphone foreground service.
             shell("input keyevent 3")
-            waitUntil { scenario.state == Lifecycle.State.CREATED }
+            waitUntil("second Home") { scenario.state == Lifecycle.State.CREATED }
             stillCapturing("second Home before notification")
             notification()!!.contentIntent.send(context, 0, null, null, null, null, options)
-            waitUntil { scenario.state == Lifecycle.State.RESUMED }
+            waitUntil("second notification entry") { scenario.state == Lifecycle.State.RESUMED }
             assertEquals("Repeated notification retained call identity", originalCall, runtime.state.value!!.id)
             stillCapturing("second notification entry")
 
             val muteLabel = context.getString(R.string.voice_mute)
             val mute = notification()!!.actions.single { it.title.toString() == muteLabel }.actionIntent
             mute.send()
-            waitUntil { runtime.state.value?.status?.muted == true }
+            waitUntil("notification mute") { runtime.state.value?.status?.muted == true }
             mute.send() // A stale notification action must not accidentally unmute.
             delay(200)
             assertTrue(runtime.state.value!!.status.muted)
             val unmuteLabel = context.getString(R.string.voice_unmute)
-            waitUntil { notification()?.actions?.any { it.title.toString() == unmuteLabel } == true }
+            waitUntil("notification Unmute action") {
+                notification()?.actions?.any { it.title.toString() == unmuteLabel } == true
+            }
             val end = notification()!!.actions.filter { it.title.toString() != unmuteLabel }.single().actionIntent
             end.send()
-            waitUntil { runtime.state.value == null && released.get() && notification() == null }
+            waitUntil("call release and notification removal") {
+                runtime.state.value == null && released.get() && notification() == null
+            }
             withContext(Dispatchers.Main.immediate) { assertFalse(runtime.hasForegroundLease) }
             assertTrue(work!!.isCancelled)
         } finally {
@@ -175,6 +197,8 @@ class VoiceBackgroundCallTest {
             withContext(Dispatchers.Main.immediate) { callId?.let(runtime::end) }
             withTimeoutOrNull(10_000) { work?.cancelAndJoin() }
             scope.cancel()
+            notifications.cancel(collidingTag, VoiceCallNotifications.NOTIFICATION_ID)
+            notifications.deleteNotificationChannel(collidingTag)
             scenario.close()
         }
     }

@@ -326,10 +326,9 @@ class WorkspaceLinkResolverTest {
                 val connections = ServerConnectionStateRepository().apply {
                     updateConfigurations(listOf(server)); updateConnectedServerIds(setOf(server.id))
                 }
-                val model = WorkspaceFilesViewModel(SavedStateHandle(mapOf("serverUrl" to server.url,
-                    "serverId" to server.id, "directory" to "/project", "filePath" to "docs")),
-                    api, settings, connections, repository, ServerEventStore(scope), context,
-                    fixtureFileTransfers(context, api, connections, scope))
+                val model = WorkspaceFilesViewModel(SavedStateHandle(mapOf("serverId" to server.id,
+                    "directory" to "/project", "filePath" to "docs")), api, settings, connections,
+                    ServerEventStore(scope), context, fixtureFileTransfers(context, api, connections, scope), server)
                 store.put("files", model)
                 suspend fun until(condition: () -> Boolean) = withTimeout(5_000) {
                     while (!condition()) { main.scheduler.runCurrent(); delay(5) }

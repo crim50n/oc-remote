@@ -448,7 +448,8 @@ class DurableDownloadManagerTest {
         val admissions = AtomicInteger()
         suspend fun start() { server = servers.addServer(endpoint.url); configure(server) }
         suspend fun configure(value: ServerConfig) {
-            servers.updateServer(value)
+            val current = requireNotNull(servers.getServer(value.id))
+            servers.updateServer(value, expectedRevision = current.localConnectionRevision)
             connections.updateConfigurations(servers.servers.first())
             connections.updateConnectedServerIds(setOf(server.id))
         }

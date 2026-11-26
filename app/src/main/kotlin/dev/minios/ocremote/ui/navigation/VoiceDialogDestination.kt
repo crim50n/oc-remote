@@ -10,7 +10,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.dialog
 import androidx.navigation.navArgument
 import dev.minios.ocremote.data.voice.VoiceCallSnapshot
-import dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch
+import dev.minios.ocremote.domain.model.VoiceSessionLaunch
 import dev.minios.ocremote.ui.screens.server.VoiceIdleInAppPresentation
 
 /** Existing calls and minimized drafts reopen their captured launch, including a global null launch. */

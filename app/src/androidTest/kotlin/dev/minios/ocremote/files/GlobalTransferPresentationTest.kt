@@ -375,9 +375,13 @@ class GlobalTransferPresentationTest {
             assertEquals(id, f.catalogueEntries().single().id)
             f.recreate()
             compose.runOnIdle { current.value = f.manager }
+            assertTrue(f.manager.downloads.value.any { it.id == id && it.available })
             compose.onNodeWithText("retry.conf").assertIsDisplayed()
             compose.onNodeWithText(text(R.string.global_transfers_dismiss)).performClick()
-            compose.waitUntil(10_000) { f.manager.downloads.value.isEmpty() }
+            compose.waitUntil(10_000) {
+                f.manager.downloads.value.isEmpty() &&
+                    compose.onAllNodesWithText("retry.conf").fetchSemanticsNodes().isEmpty()
+            }
             compose.onNodeWithText("retry.conf").assertDoesNotExist()
             assertTrue(f.catalogueEntries().isEmpty())
             assertArrayEquals(payload, resolver.openInputStream(uri)!!.use { it.readBytes() })

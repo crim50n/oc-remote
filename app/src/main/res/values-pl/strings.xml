@@ -633,8 +633,8 @@ Tokeny: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_webdav_password">Hasło WebDAV</string>
     <string name="sync_credential_saved_hint">Pozostaw puste, aby zachować bezpiecznie przechowywaną wartość</string>
     <string name="sync_open_gist">Otwórz Gist</string>
-    <string name="sync_encrypted_passwords">Synchronizuj hasła serwera</string>
-    <string name="sync_encrypted_passwords_desc">Szyfruj hasła osobnym hasłem przed wysłaniem</string>
+    <string name="sync_encrypted_passwords">Synchronizuj hasła serwera i klucze API</string>
+    <string name="sync_encrypted_passwords_desc">Zaszyfruj hasła serwera i klucze API zapisane w tej aplikacji osobnym hasłem przed wysłaniem</string>
     <string name="sync_passphrase">Hasło szyfrujące</string>
     <string name="sync_passphrase_desc">Wymagane na każdym urządzeniu; nigdy nie jest przesyłane</string>
     <string name="sync_automatic">Automatyczna synchronizacja</string>
@@ -652,7 +652,7 @@ Tokeny: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_save_and_sync">Zapisz i synchronizuj</string>
     <string name="sync_now">Synchronizuj teraz</string>
     <string name="sync_disconnect">Odłącz synchronizację</string>
-    <string name="sync_privacy_notice">Wiadomości, wersje robocze, logi, tokeny dostawców, lokalne dane uwierzytelniające oraz dane do synchronizacji nigdy nie są przesyłane. Hasła serwera są uwzględniane tylko przy włączonej szyfrowanej synchronizacji haseł.</string>
+    <string name="sync_privacy_notice">Hasła serwera i klucze API zapisane w OC Remote są uwzględniane tylko przy synchronizacji zaszyfrowanych danych logowania. Wiadomości, wersje robocze, logi, tokeny logowania do konta, dane logowania do środowiska lokalnego oraz dane synchronizacji nigdy nie są wysyłane.</string>
     <string name="sync_credential_stored">Zapisano bezpiecznie; wprowadź nową wartość, aby ją zastąpić</string>
     <string name="sync_credential_stored_short">Zapisano bezpiecznie</string>
     <string name="sync_choose_version">Wybierz wersję synchronizacji</string>
@@ -733,8 +733,8 @@ Tokeny: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_conflict_item_counts">%1$s: lokalnie %2$d · zdalnie %3$d</string>
     <string name="settings_hide_tool_details">Ukryj szczegóły narzędzia</string>
     <string name="settings_hide_tool_details_desc">Pokaż tylko nagłówki narzędzi, aby zmniejszyć użycie pamięci</string>
-    <string name="sync_conflict_area_passwords">Zaszyfrowane hasła</string>
-    <string name="sync_conflict_passwords_hidden">Zaszyfrowane wartości haseł są porównywane, ale pozostają ukryte.</string>
+    <string name="sync_conflict_area_passwords">Zaszyfrowane dane logowania</string>
+    <string name="sync_conflict_passwords_hidden">Wartości haseł i kluczy API pozostają ukryte podczas przeglądu konfliktów.</string>
     <string name="sync_conflict_notification_text">Te same ustawienia zostały zmienione w różny sposób. Stuknij, aby przejrzeć konflikty.</string>
     <string name="sync_conflict_comparison_limit">Wyświetlane są tylko nakładające się zmiany. Niezwiązane zmiany są scalane automatycznie.</string>
     <string name="sync_conflict_desc">Te same wartości zostały zmienione inaczej na obu urządzeniach. Wybierz, która wersja ma zostać zachowana dla tych konfliktów.</string>
@@ -819,9 +819,6 @@ Tokeny: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_inbox_title">Oczekujące żądania (%1$d)</string>
     <string name="chat_inbox_attachments">Żądanie z załącznikami</string>
     <string name="chat_inbox_queue">W kolejce</string>
-    <string name="chat_inbox_steer">Sterowanie</string>
-    <string name="chat_inbox_set_queue">Pozostaw w kolejce</string>
-    <string name="chat_inbox_set_steer">Steruj bieżącym przebiegiem</string>
     <string name="chat_inbox_cancel">Anuluj oczekujące żądanie</string>
     <string name="chat_inbox_action_failed">Nie udało się zaktualizować oczekującego żądania. Mogło już zostać dostarczone. Kolejka zostanie odświeżona.</string>
     <string name="tabs_pin">Przypnij kartę</string>
@@ -1807,9 +1804,7 @@ Przestrzeń robocza: %2$s</string>
     <string name="voice_delete_key">Usuń zapisany klucz</string>
     <string name="voice_delete_key_confirm">Usunąć zapisany klucz głosowy urządzenia? Spowoduje to również zakończenie bieżącego połączenia głosowego. Nie zmienia kont serwera.</string>
     <string name="voice_edit_key">Wprowadź lub zamień klucz</string>
-    <string name="voice_use_saved_key">Użyj zapisanego klucza</string>
     <string name="voice_saved_missing">Brak zapisanego klucza. Wprowadź i zapisz klucz API.</string>
-    <string name="voice_saved_available">Zaszyfrowany klucz jest zapisany na tym urządzeniu. Wybierz go wyraźnie, aby go użyć.</string>
     <string name="voice_saved_selected">Używany jest zapisany klucz urządzenia. Jest wykluczony z synchronizacji i eksportu aplikacji.</string>
     <string name="voice_saved_corrupt">Nie można odczytać zapisanego klucza. Zamień go lub usuń; żadne inne dane logowania nie zostaną użyte automatycznie.</string>
     <string name="voice_invalid_key">Wprowadź niepusty klucz API bez spacji i znaków sterujących.</string>
@@ -1893,7 +1888,6 @@ Przestrzeń robocza: %2$s</string>
     <string name="voice_route_unavailable">Ta trasa głosowa nie jest obsługiwana. Połączenia z serwerem wymagają API głosowego OpenCode V2. Klucze urządzenia obsługują wymienione trasy GPT-Live i Realtime.</string>
     <string name="voice_reasoning_title">Asystent tekstowy</string>
     <string name="voice_reasoning_hint">Odczytuje powiązaną rozmowę i przekazuje Twoje polecenia do agenta kodującego.</string>
-    <string name="voice_reasoning_session">Model sesji</string>
     <string name="voice_reasoning_server">Model serwera</string>
     <string name="voice_reasoning_phone">Oddzielny klucz API</string>
     <string name="voice_reasoning_server_auth">Używa aktywnych poświadczeń serwera. Konta ChatGPT zapisane na tym telefonie są oddzielne.</string>
@@ -1906,9 +1900,7 @@ Przestrzeń robocza: %2$s</string>
     <string name="voice_background_unavailable">Nie udało się rozpocząć połączenia w tle lub jego usługa została zatrzymana. Rozpocznij ponownie z tego ekranu; nagrywanie nie zostanie wznowione automatycznie.</string>
     <string name="voice_notifications_required">Włącz powiadomienia o połączeniach głosowych, aby korzystać z przycisków Zakończ i Wycisz podczas trwającego połączenia. Nie rozpoczęto połączenia z mikrofonem.</string>
     <string name="voice_message_session">Sesja wiadomości</string>
-    <string name="voice_reasoning_current">Używa aktualnego modelu sesji.</string>
     <string name="voice_reasoning_choose_model">Wybierz model</string>
-    <string name="voice_reasoning_session_missing">Najpierw wybierz model w tej sesji.</string>
     <string name="voice_reasoning_model_unavailable">Zapisany model jest niedostępny. Wybierz inny model.</string>
     <string name="voice_reasoning_loading">Ładowanie modeli…</string>
     <string name="voice_reasoning_load_error">Nie udało się załadować modeli. Spróbuj ponownie.</string>
@@ -2149,4 +2141,5 @@ Odświeżenie listy nie testuje połączenia. Połączenia testowe mogą wiąza�
     <string name="chat_attach_location_permission_needed">Zezwól na dostęp do przybliżonej lokalizacji, aby dodać swoją lokalizację</string>
     <string name="chat_attach_location_unavailable">Nie udało się pobrać Twojej bieżącej lokalizacji</string>
     <string name="chat_attach_location_draft">Przybliżona lokalizacja: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">Korzystając z Gist lub systemowego dostawcy plików, synchronizuj tylko z jednego urządzenia naraz i wyłącz automatyczną synchronizację. Jednoczesne zapisy mogą nadpisać zmiany, w tym usunięcia kluczy API.</string>
 </resources>

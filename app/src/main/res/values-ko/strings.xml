@@ -633,8 +633,8 @@
     <string name="sync_webdav_password">WebDAV 비밀번호</string>
     <string name="sync_credential_saved_hint">비워 두면 안전하게 저장된 값을 유지합니다</string>
     <string name="sync_open_gist">Gist 열기</string>
-    <string name="sync_encrypted_passwords">서버 비밀번호 동기화</string>
-    <string name="sync_encrypted_passwords_desc">업로드 전 별도의 암호 구문으로 비밀번호 암호화</string>
+    <string name="sync_encrypted_passwords">서버 비밀번호 및 API 키 동기화</string>
+    <string name="sync_encrypted_passwords_desc">이 앱에 저장된 서버 비밀번호와 API 키를 업로드 전에 별도의 암호로 암호화합니다</string>
     <string name="sync_passphrase">암호화 구문</string>
     <string name="sync_passphrase_desc">모든 기기에서 필요하며, 절대 업로드되지 않습니다</string>
     <string name="sync_automatic">자동 동기화</string>
@@ -652,7 +652,7 @@
     <string name="sync_save_and_sync">저장 및 동기화</string>
     <string name="sync_now">지금 동기화</string>
     <string name="sync_disconnect">동기화 연결 해제</string>
-    <string name="sync_privacy_notice">메시지, 임시 저장, 로그, 공급자 토큰, 로컬 런타임 자격 증명, 동기화 자격 증명은 절대 업로드되지 않습니다. 암호화된 비밀번호 동기화가 활성화된 경우에만 서버 비밀번호가 포함됩니다.</string>
+    <string name="sync_privacy_notice">OC Remote에 저장된 서버 비밀번호와 API 키는 암호화된 자격 증명 동기화 시에만 포함됩니다. 메시지, 임시 저장, 로그, 계정 로그인 토큰, 로컬 런타임 자격 증명, 동기화 자격 증명은 절대 업로드되지 않습니다.</string>
     <string name="sync_credential_stored">안전하게 저장됨; 새 값을 입력하면 기존 값이 대체됩니다</string>
     <string name="sync_credential_stored_short">안전하게 저장됨</string>
     <string name="sync_choose_version">동기화 버전 선택</string>
@@ -733,8 +733,8 @@
     <string name="sync_conflict_item_counts">%1$s: 로컬 %2$d · 원격 %3$d</string>
     <string name="settings_hide_tool_details">도구 세부정보 숨기기</string>
     <string name="settings_hide_tool_details_desc">메모리 사용을 줄이기 위해 도구 헤더만 표시</string>
-    <string name="sync_conflict_area_passwords">암호화된 비밀번호</string>
-    <string name="sync_conflict_passwords_hidden">암호화된 비밀번호 값은 비교되지만 표시되지 않습니다.</string>
+    <string name="sync_conflict_area_passwords">암호화된 자격 증명</string>
+    <string name="sync_conflict_passwords_hidden">충돌 검토 중에는 비밀번호와 API 키 값이 숨겨진 상태로 유지됩니다.</string>
     <string name="sync_conflict_notification_text">동일한 설정이 다르게 변경되었습니다. 충돌을 검토하려면 탭하세요.</string>
     <string name="sync_conflict_comparison_limit">겹치는 변경 사항만 표시됩니다. 관련 없는 변경 사항은 자동으로 병합됩니다.</string>
     <string name="sync_conflict_desc">양쪽 기기에서 동일한 값이 다르게 변경되었습니다. 해당 충돌에 대해 어느 쪽을 적용할지 선택하세요.</string>
@@ -819,9 +819,6 @@
     <string name="chat_inbox_title">대기 중인 요청 (%1$d)</string>
     <string name="chat_inbox_attachments">첨부 파일이 있는 요청</string>
     <string name="chat_inbox_queue">대기열에 추가됨</string>
-    <string name="chat_inbox_steer">조향 입력</string>
-    <string name="chat_inbox_set_queue">대기열에 유지</string>
-    <string name="chat_inbox_set_steer">현재 실행을 조향하기</string>
     <string name="chat_inbox_cancel">대기 중인 요청 취소</string>
     <string name="chat_inbox_action_failed">대기 중인 요청을 업데이트할 수 없습니다. 이미 전달되었을 수 있습니다. 대기열이 새로고침됩니다.</string>
     <string name="tabs_pin">탭 고정</string>
@@ -1807,9 +1804,7 @@
     <string name="voice_delete_key">저장된 키 삭제</string>
     <string name="voice_delete_key_confirm">기기에 저장된 음성 키를 삭제하시겠습니까? 현재 진행 중인 음성 통화도 종료됩니다. 서버 계정에는 영향을 주지 않습니다.</string>
     <string name="voice_edit_key">키 입력 또는 교체</string>
-    <string name="voice_use_saved_key">저장된 키 사용</string>
     <string name="voice_saved_missing">저장된 키가 없습니다. API 키를 입력하고 저장하세요.</string>
-    <string name="voice_saved_available">암호화된 키가 이 기기에 저장되어 있습니다. 사용하려면 명시적으로 선택하세요.</string>
     <string name="voice_saved_selected">저장된 기기 키를 사용 중입니다. 앱 동기화 및 내보내기에는 포함되지 않습니다.</string>
     <string name="voice_saved_corrupt">저장된 키를 읽을 수 없습니다. 교체하거나 삭제하세요. 다른 자격 증명은 자동으로 사용되지 않습니다.</string>
     <string name="voice_invalid_key">공백이나 제어 문자가 없는 비어 있지 않은 API 키를 입력하세요.</string>
@@ -1893,7 +1888,6 @@
     <string name="voice_route_unavailable">이 음성 경로는 지원되지 않습니다. 서버 연결에는 OpenCode V2 음성 API가 필요합니다. 기기 키는 나열된 GPT-Live 및 실시간 경로만 지원합니다.</string>
     <string name="voice_reasoning_title">텍스트 어시스턴트</string>
     <string name="voice_reasoning_hint">연결된 대화를 읽고, 명확하게 지정한 작업을 코딩 에이전트에 전송합니다.</string>
-    <string name="voice_reasoning_session">세션 모델</string>
     <string name="voice_reasoning_server">서버 모델</string>
     <string name="voice_reasoning_phone">별도 API 키</string>
     <string name="voice_reasoning_server_auth">서버의 활성 자격 증명을 사용합니다. 이 휴대폰에 저장된 ChatGPT 계정은 별도로 관리됩니다.</string>
@@ -1906,9 +1900,7 @@
     <string name="voice_background_unavailable">백그라운드 통화를 시작할 수 없거나 서비스가 중지되었습니다. 이 화면에서 다시 시작해 주세요. 녹음은 자동으로 재시작되지 않습니다.</string>
     <string name="voice_notifications_required">진행 중인 종료 및 음소거 컨트롤을 사용하려면 음성 통화 알림을 활성화하세요. 마이크 통화가 시작되지 않았습니다.</string>
     <string name="voice_message_session">메시지 세션</string>
-    <string name="voice_reasoning_current">세션의 현재 모델을 사용합니다.</string>
     <string name="voice_reasoning_choose_model">모델 선택</string>
-    <string name="voice_reasoning_session_missing">먼저 이 세션에서 모델을 선택하세요.</string>
     <string name="voice_reasoning_model_unavailable">저장된 모델을 사용할 수 없습니다. 다른 모델을 선택하세요.</string>
     <string name="voice_reasoning_loading">모델 불러오는 중…</string>
     <string name="voice_reasoning_load_error">모델을 불러올 수 없습니다. 다시 시도하세요.</string>
@@ -2147,4 +2139,5 @@
     <string name="chat_attach_location_permission_needed">위치 추가를 위해 대략적인 위치 접근을 허용하세요</string>
     <string name="chat_attach_location_unavailable">현재 위치를 가져올 수 없습니다</string>
     <string name="chat_attach_location_draft">대략적인 위치: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">Gist 또는 시스템 파일 공급자를 사용할 때는 한 번에 한 기기에서만 동기화하고 자동 동기화를 꺼주세요. 동시에 여러 기기에서 수정하면 변경 사항이 덮어써질 수 있으며, API 키 삭제도 포함됩니다.</string>
 </resources>

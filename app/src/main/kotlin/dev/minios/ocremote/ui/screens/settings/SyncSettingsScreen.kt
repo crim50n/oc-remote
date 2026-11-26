@@ -290,6 +290,14 @@ fun SyncSettingsScreen(
                 modifier = Modifier.clickable { includePasswords = !includePasswords },
             )
             if (includePasswords) {
+                if (selectedBackend == SyncBackend.GIST || selectedBackend == SyncBackend.DOCUMENT) {
+                    Text(
+                        text = stringResource(R.string.sync_credentials_single_writer_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
                 SecretTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },

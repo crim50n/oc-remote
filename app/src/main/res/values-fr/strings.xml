@@ -633,8 +633,8 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="sync_webdav_password">Mot de passe WebDAV</string>
     <string name="sync_credential_saved_hint">Laisser vide pour conserver la valeur enregistrée de façon sécurisée</string>
     <string name="sync_open_gist">Ouvrir le Gist</string>
-    <string name="sync_encrypted_passwords">Synchroniser les mots de passe serveur</string>
-    <string name="sync_encrypted_passwords_desc">Chiffrer les mots de passe avec une phrase secrète distincte avant l\'envoi</string>
+    <string name="sync_encrypted_passwords">Synchroniser les mots de passe serveurs et les clés API</string>
+    <string name="sync_encrypted_passwords_desc">Chiffrer les mots de passe serveurs et les clés API enregistrés dans cette application avec une phrase secrète distincte avant l’envoi</string>
     <string name="sync_passphrase">Phrase secrète de chiffrement</string>
     <string name="sync_passphrase_desc">Requise sur chaque appareil ; elle n\'est jamais envoyée</string>
     <string name="sync_automatic">Synchronisation automatique</string>
@@ -652,7 +652,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="sync_save_and_sync">Enregistrer et synchroniser</string>
     <string name="sync_now">Synchroniser maintenant</string>
     <string name="sync_disconnect">Déconnecter la synchronisation</string>
-    <string name="sync_privacy_notice">Les messages, brouillons, journaux, jetons de fournisseur, identifiants locaux et identifiants de synchronisation ne sont jamais envoyés. Les mots de passe serveur ne sont inclus que si la synchronisation chiffrée des mots de passe est activée.</string>
+    <string name="sync_privacy_notice">Les mots de passe serveurs et les clés API enregistrés dans OC Remote ne sont inclus que lors de la synchronisation des identifiants chiffrés. Les messages, brouillons, journaux, jetons de connexion au compte, identifiants d’exécution locale et identifiants de synchronisation ne sont jamais envoyés.</string>
     <string name="sync_credential_stored">Enregistré en toute sécurité ; saisissez une nouvelle valeur pour la remplacer</string>
     <string name="sync_credential_stored_short">Enregistré en toute sécurité</string>
     <string name="sync_choose_version">Choisir la version de synchronisation</string>
@@ -733,8 +733,8 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="sync_conflict_item_counts">%1$s : local %2$d · distant %3$d</string>
     <string name="settings_hide_tool_details">Masquer les détails de l’outil</string>
     <string name="settings_hide_tool_details_desc">Afficher uniquement les en-têtes des outils pour réduire l’utilisation de la mémoire</string>
-    <string name="sync_conflict_area_passwords">Mots de passe chiffrés</string>
-    <string name="sync_conflict_passwords_hidden">Les valeurs de mot de passe chiffrées sont comparées mais restent masquées.</string>
+    <string name="sync_conflict_area_passwords">Identifiants chiffrés</string>
+    <string name="sync_conflict_passwords_hidden">Les valeurs des mots de passe et des clés API restent masquées lors de la résolution des conflits.</string>
     <string name="sync_conflict_notification_text">Les mêmes paramètres ont été modifiés différemment. Touchez pour examiner les conflits.</string>
     <string name="sync_conflict_comparison_limit">Seuls les changements qui se chevauchent sont affichés. Les modifications sans lien sont fusionnées automatiquement.</string>
     <string name="sync_conflict_desc">Les mêmes valeurs ont été modifiées différemment sur les deux appareils. Choisissez quelle version doit prévaloir pour ces conflits.</string>
@@ -819,9 +819,6 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="chat_inbox_title">Requêtes en attente (%1$d)</string>
     <string name="chat_inbox_attachments">Requête avec pièces jointes</string>
     <string name="chat_inbox_queue">En file d’attente</string>
-    <string name="chat_inbox_steer">Commande de direction</string>
-    <string name="chat_inbox_set_queue">Garder dans la file d’attente</string>
-    <string name="chat_inbox_set_steer">Diriger l’exécution en cours</string>
     <string name="chat_inbox_cancel">Annuler la requête en attente</string>
     <string name="chat_inbox_action_failed">Impossible de mettre à jour la requête en attente. Elle a peut-être déjà été envoyée. La file d’attente va être actualisée.</string>
     <string name="tabs_pin">Épingler l’onglet</string>
@@ -1806,9 +1803,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="voice_delete_key">Supprimer la clé enregistrée</string>
     <string name="voice_delete_key_confirm">Supprimer la clé vocale enregistrée de l’appareil ? Cela mettra aussi fin à tout appel vocal en cours. Cela ne modifie pas les comptes serveur.</string>
     <string name="voice_edit_key">Saisir ou remplacer la clé</string>
-    <string name="voice_use_saved_key">Utiliser la clé enregistrée</string>
     <string name="voice_saved_missing">Aucune clé enregistrée. Saisissez et enregistrez une clé API.</string>
-    <string name="voice_saved_available">Une clé chiffrée est enregistrée sur cet appareil. Sélectionnez-la explicitement pour l’utiliser.</string>
     <string name="voice_saved_selected">Utilisation de la clé d’appareil enregistrée. Elle est exclue de la synchronisation et des exports de l’application.</string>
     <string name="voice_saved_corrupt">La clé enregistrée ne peut pas être lue. Remplacez-la ou supprimez-la ; aucun autre identifiant ne sera utilisé automatiquement.</string>
     <string name="voice_invalid_key">Saisissez une clé API non vide, sans espaces internes ni caractères de contrôle.</string>
@@ -1892,7 +1887,6 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="voice_route_unavailable">Cette route vocale n’est pas prise en charge. Les connexions serveur nécessitent l’API vocale OpenCode V2. Les clés appareil prennent en charge les routes GPT-Live et Realtime listées.</string>
     <string name="voice_reasoning_title">Assistant texte</string>
     <string name="voice_reasoning_hint">Lit la conversation liée et envoie vos tâches explicites à son agent de codage.</string>
-    <string name="voice_reasoning_session">Modèle de session</string>
     <string name="voice_reasoning_server">Modèle serveur</string>
     <string name="voice_reasoning_phone">Clé API distincte</string>
     <string name="voice_reasoning_server_auth">Utilise les identifiants actifs du serveur. Les comptes ChatGPT enregistrés sur ce téléphone sont distincts.</string>
@@ -1905,9 +1899,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="voice_background_unavailable">L’appel en arrière-plan n’a pas pu démarrer ou son service s’est arrêté. Relancez-le depuis cet écran ; l’enregistrement ne reprendra pas automatiquement.</string>
     <string name="voice_notifications_required">Activez les notifications d’appel vocal pour utiliser les commandes Terminer et Muet en cours. Aucun appel avec microphone n’a été lancé.</string>
     <string name="voice_message_session">Session de messages</string>
-    <string name="voice_reasoning_current">Utilise le modèle actuel de la session.</string>
     <string name="voice_reasoning_choose_model">Choisir un modèle</string>
-    <string name="voice_reasoning_session_missing">Choisissez d’abord un modèle dans cette session.</string>
     <string name="voice_reasoning_model_unavailable">Modèle enregistré indisponible. Choisissez un autre modèle.</string>
     <string name="voice_reasoning_loading">Chargement des modèles…</string>
     <string name="voice_reasoning_load_error">Impossible de charger les modèles. Réessayez.</string>
@@ -2146,4 +2138,5 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="chat_attach_location_permission_needed">Autorisez l’accès à la localisation approximative pour ajouter votre position</string>
     <string name="chat_attach_location_unavailable">Impossible d’obtenir votre position actuelle</string>
     <string name="chat_attach_location_draft">Localisation approximative : %1$s</string>
+    <string name="sync_credentials_single_writer_warning">Avec Gist ou un fournisseur de fichiers système, synchronisez depuis un seul appareil à la fois et désactivez la synchronisation automatique. Les écritures simultanées peuvent écraser des modifications, y compris la suppression de clés API.</string>
 </resources>

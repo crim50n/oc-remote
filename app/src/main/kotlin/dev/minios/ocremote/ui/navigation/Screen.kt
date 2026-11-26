@@ -1,15 +1,68 @@
 package dev.minios.ocremote.ui.navigation
 
+import androidx.navigation.NamedNavArgument
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 internal fun encodeNavigationArgument(value: String): String =
     URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
-/**
- * Navigation routes for the app
- */
-sealed class Screen(val route: String) {
+internal enum class ServerRouteArgument(val key: String, val default: Any? = null) {
+    SERVER_ID("serverId"),
+    SESSION_ID("sessionId"),
+    OPEN_TERMINAL("openTerminal", false),
+    OWNER_TAB_KEY("ownerTabKey", ""),
+    DIRECTORY("directory"),
+    FILE_PATH("filePath", ""),
+    WORKSPACE_ID("workspaceId", ""),
+    INITIAL_PATH("initialPath", ""),
+}
+
+/** A server-relative URL path, never a URL, authority, query, fragment, or traversal. */
+internal fun validatedWebViewPath(path: String): String? {
+    if (path.isEmpty()) return path // The server's web root.
+    if (!path.startsWith('/') || path.startsWith("//") || path.any { it == '\\' || it.isISOControl() }) return null
+    val uri = try {
+        URI(path)
+    } catch (_: URISyntaxException) {
+        return null
+    }
+    if (uri.isAbsolute || uri.rawAuthority != null || uri.rawQuery != null || uri.rawFragment != null) return null
+    val decoded = uri.path ?: return null
+    if (decoded.startsWith("//") || decoded.any { it == '\\' || it.isISOControl() }) return null
+    if (decoded.split('/').any { it == "." || it == ".." }) return null
+    return path // Preserve encoded characters; Navigation encodes the whole argument separately.
+}
+
+/** Navigation routes for the app. Server-scoped destinations carry references, not connections. */
+internal sealed class Screen(val route: String) {
+    sealed class ServerScoped(
+        route: String,
+        vararg extraParameters: ServerRouteArgument,
+    ) : Screen(route) {
+        private val parameters = listOf(ServerRouteArgument.SERVER_ID, *extraParameters)
+        val routePattern = parameters.joinToString("&", prefix = "$route?") { "${it.key}={${it.key}}" }
+        val arguments: List<NamedNavArgument> by lazy {
+            parameters.map { parameter ->
+                navArgument(parameter.key) {
+                    type = if (parameter.default is Boolean) NavType.BoolType else NavType.StringType
+                    parameter.default?.let { defaultValue = it }
+                }
+            }
+        }
+
+        protected fun serverRoute(serverId: String, vararg extras: Pair<ServerRouteArgument, Any?>): String {
+            val values = mapOf(ServerRouteArgument.SERVER_ID to serverId, *extras)
+            return parameters.mapNotNull { parameter ->
+                values[parameter]?.let { "${parameter.key}=${encodeNavigationArgument(it.toString())}" }
+            }.joinToString("&", prefix = "$route?")
+        }
+    }
+
     data object Home : Screen("home")
     data object UpdateDetails : Screen("update_details")
     data object CrossServerSessions : Screen("cross_server_sessions")
@@ -30,150 +83,64 @@ sealed class Screen(val route: String) {
         fun createSettingsRoute(target: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null): String =
             createRoute(target).let { it + (if ('?' in it) "&" else "?") + "settingsOnly=true" }
     }
-    
-    data object WebView : Screen("webview") {
-        fun createRoute(
-            serverUrl: String,
-            username: String,
-            password: String,
-            serverName: String,
-            initialPath: String = ""
-        ): String {
-            val encodedUrl = encodeNavigationArgument(serverUrl)
-            val encodedUsername = encodeNavigationArgument(username)
-            val encodedPassword = encodeNavigationArgument(password)
-            val encodedName = encodeNavigationArgument(serverName)
-            val encodedPath = encodeNavigationArgument(initialPath)
-            return "webview?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&initialPath=$encodedPath"
+
+    data object WebView : ServerScoped("webview", ServerRouteArgument.INITIAL_PATH) {
+        fun createRoute(serverId: String, initialPath: String = ""): String? {
+            val path = validatedWebViewRoutePath(initialPath) ?: return null
+            return serverRoute(serverId, ServerRouteArgument.INITIAL_PATH to path.takeIf { it.isNotEmpty() })
         }
     }
-    
-    data object SessionList : Screen("sessions") {
-        fun createRoute(
-            serverUrl: String,
-            username: String,
-            password: String,
-            serverName: String,
-            serverId: String
-        ): String {
-            val encodedUrl = encodeNavigationArgument(serverUrl)
-            val encodedUsername = encodeNavigationArgument(username)
-            val encodedPassword = encodeNavigationArgument(password)
-            val encodedName = encodeNavigationArgument(serverName)
-            val encodedServerId = encodeNavigationArgument(serverId)
-            return "sessions?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&serverId=$encodedServerId"
-        }
+
+    data object SessionList : ServerScoped("sessions") {
+        fun createRoute(serverId: String) = serverRoute(serverId)
     }
-    
-    data object Chat : Screen("chat") {
-        const val routePattern = "chat?serverUrl={serverUrl}&username={username}&password={password}&serverName={serverName}&serverId={serverId}&sessionId={sessionId}&openTerminal={openTerminal}&ownerTabKey={ownerTabKey}"
+
+    data object Chat : ServerScoped(
+        "chat", ServerRouteArgument.SESSION_ID, ServerRouteArgument.OPEN_TERMINAL, ServerRouteArgument.OWNER_TAB_KEY,
+    ) {
         fun createRoute(
-            serverUrl: String,
-            username: String,
-            password: String,
-            serverName: String,
             serverId: String,
             sessionId: String,
             openTerminal: Boolean = false,
             ownerTabKey: String? = null,
-        ): String {
-            val encodedUrl = encodeNavigationArgument(serverUrl)
-            val encodedUsername = encodeNavigationArgument(username)
-            val encodedPassword = encodeNavigationArgument(password)
-            val encodedName = encodeNavigationArgument(serverName)
-            val encodedServerId = encodeNavigationArgument(serverId)
-            val encodedSessionId = encodeNavigationArgument(sessionId)
-            return "chat?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&serverId=$encodedServerId&sessionId=$encodedSessionId&openTerminal=$openTerminal" +
-                ownerTabKey?.takeIf { it.isNotBlank() }?.let { "&ownerTabKey=${encodeNavigationArgument(it)}" }.orEmpty()
-        }
+        ): String = serverRoute(
+            serverId,
+            ServerRouteArgument.SESSION_ID to sessionId,
+            ServerRouteArgument.OPEN_TERMINAL to openTerminal,
+            ServerRouteArgument.OWNER_TAB_KEY to ownerTabKey?.takeIf { it.isNotBlank() },
+        )
     }
 
-    data object WorkspaceFiles : Screen("workspace_files") {
-        const val routePattern = "workspace_files?serverUrl={serverUrl}&username={username}&password={password}&directory={directory}&filePath={filePath}&serverId={serverId}&workspaceId={workspaceId}"
+    data object WorkspaceFiles : ServerScoped(
+        "workspace_files", ServerRouteArgument.DIRECTORY, ServerRouteArgument.FILE_PATH, ServerRouteArgument.WORKSPACE_ID,
+    ) {
         fun createRoute(
-            serverUrl: String,
-            username: String,
-            password: String,
+            serverId: String,
             directory: String,
             filePath: String = "",
-            serverId: String = "",
             workspaceId: String? = null,
-        ): String {
-            return "workspace_files?serverUrl=${encodeNavigationArgument(serverUrl)}" +
-                "&username=${encodeNavigationArgument(username)}" +
-                "&password=${encodeNavigationArgument(password)}" +
-                "&directory=${encodeNavigationArgument(directory)}" +
-                "&filePath=${encodeNavigationArgument(filePath)}&serverId=${encodeNavigationArgument(serverId)}" +
-                workspaceId?.takeIf { it.isNotBlank() }?.let { "&workspaceId=${encodeNavigationArgument(it)}" }.orEmpty()
-        }
+        ): String = serverRoute(
+            serverId,
+            ServerRouteArgument.DIRECTORY to directory,
+            ServerRouteArgument.FILE_PATH to filePath,
+            ServerRouteArgument.WORKSPACE_ID to workspaceId?.takeIf { it.isNotBlank() },
+        )
     }
 
-    data object ServerSettings : Screen("server_settings") {
-        fun createRoute(
-            serverUrl: String,
-            username: String,
-            password: String,
-            serverName: String,
-            serverId: String
-        ): String {
-            val encodedUrl = encodeNavigationArgument(serverUrl)
-            val encodedUsername = encodeNavigationArgument(username)
-            val encodedPassword = encodeNavigationArgument(password)
-            val encodedName = encodeNavigationArgument(serverName)
-            val encodedServerId = encodeNavigationArgument(serverId)
-            return "server_settings?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&serverId=$encodedServerId"
-        }
+    data object ServerSettings : ServerScoped("server_settings") {
+        fun createRoute(serverId: String) = serverRoute(serverId)
     }
 
-    data object ServerProviders : Screen("server_providers") {
-        fun createRoute(
-            serverUrl: String,
-            username: String,
-            password: String,
-            serverName: String,
-            serverId: String
-        ): String {
-            val encodedUrl = encodeNavigationArgument(serverUrl)
-            val encodedUsername = encodeNavigationArgument(username)
-            val encodedPassword = encodeNavigationArgument(password)
-            val encodedName = encodeNavigationArgument(serverName)
-            val encodedServerId = encodeNavigationArgument(serverId)
-            return "server_providers?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&serverId=$encodedServerId"
-        }
+    data object ServerProviders : ServerScoped("server_providers") {
+        fun createRoute(serverId: String) = serverRoute(serverId)
     }
 
-    data object ServerModelFilter : Screen("server_model_filter") {
-        fun createRoute(
-            serverUrl: String,
-            username: String,
-            password: String,
-            serverName: String,
-            serverId: String
-        ): String {
-            val encodedUrl = encodeNavigationArgument(serverUrl)
-            val encodedUsername = encodeNavigationArgument(username)
-            val encodedPassword = encodeNavigationArgument(password)
-            val encodedName = encodeNavigationArgument(serverName)
-            val encodedServerId = encodeNavigationArgument(serverId)
-            return "server_model_filter?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&serverId=$encodedServerId"
-        }
+    data object ServerModelFilter : ServerScoped("server_model_filter") {
+        fun createRoute(serverId: String) = serverRoute(serverId)
     }
 
-    data object ServerMcp : Screen("server_mcp") {
-        fun createRoute(
-            serverUrl: String,
-            username: String,
-            password: String,
-            serverName: String,
-            serverId: String,
-        ): String {
-            val encodedUrl = encodeNavigationArgument(serverUrl)
-            val encodedUsername = encodeNavigationArgument(username)
-            val encodedPassword = encodeNavigationArgument(password)
-            val encodedName = encodeNavigationArgument(serverName)
-            val encodedServerId = encodeNavigationArgument(serverId)
-            return "server_mcp?serverUrl=$encodedUrl&username=$encodedUsername&password=$encodedPassword&serverName=$encodedName&serverId=$encodedServerId"
-        }
+    data object ServerMcp : ServerScoped("server_mcp") {
+        fun createRoute(serverId: String) = serverRoute(serverId)
     }
     
     data object Settings : Screen("settings")

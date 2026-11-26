@@ -70,13 +70,6 @@ class VoiceAppTools @Inject constructor(
     internal suspend fun viewedContext(location: VoiceAppLocation, grant: VoiceAssistantGrant? = null) =
         reads.viewedContext(if (grant == null) location else scopedVoiceAppLocation(location, grant))
 
-    internal suspend fun reasoningProjects(serverId: String) = reads.serverProjects(serverId).orEmpty()
-
-    internal suspend fun reasoningServerScope(serverId: String, directory: String): VoiceReasoningServerScope? =
-        reads.projectLocation(serverId, directory)?.let {
-            VoiceReasoningServerScope(it.serverId, it.connection, it.directory, it.revision, it.projectId)
-        }
-
     /** Only phone-hosted independent assistant sources may obtain app-global controls. */
     internal fun globalActions(currentCall: () -> Boolean) =
         globalFactory?.open(currentCall)

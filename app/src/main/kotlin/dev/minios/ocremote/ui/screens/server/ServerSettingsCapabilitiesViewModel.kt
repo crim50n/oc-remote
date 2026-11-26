@@ -1,8 +1,10 @@
 package dev.minios.ocremote.ui.screens.server
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
@@ -22,7 +24,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import javax.inject.Inject
+import dev.minios.ocremote.domain.model.ServerConfig
 
 /** Navigation only: endpoint availability and authentication remain owned by each feature. */
 internal class ServerSettingsProtocolState(
@@ -70,21 +72,22 @@ internal class ServerSettingsProtocolState(
     }
 }
 
-@HiltViewModel
-class ServerSettingsCapabilitiesViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+@HiltViewModel(assistedFactory = ServerSettingsCapabilitiesViewModel.Factory::class)
+class ServerSettingsCapabilitiesViewModel @AssistedInject constructor(
+    @Assisted server: ServerConfig,
     api: OpenCodeApi,
     connections: ServerConnectionStateRepository,
     settingsRepository: dev.minios.ocremote.data.repository.SettingsRepository,
 ) : ViewModel() {
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): ServerSettingsCapabilitiesViewModel
+    }
+
     val additionalApiFeatures = settingsRepository.observeAdditionalApiFeatures(viewModelScope)
-    private val conn = ServerConnection.from(
-        savedStateHandle.get<String>("serverUrl").orEmpty(),
-        savedStateHandle.get<String>("username").orEmpty(),
-        savedStateHandle.get<String>("password")?.ifEmpty { null },
-    )
+    private val conn = ServerConnection.from(server.url, server.username, server.password)
     val capabilities = ServerSettingsProtocolState(
-        viewModelScope, connections, savedStateHandle.get<String>("serverId").orEmpty(), conn,
+        viewModelScope, connections, server.id, conn,
         resolve = { current -> api.serverProtocol(conn, refresh = true, current = current) },
     ).state
 }

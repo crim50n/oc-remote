@@ -639,8 +639,8 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_webdav_password">Kata sandi WebDAV</string>
     <string name="sync_credential_saved_hint">Biarkan kosong untuk mempertahankan nilai yang tersimpan dengan aman</string>
     <string name="sync_open_gist">Buka Gist</string>
-    <string name="sync_encrypted_passwords">Sinkronkan kata sandi server</string>
-    <string name="sync_encrypted_passwords_desc">Enkripsi kata sandi dengan frasa sandi terpisah sebelum diunggah</string>
+    <string name="sync_encrypted_passwords">Sinkronkan kata sandi server dan API key</string>
+    <string name="sync_encrypted_passwords_desc">Enkripsi kata sandi server dan API key yang disimpan di aplikasi ini dengan kata sandi terpisah sebelum diunggah</string>
     <string name="sync_passphrase">Frasa sandi enkripsi</string>
     <string name="sync_passphrase_desc">Diperlukan di setiap perangkat; tidak pernah diunggah</string>
     <string name="sync_automatic">Sinkronisasi otomatis</string>
@@ -658,7 +658,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_save_and_sync">Simpan dan sinkronkan</string>
     <string name="sync_now">Sinkronkan sekarang</string>
     <string name="sync_disconnect">Putuskan sinkronisasi</string>
-    <string name="sync_privacy_notice">Pesan, draf, log, token penyedia, kredensial runtime lokal, dan kredensial sinkronisasi tidak pernah diunggah. Kata sandi server hanya disertakan jika sinkronisasi kata sandi terenkripsi diaktifkan.</string>
+    <string name="sync_privacy_notice">Kata sandi server dan API key yang disimpan di OC Remote hanya disertakan saat sinkronisasi kredensial terenkripsi. Pesan, draf, log, token masuk akun, kredensial runtime lokal, dan kredensial sinkronisasi tidak pernah diunggah.</string>
     <string name="sync_credential_stored">Tersimpan dengan aman; masukkan nilai baru untuk menggantinya</string>
     <string name="sync_credential_stored_short">Tersimpan dengan aman</string>
     <string name="sync_choose_version">Pilih versi sinkronisasi</string>
@@ -739,8 +739,8 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_conflict_item_counts">%1$s: lokal %2$d · jarak jauh %3$d</string>
     <string name="settings_hide_tool_details">Sembunyikan detail alat</string>
     <string name="settings_hide_tool_details_desc">Tampilkan hanya header alat untuk mengurangi penggunaan memori</string>
-    <string name="sync_conflict_area_passwords">Kata sandi terenkripsi</string>
-    <string name="sync_conflict_passwords_hidden">Nilai sandi terenkripsi dibandingkan tetapi tetap tersembunyi.</string>
+    <string name="sync_conflict_area_passwords">Kredensial terenkripsi</string>
+    <string name="sync_conflict_passwords_hidden">Nilai kata sandi dan API key tetap tersembunyi selama peninjauan konflik.</string>
     <string name="sync_conflict_notification_text">Pengaturan yang sama diubah secara berbeda. Ketuk untuk meninjau konflik.</string>
     <string name="sync_conflict_comparison_limit">Hanya perubahan yang tumpang tindih yang ditampilkan. Perubahan yang tidak terkait digabungkan secara otomatis.</string>
     <string name="sync_conflict_desc">Nilai yang sama diubah secara berbeda di kedua perangkat. Pilih sisi mana yang akan digunakan untuk konflik tersebut.</string>
@@ -825,9 +825,6 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_inbox_title">Permintaan tertunda (%1$d)</string>
     <string name="chat_inbox_attachments">Permintaan dengan lampiran</string>
     <string name="chat_inbox_queue">Dalam antrean</string>
-    <string name="chat_inbox_steer">Input kemudi</string>
-    <string name="chat_inbox_set_queue">Tetap di antrean</string>
-    <string name="chat_inbox_set_steer">Arahkan sesi saat ini</string>
     <string name="chat_inbox_cancel">Batalkan permintaan tertunda</string>
     <string name="chat_inbox_action_failed">Tidak dapat memperbarui permintaan tertunda. Mungkin sudah dikirim. Antrean akan diperbarui.</string>
     <string name="tabs_pin">Sematkan tab</string>
@@ -1813,9 +1810,7 @@ Workspace: %2$s</string>
     <string name="voice_delete_key">Hapus kunci yang tersimpan</string>
     <string name="voice_delete_key_confirm">Hapus kunci suara yang tersimpan di perangkat? Ini juga akan mengakhiri panggilan suara yang sedang berlangsung. Tidak memengaruhi akun server.</string>
     <string name="voice_edit_key">Masukkan atau ganti kunci</string>
-    <string name="voice_use_saved_key">Gunakan kunci yang tersimpan</string>
     <string name="voice_saved_missing">Belum ada kunci yang disimpan. Masukkan dan simpan kunci API.</string>
-    <string name="voice_saved_available">Kunci terenkripsi tersimpan di perangkat ini. Pilih secara eksplisit untuk menggunakannya.</string>
     <string name="voice_saved_selected">Menggunakan kunci perangkat yang tersimpan. Kunci ini tidak disinkronkan atau diekspor bersama aplikasi.</string>
     <string name="voice_saved_corrupt">Kunci yang tersimpan tidak dapat dibaca. Ganti atau hapus; tidak ada kredensial lain yang akan digunakan secara otomatis.</string>
     <string name="voice_invalid_key">Masukkan API key yang tidak kosong tanpa spasi atau karakter kontrol di dalamnya.</string>
@@ -1899,7 +1894,6 @@ Workspace: %2$s</string>
     <string name="voice_route_unavailable">Rute suara ini tidak didukung. Koneksi server memerlukan OpenCode V2 voice API. Kunci perangkat hanya mendukung rute GPT-Live dan Realtime yang tercantum.</string>
     <string name="voice_reasoning_title">Asisten teks</string>
     <string name="voice_reasoning_hint">Membaca percakapan yang terhubung dan mengirimkan tugas eksplisit Anda ke agen coding.</string>
-    <string name="voice_reasoning_session">Model sesi</string>
     <string name="voice_reasoning_server">Model server</string>
     <string name="voice_reasoning_phone">API key terpisah</string>
     <string name="voice_reasoning_server_auth">Menggunakan kredensial aktif server. Akun ChatGPT yang disimpan di ponsel ini terpisah.</string>
@@ -1912,9 +1906,7 @@ Workspace: %2$s</string>
     <string name="voice_background_unavailable">Panggilan latar belakang tidak dapat dimulai atau layanannya terhenti. Silakan mulai lagi dari layar ini; perekaman tidak akan dimulai ulang secara otomatis.</string>
     <string name="voice_notifications_required">Aktifkan notifikasi panggilan suara untuk menggunakan kontrol Akhiri dan Bisukan yang sedang berjalan. Tidak ada panggilan mikrofon yang dimulai.</string>
     <string name="voice_message_session">Sesi pesan</string>
-    <string name="voice_reasoning_current">Menggunakan model saat ini pada sesi.</string>
     <string name="voice_reasoning_choose_model">Pilih model</string>
-    <string name="voice_reasoning_session_missing">Pilih model di sesi ini terlebih dahulu.</string>
     <string name="voice_reasoning_model_unavailable">Model yang disimpan tidak tersedia. Pilih model lain.</string>
     <string name="voice_reasoning_loading">Memuat model…</string>
     <string name="voice_reasoning_load_error">Tidak dapat memuat model. Coba lagi.</string>
@@ -2155,4 +2147,5 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="chat_attach_location_permission_needed">Izinkan akses lokasi perkiraan untuk menambahkan lokasi Anda</string>
     <string name="chat_attach_location_unavailable">Tidak dapat mendapatkan lokasi Anda saat ini</string>
     <string name="chat_attach_location_draft">Lokasi perkiraan: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">Dengan Gist atau penyedia file sistem, sinkronkan hanya dari satu perangkat dalam satu waktu dan matikan sinkronisasi otomatis. Penulisan secara bersamaan dapat menimpa perubahan, termasuk penghapusan kunci API.</string>
 </resources>

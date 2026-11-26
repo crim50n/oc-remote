@@ -4,7 +4,6 @@ import android.content.ContextWrapper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
@@ -51,7 +50,6 @@ class ServerSettingsLifecycleTest {
     private val b = a.copy(password = "changed")
     private val conn = ServerConnection.from(a.url, a.username, a.password)
     private val permission = """{"id":"psv_1","projectID":"p","action":"bash","resource":"git status*","time":{"created":1,"updated":2}}"""
-    private fun handle() = SavedStateHandle(mapOf("serverId" to a.id, "serverUrl" to a.url))
 
     private inner class Fixture(val api: OpenCodeApi, val connections: ServerConnectionStateRepository, val engine: FixtureEngine,
         val settings: SettingsRepository,
@@ -127,9 +125,9 @@ class ServerSettingsLifecycleTest {
             }
             else -> error("Hidden admin request: ${request.url}")
         } }, additional = false) {
-            val mcp = vm("mcp") { ServerMcpViewModel(handle(), api, connections, json, bridge, settings) }
-            val permissions = vm("permissions") { SavedPermissionsViewModel(handle(), api, connections, settings) }
-            val environment = vm("environment") { ServerEnvironmentViewModel(handle(), api, connections, settings) }
+            val mcp = vm("mcp") { ServerMcpViewModel(a, api, connections, json, bridge, settings) }
+            val permissions = vm("permissions") { SavedPermissionsViewModel(a, api, connections, settings) }
+            val environment = vm("environment") { ServerEnvironmentViewModel(a, api, connections, settings) }
             withTimeout(5000) { mcp.uiState.first { !it.isLoading && it.v2 } }
             val initialReads = engine.requests.size
             withContext(Dispatchers.Main) {
@@ -200,7 +198,7 @@ class ServerSettingsLifecycleTest {
             }
             FixtureResponse("""{"data":[{"id":"$id","name":"$id","path":"/skills/$id","content":"Instructions"}]}""")
         }) {
-            val extensions = vm("extensions") { ServerExtensionsViewModel(handle(), api, connections) }
+            val extensions = vm("extensions") { ServerExtensionsViewModel(a, api, connections) }
             try {
                 withContext(Dispatchers.Main) { extensions.controller.open() }
                 withTimeout(5000) { firstEntered.await() }
@@ -227,8 +225,8 @@ class ServerSettingsLifecycleTest {
             FixtureResponse("""{"data":[$permission]}""")
         }) {
             api.serverProtocol(conn)
-            val capabilities = vm("capabilities") { ServerSettingsCapabilitiesViewModel(handle(), api, connections, settings) }
-            val permissions = vm("permissions") { SavedPermissionsViewModel(handle(), api, connections, settings) }
+            val capabilities = vm("capabilities") { ServerSettingsCapabilitiesViewModel(a, api, connections, settings) }
+            val permissions = vm("permissions") { SavedPermissionsViewModel(a, api, connections, settings) }
             withTimeout(5000) { permissions.additionalApiFeatures.first { it } }
             withContext(Dispatchers.Main) { permissions.open() }
             val loaded = withTimeout(5000) { permissions.state.first { it.loaded && !it.loading } }
@@ -279,7 +277,7 @@ class ServerSettingsLifecycleTest {
             }
         }) {
             api.serverProtocol(conn)
-            val permissions = vm("permissions") { SavedPermissionsViewModel(handle(), api, connections, settings) }
+            val permissions = vm("permissions") { SavedPermissionsViewModel(a, api, connections, settings) }
             withTimeout(5000) { permissions.additionalApiFeatures.first { it } }
             try {
                 withContext(Dispatchers.Main) { permissions.open() }

@@ -2,6 +2,7 @@ package dev.minios.ocremote.ui.screens.chat
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.minios.ocremote.data.api.MessagePage
@@ -44,6 +45,13 @@ class ForkDialogTest {
         compose.waitUntil(5000) { ::controller.isInitialized && !controller.state.value.loading }
     }
 
+    private fun reveal(tag: String): SemanticsNodeInteraction {
+        // Scroll the lazy list itself: with the IME up, the target may not be composed yet.
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+            .performScrollToNode(hasTestTag(tag))
+        return compose.onNodeWithTag(tag).assertIsDisplayed()
+    }
+
     @Test fun searchLoadsOlderSourceHistoryAndRequiresAVisibleSelection() {
         var pages = 0
         show(history = { cursor ->
@@ -51,16 +59,16 @@ class ForkDialogTest {
             if (cursor == null) MessagePage(listOf(user("recent", "Recent prompt")), "older")
             else MessagePage(listOf(user("old", "Older searchable needle")), null)
         })
-        compose.onNodeWithTag("fork-create").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithTag("fork-search").performScrollTo().performTextInput("NEEDLE")
+        reveal("fork-create").assertIsNotEnabled()
+        reveal("fork-search").performTextInput("NEEDLE")
         compose.onNodeWithTag("fork-source-recent").assertDoesNotExist()
-        compose.onNodeWithTag("fork-load-older").performScrollTo().performClick()
+        reveal("fork-load-older").performClick()
         compose.waitUntil(5000) { controller.state.value.sources.size == 2 }
-        compose.onNodeWithTag("fork-source-old").performScrollTo().performClick()
-        compose.onNodeWithTag("fork-create").performScrollTo().assertIsEnabled()
+        reveal("fork-source-old").performClick()
+        reveal("fork-create").assertIsEnabled()
         compose.runOnIdle { assertEquals("old", controller.state.value.selectedId); assertEquals(2, pages) }
-        compose.onNodeWithTag("fork-search").performScrollTo().performTextReplacement("missing")
-        compose.onNodeWithTag("fork-create").performScrollTo().assertIsNotEnabled()
+        reveal("fork-search").performTextReplacement("missing")
+        reveal("fork-create").assertIsNotEnabled()
     }
 
     @Test fun busyPreventsSecondCreateAndFailedNavigationOffersOpenForAcknowledgedId() {

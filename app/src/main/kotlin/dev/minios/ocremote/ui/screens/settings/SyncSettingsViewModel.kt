@@ -115,10 +115,6 @@ class SyncSettingsViewModel @Inject constructor(
         SyncWorkScheduler.update(context, false)
     }
 
-    fun clearOperationError() {
-        _operationError.value = null
-    }
-
     private fun runOperation(operation: SyncUiOperation, onComplete: (Boolean) -> Unit = {}, block: suspend () -> Unit) {
         if (_operation.value != SyncUiOperation.NONE) return
         _operation.value = operation

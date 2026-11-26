@@ -5,15 +5,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
-import android.content.res.Configuration
 import android.graphics.Bitmap
-import androidx.activity.compose.LocalActivityResultRegistryOwner
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -30,7 +24,9 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.update.UpdateRepository
 import dev.minios.ocremote.di.NetworkModule
+import dev.minios.ocremote.testing.RussianFixtureActivity
 import dev.minios.ocremote.ui.components.GlobalFileTransfers
+import dev.minios.ocremote.ui.screens.home.HOME_TOOLBAR_OVERFLOW_TAG
 import dev.minios.ocremote.ui.screens.home.HomeScreen
 import dev.minios.ocremote.ui.screens.home.HomeViewModel
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
@@ -45,20 +41,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
-import java.util.Locale
 
 class HomeToolbarCaptureTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<RussianFixtureActivity>()
 
     @Test fun mobileHomeOverflowOpensDownloadsWithoutStartingTransfer() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val locale = Locale.forLanguageTag("ru-RU")
-        fun russian(config: Configuration) = Configuration(config).apply {
-            setLocale(locale)
-            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
-        }
-        val labels = context.createConfigurationContext(russian(context.resources.configuration))
+        val labels = compose.activity
         val files = File(context.cacheDir, "home-toolbar-capture").apply { mkdirs() }
         val isolated = object : ContextWrapper(context) {
             override fun getFilesDir() = File(files, "files").apply { mkdirs() }
@@ -108,24 +98,14 @@ class HomeToolbarCaptureTest {
                 store.put("home-toolbar", model)
             }
             compose.setContent {
-                val host = LocalContext.current
-                val config = LocalConfiguration.current
-                val registry = checkNotNull(LocalActivityResultRegistryOwner.current)
-                val localized = remember(host, config) { host.createConfigurationContext(russian(config)) }
-                CompositionLocalProvider(
-                    LocalContext provides localized,
-                    LocalConfiguration provides localized.resources.configuration,
-                    LocalActivityResultRegistryOwner provides registry,
-                ) {
-                    OpenCodeTheme(darkTheme = true) {
-                        GlobalFileTransfers(manager, false, {}) {
-                            HomeScreen(
-                                openTabCount = 12,
-                                onOpenTabs = { openedTabs++ },
-                                onOpenVoice = { openedVoice++ },
-                                viewModel = model,
-                            )
-                        }
+                OpenCodeTheme(darkTheme = true) {
+                    GlobalFileTransfers(manager, false, {}) {
+                        HomeScreen(
+                            openTabCount = 12,
+                            onOpenTabs = { openedTabs++ },
+                            onOpenVoice = { openedVoice++ },
+                            viewModel = model,
+                        )
                     }
                 }
             }
@@ -135,18 +115,21 @@ class HomeToolbarCaptureTest {
                 .assertIsDisplayed().performClick()
             compose.runOnIdle { assertEquals(1, openedTabs) }
             capture("04-home-toolbar-ru-dark")
-            val toolbarOverflow = compose.onAllNodesWithContentDescription(labels.getString(R.string.more_options))
-                .fetchSemanticsNodes().minBy { it.boundsInRoot.top }
-            compose.onNode(SemanticsMatcher("mobile toolbar overflow") { it.id == toolbarOverflow.id }).performClick()
-            val popup = hasAnyAncestor(isPopup())
+            val toolbarOverflow = compose.onNodeWithTag(HOME_TOOLBAR_OVERFLOW_TAG)
+            fun item(id: Int) = compose.onNode(hasText(labels.getString(id)) and hasAnyAncestor(isPopup()))
+            fun openMenu() {
+                toolbarOverflow.assertIsDisplayed().performClick()
+                compose.mainClock.advanceTimeBy(350)
+            }
+            openMenu()
             listOf(R.string.home_add_server, R.string.downloads_title, R.string.voice_transcript_assistant,
                 R.string.settings_title, R.string.about_title)
-                .forEach { compose.onNode(hasText(labels.getString(it)) and popup).assertIsDisplayed() }
+                .forEach { item(it).performScrollTo().assertIsDisplayed() }
             capture("05-home-overflow-ru-dark")
-            compose.onNode(hasText(labels.getString(R.string.voice_transcript_assistant)) and popup).performClick()
+            item(R.string.voice_transcript_assistant).performScrollTo().performClick()
             compose.runOnIdle { assertEquals(1, openedVoice) }
-            compose.onNode(SemanticsMatcher("mobile toolbar overflow") { it.id == toolbarOverflow.id }).performClick()
-            compose.onNode(hasText(labels.getString(R.string.downloads_title)) and popup).performClick()
+            openMenu()
+            item(R.string.downloads_title).performScrollTo().performClick()
             text(R.string.downloads_title).assertIsDisplayed()
             text(R.string.global_transfers_empty).assertIsDisplayed()
             compose.onNodeWithTag("activeTransferBar").assertDoesNotExist()

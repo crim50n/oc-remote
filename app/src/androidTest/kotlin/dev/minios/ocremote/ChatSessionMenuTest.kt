@@ -274,10 +274,12 @@ class ChatSessionMenuTest {
         }
         listOf(R.string.menu_new_session, R.string.menu_rename_session, R.string.menu_fork_session,
             R.string.menu_reload_session, R.string.menu_compact_session, R.string.menu_review_changes,
-             R.string.menu_export_session, R.string.side_question_title,
-            R.string.session_details_title, R.string.session_move_active_work_to_background,
+            R.string.menu_export_session, R.string.side_question_title,
+            R.string.session_details_title, R.string.session_jobs_title, R.string.session_move_active_work_to_background,
             R.string.extensions_title).forEach { text(it).assertIsNotEnabled() }
-        listOf(R.string.chat_attach, R.string.menu_compress_images, R.string.menu_workspace_files,
+        // Native attachments live in the composer, not in this menu.
+        text(R.string.chat_attach).assertDoesNotExist()
+        listOf(R.string.menu_compress_images, R.string.menu_workspace_files,
             R.string.tool_terminal, R.string.menu_open_in_web, R.string.session_menu_capabilities,
             R.string.chat_use_window_width, R.string.settings_title).forEach { text(it).assertIsEnabled() }
         compose.runOnIdle { connected.value = true }

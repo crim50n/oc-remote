@@ -2,6 +2,8 @@ package dev.minios.ocremote.data.sync
 
 import dev.minios.ocremote.domain.model.FavoriteSessionSnapshot
 import dev.minios.ocremote.domain.model.SessionCategory
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
@@ -27,7 +29,9 @@ data class SyncPayload(
     val encryptedSecrets: EncryptedSecrets? = null,
 ) {
     companion object {
+        /** Keep password-only payloads compatible; older clients must not rewrite key-bearing files. */
         const val VERSION = 1
+        const val API_KEYS_VERSION = 2
     }
 }
 
@@ -92,7 +96,15 @@ data class EncryptedSecrets(
 )
 
 @Serializable
-internal data class PasswordSecrets(val passwords: Map<String, String>)
+@OptIn(ExperimentalSerializationApi::class)
+internal data class PasswordSecrets(
+    val passwords: Map<String, String>,
+    // Missing scopes are unknown. Only an explicit null entry revokes a previously known key.
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val apiKeys: Map<String, String?> = emptyMap(),
+) {
+    override fun toString() = "PasswordSecrets(redacted)"
+}
 
 internal fun Json.decodeSyncPayload(content: String): SyncPayload {
     val explicitVersion = runCatching {
@@ -100,6 +112,18 @@ internal fun Json.decodeSyncPayload(content: String): SyncPayload {
             ?.takeUnless { it.isString }
             ?.intOrNull
     }.getOrNull()
-    require(explicitVersion == SyncPayload.VERSION) { "Unsupported or missing sync payload version" }
-    return decodeFromString(content)
+    require(explicitVersion == SyncPayload.VERSION || explicitVersion == SyncPayload.API_KEYS_VERSION) {
+        "Unsupported or missing sync payload version"
+    }
+    val payload = try {
+        decodeFromString<SyncPayload>(content)
+    } catch (_: Exception) {
+        // JSON exceptions can include the input verbatim, including an untrusted plaintext field.
+        throw IllegalArgumentException("Invalid sync payload")
+    }
+    require(payload.version != SyncPayload.API_KEYS_VERSION ||
+        (payload.passwordsIncluded == true && payload.encryptedSecrets != null)) {
+        "Encrypted credentials are missing from the sync payload"
+    }
+    return payload
 }

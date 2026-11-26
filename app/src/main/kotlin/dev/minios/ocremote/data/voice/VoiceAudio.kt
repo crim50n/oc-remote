@@ -357,8 +357,6 @@ internal class VoiceAudioFocus(
 internal fun voiceAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
-internal data class VoicePlaybackPosition(val item: String, val index: Int, val milliseconds: Long)
-
 /** Actual mono PCM16 capture/playback; bounded queues, no recordings or disk storage. */
 internal class VoicePcmAudio(private val inputRate: Int, private val current: () -> Boolean = { true },
     private val meter: VoiceAudioMeter? = null) :

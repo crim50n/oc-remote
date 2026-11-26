@@ -20,6 +20,7 @@ object PasswordCrypto {
     private const val MAX_CIPHERTEXT_BASE64_CHARS = 1_500_000
 
     fun encrypt(plaintext: ByteArray, passphrase: CharArray): EncryptedSecrets {
+        require(plaintext.size <= MAX_CIPHERTEXT_BASE64_CHARS / 4 * 3 - 16) { "Encrypted secrets are too large" }
         val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
         val iv = ByteArray(IV_BYTES).also(SecureRandom()::nextBytes)
         val key = deriveKey(passphrase, salt)
@@ -56,10 +57,13 @@ object PasswordCrypto {
         }
     }
 
-    private fun deriveKey(passphrase: CharArray, salt: ByteArray, iterations: Int = ITERATIONS) =
-        SecretKeySpec(
-            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-                .generateSecret(PBEKeySpec(passphrase, salt, iterations, KEY_BITS)).encoded,
-            "AES",
-        )
+    private fun deriveKey(passphrase: CharArray, salt: ByteArray, iterations: Int = ITERATIONS): SecretKeySpec {
+        val spec = PBEKeySpec(passphrase, salt, iterations, KEY_BITS)
+        return try {
+            val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            try {
+                SecretKeySpec(bytes, "AES")
+            } finally { bytes.fill(0) }
+        } finally { spec.clearPassword() }
+    }
 }

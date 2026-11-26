@@ -9,23 +9,9 @@ import dev.minios.ocremote.data.voice.VoiceReasoningSelection
 import dev.minios.ocremote.data.voice.VoiceAssistantScope
 import dev.minios.ocremote.data.voice.VoiceAssistantGrant
 
-/** Immutable authorization from the session menu, not a saved/global "last target". No credentials. */
-data class VoiceSessionLaunch(
-    val serverId: String,
-    val sessionId: String,
-    val directory: String,
-    val workspaceId: String?,
-    val configurationRevision: Long,
-    val locationRevision: Long,
-    val processIdentity: String = VoiceLaunchProcess.identity,
-    val sessionCreatedAt: Long? = null,
-    val sessionProjectId: String? = null,
-)
-
-/** Epochs are process-local. A restored old route must not match a new process's recycled epochs. */
-internal object VoiceLaunchProcess {
-    val identity: String = java.util.UUID.randomUUID().toString()
-}
+// UI source aliases keep existing callers compatible while the runtime uses the domain contract.
+typealias VoiceSessionLaunch = dev.minios.ocremote.domain.model.VoiceSessionLaunch
+internal typealias VoiceLaunchProcess = dev.minios.ocremote.domain.model.VoiceLaunchProcess
 
 data class VoiceSetupState(
     val mediaServerName: String? = null,

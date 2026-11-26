@@ -89,6 +89,7 @@ internal class VoiceSessionOwner(
     private var servers = emptyList<ServerConfig>()
     @Volatile private var mediaRevision = 0L
     private var refreshJob: Job? = null
+    private var catalogLoadedWithSavedKey = false
     private var pendingGrant: VoiceAssistantGrant? = null
     private val targetGuard = launch?.let(::VoiceSessionGuard)
     private var selection = VoicePreferenceSelection()
@@ -114,6 +115,7 @@ internal class VoiceSessionOwner(
                 val supported = catalog.filter { dev.minios.ocremote.data.voice.supportedLivePhoneModel(it.id) }
                     .map { VoiceModel(it.id, "openai", listOf("webrtc"), true,
                         dev.minios.ocremote.data.voice.VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE) }
+                if (current()) catalogLoadedWithSavedKey = true
                 VoiceModels(supported, default = supported.firstOrNull { it.model == "gpt-live-1.1" }?.model)
             }
         },
@@ -145,6 +147,7 @@ internal class VoiceSessionOwner(
         controller.cancelStartText()
         // Only service-admitted calls survive screen detachment. A pending Start is canceled.
         if (!admittedCall()) {
+            catalogLoadedWithSavedKey = false
             controller.stop()
             phone.close()
         }
@@ -297,6 +300,7 @@ internal class VoiceSessionOwner(
 
     private fun invalidateRoute() {
         pendingGrant = null
+        catalogLoadedWithSavedKey = false
         controller.stop()
         mediaRevision++
         controller.environmentChanged()
@@ -543,7 +547,10 @@ internal class VoiceSessionOwner(
             var lastReady: Boolean? = null
             phone.state.collect { state ->
                 controller.credentialReady(state.ready)
-                if (state.ready && lastReady != true &&
+                // A saved-key GET and key inspection run independently. Readiness also
+                // toggles during re-inspection; it is not another catalog request if this
+                // foreground already loaded one with the key.
+                if (state.ready && lastReady != true && !catalogLoadedWithSavedKey &&
                     controller.state.value.phase == VoicePhase.IDLE) controller.refresh()
                 lastReady = state.ready
             }

@@ -1,5 +1,6 @@
 package dev.minios.ocremote.ui.components
 
+import android.annotation.SuppressLint
 import androidx.core.util.PatternsCompat
 import dev.minios.ocremote.data.api.parseServerFileLink
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -51,7 +52,11 @@ internal fun bareMarkdownWebUrl(value: String): String? {
                 label.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' }
         }) return null
     if (labels.size == 2 && labels.last() in filenameSuffixes && value.none { it == '/' || it == '?' }) return null
-    return url.takeIf { labels.last() in specialDomainSuffixes || PatternsCompat.AUTOLINK_WEB_URL.matcher(host.trimEnd('.')).matches() }
+    // The public WEB_URL accepts unrecognized TLDs such as settings.gradle.kts, routing
+    // workspace paths to a browser. Keep AndroidX's strict autolink semantics instead.
+    @SuppressLint("RestrictedApi")
+    val knownDomain = PatternsCompat.AUTOLINK_WEB_URL.matcher(host.trimEnd('.')).matches()
+    return url.takeIf { labels.last() in specialDomainSuffixes || knownDomain }
 }
 
 internal fun markdownLinkDestination(href: String): MarkdownLinkDestination? {

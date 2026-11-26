@@ -18,17 +18,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.data.api.MessageImageCache
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.repository.*
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.Session
+import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.screens.chat.ChatViewModel
 import dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry
 import io.ktor.client.request.HttpRequestPipeline
@@ -55,16 +54,7 @@ class ForkNavigationTest {
                 navigation = rememberNavController()
                 NavHost(navigation, startDestination = "fixture-home") {
                     composable("fixture-home") { Text("Home") }
-                    composable(Screen.Chat.routePattern, arguments = listOf(
-                        navArgument("serverUrl") { type = NavType.StringType },
-                        navArgument("username") { type = NavType.StringType },
-                        navArgument("password") { type = NavType.StringType },
-                        navArgument("serverName") { type = NavType.StringType },
-                        navArgument("serverId") { type = NavType.StringType },
-                        navArgument("sessionId") { type = NavType.StringType },
-                        navArgument("openTerminal") { type = NavType.BoolType; defaultValue = false },
-                        navArgument("ownerTabKey") { type = NavType.StringType; defaultValue = "" },
-                    )) { entry ->
+                    composable(Screen.Chat.routePattern, arguments = Screen.Chat.arguments) { entry ->
                         val model = remember(entry) { fixture.model(entry) }
                         SideEffect { models[entry.id] = model }
                         Text("Immutable session: ${model.sessionId}")
@@ -124,6 +114,7 @@ class ForkNavigationTest {
 
     private class Fixture {
         val serverId = "fork-nav-${UUID.randomUUID()}"
+        private val server = ServerConfig(serverId, "https://offline-fork.example", name = "Fixture")
         private val base = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(base.cacheDir, serverId).apply { check(mkdirs()) }
         private val preferenceNames = mutableSetOf<String>()
@@ -165,18 +156,18 @@ class ForkNavigationTest {
             drafts.saveDraft("$serverId:fork", Draft(text = "Fork draft"))
         }
 
-        fun route(id: String, owner: String? = null) = Screen.Chat.createRoute(
-            "https://offline-fork.example", "", "", "Fixture", serverId, id, ownerTabKey = owner)
+        fun route(id: String, owner: String? = null) = Screen.Chat.createRoute(serverId, id, ownerTabKey = owner)
 
         fun model(entry: NavBackStackEntry): ChatViewModel {
             stores += entry.viewModelStore
             val factory = object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(
-                    context, SavedStateHandle(listOf("serverUrl", "username", "password", "serverName", "serverId", "sessionId")
+                    context, SavedStateHandle(listOf("serverId", "sessionId")
                         .associateWith { entry.arguments!!.getString(it).orEmpty() }),
                     events, api, drafts, settings, pending, connections, workspace, json,
                     dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, eventScope),
+                    server,
                 ) as T
             }
             return ViewModelProvider(entry, factory)[ChatViewModel::class.java]

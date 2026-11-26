@@ -32,7 +32,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
-import androidx.hilt.navigation.compose.hiltViewModel
+import dev.minios.ocremote.ui.navigation.serverViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,17 +44,18 @@ fun ServerSettingsScreen(
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
-    extensionsViewModel: ServerExtensionsViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
-    environmentViewModel: ServerEnvironmentViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
-    capabilitiesViewModel: ServerSettingsCapabilitiesViewModel = hiltViewModel(),
+    extensionsViewModel: ServerExtensionsViewModel = serverViewModel(ServerExtensionsViewModel.Factory::create),
+    environmentViewModel: ServerEnvironmentViewModel = serverViewModel(ServerEnvironmentViewModel.Factory::create),
+    capabilitiesViewModel: ServerSettingsCapabilitiesViewModel =
+        serverViewModel(ServerSettingsCapabilitiesViewModel.Factory::create),
 ) {
     val capabilities by capabilitiesViewModel.capabilities.collectAsState()
     val additionalApiFeatures by capabilitiesViewModel.additionalApiFeatures.collectAsState()
     // Resolve navigation independently. Irrelevant feature VMs must not be initialized.
-    val permissionsViewModel = if (capabilities.v2) hiltViewModel<SavedPermissionsViewModel>() else null
-    val diagnosticsViewModel = if (capabilities.v1) hiltViewModel<LegacyDiagnosticsViewModel>() else null
-    val generationViewModel = if (capabilities.v2) hiltViewModel<GenerationViewModel>() else null
-    val webSearchViewModel = if (capabilities.v2) hiltViewModel<WebSearchViewModel>() else null
+    val permissionsViewModel = if (capabilities.v2) serverViewModel(SavedPermissionsViewModel.Factory::create) else null
+    val diagnosticsViewModel = if (capabilities.v1) serverViewModel(LegacyDiagnosticsViewModel.Factory::create) else null
+    val generationViewModel = if (capabilities.v2) serverViewModel(GenerationViewModel.Factory::create) else null
+    val webSearchViewModel = if (capabilities.v2) serverViewModel(WebSearchViewModel.Factory::create) else null
     val savedPermissions = permissionsViewModel?.state?.collectAsState()?.value
     val extensions by extensionsViewModel.controller.state.collectAsState()
     val environment by environmentViewModel.state.collectAsState()

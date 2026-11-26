@@ -18,8 +18,7 @@ class VoiceCodingNavigationTest {
     @Test fun notificationReturnOverUnrelatedScreenOpensOriginalChatAndPermissionControls() {
         val destination = voiceCodingNavigation(launch, server, listOf(original),
             previousMatches = false, targetCurrent = true) as VoiceCodingNavigation.Open
-        assertEquals(Screen.Chat.createRoute(server.url, server.username, server.password.orEmpty(),
-            server.displayName, server.id, original.id), destination.route)
+        assertEquals(Screen.Chat.createRoute(server.id, original.id), destination.route)
         assertTrue(destination.route.contains("serverId=original-server"))
         assertTrue(destination.route.contains("sessionId=ses_original"))
     }

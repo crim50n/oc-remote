@@ -33,46 +33,32 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoicePreferences
-import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.ui.navigation.NavGraph
+import dev.minios.ocremote.ui.navigation.notificationSessionTarget
 import dev.minios.ocremote.ui.screens.chat.ChatTouchTraceWindow
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.Locale
+import java.util.UUID
 import javax.inject.Inject
 
 private const val TAG = "MainActivity"
 
-internal fun findDeepLinkServer(
-    servers: List<ServerConfig>,
-    serverId: String,
-    serverUrl: String,
-): ServerConfig? {
-    return servers.firstOrNull { serverId.isNotBlank() && it.id == serverId }
-        ?: servers.firstOrNull { it.url.trimEnd('/') == serverUrl.trimEnd('/') }
-}
-
-/**
- * Pending deep-link info from notification tap.
- * NavGraph picks this up to navigate to WebView with the correct session URL.
- */
+/** Repository-validated target from a notification tap; the graph rechecks the IDs before routing. */
 data class SessionDeepLink(
     val serverId: String,
-    val serverUrl: String,
-    val username: String,
-    val password: String,
-    val serverName: String,
-    val sessionPath: String,  // compatibility with notifications posted by older app versions
-    val sessionId: String = "" // authoritative raw ID, including child sessions
+    val sessionId: String,
+    val deliveryId: String,
 )
+
+data class SharedAttachmentIntent(val deliveryId: String, val uris: List<Uri>)
 
 /**
  * Main Activity - Single Activity architecture with Jetpack Compose
@@ -143,8 +129,9 @@ class MainActivity : ComponentActivity() {
      * NavGraph / ChatScreen consumes these to pre-populate attachments.
      * Uses replay=1 so a late subscriber (ChatScreen opened after share) still gets the URIs.
      */
-    private val _sharedAttachmentsFlow = MutableSharedFlow<List<Uri>>(replay = 1)
-    val sharedAttachmentsFlow = _sharedAttachmentsFlow.asSharedFlow()
+    private val _sharedAttachmentsFlow = MutableSharedFlow<SharedAttachmentIntent>(replay = 1)
+    private var pendingSessionIntent: SessionDeepLink? = null
+    private var pendingShareIntent: SharedAttachmentIntent? = null
 
     /** Language code applied via attachBaseContext for this Activity instance. */
     private var appliedLanguage: String = ""
@@ -203,20 +190,15 @@ class MainActivity : ComponentActivity() {
             }
         }
         
-        // Handle notification tap that launched the activity
-        handleSessionIntent(intent)
-        handleVoiceCallIntent(intent)
-        handleSyncSettingsIntent(intent)
-        // Handle attachments shared into the activity
-        handleShareIntent(intent)
-        if (intent?.action == dev.minios.ocremote.service.FileTransferService.ACTION_SHOW_FILE_TRANSFERS) {
-            showFileTransfers.value = true
-            intent.getStringExtra(dev.minios.ocremote.service.FileTransferService.EXTRA_TRANSFER_ID)?.let {
-                fileTransfers.requestOpen(it, transferOpenAction(intent))
-                intent.removeExtra(dev.minios.ocremote.service.FileTransferService.EXTRA_TRANSFER_ID)
-            }
+        if (savedInstanceState == null) {
+            dispatchActivityIntent(intent, UUID.randomUUID().toString())
+        } else {
+            restorePendingNavigation(savedInstanceState)
+            if (savedInstanceState.getBoolean(STATE_PENDING_SYNC)) _syncSettingsFlow.tryEmit(Unit)
+            savedInstanceState.getString(STATE_PENDING_CALL)?.takeIf(voiceCalls::isCurrent)?.let(_voiceCallFlow::tryEmit)
+            showFileTransfers.value = savedInstanceState.getBoolean(STATE_PENDING_TRANSFERS)
         }
-        
+
         setContent {
             // Collect theme preference
             val appTheme by settingsRepository.appTheme.collectAsState(initial = "system")
@@ -268,7 +250,8 @@ class MainActivity : ComponentActivity() {
                         NavGraph(
                             deepLinkFlow = _deepLinkFlow,
                             syncSettingsFlow = _syncSettingsFlow,
-                            sharedAttachmentsFlow = sharedAttachmentsFlow,
+                            sharedAttachmentsFlow = _sharedAttachmentsFlow,
+                            onExternalIntentHandled = ::acknowledgeNavigation,
                             settingsRepository = settingsRepository,
                             serverRepository = serverRepository,
                             sessionWorkspace = sessionWorkspace,
@@ -319,19 +302,48 @@ class MainActivity : ComponentActivity() {
     
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == dev.minios.ocremote.service.FileTransferService.ACTION_SHOW_FILE_TRANSFERS) {
+        dispatchActivityIntent(intent, UUID.randomUUID().toString())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_PENDING_SYNC, _syncSettingsFlow.replayCache.isNotEmpty())
+        outState.putString(STATE_PENDING_CALL, _voiceCallFlow.replayCache.lastOrNull())
+        outState.putBoolean(STATE_PENDING_TRANSFERS, showFileTransfers.value)
+        pendingSessionIntent?.let {
+            outState.putStringArrayList(STATE_PENDING_SESSION, arrayListOf(it.deliveryId, it.serverId, it.sessionId))
+        }
+        pendingShareIntent?.let {
+            outState.putStringArrayList(STATE_PENDING_SHARE, ArrayList(listOf(it.deliveryId) + it.uris.map(Uri::toString)))
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun restorePendingNavigation(state: Bundle?) {
+        state?.getStringArrayList(STATE_PENDING_SESSION)?.takeIf { it.size == 3 }?.let {
+            publishSessionIntent(SessionDeepLink(serverId = it[1], sessionId = it[2], deliveryId = it[0]))
+        }
+        state?.getStringArrayList(STATE_PENDING_SHARE)?.takeIf { it.size > 1 }?.let {
+            publishSharedAttachments(SharedAttachmentIntent(it.first(), it.drop(1).map(Uri::parse)))
+        }
+    }
+
+    private fun acknowledgeNavigation(deliveryId: String) {
+        if (pendingSessionIntent?.deliveryId == deliveryId) pendingSessionIntent = null
+        if (pendingShareIntent?.deliveryId == deliveryId) pendingShareIntent = null
+    }
+
+    private fun dispatchActivityIntent(intent: Intent?, deliveryId: String) {
+        handleSessionIntent(intent, deliveryId)
+        handleVoiceCallIntent(intent)
+        handleSyncSettingsIntent(intent)
+        handleShareIntent(intent, deliveryId)
+        if (intent?.action == dev.minios.ocremote.service.FileTransferService.ACTION_SHOW_FILE_TRANSFERS) {
             showFileTransfers.value = true
             intent.getStringExtra(dev.minios.ocremote.service.FileTransferService.EXTRA_TRANSFER_ID)?.let {
                 fileTransfers.requestOpen(it, transferOpenAction(intent))
                 intent.removeExtra(dev.minios.ocremote.service.FileTransferService.EXTRA_TRANSFER_ID)
             }
         }
-        // Handle notification tap when activity is already running
-        handleSessionIntent(intent)
-        handleVoiceCallIntent(intent)
-        handleSyncSettingsIntent(intent)
-        // Handle attachments shared while the activity is already running
-        handleShareIntent(intent)
     }
 
     private fun transferOpenAction(intent: Intent): dev.minios.ocremote.data.repository.FileOpenAction =
@@ -345,49 +357,35 @@ class MainActivity : ComponentActivity() {
         if (voiceCalls.isCurrent(id)) _voiceCallFlow.tryEmit(id)
     }
 
-    private fun handleSessionIntent(intent: Intent?) {
+    private fun handleSessionIntent(intent: Intent?, deliveryId: String) {
         if (intent?.action != OpenCodeConnectionService.ACTION_OPEN_SESSION) return
+        val target = notificationSessionTarget(intent::getStringExtra) ?: return
+        publishSessionIntent(SessionDeepLink(target.serverId, target.sessionId, deliveryId))
+    }
 
-        val serverId = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID) ?: ""
-        val serverUrl = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_URL) ?: return
-        val username = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_USERNAME) ?: ""
-        val password = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_PASSWORD) ?: ""
-        val serverName = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_NAME) ?: serverUrl
-        val sessionPath = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SESSION_PATH) ?: ""
-        val sessionId = intent.getStringExtra(OpenCodeConnectionService.EXTRA_SESSION_ID) ?: ""
-        
+    private fun publishSessionIntent(target: SessionDeepLink) {
+        pendingSessionIntent?.let { acknowledgeNavigation(it.deliveryId) }
+        pendingSessionIntent = target
         lifecycleScope.launch {
-            val savedServer = findDeepLinkServer(serverRepository.servers.first(), serverId, serverUrl)
-            val resolvedServerId = savedServer?.id ?: serverId
-            if (savedServer != null) {
-                val serviceIntent = Intent(this@MainActivity, OpenCodeConnectionService::class.java).apply {
-                    putExtra("server_id", savedServer.id)
-                    putExtra("server_name", savedServer.name)
-                    putExtra("server_url", savedServer.url)
-                    putExtra("server_username", savedServer.username)
-                    putExtra("server_password", savedServer.password)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(serviceIntent)
-                } else {
-                    startService(serviceIntent)
-                }
-            } else {
-                Log.w(TAG, "Deep-link server is not configured")
+            val savedServer = try {
+                serverRepository.getServer(target.serverId)
+            } catch (e: IOException) {
+                Log.e(TAG, "Could not read saved servers for session notification", e)
+                return@launch
+            } ?: run {
+                Log.w(TAG, "Session notification target is no longer configured")
+                acknowledgeNavigation(target.deliveryId)
+                return@launch
             }
+            if (pendingSessionIntent?.deliveryId != target.deliveryId) return@launch
 
-            Log.i(TAG, "Session deep-link received (serverId=$resolvedServerId)")
-            _deepLinkFlow.emit(
-                SessionDeepLink(
-                    serverId = resolvedServerId,
-                    serverUrl = savedServer?.url ?: serverUrl,
-                    username = savedServer?.username ?: username,
-                    password = savedServer?.password ?: password,
-                    serverName = savedServer?.displayName ?: serverName,
-                    sessionPath = sessionPath,
-                    sessionId = sessionId,
-                )
+            ContextCompat.startForegroundService(
+                this@MainActivity,
+                OpenCodeConnectionService.connectIntent(this@MainActivity, savedServer.id),
             )
+
+            Log.i(TAG, "Session deep-link received (serverId=${savedServer.id})")
+            _deepLinkFlow.emit(target)
         }
     }
 
@@ -400,7 +398,7 @@ class MainActivity : ComponentActivity() {
      * Attachment type and size validation happens when ChatScreen reads each URI.
      * The URIs are content:// URIs that remain readable while the Activity is alive.
      */
-    private fun handleShareIntent(intent: Intent?) {
+    private fun handleShareIntent(intent: Intent?, deliveryId: String) {
         if (intent == null) return
 
         val uris = mutableListOf<Uri>()
@@ -436,9 +434,10 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (uris.isNotEmpty()) {
+        val contentUris = uris.filter { it.scheme == "content" }.distinct()
+        if (contentUris.isNotEmpty()) {
             // Take persistable read permission so URIs survive configuration changes
-            for (uri in uris) {
+            for (uri in contentUris) {
                 try {
                     contentResolver.takePersistableUriPermission(
                         uri,
@@ -449,13 +448,24 @@ class MainActivity : ComponentActivity() {
                     // the temporary grant from the share intent is still valid.
                 }
             }
-            Log.i(TAG, "Received ${uris.size} shared attachment(s)")
-            _sharedAttachmentsFlow.tryEmit(uris)
+            Log.i(TAG, "Received ${contentUris.size} shared attachment(s)")
+            publishSharedAttachments(SharedAttachmentIntent(deliveryId, contentUris))
         }
+    }
+
+    private fun publishSharedAttachments(target: SharedAttachmentIntent) {
+        pendingShareIntent?.let { acknowledgeNavigation(it.deliveryId) }
+        pendingShareIntent = target
+        _sharedAttachmentsFlow.tryEmit(target)
     }
 
     companion object {
         const val ACTION_OPEN_SYNC_SETTINGS = "dev.minios.ocremote.OPEN_SYNC_SETTINGS"
+        private const val STATE_PENDING_SESSION = "ocremote.pending_session_intent"
+        private const val STATE_PENDING_SHARE = "ocremote.pending_share_intent"
+        private const val STATE_PENDING_SYNC = "ocremote.pending_sync_intent"
+        private const val STATE_PENDING_CALL = "ocremote.pending_call_intent"
+        private const val STATE_PENDING_TRANSFERS = "ocremote.pending_transfers_intent"
 
         /** Parse BCP 47 tag (e.g. "pt-BR", "zh-CN", "en") into a [Locale]. */
         fun parseLocale(tag: String): Locale {

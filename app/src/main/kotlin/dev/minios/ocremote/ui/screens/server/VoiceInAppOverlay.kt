@@ -74,7 +74,7 @@ internal fun VoiceInAppOverlay(
     VoiceOrbBackdrop(visible && fits, backdropContent) { backdrop ->
         if (!visible || presentation == null || state == null) return@VoiceOrbBackdrop
         if (snapshot != null) {
-            remember(presentation.orbPlacement, snapshot.ownerCallId) {
+            SideEffect {
                 presentation.orbPlacement.bind(snapshot.ownerCallId)
             }
         }

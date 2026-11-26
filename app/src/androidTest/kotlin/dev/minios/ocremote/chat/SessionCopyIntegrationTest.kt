@@ -22,17 +22,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.*
 import dev.minios.ocremote.data.repository.*
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.Session
+import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.navigation.Screen
 import dev.minios.ocremote.ui.navigation.SessionTabAction
 import dev.minios.ocremote.ui.navigation.displayedSessionMenuKey
@@ -82,12 +81,12 @@ class SessionCopyIntegrationTest {
                             navigation = rememberNavController()
                             NavHost(navigation, startDestination = "fixture-home") {
                                 composable("fixture-home") { Text("Fixture home") }
-                                composable(Screen.Chat.routePattern, arguments = chatArguments()) { entry ->
+                                composable(Screen.Chat.routePattern, arguments = Screen.Chat.arguments) { entry ->
                                     val model = remember(entry) { fixture.model(entry) }
                                     SideEffect { models[entry.id] = model }
                                     ChatScreen(desktopTabsVisible = desktop, viewModel = model,
                                         requestedTabAction = request.value, onTabActionHandled = { request.value = null },
-                                        onOpenInWebView = { baseUrl, path -> openedWebLink = baseUrl + path },
+                                        onOpenInWebView = { path -> openedWebLink = path },
                                         onNavigateBack = { navigation.popBackStack() }, isServerConnected = false)
                                 }
                             }
@@ -139,10 +138,13 @@ class SessionCopyIntegrationTest {
             verify("root")
             openMenu()
             text(R.string.menu_open_in_web).performScrollTo().performClick()
+            text(R.string.web_opening_in_app).assertIsEnabled()
+            compose.runOnIdle { assertNull(openedWebLink) }
+            text(R.string.web_opening_in_app).performClick()
             compose.waitUntil(5000) { openedWebLink != null }
             compose.runOnIdle {
                 val model = models.getValue(navigation.currentBackStackEntry!!.id)
-                assertEquals(model.currentSessionCopyState().webLink!!.url, openedWebLink)
+                assertEquals(model.currentSessionCopyState().webLink!!.path, openedWebLink)
                 assertEquals("root", clipboard.value!!.text)
                 fixture.retireConfiguration()
             }
@@ -189,12 +191,6 @@ class SessionCopyIntegrationTest {
         }
     }
 
-    private fun chatArguments() = listOf("serverUrl", "username", "password", "serverName", "serverId", "sessionId")
-        .map { name -> navArgument(name) { type = NavType.StringType } } + listOf(
-            navArgument("openTerminal") { type = NavType.BoolType; defaultValue = false },
-            navArgument("ownerTabKey") { type = NavType.StringType; defaultValue = "" },
-        )
-
     private class RecordingClipboard : ClipboardManager {
         var value: AnnotatedString? = null
         var writes = 0
@@ -210,6 +206,7 @@ class SessionCopyIntegrationTest {
     private class Fixture {
         val serverId = "copy-${UUID.randomUUID()}"
         val url = "https://$serverId.example/proxy"
+        private val server = ServerConfig(serverId, url, "fixture-user", "fixture-password", "Fixture")
         private val base = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(base.cacheDir, serverId).apply { check(mkdirs()) }
         private val preferenceNames = mutableSetOf<String>()
@@ -244,6 +241,7 @@ class SessionCopyIntegrationTest {
         val stores = mutableSetOf<ViewModelStore>()
 
         init {
+            connections.updateConfigurations(listOf(server))
             events.setSessions(serverId, listOf("root", "child", "nested").map { id ->
                 Session(id, directory = "/fixture/项目 %", workspaceId = "workspace-$id",
                     parentId = when (id) { "child" -> "root"; "nested" -> "child"; else -> null },
@@ -273,14 +271,13 @@ class SessionCopyIntegrationTest {
             }
         }
 
-        fun route(id: String, owner: String? = null) = Screen.Chat.createRoute(
-            url, "fixture-user", "fixture-password", "Fixture", serverId, id, ownerTabKey = owner)
+        fun route(id: String, owner: String? = null) = Screen.Chat.createRoute(serverId, id, ownerTabKey = owner)
 
         fun retireConfiguration() = connections.updateConfigurations(emptyList())
 
         fun standaloneModel(id: String): ChatViewModel {
             val store = ViewModelStore().also(stores::add)
-            return createModel(SavedStateHandle(mapOf("serverUrl" to url, "serverId" to serverId, "sessionId" to id))).also {
+            return createModel(SavedStateHandle(mapOf("serverId" to serverId, "sessionId" to id))).also {
                 store.put("chat", it)
             }
         }
@@ -290,7 +287,7 @@ class SessionCopyIntegrationTest {
             val factory = object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = createModel(SavedStateHandle(
-                    listOf("serverUrl", "username", "password", "serverName", "serverId", "sessionId", "ownerTabKey")
+                    listOf("serverId", "sessionId", "ownerTabKey")
                         .associateWith { entry.arguments!!.getString(it).orEmpty() })) as T
             }
             return ViewModelProvider(entry, factory)[ChatViewModel::class.java]
@@ -298,7 +295,7 @@ class SessionCopyIntegrationTest {
 
         private fun createModel(handle: SavedStateHandle) = ChatViewModel(
             context, handle, events, api, drafts, settings, pending, connections, workspace, json,
-            dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, eventScope))
+            dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, eventScope), server)
 
         fun close() = runBlocking {
             ServerTerminalRegistry.clearForServer(serverId)

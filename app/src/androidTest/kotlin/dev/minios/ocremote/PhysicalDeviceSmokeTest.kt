@@ -1,14 +1,22 @@
 package dev.minios.ocremote
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.minios.ocremote.ui.screens.home.HOME_SERVER_CONTENT_TAG
 import java.util.concurrent.CancellationException
 import org.junit.Rule
 import org.junit.Test
@@ -40,48 +48,51 @@ class PhysicalDeviceSmokeTest {
     @Test
     fun navigatesSettingsAddServerAndAboutWithoutSaving() {
         smokeStep("home-start") {
-            compose.mainClock.autoAdvance = false
-            settleNavigation()
-            compose.onNodeWithText(label(R.string.home_title)).assertIsDisplayed()
+            assertHome()
         }
         smokeStep("settings-open") {
-            compose.onAllNodesWithContentDescription(label(R.string.settings_title)).onFirst().performClick()
-            settleNavigation()
-            compose.onNodeWithText(label(R.string.settings_title)).assertIsDisplayed()
+            openHomeMenuItem(R.string.settings_title)
+            compose.onNodeWithText(label(R.string.settings_language)).performScrollTo().assertIsDisplayed()
         }
         smokeStep("settings-back") {
-            compose.onAllNodesWithContentDescription(label(R.string.back)).onFirst().performClick()
-            settleNavigation()
-            compose.onNodeWithText(label(R.string.home_title)).assertIsDisplayed()
+            Espresso.pressBack()
+            assertHome()
         }
+        val serverUrl = hasText(label(R.string.server_url)) and hasSetTextAction() and hasAnyAncestor(isDialog())
         smokeStep("add-server-open") {
-            compose.onAllNodesWithContentDescription(label(R.string.home_add_server)).onFirst().performClick()
-            settleNavigation()
-            compose.onAllNodesWithText(label(R.string.server_url)).onFirst().assertIsDisplayed()
+            openHomeMenuItem(R.string.home_add_server)
+            compose.onNode(serverUrl).performScrollTo().assertIsDisplayed()
         }
         smokeStep("add-server-cancel") {
-            compose.onAllNodesWithText(label(R.string.cancel)).onFirst().performClick()
-            settleNavigation()
-            compose.onNodeWithText(label(R.string.home_title)).assertIsDisplayed()
+            compose.onNode(hasText(label(R.string.server_cancel)) and hasAnyAncestor(isDialog())).performClick()
+            compose.onNode(serverUrl).assertDoesNotExist()
+            assertHome()
         }
         smokeStep("about-open") {
-            compose.onAllNodesWithContentDescription(label(R.string.about_title)).onFirst().performClick()
-            settleNavigation()
-            compose.onNodeWithText(label(R.string.about_title)).assertIsDisplayed()
-            compose.onAllNodesWithText(BuildConfig.VERSION_NAME, substring = true).onFirst().assertIsDisplayed()
+            openHomeMenuItem(R.string.about_title)
+            compose.onNodeWithText(label(R.string.app_name)).assertIsDisplayed()
+            compose.onNodeWithText(compose.activity.getString(R.string.about_version, BuildConfig.VERSION_NAME))
+                .assertIsDisplayed()
         }
         smokeStep("about-back") {
-            compose.onAllNodesWithContentDescription(label(R.string.back)).onFirst().performClick()
-            settleNavigation()
-            compose.onNodeWithText(label(R.string.home_title)).assertIsDisplayed()
+            Espresso.pressBack()
+            assertHome()
         }
     }
 
     private fun label(resourceId: Int): String = compose.activity.getString(resourceId)
 
-    private fun settleNavigation() {
-        compose.mainClock.advanceTimeBy(1_000)
-        compose.waitForIdle()
+    private fun assertHome() {
+        compose.onNodeWithTag(HOME_SERVER_CONTENT_TAG).assertIsDisplayed()
+    }
+
+    private fun openHomeMenuItem(resourceId: Int) {
+        // Both phone and desktop have a global toolbar outside the server cards.
+        val toolbarOverflow = hasContentDescription(label(R.string.more_options)) and
+            !hasAnyAncestor(hasTestTag(HOME_SERVER_CONTENT_TAG))
+        compose.onNode(toolbarOverflow).assertIsDisplayed().performClick()
+        compose.onNode(hasText(label(resourceId)) and hasAnyAncestor(isPopup()))
+            .assertIsDisplayed().performClick()
     }
 
     private fun smokeStep(stage: String, action: () -> Unit) {

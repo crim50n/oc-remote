@@ -36,6 +36,18 @@ internal class NativeChatLoopbackServer(
         val released = CountDownLatch(1)
     }
 
+    class HeldRunningStatus : Closeable {
+        val captured = CountDownLatch(1)
+        private val released = CountDownLatch(1)
+
+        fun awaitRelease() {
+            captured.countDown()
+            check(released.await(30, TimeUnit.SECONDS)) { "Running status snapshot was not released" }
+        }
+
+        override fun close() = released.countDown()
+    }
+
     private val listener = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${listener.localPort}"
     val port: Int get() = listener.localPort
@@ -45,6 +57,7 @@ internal class NativeChatLoopbackServer(
     val streamDrops = AtomicInteger()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val failure = AtomicReference<Throwable?>()
+    private val nextRunningStatusHold = AtomicReference<HeldRunningStatus?>()
     private val workers = Executors.newCachedThreadPool { task ->
         Thread(task, "native-chat-loopback").apply { isDaemon = true }
     }
@@ -86,6 +99,11 @@ internal class NativeChatLoopbackServer(
     private fun serve(socket: Socket) {
         socket.soTimeout = 10_000
         val input = BufferedInputStream(socket.getInputStream())
+        // A cancelled OkHttp call can close a newly connected socket without sending a request.
+        // Once a byte arrives, incomplete request lines, headers and bodies remain errors.
+        input.mark(1)
+        if (input.read() == -1) return
+        input.reset()
         val start = line(input).split(' ')
         check(start.size == 3 && start[2] == "HTTP/1.1")
         val headers = buildMap {
@@ -148,6 +166,10 @@ internal class NativeChatLoopbackServer(
             "404 Not Found"
         } else "200 OK"
         val response = synchronized(monitor) { route(request) }
+        if (request.method == "GET" && request.uri.path == "/api/session/active" && response == RUNNING_STATUS) {
+            // Capture just before interrupt, but release after it without blocking SSE or other HTTP.
+            nextRunningStatusHold.getAndSet(null)?.awaitRelease()
+        }
         val bytes = response.toByteArray(Charsets.UTF_8)
         socket.getOutputStream().apply {
             write(("HTTP/1.1 $status\r\nContent-Type: application/json\r\n" +
@@ -187,7 +209,7 @@ internal class NativeChatLoopbackServer(
         }
         "GET" to "$SESSION_PATH/message/$SSE_QUEUE_ID" -> "{}"
         "GET" to "/api/session/active" -> if ((prompt != null && !interrupted) || externalInbox.isNotEmpty())
-            """{"data":{"$SESSION_ID":{"type":"running"}}}""" else """{"data":{}}"""
+            RUNNING_STATUS else """{"data":{}}"""
         "GET" to "/api/experimental/job" -> {
             val params = request.uri.rawQuery.orEmpty().split('&').toSet()
             check("sessionID=$SESSION_ID" in params && "descendants=true" in params)
@@ -280,6 +302,10 @@ internal class NativeChatLoopbackServer(
 
     fun releaseQueueMutation() = releaseExternalQueueMutation.countDown()
 
+    fun holdNextRunningStatus() = HeldRunningStatus().also {
+        check(nextRunningStatusHold.compareAndSet(null, it))
+    }
+
     private fun emit(type: String, data: String, timestamp: Long? = null) {
         val envelope = buildJsonObject {
             put("id", "evt_native_${++sequence}")
@@ -371,6 +397,7 @@ internal class NativeChatLoopbackServer(
         const val SESSION_JSON = """{"id":"$SESSION_ID","title":"$TITLE","location":{"directory":"$DIRECTORY"},"agent":"build","model":{"providerID":"fixture","id":"controlled"},"time":{"created":1000,"updated":1000}}"""
         const val CACHED_MESSAGE = """{"id":"msg_cached","type":"user","text":"$CACHED_TEXT","time":{"created":1000}}"""
         private const val TEXT_DATA = """{"sessionID":"$SESSION_ID","assistantMessageID":"$ANSWER_ID","ordinal":0"""
+        private const val RUNNING_STATUS = """{"data":{"$SESSION_ID":{"type":"running"}}}"""
         private const val MAX_BODY = 64 * 1024
     }
 }

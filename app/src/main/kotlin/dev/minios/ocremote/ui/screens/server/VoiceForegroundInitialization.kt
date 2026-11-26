@@ -18,7 +18,11 @@ internal class VoiceForegroundInitialization(
     private var job: Job? = null
 
     fun open() { opened = true; schedule() }
-    fun start() { foreground = true; if (opened) schedule() }
+    fun start() {
+        if (foreground) return // Registering an observer on a started Activity replays ON_START.
+        foreground = true
+        if (opened) schedule()
+    }
     fun stop() { foreground = false; job?.cancel() }
     fun close() { opened = false; job?.cancel() }
 

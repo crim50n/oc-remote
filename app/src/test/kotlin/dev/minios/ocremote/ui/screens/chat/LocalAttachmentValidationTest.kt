@@ -1,5 +1,9 @@
 package dev.minios.ocremote.ui.screens.chat
 
+import dev.minios.ocremote.data.repository.LocalAttachmentValidation
+import dev.minios.ocremote.data.repository.readBytesLimited
+import dev.minios.ocremote.data.repository.validateLocalAttachment
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -7,6 +11,13 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 
 class LocalAttachmentValidationTest {
+    @Test
+    fun checksActualStreamLengthEvenWithoutDeclaredSize() {
+        val bytes = byteArrayOf(1, 2, 3)
+        assertArrayEquals(bytes, readBytesLimited(bytes.inputStream(), 3))
+        assertNull(readBytesLimited(bytes.inputStream(), 2))
+    }
+
     @Test
     fun acceptsSupportedDocumentTypes() {
         assertEquals(

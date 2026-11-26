@@ -6,6 +6,9 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.minios.ocremote.data.api.FileContent
@@ -23,7 +26,7 @@ import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.additionalApiFeatureGate
 import dev.minios.ocremote.data.repository.AdditionalApiFeature
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
-import dev.minios.ocremote.data.repository.ServerRepository
+import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,13 +38,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URLConnection
 import java.util.Base64
-import javax.inject.Inject
 
 data class WorkspaceFilePreview(
     val node: FileNode,
@@ -194,22 +196,23 @@ internal fun workspaceFileMimeType(node: FileNode, content: FileContent): String
     return workspaceMime(node.name, content.mimeType, content.type == "text")
 }
 
-@HiltViewModel
-class WorkspaceFilesViewModel @Inject constructor(
+@HiltViewModel(assistedFactory = WorkspaceFilesViewModel.Factory::class)
+class WorkspaceFilesViewModel @AssistedInject constructor(
     savedStateHandle: SavedStateHandle,
     private val api: OpenCodeApi,
     private val settingsRepository: SettingsRepository,
     private val connectionStateRepository: ServerConnectionStateRepository,
-    private val serverRepository: ServerRepository,
     private val eventReducer: dev.minios.ocremote.data.repository.ServerEventStore,
     @ApplicationContext private val context: Context,
     private val globalTransfers: dev.minios.ocremote.data.repository.GlobalFileTransferManager,
+    @Assisted server: ServerConfig,
 ) : ViewModel() {
-    private val connection = ServerConnection.from(
-        url = savedStateHandle.get<String>("serverUrl").orEmpty(),
-        username = savedStateHandle.get<String>("username").orEmpty().ifBlank { "opencode" },
-        password = savedStateHandle.get<String>("password").orEmpty().ifEmpty { null },
-    )
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): WorkspaceFilesViewModel
+    }
+
+    private val connection = ServerConnection.from(server.url, server.username, server.password)
     // This ViewModel's connection is immutable. Repository snapshot matching proves that an
     // ABA has returned to it; an opaque lifetime-local binding lets drafts recover without secrets.
     private val editEndpointIdentity = java.util.UUID.randomUUID().toString()
@@ -233,8 +236,7 @@ class WorkspaceFilesViewModel @Inject constructor(
         val boundary: String,
     )
     private val fileBackStack = ArrayDeque<PreviewNavigation>()
-    private val routeServerId = savedStateHandle.get<String>("serverId").orEmpty()
-    @Volatile private var effectiveServerId = routeServerId
+    private val serverId = server.id
     private val _uiState = MutableStateFlow(WorkspaceFilesUiState(directory = directory))
     val uiState = _uiState.asStateFlow()
     private val _saveResults = MutableSharedFlow<WorkspaceFileEvent>(extraBufferCapacity = 1)
@@ -293,7 +295,6 @@ class WorkspaceFilesViewModel @Inject constructor(
     val editorState = fileEditor.state
 
     private fun currentEditContext(): WorkspaceFileEditContext? {
-        val serverId = effectiveServerId
         val snapshot = connectionStateRepository.connectionSnapshot(serverId, connection)
         if (!snapshot.connected || !snapshot.matchesConfiguration) return null
         return WorkspaceFileEditContext(
@@ -335,8 +336,8 @@ class WorkspaceFilesViewModel @Inject constructor(
 
     val patchController = WorkspacePatchController(
         scope = viewModelScope,
-        connected = { effectiveServerId in connectionStateRepository.connectedServerIdsFor(connection).value },
-        configurationRevision = { connectionStateRepository.configurationRevision(effectiveServerId) },
+        connected = ::isServerConnected,
+        configurationRevision = { connectionStateRepository.configurationRevision(serverId) },
         load = { api.workspaceRawPatch(connection, directory, workspaceId) },
         apply = { api.applyWorkspacePatch(connection, directory, workspaceId, it) },
         refresh = ::refreshAfterPatch,
@@ -365,7 +366,7 @@ class WorkspaceFilesViewModel @Inject constructor(
         gitDiffCache = null
         val snapshot = _uiState.value
         val version = navigationVersion
-        val revision = connectionStateRepository.configurationRevision(effectiveServerId)
+        val revision = connectionStateRepository.configurationRevision(serverId)
         _uiState.update { it.copy(preview = null, downloaded = null, transferOutcome = null,
             gitDiff = null, gitDiffPath = null, gitDiffError = null, gitDiffLoading = false, isLoading = true,
             searchQuery = "", matches = emptyList(), fileChanged = false) }
@@ -374,8 +375,8 @@ class WorkspaceFilesViewModel @Inject constructor(
                 val entries = linkResolver.list(snapshot.currentPath)
                 val statuses = api.workspaceVcsStatus(connection, directory, workspaceId)
                 ensureActive()
-                if (version == navigationVersion && revision == connectionStateRepository.configurationRevision(effectiveServerId) &&
-                    effectiveServerId in connectionStateRepository.connectedServerIdsFor(connection).value) {
+                if (version == navigationVersion && revision == connectionStateRepository.configurationRevision(serverId) &&
+                    isServerConnected()) {
                     _uiState.update { it.copy(entries = entries, gitStatuses = statuses.takeIf { snapshot.gitStatuses != null },
                         gitMode = WorkspaceDiffMode.WORKING, isLoading = false, error = null, availability = null) }
                 }
@@ -410,7 +411,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     private suspend fun refreshDirectorySilently() {
         val state = _uiState.value
         if (!visible || state.isLoading || requestedFile != null || state.preview != null || state.gitStatuses != null ||
-            state.searchQuery.isNotBlank() || state.transfer != null || effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+            state.searchQuery.isNotBlank() || state.transfer != null || !isServerConnected()) return
         val version = navigationVersion
         val refreshVersion = ++directoryRefreshVersion
         try {
@@ -432,7 +433,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     private suspend fun ensureWatch(node: FileNode) {
         // Watches are shared at the server location, not owned by this screen. Renew its 24h
         // lease when opened/reconnected; do not unwatch on close and disrupt another client.
-        if (!visible || !_uiState.value.capabilities.rawDownload || effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        if (!visible || !_uiState.value.capabilities.rawDownload || !isServerConnected()) return
         try {
             if (kotlinx.coroutines.withTimeoutOrNull(5_000) { api.watchFile(connection, node.path, directory) } == null) {
                 Log.w(TAG, "File watch registration timed out")
@@ -452,7 +453,7 @@ class WorkspaceFilesViewModel @Inject constructor(
         if (workspaceFileKind(node) != WorkspaceFileKind.Image || node.size?.let { it > 1_048_576L } == true) return null
         val key = "${node.path}:${node.modified}"
         thumbnails.get(key)?.let { return it }
-        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return null
+        if (!isServerConnected()) return null
         thumbnailSlots.acquire()
         try {
             thumbnails.get(key)?.let { return it }
@@ -512,7 +513,7 @@ class WorkspaceFilesViewModel @Inject constructor(
                 val node = requestedFile
                 if (node == null) {
                     val state = _uiState.value
-                    if (change.serverId == effectiveServerId && change.file.isNotBlank() && change.directory.isNotBlank()) {
+                    if (change.serverId == serverId && change.file.isNotBlank() && change.directory.isNotBlank()) {
                         val parent = runCatching { serverFileRequest(change.file, change.directory).directory }.getOrNull()
                         if (parent != null && dev.minios.ocremote.domain.model.sameWorktreeDirectory(parent,
                                 resolveServerPath(state.currentPath.ifEmpty { "." }, directory))) {
@@ -522,7 +523,7 @@ class WorkspaceFilesViewModel @Inject constructor(
                     }
                     return@collect
                 }
-                if (change.serverId == effectiveServerId && dev.minios.ocremote.data.api.sameServerFile(
+                if (change.serverId == serverId && dev.minios.ocremote.data.api.sameServerFile(
                         node.path, directory, change.file, change.directory)) {
                     fileChangeRevision++
                     thumbnails.evictAll()
@@ -531,11 +532,8 @@ class WorkspaceFilesViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            combine(serverRepository.servers, connectionStateRepository.connectedServerIdsFor(connection)) { servers, connectedIds ->
-                effectiveServerId = routeServerId.takeIf { it.isNotBlank() }
-                    ?: workspaceFileServerBinding(servers, routeServerId, connection).server?.id.orEmpty()
-                effectiveServerId in connectedIds
-            }
+            connectionStateRepository.connectedServerIdsFor(connection)
+                .map { serverId in it }
                 .distinctUntilChanged()
                 .collect { connected ->
                     patchController.connectionChanged()
@@ -565,10 +563,12 @@ class WorkspaceFilesViewModel @Inject constructor(
         }
     }
 
+    private fun isServerConnected(): Boolean = serverId in connectionStateRepository.connectedServerIdsFor(connection).value
+
     fun loadDirectory(path: String) { navigateDirectory(path) }
 
     private fun navigateDirectory(path: String): Boolean {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return false
+        if (!isServerConnected()) return false
         val absolute = resolveServerPath(path.ifEmpty { "." }, directory)
         if (workspaceRelativeDirectory(absolute, browseBoundary) == null) return false
         val relative = workspaceRelativeDirectory(absolute, directory) ?: absolute
@@ -600,7 +600,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun searchFiles(query: String) {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        if (!isServerConnected()) return
         if (query.isBlank()) { loadDirectory(_uiState.value.currentPath); return }
         fileEditor.close()
         navigationVersion++
@@ -645,7 +645,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun open(node: FileNode, line: Int? = null, endLine: Int? = null) {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        if (!isServerConnected()) return
         if (node.type == "directory") {
             loadDirectory(node.path)
             return
@@ -660,7 +660,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     private fun openPreview(node: FileNode, line: Int?, endLine: Int?, boundary: String): Boolean {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return false
+        if (!isServerConnected()) return false
         browseBoundary = boundary
         fileEditor.close()
         navigationVersion++
@@ -755,7 +755,7 @@ class WorkspaceFilesViewModel @Inject constructor(
             loadJob?.cancel()
             if (state.gitDiffPath != null) {
                 _uiState.update { it.copy(gitDiffPath = null, gitDiff = null, gitDiffError = null, gitDiffLoading = false) }
-            } else if (effectiveServerId in connectionStateRepository.connectedServerIdsFor(connection).value) {
+            } else if (isServerConnected()) {
                 return navigateDirectory(state.currentPath)
             } else {
                 _uiState.update { it.copy(gitStatuses = null, error = null, isLoading = false) }
@@ -785,7 +785,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun retry() {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        if (!isServerConnected()) return
         viewModelScope.launch {
             try {
                 val capabilities = api.fileCapabilities(connection, workspaceId)
@@ -834,14 +834,9 @@ class WorkspaceFilesViewModel @Inject constructor(
         return WorkspaceDownloadDestination(preview.node.name, workspaceFileMimeType(preview.node, preview.content))
     }
 
-    fun dismissTransferOutcome() {
-        latestTransferId?.let(globalTransfers::dismiss)
-        _uiState.update { it.copy(transferOutcome = null) }
-    }
-
     fun retryFileTransfer(): WorkspaceDownloadDestination? {
         if (latestTransferId?.let(transferPublications::get)?.remote != false &&
-            effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return null
+            !isServerConnected()) return null
         val item = globalTransfers.transfers.value.lastOrNull { it.ownerId == transferOwnerId } ?: return null
         if (!item.canRetry) return null
         if (item.requiresDestination) {
@@ -852,8 +847,6 @@ class WorkspaceFilesViewModel @Inject constructor(
         globalTransfers.retry(item.id)
         return null
     }
-
-    fun cancelTransfer() { latestTransferId?.let(globalTransfers::cancel) }
 
     fun prepareUpload(uri: Uri) {
         if (!_uiState.value.capabilities.write) return
@@ -872,9 +865,9 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun upload(source: Uri, path: String) {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        if (!isServerConnected()) return
         if (!_uiState.value.capabilities.write || ownTransferActive() || path.isBlank()) return
-        val remote = globalTransfers.captureScope(effectiveServerId, connection, directory, workspaceId) ?: return
+        val remote = globalTransfers.captureScope(serverId, connection, directory, workspaceId) ?: return
         val id = globalTransfers.upload(transferOwnerId, remote, source, path) ?: run {
             _uiState.update { it.copy(error = context.getString(dev.minios.ocremote.R.string.global_transfers_not_started)) }
             return
@@ -910,7 +903,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     private fun transfer(preview: WorkspaceFilePreview, destination: Uri?, share: Boolean?, edit: Boolean = false) {
         if (ownTransferActive()) return
         val raw = _uiState.value.capabilities.rawDownload || preview.requiresDownload
-        val remote = globalTransfers.captureScope(effectiveServerId, connection, directory, workspaceId)
+        val remote = globalTransfers.captureScope(serverId, connection, directory, workspaceId)
         if ((raw || edit) && remote == null) return
         val id = globalTransfers.download(transferOwnerId, remote, preview.node.name, preview.node.path, preview.content,
             raw, destination, when {
@@ -945,7 +938,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun loadGitStatus(mode: WorkspaceDiffMode = WorkspaceDiffMode.WORKING) {
-        if (!_uiState.value.capabilities.gitStatus || effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        if (!_uiState.value.capabilities.gitStatus || !isServerConnected()) return
         fileEditor.close()
         navigationVersion++
         loadJob?.cancel()
@@ -981,7 +974,7 @@ class WorkspaceFilesViewModel @Inject constructor(
     }
 
     fun openGitDiff(path: String) {
-        if (effectiveServerId !in connectionStateRepository.connectedServerIdsFor(connection).value) return
+        if (!isServerConnected()) return
         loadJob?.cancel()
         val mode = _uiState.value.gitMode
         val base = _uiState.value.gitBase

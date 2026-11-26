@@ -1,18 +1,12 @@
 package dev.minios.ocremote.ui.screens.server
 
 import android.content.ClipboardManager
-import android.content.res.Configuration
 import android.graphics.Bitmap
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,20 +17,15 @@ import dev.minios.ocremote.domain.model.ServerPlugin
 import dev.minios.ocremote.domain.model.ServerShellOption
 import dev.minios.ocremote.domain.model.ServerShellSettings
 import dev.minios.ocremote.domain.model.ServerSkill
+import dev.minios.ocremote.testing.RussianFixtureActivity
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
-import java.util.Locale
 
 class ServerSettingsPresentationTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-
-    private val ru = Locale.forLanguageTag("ru-RU")
-    private val context get() = compose.activity.createConfigurationContext(
-        Configuration(compose.activity.resources.configuration).apply { setLocale(ru) },
-    )
+    @get:Rule val compose = createAndroidComposeRule<RussianFixtureActivity>()
 
     @Test fun modelsKeepVisibilityDefaultAndSearchByHiddenIdentifiers() {
         val state = mutableStateOf(ServerSettingsUiState(
@@ -120,20 +109,24 @@ class ServerSettingsPresentationTest {
         capture("mcp")
         node(R.string.server_mcp_authenticate).performClick()
         description(R.string.more_options).performClick()
-        node(R.string.mcp_resources_title).performClick()
+        menuItem(R.string.mcp_resources_title).performClick()
         description(R.string.provider_accounts_actions, "Документация").performClick()
-        node(R.string.server_mcp_disconnect).performClick()
-        description(R.string.websearch_search).performTextReplacement("fixture_github")
+        menuItem(R.string.server_mcp_disconnect).performClick()
+        val search = description(R.string.websearch_search)
+        search.performTextReplacement("fixture_github")
         text("Документация").assertDoesNotExist()
+        search.performImeAction()
         description(R.string.provider_accounts_actions, "GitHub").performClick()
-        node(R.string.local_runtime_error_details).performClick()
-        text("fixture_int_204").assertIsDisplayed()
-        description(R.string.close).performClick()
+        menuItem(R.string.local_runtime_error_details).performClick()
+        compose.onNode(hasText("fixture_int_204") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        val closeDetails = hasContentDescription(label(R.string.close)) and hasAnyAncestor(isDialog())
+        compose.onNode(closeDetails).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(closeDetails).fetchSemanticsNodes().isEmpty() }
         description(R.string.provider_accounts_actions, "GitHub").performClick()
-        node(R.string.mcp_runtime_remove).performClick()
+        menuItem(R.string.mcp_runtime_remove).performClick()
         compose.runOnIdle { online.value = false }
-        compose.onAllNodesWithText(label(R.string.mcp_runtime_remove)).filter(hasClickAction()).onFirst().assertIsNotEnabled()
-        node(R.string.cancel).performClick()
+        dialogButton(R.string.mcp_runtime_remove).assertIsNotEnabled()
+        dialogButton(R.string.cancel).performClick()
         node(R.string.server_mcp_authenticate).assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(listOf("auth:mcp_fixture_github", "resources", "disconnect:mcp_fixture_docs",
@@ -141,8 +134,8 @@ class ServerSettingsPresentationTest {
             online.value = true
         }
         description(R.string.provider_accounts_actions, "GitHub").performClick()
-        node(R.string.mcp_runtime_remove).performClick()
-        compose.onAllNodesWithText(label(R.string.mcp_runtime_remove)).filter(hasClickAction()).onFirst().performClick()
+        menuItem(R.string.mcp_runtime_remove).performClick()
+        dialogButton(R.string.mcp_runtime_remove).performClick()
         compose.runOnIdle { assertEquals("remove:mcp_fixture_github", calls.last()) }
     }
 
@@ -166,18 +159,19 @@ class ServerSettingsPresentationTest {
         text("Fish").assertIsNotEnabled()
         text("/opt/shells/zsh", substring = true).assertDoesNotExist()
         capture("environment")
-        text("Zsh").performClick()
-        text("/opt/shells/zsh").assertIsDisplayed()
+        text("Zsh").performScrollTo().performClick()
+        text("/opt/shells/zsh").performScrollTo().assertIsDisplayed()
+        val save = dialogButton(R.string.server_save)
         compose.runOnIdle { state.value = state.value.copy(working = true) }
-        node(R.string.server_save).assertIsNotEnabled()
+        save.performScrollTo().assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(working = false) }
-        node(R.string.server_save).performClick()
-        text("Команда").performClick()
-        node(R.string.cancel).performClick()
-        node(R.string.server_shell_default).performClick()
-        node(R.string.server_save).performClick()
-        text("Команда").performClick()
-        node(R.string.server_save).performClick()
+        save.performScrollTo().performClick()
+        text("Команда").performScrollTo().performClick()
+        dialogButton(R.string.cancel).performScrollTo().performClick()
+        node(R.string.server_shell_default).performScrollTo().performClick()
+        save.performScrollTo().performClick()
+        text("Команда").performScrollTo().performClick()
+        save.performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("shell:/opt/shells/zsh", "shell:null", "org:org_fixture_2"), calls) }
     }
 
@@ -208,9 +202,11 @@ class ServerSettingsPresentationTest {
         assertEquals("Навыки и плагины", label(R.string.extensions_title))
         text(review.sourcePath).assertDoesNotExist()
         capture("skills-plugins")
-        description(R.string.websearch_search).performTextReplacement("review/SKILL")
+        val search = description(R.string.websearch_search)
+        search.performTextReplacement("review/SKILL")
         text(review.name).assertIsDisplayed()
         text("Заметки к релизу").assertDoesNotExist()
+        search.performImeAction()
         text(review.name).performClick()
         text(review.content).assertIsDisplayed()
         text(review.sourcePath).assertDoesNotExist()
@@ -225,7 +221,7 @@ class ServerSettingsPresentationTest {
         description(R.string.provider_accounts_details, "opencode-status").performClick()
         text(plugin.id, substring = true).assertIsDisplayed()
         description(R.string.more_options).performClick()
-        node(R.string.about_check_updates).performClick()
+        menuItem(R.string.about_check_updates).performClick()
         node(R.string.plugins_update).performClick()
         compose.runOnIdle { online.value = false }
         node(R.string.plugins_update).assertIsNotEnabled()
@@ -234,25 +230,21 @@ class ServerSettingsPresentationTest {
 
     private fun render(content: @Composable () -> Unit) {
         compose.setContent {
-            val host = LocalContext.current
-            val config = LocalConfiguration.current
-            val translated = remember(host, config) { host.createConfigurationContext(Configuration(config).apply { setLocale(ru) }) }
-            CompositionLocalProvider(
-                LocalContext provides translated,
-                LocalConfiguration provides translated.resources.configuration,
-            ) {
-                val amoled = InstrumentationRegistry.getArguments().getString("verifyAmoled") == "true"
-                OpenCodeTheme(darkTheme = amoled, amoledDark = amoled) {
-                    Surface(Modifier.fillMaxSize()) { content() }
-                }
+            val amoled = InstrumentationRegistry.getArguments().getString("verifyAmoled") == "true"
+            OpenCodeTheme(darkTheme = amoled, amoledDark = amoled) {
+                Surface(Modifier.fillMaxSize()) { content() }
             }
         }
     }
 
-    private fun label(id: Int, vararg args: String) = context.getString(id, *args)
+    private fun label(id: Int, vararg args: String) = compose.activity.getString(id, *args)
     private fun node(id: Int) = text(label(id))
     private fun text(value: String, substring: Boolean = false) = compose.onNodeWithText(value, substring)
     private fun description(id: Int, vararg args: String) = compose.onNodeWithContentDescription(label(id, *args))
+    private fun menuItem(id: Int) =
+        compose.onNode(hasText(label(id)) and hasAnyAncestor(isPopup())).performScrollTo()
+    private fun dialogButton(id: Int) =
+        compose.onNode(hasText(label(id)) and hasClickAction() and hasAnyAncestor(isDialog()))
 
     private fun capture(destination: String) {
         if (InstrumentationRegistry.getArguments().getString("captureServerSettings") != "true") return

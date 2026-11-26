@@ -1,0 +1,92 @@
+package dev.minios.ocremote.ui.navigation
+
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.composable
+import dev.minios.ocremote.domain.model.ServerConfig
+import dev.minios.ocremote.ui.screens.about.AboutScreen
+import dev.minios.ocremote.ui.screens.server.ServerMcpScreen
+import dev.minios.ocremote.ui.screens.server.ServerModelFilterScreen
+import dev.minios.ocremote.ui.screens.server.ServerProvidersScreen
+import dev.minios.ocremote.ui.screens.server.ServerSettingsScreen
+import dev.minios.ocremote.ui.screens.settings.DiagnosticsScreen
+import dev.minios.ocremote.ui.screens.settings.SettingsScreen
+import dev.minios.ocremote.ui.screens.settings.SyncSettingsScreen
+import dev.minios.ocremote.ui.screens.update.UpdateDetailsScreen
+import kotlinx.coroutines.flow.Flow
+
+/** Application settings do not depend on a saved server or a workspace. */
+internal fun NavGraphBuilder.globalSettingsDestinations(
+    nav: NavHostController,
+    showTopBar: () -> Boolean,
+    onVoiceSettings: () -> Unit,
+) {
+    val back: () -> Unit = { nav.popBackStack() }
+    composable(Screen.Settings.route) {
+        SettingsScreen(
+            showTopBar = showTopBar(),
+            onNavigateBack = back,
+            onNavigateToDiagnostics = { nav.navigate(Screen.Diagnostics.route) },
+            onNavigateToSync = { nav.navigate(Screen.SyncSettings.route) },
+            onNavigateToVoice = onVoiceSettings,
+        )
+    }
+    composable(Screen.SyncSettings.route) { SyncSettingsScreen(onNavigateBack = back, showTopBar = showTopBar()) }
+    composable(Screen.Diagnostics.route) { DiagnosticsScreen(onNavigateBack = back) }
+    composable(Screen.About.route) {
+        AboutScreen(
+            showTopBar = showTopBar(),
+            onOpenUpdateDetails = { nav.navigate(Screen.UpdateDetails.route) { launchSingleTop = true } },
+            onNavigateBack = back,
+        )
+    }
+    composable(Screen.UpdateDetails.route) {
+        UpdateDetailsScreen(onNavigateBack = back, showTopBar = showTopBar())
+    }
+}
+
+internal fun NavGraphBuilder.serverSettingsDestinations(
+    nav: NavHostController,
+    servers: Flow<List<ServerConfig>>,
+    isConnected: (String) -> Boolean,
+    isConnecting: (String) -> Boolean,
+    connect: (String) -> Unit,
+) {
+    val back: () -> Unit = { nav.popBackStack() }
+    serverDestination(Screen.ServerSettings, servers, back) { _, server ->
+        val id = server.id
+        ServerSettingsScreen(
+            isServerConnected = isConnected(id),
+            isServerConnecting = isConnecting(id),
+            onConnectServer = { connect(id) },
+            onNavigateBack = back,
+            onOpenProviders = { nav.navigate(Screen.ServerProviders.createRoute(id)) },
+            onOpenModels = { nav.navigate(Screen.ServerModelFilter.createRoute(id)) },
+            onOpenMcp = { nav.navigate(Screen.ServerMcp.createRoute(id)) },
+        )
+    }
+    serverDestination(Screen.ServerProviders, servers, back) { _, server ->
+        ServerProvidersScreen(
+            isServerConnected = isConnected(server.id),
+            isServerConnecting = isConnecting(server.id),
+            onConnectServer = { connect(server.id) },
+            onNavigateBack = back,
+        )
+    }
+    serverDestination(Screen.ServerModelFilter, servers, back) { _, server ->
+        ServerModelFilterScreen(
+            isServerConnected = isConnected(server.id),
+            isServerConnecting = isConnecting(server.id),
+            onConnectServer = { connect(server.id) },
+            onNavigateBack = back,
+        )
+    }
+    serverDestination(Screen.ServerMcp, servers, back) { _, server ->
+        ServerMcpScreen(
+            isServerConnected = isConnected(server.id),
+            isServerConnecting = isConnecting(server.id),
+            onConnectServer = { connect(server.id) },
+            onNavigateBack = back,
+        )
+    }
+}

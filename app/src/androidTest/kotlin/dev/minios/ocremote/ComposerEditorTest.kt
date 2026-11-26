@@ -10,9 +10,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import android.graphics.Rect
@@ -222,93 +225,91 @@ class ComposerEditorTest {
 
         compose.waitUntil(10_000) { keyboardTop() != null }
 
-        fun assertVisibleCaret(stage: String) {
-            var found = false
-            var firstFrame = true
-            fun fieldOnScreen(): androidx.compose.ui.geometry.Rect {
-                val origin = IntArray(2)
-                compose.runOnUiThread {
-                    WindowInspector.getGlobalWindowViews().single { it.hasWindowFocus() }
-                        .getLocationOnScreen(origin)
+        fun assertVisibleCaret(stage: String, expectedOffset: Int) {
+            var measured = "no focused editor with a visible IME"
+            try {
+                compose.waitUntil(10_000) {
+                    val imeTop = keyboardTop() ?: return@waitUntil false
+                    val node = editor.fetchSemanticsNode()
+                    compose.runOnUiThread {
+                        val window = WindowInspector.getGlobalWindowViews().singleOrNull { it.hasWindowFocus() }
+                            ?: return@runOnUiThread false
+                        val selection = node.config.getOrNull(SemanticsProperties.TextSelectionRange)
+                        measured = "focused=${node.config.getOrNull(SemanticsProperties.Focused)}, selection=$selection, imeTop=$imeTop"
+                        if (node.config.getOrNull(SemanticsProperties.Focused) != true ||
+                            selection != TextRange(expectedOffset)
+                        ) return@runOnUiThread false
+                        val layouts = mutableListOf<TextLayoutResult>()
+                        val layoutAction = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
+                        if (layoutAction?.invoke(layouts) != true) return@runOnUiThread false
+                        val layout = layouts.single()
+                        if (layout.layoutInput.text.text != value.text) return@runOnUiThread false
+                        val origin = IntArray(2).also(window::getLocationOnScreen)
+                        val windowOffset = Offset(origin[0].toFloat(), origin[1].toFloat())
+                        // Clipped viewport versus caret at the actual, scrolled text origin. The real
+                        // IME sets the screen-space boundary; cursor blink phase cannot hide a regression.
+                        val field = node.boundsInWindow.translate(windowOffset)
+                        val caret = layout.getCursorRect(expectedOffset).translate(node.positionInWindow + windowOffset)
+                        measured = "field=$field caret=$caret imeTop=$imeTop offset=$expectedOffset"
+                        // In short landscape the entire viewport can be shorter than one line.
+                        // In that case the caret should span the viewport instead of fitting inside it.
+                        val visibleHeight = minOf(caret.bottom, field.bottom, imeTop.toFloat()) -
+                            maxOf(caret.top, field.top)
+                        field.bottom <= imeTop + 1 && visibleHeight > 0f &&
+                            visibleHeight >= minOf(caret.height, field.height) - 2f
+                    }
                 }
-                return editor.fetchSemanticsNode().boundsInWindow.translate(
-                    Offset(origin[0].toFloat(), origin[1].toFloat()),
-                )
+            } catch (error: ComposeTimeoutException) {
+                throw AssertionError("$stage caret was not visible: $measured", error)
             }
-            val initialField = fieldOnScreen()
-            val initialImeTop = keyboardTop()
-            Log.i("ComposerEditorTest", "$stage fieldScreen=$initialField imeTop=$initialImeTop")
-            compose.waitUntil(10_000) {
-                val field = fieldOnScreen()
-                val imeTop = keyboardTop() ?: return@waitUntil false
-                val screenshot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-                    ?: return@waitUntil false
+            Log.i("ComposerEditorTest", "$stage $measured")
+            automation.takeScreenshot()?.let { screenshot ->
                 try {
-                    var minY = screenshot.height
-                    var maxY = -1
-                    for (y in field.top.toInt().coerceAtLeast(0) until field.bottom.toInt().coerceAtMost(screenshot.height)) {
-                        for (x in field.left.toInt().coerceAtLeast(0) until field.right.toInt().coerceAtMost(screenshot.width)) {
-                            val pixel = screenshot.getPixel(x, y)
-                            if (android.graphics.Color.red(pixel) > 220 &&
-                                android.graphics.Color.green(pixel) < 50 &&
-                                android.graphics.Color.blue(pixel) > 220
-                            ) {
-                                minY = minOf(minY, y)
-                                maxY = maxOf(maxY, y)
-                            }
-                        }
-                    }
-                    if (maxY >= 0) {
-                        Log.i("ComposerEditorTest", "$stage field=$field imeTop=$imeTop caret=$minY..$maxY")
-                        assertTrue("$stage field bottom $field overlaps IME top $imeTop", field.bottom <= imeTop + 1)
-                        assertTrue("$stage caret $minY..$maxY overlaps IME top $imeTop", maxY < imeTop)
-                        found = true
-                    }
-                    if (firstFrame || found) {
-                        val context = InstrumentationRegistry.getInstrumentation().targetContext
-                        val orientation = if (rotated) "landscape" else "portrait"
-                        java.io.File(context.cacheDir, "composer-$orientation-${stage.replace(' ', '-')}.png")
-                            .outputStream().use {
-                                screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
-                            }
-                        firstFrame = false
-                    }
+                    val context = InstrumentationRegistry.getInstrumentation().targetContext
+                    val orientation = if (rotated) "landscape" else "portrait"
+                    File(context.cacheDir, "composer-$orientation-${stage.replace(' ', '-')}.png")
+                        .outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 } finally {
                     screenshot.recycle()
                 }
-                found
             }
-            assertTrue("$stage cursor was not visible in the field", found)
         }
 
-        assertVisibleCaret("initial end")
-        editor.performTextInput("\nadded end line\nanother end line")
-        assertVisibleCaret("after end insertion")
+        assertVisibleCaret("initial end", initial.length)
+        val insertedEnd = "\nadded end line\nanother end line"
+        editor.performTextInput(insertedEnd)
+        assertVisibleCaret("after end insertion", initial.length + insertedEnd.length)
         val pasted = (1..20).joinToString("\n", prefix = "\n") { "Pasted line $it" }
         compose.runOnIdle { clipboard!!.setText(AnnotatedString(pasted)) }
         editor.performSemanticsAction(SemanticsActions.PasteText)
         compose.runOnIdle { assertTrue(value.text.endsWith(pasted)) }
-        assertVisibleCaret("after paste")
+        assertVisibleCaret("after paste", initial.length + insertedEnd.length + pasted.length)
 
         val middle = initial.indexOf("Line 40")
         // Match performTextInputSelection: offsets in the original text, not TalkBack's
         // transformed-text/selection-toolbar mode.
         editor.performSemanticsAction(SemanticsActions.SetSelection) { it(middle, middle, true) }
-        editor.performTextInput("middle insertion ")
-        assertVisibleCaret("after middle insertion")
+        val insertedMiddle = "middle insertion "
+        editor.performTextInput(insertedMiddle)
+        assertVisibleCaret("after middle insertion", middle + insertedMiddle.length)
         editor.performSemanticsAction(SemanticsActions.SetSelection) { it(middle, middle + 6, true) }
         compose.onNodeWithContentDescription(text(R.string.composer_collapse)).performClick()
         compose.runOnIdle { assertEquals(TextRange(middle, middle + 6), value.selection) }
         compose.onNodeWithContentDescription(text(R.string.composer_expand)).performClick()
         compose.runOnIdle {
             assertEquals(TextRange(middle, middle + 6), value.selection)
-            assertTrue(value.text.contains("middle insertion "))
+            assertTrue(value.text.contains(insertedMiddle))
             assertTrue(value.text.endsWith(pasted))
         }
-        editor.performSemanticsAction(SemanticsActions.SetSelection) {
-            it(value.text.length, value.text.length, true)
+        compose.waitUntil(10_000) {
+            keyboardTop() != null &&
+                editor.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Focused) == true
         }
-        assertVisibleCaret("reopened end")
+        val end = compose.runOnIdle { value.text.length }
+        editor.performSemanticsAction(SemanticsActions.SetSelection) {
+            assertTrue("Reopened editor must accept the new caret position", it(end, end, true))
+        }
+        assertVisibleCaret("reopened end", end)
         val retained = value
         Espresso.pressBack()
         compose.waitUntil(10_000) { keyboardTop() == null }

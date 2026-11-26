@@ -235,7 +235,6 @@ class VoiceController(
     }
 
     internal fun executionProblem(problem: VoiceCodingProblem?) { _state.update { it.copy(codingProblem = problem) } }
-    internal fun executionLabel(title: String) { _state.update { it.copy(codingTitle = title) } }
 
     internal fun executionResult(call: VoiceCallIdentity, outcome: dev.minios.ocremote.data.voice.VoiceDelegationOutcome) {
         if (call != activeIdentity || _state.value.phase !in setOf(VoicePhase.ACTIVE, VoicePhase.CONNECTING)) return

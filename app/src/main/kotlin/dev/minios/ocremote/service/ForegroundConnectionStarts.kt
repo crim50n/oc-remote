@@ -5,13 +5,15 @@ import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import kotlinx.coroutines.*
 
+internal fun exactSavedConnectionById(serverId: String, saved: Collection<ServerConfig>): ServerConfig? =
+    serverId.takeIf { it.isNotBlank() }?.let { id ->
+        saved.singleOrNull { it.id == id }?.takeIf { DistributionPolicy.allowsTransport(it.url) }
+    }
+
 internal fun exactSavedConnectionOwner(requested: ServerConfig, saved: Collection<ServerConfig>): ServerConfig? =
-    saved.firstOrNull { current ->
-        requested.id.isNotBlank() && current.id == requested.id &&
-            // Navigation serializes an absent password as an empty Intent string.
-            ServerConnection.from(current.url, current.username, current.password.orEmpty()) ==
-            ServerConnection.from(requested.url, requested.username, requested.password.orEmpty()) &&
-            DistributionPolicy.allowsTransport(current.url)
+    exactSavedConnectionById(requested.id, saved)?.takeIf { current ->
+        ServerConnection.from(current.url, current.username, current.password) ==
+            ServerConnection.from(requested.url, requested.username, requested.password)
     }
 
 /** Acknowledge synchronously, then resolve against the current configuration under the service lock.
@@ -29,15 +31,24 @@ internal class ForegroundConnectionStarts(
 ) {
     private val pending = mutableMapOf<Job, String?>()
 
-    fun start(requested: ServerConfig?, afterConfiguration: suspend () -> Unit = {}) = synchronized(lock) {
+    fun start(requested: ServerConfig?, afterConfiguration: suspend () -> Unit = {}) =
+        enqueue(requested?.id) {
+            afterConfiguration()
+            requested
+        }
+
+    fun startSaved(serverId: String, resolve: suspend (String) -> ServerConfig?) =
+        enqueue(serverId) { resolve(serverId)?.takeIf { it.id == serverId } }
+
+    private fun enqueue(serverId: String?, resolve: suspend () -> ServerConfig?) = synchronized(lock) {
         acknowledge()
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                if (requested == null || requested.id.isNotBlank()) {
-                    withTimeout(configurationTimeoutMs) {
+                if (serverId == null || serverId.isNotBlank()) {
+                    val requested = withTimeout(configurationTimeoutMs) {
                         awaitConfigurations()
-                        afterConfiguration()
+                        resolve()
                     }
                     synchronized(lock) {
                         ensureActive()
@@ -57,7 +68,7 @@ internal class ForegroundConnectionStarts(
                 }
             }
         }
-        pending[job] = requested?.id
+        pending[job] = serverId
         job.start()
         Unit
     }

@@ -4,7 +4,7 @@ import android.content.ContextWrapper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.lifecycle.SavedStateHandle
+import dev.minios.ocremote.domain.model.ServerConfig
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import dev.minios.ocremote.data.api.FixtureEngine
@@ -91,7 +91,7 @@ class ServerSettingsCapabilitiesTest {
             val settings = SettingsRepository(dataStore, json, context)
             val connection = ServerConnectionStateRepository()
             val viewModel = ServerSettingsViewModel(
-                SavedStateHandle(mapOf("serverId" to "server", "serverUrl" to "https://settings.example")),
+                ServerConfig("server", "https://settings.example"),
                 OpenCodeApi(client, json, settings, MessageImageCache(context)),
                 settings, DiagnosticLogRepository(dataStore, json, context), connection,
             )
@@ -166,7 +166,7 @@ class ServerSettingsCapabilitiesTest {
             val settings = SettingsRepository(memoryDataStore(), json, context)
             val connection = ServerConnectionStateRepository()
             val viewModel = ServerMcpViewModel(
-                SavedStateHandle(mapOf("serverId" to "server", "serverUrl" to "https://mcp.example")),
+                ServerConfig("server", "https://mcp.example"),
                 OpenCodeApi(client, json, settings, MessageImageCache(context)), connection, json,
                 object : dev.minios.ocremote.data.repository.ClientMcpBridge {
                     override val state = kotlinx.coroutines.flow.MutableStateFlow<Map<String, dev.minios.ocremote.data.repository.ClientMcpState>>(emptyMap())

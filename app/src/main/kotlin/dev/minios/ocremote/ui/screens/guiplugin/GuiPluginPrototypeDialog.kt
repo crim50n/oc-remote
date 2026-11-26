@@ -160,6 +160,12 @@ internal fun GuiPluginPrototypeDialog(
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(360.dp),
                     factory = { context -> WebView(context).apply {
+                        // AndroidView's default WRAP_CONTENT makes Chromium use a zero CSS
+                        // layout height, even with the fixed Compose height above.
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         settings.javaScriptEnabled = true
                         settings.allowFileAccess = false

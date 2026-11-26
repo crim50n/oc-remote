@@ -5,6 +5,9 @@ import androidx.lifecycle.SavedStateHandle
 import dev.minios.ocremote.BuildConfig
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.api.FileNode
 import dev.minios.ocremote.data.api.OpenCodeApi
@@ -17,6 +20,7 @@ import dev.minios.ocremote.data.repository.additionalApiFeatureAllowed
 import dev.minios.ocremote.data.repository.AdditionalApiFeature
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.domain.model.Project
+import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
 import dev.minios.ocremote.domain.model.SessionCategory
@@ -40,7 +44,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 private const val TAG = "SessionListViewModel"
 
@@ -184,8 +187,8 @@ internal fun parseDirectoryPathQuery(query: String, homeDirectory: String): Dire
     return DirectoryPathQuery(parent, expanded.substringAfterLast('/'))
 }
 
-@HiltViewModel
-class SessionListViewModel @Inject constructor(
+@HiltViewModel(assistedFactory = SessionListViewModel.Factory::class)
+class SessionListViewModel @AssistedInject constructor(
     private val savedStateHandle: SavedStateHandle,
     eventStores: dev.minios.ocremote.data.repository.ServerEventStore,
     private val api: OpenCodeApi,
@@ -193,16 +196,18 @@ class SessionListViewModel @Inject constructor(
     private val connectionStateRepository: ServerConnectionStateRepository,
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     private val json: kotlinx.serialization.json.Json,
+    @Assisted server: ServerConfig,
 ) : ViewModel() {
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): SessionListViewModel
+    }
 
-    val serverUrl: String = savedStateHandle.get<String>("serverUrl").orEmpty()
-    private val username: String = savedStateHandle.get<String>("username").orEmpty()
-    private val password: String = savedStateHandle.get<String>("password").orEmpty()
-    val serverName: String = savedStateHandle.get<String>("serverName").orEmpty()
-    val serverId: String = savedStateHandle.get<String>("serverId").orEmpty()
+    private val serverName: String = server.displayName
+    val serverId: String = server.id
     private val eventReducer = eventStores.forServer(serverId)
 
-    private val conn = ServerConnection.from(serverUrl, username, password.ifEmpty { null })
+    private val conn = ServerConnection.from(server.url, server.username, server.password)
     val additionalApiFeatures = settingsRepository.observeAdditionalApiFeatures(viewModelScope)
     private var projectRevision = 0
     val worktrees = WorktreeManager(viewModelScope, api, conn, ::isServerConnected,
@@ -536,21 +541,6 @@ class SessionListViewModel @Inject constructor(
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (BuildConfig.DEBUG) Log.d(TAG, "Failed to refresh project statuses: ${e::class.java.simpleName}")
-            }
-        }
-    }
-
-    private fun loadProjects() {
-        if (!isServerConnected()) return
-        viewModelScope.launch {
-            try {
-                val revision = projectRevision
-                val projects = api.listProjects(conn)
-                if (revision == projectRevision) _projects.value = projects
-                if (BuildConfig.DEBUG) Log.d(TAG, "Loaded ${projects.size} projects")
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Log.e(TAG, "Failed to load projects", e)
             }
         }
     }

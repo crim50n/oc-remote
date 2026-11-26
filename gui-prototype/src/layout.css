@@ -11,6 +11,9 @@ body {
     color: CanvasText;
     display: flex;
     flex-direction: column;
+    /* Older Android System WebView versions do not parse the overflow-position keyword.
+       The auto-height flex container still grows to fit tall content. */
+    justify-content: center;
     justify-content: safe center;
 }
 #root { width: 100%; min-width: 0; }

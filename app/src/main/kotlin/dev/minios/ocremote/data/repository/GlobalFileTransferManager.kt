@@ -15,7 +15,6 @@ import dev.minios.ocremote.domain.model.TransferKind
 import dev.minios.ocremote.domain.model.FileTransfer
 import dev.minios.ocremote.domain.model.GlobalTransferStage
 import dev.minios.ocremote.domain.model.GlobalTransferStatus
-import dev.minios.ocremote.data.api.ServerProtocol
 import dev.minios.ocremote.data.api.RawRangeSource
 import dev.minios.ocremote.data.api.RawFileResponse
 import dev.minios.ocremote.data.api.V2RawFileRanges
@@ -23,8 +22,6 @@ import io.ktor.utils.io.ByteReadChannel
 import dev.minios.ocremote.logging.AppLogger as Log
 import dev.minios.ocremote.service.FileTransferForeground
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
@@ -74,7 +71,7 @@ private data class ResolvedSpoolScope(val scope: FileTransferScope, val savedCon
 @Singleton
 class GlobalFileTransferManager internal constructor(
     private val context: Context,
-    private val api: OpenCodeApi,
+    api: OpenCodeApi,
     private val connections: ServerConnectionStateRepository,
     internal val foreground: TransferForeground,
     private val scope: CoroutineScope,
@@ -94,6 +91,10 @@ class GlobalFileTransferManager internal constructor(
         savedServers: ServerRepository,
         ranges: V2RawFileRanges,
     ) : this(context, api, connections, foreground, CoroutineScope(SupervisorJob() + Dispatchers.IO), spools, savedServers, ranges)
+
+    private val workspaceFiles = api.workspaceFiles
+    private val sessionMedia = api.sessionMedia
+    private val sessionHistory = api.sessionHistory
 
     private val downloadCache by lazy {
         completedCache ?: TransferFileCache(File(context.cacheDir, "workspace/resumable"), reportError = {
@@ -136,9 +137,6 @@ class GlobalFileTransferManager internal constructor(
     private val reportedCompletions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val restoredCompletions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val executedTransfers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    fun transfersForOwner(ownerId: String) = transfers.map { items -> items.filter { it.ownerId == ownerId } }
-        .distinctUntilChanged()
-
     init {
         val closeListener = writeHandles.onClose { id ->
             scope.launch {
@@ -502,23 +500,6 @@ class GlobalFileTransferManager internal constructor(
                 "md", "txt", "json", "yaml", "yml", "toml", "ini", "conf", "properties", "xml", "html", "css", "sh",
             ))
 
-    suspend fun readLocalText(file: LocalDownload): String? = withContext(Dispatchers.IO) {
-        if (!canEditLocalText(file)) return@withContext null
-        val input = context.contentResolver.openInputStream(Uri.parse(file.uri)) ?: return@withContext null
-        withStream(input) {
-            val output = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(16 * 1024)
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (output.size() + count > 1_000_000) return@withStream null
-                output.write(buffer, 0, count)
-            }
-            output.toString(Charsets.UTF_8.name())
-        }
-    }
-
     suspend fun saveLocalText(file: LocalDownload, text: String): Boolean = withContext(Dispatchers.IO) {
         localRestoration.await()
         if (!canEditLocalText(file) || text.toByteArray(Charsets.UTF_8).size > 1_000_000) return@withContext false
@@ -687,16 +668,6 @@ class GlobalFileTransferManager internal constructor(
         check(item.status == dev.minios.ocremote.domain.model.GlobalTransferStatus.COMPLETED) { "Server save failed" }
     }
 
-    suspend fun uploadTargets(): List<Pair<String, FileTransferScope>> = savedServers?.servers?.first().orEmpty().mapNotNull {
-        captureScope(it.id, ServerConnection.from(it.url, it.username, it.password))?.let { scope ->
-            (it.name?.takeIf(String::isNotBlank) ?: it.id) to scope
-        }
-    }
-
-    fun uploadLocal(file: LocalDownload, remote: FileTransferScope, directory: String, path: String): String? =
-        upload("downloads", FileTransferScope(remote.serverId, remote.connection, remote.configurationRevision, directory, null),
-            Uri.parse(file.uri), path)
-
     private fun postCompletion(file: LocalDownload) {
         val notifications = context.getSystemService(android.app.NotificationManager::class.java)
         if (!notifications.areNotificationsEnabled()) return
@@ -856,7 +827,7 @@ class GlobalFileTransferManager internal constructor(
         if (request is FileTransferRequest.Durable) return executeDurable(request, progress)
         request.remote?.let(::validate)
         if (request is FileTransferRequest.Download && request.raw && spools != null &&
-            api.serverProtocol(requireNotNull(request.remote).connection) == ServerProtocol.V2) {
+            workspaceFiles.usesV2(requireNotNull(request.remote).connection)) {
             val remote = requireNotNull(request.remote)
             validate(remote)
             check(remote.workspaceId == null) { "Legacy workspace IDs are not V2 locations" }
@@ -881,7 +852,7 @@ class GlobalFileTransferManager internal constructor(
         if (request is FileTransferRequest.LocalUpload) {
             request.file.inputStream().use { input ->
                 validate(request.remote)
-                api.uploadWorkspaceFile(request.remote.connection, request.path, request.remote.directory, input,
+                workspaceFiles.upload(request.remote.connection, request.path, request.remote.directory, input,
                     workspaceId = request.remote.workspaceId, beforeDispatch = { validate(request.remote) }) { progress(it, null) }
             }
             currentCoroutineContext().ensureActive()
@@ -893,7 +864,7 @@ class GlobalFileTransferManager internal constructor(
                 currentCoroutineContext().ensureActive()
                 // Opening a provider can block. Revalidate configuration/ABA immediately before dispatch.
                 validate(request.remote)
-                api.uploadWorkspaceFile(request.remote.connection, request.path, request.remote.directory, input,
+                workspaceFiles.upload(request.remote.connection, request.path, request.remote.directory, input,
                     workspaceId = request.remote.workspaceId, beforeDispatch = { validate(request.remote) }) { progress(it, null) }
                 currentCoroutineContext().ensureActive()
                 TransferResult()
@@ -1043,7 +1014,7 @@ class GlobalFileTransferManager internal constructor(
         val remote = resolved?.scope
         if (remote != null) {
             validateSpoolScope(record, remote, requireNotNull(resolved).savedConfiguration)
-            if (api.serverProtocol(remote.connection) != ServerProtocol.V2 || record.workspaceId != null) {
+            if (!workspaceFiles.usesV2(remote.connection) || record.workspaceId != null) {
                 store.save(record.copy(restartRequired = true))
                 throw TransferRestartRequired()
             }
@@ -1233,16 +1204,16 @@ class GlobalFileTransferManager internal constructor(
         }
         is FileTransferRequest.Image -> { copyBytes(request.bytes, output, progress); request.mime }
         is FileTransferRequest.Media -> {
-            api.downloadMedia(request.remote.connection, request.source, output, onProgress = progress); request.mime
+            sessionMedia.download(request.remote.connection, request.source, output, onProgress = progress); request.mime
         }
         is FileTransferRequest.Export -> {
-            api.exportSessionToStream(request.remote.connection, request.sessionId, output) { progress(it, null) }
+            sessionHistory.exportToStream(request.remote.connection, request.sessionId, output) { progress(it, null) }
             "application/json"
         }
         is FileTransferRequest.Download -> {
             val mime = if (request.raw) {
                 val remote = requireNotNull(request.remote)
-                api.downloadFile(remote.connection, request.path, remote.directory,
+                workspaceFiles.download(remote.connection, request.path, remote.directory,
                     output, base64Encoded = request.content.type == "binary" || request.content.encoding == "base64",
                     workspaceId = remote.workspaceId, onProgress = progress)
             }

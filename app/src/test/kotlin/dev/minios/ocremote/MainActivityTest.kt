@@ -1,40 +1,52 @@
 package dev.minios.ocremote
 
 import dev.minios.ocremote.domain.model.ServerConfig
+import dev.minios.ocremote.ui.navigation.NotificationSessionTarget
+import dev.minios.ocremote.ui.navigation.notificationSessionServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class MainActivityTest {
-    private val servers = listOf(
-        ServerConfig(
-            id = "server-1",
-            url = "http://10.9.0.6:4096/",
-            username = "opencode",
-        ),
-        ServerConfig(
-            id = "server-2",
-            url = "https://example.test",
-            username = "opencode",
-        ),
+    private val first = ServerConfig(
+        id = "server-1",
+        url = "https://example.test/proxy",
+        username = "first-user",
+        password = "first-profile-only",
     )
+    private val second = first.copy(id = "server-2", username = "second-user", password = "second-profile-only")
+    private val sessionId = "ses_shared"
 
     @Test
-    fun `deep link resolves server by id first`() {
-        val server = findDeepLinkServer(servers, "server-2", "http://10.9.0.6:4096")
+    fun `notification resolves the selected profile when both have the same URL and session ID`() {
+        val servers = listOf(first, second)
 
-        assertEquals("server-2", server?.id)
+        assertSame(second, notificationSessionServer(NotificationSessionTarget(second.id, sessionId), servers))
+        assertSame(first, notificationSessionServer(NotificationSessionTarget(first.id, sessionId), servers.reversed()))
     }
 
     @Test
-    fun `legacy deep link resolves server by normalized url`() {
-        val server = findDeepLinkServer(servers, "", "http://10.9.0.6:4096")
+    fun `notification uses the current record after a connection edit or password clear`() {
+        val target = NotificationSessionTarget(second.id, sessionId)
+        val edited = second.copy(url = "https://new.example.test", username = "new-user", password = "new-password")
+        val cleared = edited.copy(password = null)
 
-        assertEquals("server-1", server?.id)
+        assertSame(edited, notificationSessionServer(target, listOf(first, edited)))
+        val resolved = notificationSessionServer(target, listOf(first, cleared))
+        assertSame(cleared, resolved)
+        assertEquals("https://new.example.test", resolved?.url)
+        assertEquals("new-user", resolved?.username)
+        assertNull(resolved?.password)
     }
 
     @Test
-    fun `unknown deep link server is not resolved`() {
-        assertNull(findDeepLinkServer(servers, "", "https://unknown.test"))
+    fun `no match is returned for deleted or ambiguous server IDs`() {
+        val target = NotificationSessionTarget(second.id, sessionId)
+
+        assertNull(notificationSessionServer(target, listOf(first)))
+        assertNull(notificationSessionServer(target, emptyList()))
+        assertNull(notificationSessionServer(target, listOf(second, second.copy(username = "ambiguous"))))
+        assertNull(notificationSessionServer(target.copy(serverId = " ${second.id} "), listOf(second)))
     }
 }

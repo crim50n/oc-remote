@@ -1,6 +1,7 @@
 package dev.minios.ocremote.data.repository
 
 import android.content.Context
+import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.minios.ocremote.data.api.ServerConnection
 import kotlinx.serialization.Serializable
@@ -76,9 +77,13 @@ class ResumableDownloadStore internal constructor(
 ) {
     @Inject constructor(@ApplicationContext context: Context, json: Json) :
         this(File(context.noBackupFilesDir, "file-transfer-spools"), json, syncParent = { directory ->
-            val fd = android.system.Os.open(directory.absolutePath,
-                android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_CLOEXEC, 0)
-            try { android.system.Os.fsync(fd) } finally { android.system.Os.close(fd) }
+            val flags = android.system.OsConstants.O_RDONLY or
+                if (Build.VERSION.SDK_INT >= 27) android.system.OsConstants.O_CLOEXEC else 0
+            val fd = android.system.Os.open(directory.absolutePath, flags, 0)
+            try {
+                // API 26 exposes neither O_CLOEXEC nor fcntlInt; close immediately after fsync.
+                android.system.Os.fsync(fd)
+            } finally { android.system.Os.close(fd) }
         })
 
     private val records = linkedMapOf<String, DownloadDescriptor>()

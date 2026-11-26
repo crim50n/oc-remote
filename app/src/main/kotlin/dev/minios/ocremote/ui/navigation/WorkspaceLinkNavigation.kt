@@ -11,14 +11,11 @@ internal fun NavHostController.openWorkspaceLink(
     workspaceId: String?,
 ) {
     if (currentBackStackEntry?.id != origin.id) return
-    val args = origin.arguments ?: return
+    val serverId = origin.arguments?.getString(ServerRouteArgument.SERVER_ID.key)?.takeIf { it.isNotBlank() } ?: return
     navigate(Screen.WorkspaceFiles.createRoute(
-        serverUrl = args.getString("serverUrl").orEmpty(),
-        username = args.getString("username").orEmpty(),
-        password = args.getString("password").orEmpty(),
+        serverId = serverId,
         directory = directory,
         filePath = href,
-        serverId = args.getString("serverId").orEmpty(),
         workspaceId = workspaceId,
     )) { launchSingleTop = true }
 }

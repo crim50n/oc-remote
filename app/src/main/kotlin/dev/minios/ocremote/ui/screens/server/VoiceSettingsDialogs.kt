@@ -49,7 +49,11 @@ internal fun VoiceChoiceDialog(
         maxHeight = 480.dp,
         titleModifier = Modifier.testTag("voiceSettingsDialogTitle"),
         actionsModifier = Modifier.testTag("voiceSettingsDialogActions"),
-        actions = { AppSecondaryButton(onClick = onDismissRequest) { Text(closeText) } },
+        actions = {
+            AppSecondaryButton(onClick = onDismissRequest, modifier = Modifier.testTag("voiceSettingsDialogClose")) {
+                Text(closeText)
+            }
+        },
     ) {
         LazyColumn(state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false).padding(horizontal = 12.dp)
@@ -132,8 +136,13 @@ internal fun VoiceActionRow(title: String, enabled: Boolean = true, subtitle: St
 
 /** Keep refresh/account actions on one text edge, without squeezing long translations. */
 @Composable
-internal fun VoiceSettingsAction(text: String, onClick: () -> Unit, enabled: Boolean = true) {
-    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+internal fun VoiceSettingsAction(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
         Text(text, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
     }

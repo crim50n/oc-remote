@@ -17,7 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import dev.minios.ocremote.ui.navigation.serverViewModel
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppPrimaryButton
@@ -38,7 +38,7 @@ fun ServerModelFilterScreen(
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
-    viewModel: ServerSettingsViewModel = hiltViewModel(),
+    viewModel: ServerSettingsViewModel = serverViewModel(ServerSettingsViewModel.Factory::create),
 ) {
     val state by viewModel.uiState.collectAsState()
     ModelFilterContent(state, isServerConnected, isServerConnecting, onNavigateBack, onConnectServer,

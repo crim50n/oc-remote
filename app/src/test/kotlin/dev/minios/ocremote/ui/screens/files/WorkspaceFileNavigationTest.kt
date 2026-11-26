@@ -135,9 +135,9 @@ class WorkspaceFileNavigationTest {
         suspend fun start() {
             val server = repository.addServer("https://navigation-fixture.example")
             connections.updateConfigurations(listOf(server)); connections.updateConnectedServerIds(setOf(server.id))
-            model = WorkspaceFilesViewModel(SavedStateHandle(mapOf("serverUrl" to server.url,
-                "serverId" to server.id, "directory" to "/project")), api, settings, connections, repository,
-                ServerEventStore(scope), context, fixtureFileTransfers(context, api, connections, scope))
+            model = WorkspaceFilesViewModel(SavedStateHandle(mapOf("serverId" to server.id,
+                "directory" to "/project")), api, settings, connections, ServerEventStore(scope), context,
+                fixtureFileTransfers(context, api, connections, scope), server)
             store.put("files", model)
             until { !model.uiState.value.isLoading && model.uiState.value.entries.isNotEmpty() }
         }

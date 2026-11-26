@@ -51,7 +51,8 @@ internal fun VoiceSetupSurface(
                 VoiceModelPicker(state, onModel, setup.preferredModel, enabled = editable)
                 VoiceOutputSettings(setup.voiceOptions, editable, onVoice, onStandbyEnabled)
                 if (state.phase == VoicePhase.LOADING) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                VoiceSettingsAction(stringResource(R.string.voice_refresh), onRefresh, enabled = editable)
+                VoiceSettingsAction(stringResource(R.string.voice_refresh), onRefresh, enabled = editable,
+                    modifier = Modifier.testTag("voiceSetupRefresh"))
             }
             VoiceSettingSection(stringResource(R.string.voice_transcript_assistant), Lucide.Brain) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -78,7 +79,7 @@ internal fun VoiceSetupSurface(
         }
         HorizontalDivider()
         Button(onClick = onDone, enabled = doneEnabled,
-            modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 48.dp)) {
+            modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("voiceSetupDone")) {
             Text(stringResource(R.string.voice_setup_done))
         }
     }

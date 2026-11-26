@@ -607,11 +607,6 @@ class SettingsRepository @Inject constructor(
         preferences[HAPTIC_STRENGTH_KEY]?.takeIf { it in setOf("light", "medium", "strong") } ?: "medium"
     }
 
-    suspend fun setHapticStrength(strength: String) {
-        require(strength in setOf("light", "medium", "strong"))
-        dataStore.edit { preferences -> preferences[HAPTIC_STRENGTH_KEY] = strength }
-    }
-
     val hapticDurationMillis: Flow<Int> = dataStore.data.map { preferences ->
         val fallback = hapticPatternForStrength(preferences[HAPTIC_STRENGTH_KEY] ?: "medium")
         (preferences[HAPTIC_DURATION_KEY] ?: fallback.first).coerceIn(5, 100)
@@ -1038,19 +1033,6 @@ class SettingsRepository @Inject constructor(
         )
     }
 
-    suspend fun applySyncSettings(settings: SyncSettings, categories: List<SessionCategory>) {
-        dataStore.edit { preferences ->
-            applySyncSettingsTo(preferences, settings, categories)
-        }
-        updateSynchronousLocale(settings.appLanguage)
-    }
-
-    suspend fun syncSessionCategoryAssignmentsSnapshot(
-        serverIds: Collection<String>,
-    ): Map<String, Map<String, String>> {
-        return syncSessionCategoryAssignmentsSnapshotFrom(dataStore.data.first(), serverIds)
-    }
-
     internal fun syncSessionCategoriesFrom(preferences: Preferences): List<SessionCategory> {
         return preferences[SESSION_CATEGORIES_KEY]?.let { encoded ->
             runCatching { json.decodeFromString<List<SessionCategory>>(encoded) }.getOrDefault(emptyList())
@@ -1110,15 +1092,6 @@ class SettingsRepository @Inject constructor(
         serverIds: Collection<String>,
     ): Map<String, Set<String>> = serverIds.associateWith { serverId ->
         preferences[serverModelHiddenKey(serverId)] ?: emptySet()
-    }
-
-    suspend fun applySyncSessionCategoryAssignments(
-        assignments: Map<String, Map<String, String>>,
-        serverIdMapping: Map<String, String>,
-    ) {
-        dataStore.edit { preferences ->
-            applySyncSessionCategoryAssignmentsTo(preferences, assignments, serverIdMapping)
-        }
     }
 
     internal fun applySyncSettingsTo(

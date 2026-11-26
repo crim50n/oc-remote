@@ -15,8 +15,10 @@ import androidx.compose.ui.unit.Density
 import android.content.res.Configuration
 import java.util.Locale
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
@@ -165,19 +167,37 @@ class VoiceSettingsRevisionTest {
         capture("settings-account-russian.png")
     }
     @Test fun modelDialogShowsWrappedDescriptionsInFullHeightRows() {
+        val candidate = "gpt-realtime-2.1"
         val state = VoiceUiState(loaded = true, selected = "gpt-live-1", models = listOf(
             VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true),
-            VoiceModel("gpt-realtime-2.1", "openai", listOf("webrtc"), true)))
+            VoiceModel(candidate, "openai", listOf("webrtc"), true)),
+            modelCallStatus = mapOf(candidate to VoiceModelCallStatus.FAILED))
         var chosen: String? = null
-        compose.setContent { MaterialTheme(colorScheme = darkColorScheme()) { Column(Modifier.width(320.dp)) {
-            VoiceModelPicker(state, { chosen = it })
-        } } }
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                MaterialTheme(colorScheme = darkColorScheme()) {
+                    VoiceModelPicker(state, { chosen = it })
+                }
+            }
+        }
         compose.onNodeWithText("gpt-live-1").performClick()
-        compose.onNodeWithText("gpt-realtime-2.1").assertIsDisplayed()
+        val choices = compose.onNodeWithTag("voiceSettingsChoices")
+        val other = text(R.string.voice_model_other_candidates)
+        choices.performScrollToNode(hasText(other))
+        compose.onNodeWithText(other).performClick()
+        choices.performScrollToNode(hasText(candidate))
+        val row = compose.onNodeWithText(candidate).assertIsDisplayed().assertIsEnabled()
+        val description = compose.onNodeWithText(text(R.string.voice_model_attempt_failed), useUnmergedTree = true)
+            .assertIsDisplayed()
+        val layout = mutableListOf<TextLayoutResult>()
+        description.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layout)) }
+        assertTrue("Model status should wrap at large font scale", layout.single().lineCount > 1)
+        assertFalse("Wrapped model status must not be clipped", layout.single().hasVisualOverflow)
+        assertTrue(description.getUnclippedBoundsInRoot().bottom < row.getUnclippedBoundsInRoot().bottom)
         compose.onNodeWithText(text(R.string.close)).assertIsDisplayed()
         capture("settings-model-dialog.png")
-        compose.onNodeWithText("gpt-realtime-2.1").performClick()
-        compose.runOnIdle { assertEquals("gpt-realtime-2.1", chosen) }
+        row.performClick()
+        compose.runOnIdle { assertEquals(candidate, chosen) }
     }
 
     @Test fun unconfirmedRemoteLogoutKeepsUsageManagementWithoutOfferingSignedOutAccount() {

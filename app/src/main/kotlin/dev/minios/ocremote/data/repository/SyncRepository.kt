@@ -9,12 +9,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import dev.minios.ocremote.data.sync.BackupSyncDecision
-import dev.minios.ocremote.data.sync.EncryptedSecrets
 import dev.minios.ocremote.data.sync.DocumentSyncTransport
 import dev.minios.ocremote.data.sync.GistSyncTransport
 import dev.minios.ocremote.data.sync.LocalSyncSecretStore
-import dev.minios.ocremote.data.sync.PasswordCrypto
 import dev.minios.ocremote.data.sync.PasswordSecrets
 import dev.minios.ocremote.data.sync.RemoteSyncFile
 import dev.minios.ocremote.data.sync.SyncDecision
@@ -26,18 +23,30 @@ import dev.minios.ocremote.data.sync.SyncPayload
 import dev.minios.ocremote.data.sync.SyncTransport
 import dev.minios.ocremote.data.sync.canonicalizeSyncData
 import dev.minios.ocremote.data.sync.mergeSyncData
+import dev.minios.ocremote.data.sync.mergeSyncApiKeys
+import dev.minios.ocremote.data.sync.preserveOpaqueCredentials
+import dev.minios.ocremote.data.sync.SyncConflictArea
 import dev.minios.ocremote.data.sync.WebDavSyncTransport
-import dev.minios.ocremote.data.sync.decideBackupSync
 import dev.minios.ocremote.data.sync.decideSync
 import dev.minios.ocremote.data.sync.decodeSyncPayload
+import dev.minios.ocremote.data.sync.decryptSyncSecrets
+import dev.minios.ocremote.data.sync.encryptSyncSecrets
 import dev.minios.ocremote.data.sync.buildSyncConflictSummary
+import dev.minios.ocremote.data.sync.sameSyncDestination
+import dev.minios.ocremote.data.sync.verifySyncPassphraseChange
+import dev.minios.ocremote.data.voice.PhoneApiKeyRecord
+import dev.minios.ocremote.data.voice.PhoneApiKeyStorage
 import io.ktor.client.HttpClient
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
@@ -137,6 +146,13 @@ internal fun requireSingleSyncStorage(config: SyncConfig) {
     }
 }
 
+internal fun requireActiveSyncRestoreSource(active: SyncBackend, requested: SyncBackend?): SyncBackend {
+    require(active != SyncBackend.NONE && (requested == null || requested == active)) {
+        "The selected sync storage is not enabled"
+    }
+    return active
+}
+
 @Singleton
 class SyncRepository @Inject constructor(
     private val dataStore: DataStore<Preferences>,
@@ -150,6 +166,7 @@ class SyncRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private val syncMutex = Mutex()
+    private val phoneApiKeys by lazy { PhoneApiKeyStorage(context) }
 
     val state: Flow<SyncState> = dataStore.data.map(::stateFrom)
 
@@ -169,23 +186,44 @@ class SyncRepository @Inject constructor(
         syncPassphrase: String? = null,
     ) = syncMutex.withLock {
         requireSingleSyncStorage(config)
-        val previousDocumentEndpoint = dataStore.data.first()[targetEndpointKey(SyncBackend.DOCUMENT)].orEmpty()
-        if (config.gist.enabled) {
-            require(config.gist.endpoint.isBlank() || GistSyncTransport.parseGistId(config.gist.endpoint) != null) {
+        val previousPreferences = dataStore.data.first()
+        val previous = configFrom(previousPreferences)
+        val backend = config.primaryBackend
+        val requestedTarget = config.target(backend)
+        val target = requestedTarget.copy(
+            endpoint = requestedTarget.endpoint.trim(),
+            username = requestedTarget.username.trim(),
+        )
+        val previousTarget = previous.target(backend)
+        val sameEndpoint = sameSyncDestination(backend, previousTarget.endpoint, target.endpoint)
+        val targetChanged = !sameEndpoint || previousTarget.username != target.username
+        val destinationChanged = previous.primaryBackend != backend || targetChanged
+        val transportSecretKey = when (backend) {
+            SyncBackend.GIST -> LocalSyncSecretStore.SecretKey.GITHUB_TOKEN
+            SyncBackend.WEBDAV -> LocalSyncSecretStore.SecretKey.WEBDAV_PASSWORD
+            else -> null
+        }
+        val proposedTransportSecret = when (backend) {
+            SyncBackend.GIST -> githubToken
+            SyncBackend.WEBDAV -> webDavPassword
+            else -> null
+        }?.takeIf(String::isNotBlank)
+        if (backend == SyncBackend.GIST) {
+            require(target.endpoint.isBlank() || GistSyncTransport.parseGistId(target.endpoint) != null) {
                 "Enter a valid Gist ID or URL"
             }
-            require(!githubToken.isNullOrBlank() || hasSecret(LocalSyncSecretStore.SecretKey.GITHUB_TOKEN)) {
+            require(proposedTransportSecret != null || hasSecret(LocalSyncSecretStore.SecretKey.GITHUB_TOKEN)) {
                 "GitHub token is required"
             }
         }
-        if (config.webDav.enabled) {
-            require(config.webDav.endpoint.isNotBlank()) { "A WebDAV file URL is required" }
-            require(!webDavPassword.isNullOrBlank() || hasSecret(LocalSyncSecretStore.SecretKey.WEBDAV_PASSWORD)) {
+        if (backend == SyncBackend.WEBDAV) {
+            require(target.endpoint.isNotBlank()) { "A WebDAV file URL is required" }
+            require(proposedTransportSecret != null || hasSecret(LocalSyncSecretStore.SecretKey.WEBDAV_PASSWORD)) {
                 "WebDAV password is required"
             }
         }
-        if (config.document.enabled) {
-            val uri = Uri.parse(config.document.endpoint.trim())
+        if (backend == SyncBackend.DOCUMENT) {
+            val uri = Uri.parse(target.endpoint)
             require(uri.scheme == CONTENT_RESOLVER_SCHEME) { "Choose a sync file through the system file picker" }
             val permission = context.contentResolver.persistedUriPermissions.firstOrNull { it.uri == uri }
             require(permission?.isReadPermission == true && permission.isWritePermission) {
@@ -195,36 +233,51 @@ class SyncRepository @Inject constructor(
         val storedPassphrase = secretStore.get(LocalSyncSecretStore.SecretKey.SYNC_PASSPHRASE)
         if (config.includeEncryptedPasswords) {
             require(!syncPassphrase.isNullOrBlank() || !storedPassphrase.isNullOrBlank()) {
-                "A sync passphrase is required to include passwords"
+                "A sync passphrase is required to include credentials"
             }
         }
-        val passphraseChanged = !syncPassphrase.isNullOrBlank() && syncPassphrase != storedPassphrase
-        githubToken?.takeIf(String::isNotBlank)?.let {
-            secretStore.put(LocalSyncSecretStore.SecretKey.GITHUB_TOKEN, it)
+        val newPassphrase = syncPassphrase?.takeIf {
+            config.includeEncryptedPasswords && it.isNotBlank() && it != storedPassphrase
         }
-        webDavPassword?.takeIf(String::isNotBlank)?.let {
-            secretStore.put(LocalSyncSecretStore.SecretKey.WEBDAV_PASSWORD, it)
+        val keepBaseline = if (newPassphrase != null) {
+            val sameDestination = previous.primaryBackend == backend && sameEndpoint
+            val baseline = previousPreferences[BASELINE_PAYLOAD].takeIf { sameDestination }
+            val allowMissingRemote = when (backend) {
+                SyncBackend.GIST -> target.endpoint.isBlank() // A 404 for an explicit Gist can mean no access.
+                SyncBackend.WEBDAV -> !sameEndpoint // Do not infer that a remembered file is empty from a 404.
+                SyncBackend.DOCUMENT -> true // Null means a provider returned an empty document.
+                SyncBackend.NONE -> false
+            }
+            // Verify before writing any supplied secret or changing the last good baseline.
+            withContext(Dispatchers.Default) {
+                json.verifySyncPassphraseChange(
+                    proposedPassphrase = newPassphrase,
+                    replacesStoredPassphrase = !storedPassphrase.isNullOrBlank(),
+                    baselineContent = baseline,
+                    allowMissingRemote = allowMissingRemote,
+                ) {
+                    transport(backend, target, proposedTransportSecret).read()?.content
+                }
+            }
+        } else {
+            false
         }
-        syncPassphrase?.takeIf(String::isNotBlank)?.let {
-            secretStore.put(LocalSyncSecretStore.SecretKey.SYNC_PASSPHRASE, it)
+        currentCoroutineContext().ensureActive()
+        if (transportSecretKey != null && proposedTransportSecret != null) {
+            secretStore.put(transportSecretKey, proposedTransportSecret)
         }
         if (!config.includeEncryptedPasswords) {
             secretStore.put(LocalSyncSecretStore.SecretKey.SYNC_PASSPHRASE, null)
+        } else if (newPassphrase != null) {
+            secretStore.put(LocalSyncSecretStore.SecretKey.SYNC_PASSPHRASE, newPassphrase)
         }
 
-        var conflictCleared = false
         dataStore.edit { preferences ->
-            val previousPrimary = runCatching {
-                SyncBackend.valueOf(preferences[PRIMARY_BACKEND] ?: SyncBackend.NONE.name)
-            }.getOrDefault(SyncBackend.NONE)
-            val gistIdentityChanged = targetIdentityChanged(preferences, SyncBackend.GIST, config.gist)
-            val webDavIdentityChanged = targetIdentityChanged(preferences, SyncBackend.WEBDAV, config.webDav)
-            val documentIdentityChanged = targetIdentityChanged(preferences, SyncBackend.DOCUMENT, config.document)
             if (preferences[PRIMARY_BACKEND] == null) {
-                val legacyBackend = runCatching {
-                    SyncBackend.valueOf(preferences[LEGACY_BACKEND] ?: SyncBackend.NONE.name)
-                }.getOrDefault(SyncBackend.NONE)
+                val legacyBackend = previous.primaryBackend
                 if (legacyBackend != SyncBackend.NONE) {
+                    // Remember the legacy destination even if the first save activates a different backend.
+                    writeTargetAddress(preferences, legacyBackend, previous.target(legacyBackend))
                     preferences[LEGACY_REVISION]?.let {
                         preferences[backendRevisionKey(legacyBackend)] = it
                     }
@@ -235,40 +288,33 @@ class SyncRepository @Inject constructor(
                 preferences[LEGACY_LOCAL_HASH]?.let { preferences[LOCAL_HASH] = it }
                 preferences[LEGACY_LAST_SYNC]?.let { preferences[LAST_SYNC] = it }
             }
-            preferences[PRIMARY_BACKEND] = config.primaryBackend.name
-            writeTargetConfig(preferences, SyncBackend.GIST, config.gist, gistIdentityChanged)
-            writeTargetConfig(preferences, SyncBackend.WEBDAV, config.webDav, webDavIdentityChanged)
-            writeTargetConfig(preferences, SyncBackend.DOCUMENT, config.document, documentIdentityChanged)
+            preferences[PRIMARY_BACKEND] = backend.name
+            SyncBackend.entries.filterNot { it == SyncBackend.NONE }.forEach {
+                preferences[targetEnabledKey(it)] = it == backend
+            }
+            writeTargetAddress(preferences, backend, target)
             preferences[AUTO_SYNC] = config.autoSync
             preferences[INCLUDE_PASSWORDS] = config.includeEncryptedPasswords
-            if (gistIdentityChanged) clearBackendMetadata(preferences, SyncBackend.GIST)
-            if (webDavIdentityChanged) clearBackendMetadata(preferences, SyncBackend.WEBDAV)
-            if (documentIdentityChanged) clearBackendMetadata(preferences, SyncBackend.DOCUMENT)
-            val overallStatus = configuredOverallStatus(preferences, config)
+            if (targetChanged) clearBackendMetadata(preferences, backend)
+            if (destinationChanged) {
+                preferences[backendStatusKey(backend)] = BackendSyncStatus.IDLE.name
+                preferences.remove(backendErrorKey(backend))
+                preferences.remove(CONFLICT_SUMMARY)
+            }
+            val overallStatus = configuredOverallStatus(preferences, backend)
             preferences[STATUS] = overallStatus.name
             if (overallStatus == SyncStatus.IDLE) {
                 preferences.remove(ERROR)
             }
-            if (passphraseChanged) {
+            if (destinationChanged || (newPassphrase != null && !keepBaseline)) {
                 preferences.remove(LOCAL_HASH)
                 preferences.remove(BASELINE_PAYLOAD)
             }
             removeLegacyConfig(preferences)
-            if (
-                previousPrimary != config.primaryBackend || gistIdentityChanged ||
-                webDavIdentityChanged || documentIdentityChanged
-            ) {
-                preferences.remove(CONFLICT_SUMMARY)
-                preferences.remove(BASELINE_PAYLOAD)
-                conflictCleared = true
-            }
         }
-        if (conflictCleared) conflictNotifier.cancel()
-        if (
-            previousDocumentEndpoint.isNotBlank() &&
-            previousDocumentEndpoint != config.document.endpoint.trim()
-        ) {
-            releaseDocumentPermission(Uri.parse(previousDocumentEndpoint))
+        if (destinationChanged) conflictNotifier.cancel()
+        if (backend == SyncBackend.DOCUMENT && previousTarget.endpoint.isNotBlank() && !sameEndpoint) {
+            releaseDocumentPermission(Uri.parse(previousTarget.endpoint))
         }
     }
 
@@ -279,8 +325,8 @@ class SyncRepository @Inject constructor(
         saveBackendStatus(primary, BackendSyncStatus.SYNCING)
         try {
             val includePasswords = current.config.includeEncryptedPasswords
-            val local = snapshot(includePasswords)
-            val localData = semanticData(local, fallback = null, includePasswords = includePasswords)
+            val localKeys = snapshotApiKeys(includePasswords)
+            val localData = localSemanticData(includePasswords, localKeys)
             val localHash = semanticHash(localData, includePasswords)
             val primaryTransport = transport(primary, current.config.target(primary))
             val remote = primaryTransport.read()
@@ -288,83 +334,59 @@ class SyncRepository @Inject constructor(
             val remoteContentHash = remote?.content?.let(::contentHash)
             val storedMarker = primaryState.remoteRevision ?: primaryState.acknowledgedContentHash
             val remoteMarker = remote?.revision ?: remoteContentHash
+            val baselineData = loadBaseline(includePasswords)
             val decision: SyncDecision
             val canonical: CanonicalSync
             if (remote == null) {
                 decision = SyncDecision.MISSING_UPLOAD
-                canonical = uploadSemantic(current, primaryTransport, null, localData, includePasswords)
+                val recovered = localData.copy(apiKeys = mergeSyncApiKeys(
+                    baselineData?.apiKeys.orEmpty(), localData.apiKeys, emptyMap(),
+                ).keys)
+                canonical = uploadSemantic(current, primaryTransport, null, recovered, includePasswords)
+                if (recovered != localData) {
+                    applySemanticPreservingConcurrent(localData, recovered, includePasswords, localKeys)
+                }
             } else {
                 val remotePayload = decodePayload(remote.content)
-                val baselineData = loadBaseline(includePasswords)
                 val remoteData = semanticData(
                     remotePayload,
                     fallback = baselineData ?: localData,
                     includePasswords = includePasswords,
                 )
-                if (localData == remoteData) {
-                    decision = SyncDecision.UP_TO_DATE
-                    canonical = acceptRemote(
-                        current,
-                        primaryTransport,
-                        remote,
-                        remotePayload,
-                        localData,
-                        includePasswords,
-                    )
-                } else if (baselineData == null) {
-                    decision = decideSync(
-                        remoteExists = true,
-                        storedRevision = storedMarker,
-                        remoteRevision = remoteMarker,
-                        storedLocalHash = current.lastLocalPayloadHash,
-                        localHash = localPayloadHash(local, includePasswords),
-                    )
-                    canonical = when (decision) {
-                        SyncDecision.PULL_REMOTE -> {
-                            applySemanticPreservingConcurrent(localData, remoteData, includePasswords)
-                            acceptRemote(
-                                current,
-                                primaryTransport,
-                                remote,
-                                remotePayload,
-                                remoteData,
-                                includePasswords,
-                            )
-                        }
-                        SyncDecision.PUSH_LOCAL -> uploadSemantic(
-                            current,
-                            primaryTransport,
-                            remote,
-                            localData,
-                            includePasswords,
+                val resolvedData = if (baselineData == null) {
+                    val keys = mergeSyncApiKeys(emptyMap(), localData.apiKeys, remoteData.apiKeys)
+                    val regularDecision = if (
+                        localData.copy(apiKeys = emptyMap()) == remoteData.copy(apiKeys = emptyMap())
+                    ) {
+                        SyncDecision.UP_TO_DATE
+                    } else {
+                        decideSync(
+                            remoteExists = true,
+                            storedRevision = storedMarker,
+                            remoteRevision = remoteMarker,
+                            storedLocalHash = current.lastLocalPayloadHash,
+                            localHash = localPayloadHash(localData, includePasswords),
                         )
-                        SyncDecision.CONFLICT -> {
-                            saveSyncConflict(
-                                current = current,
-                                primary = primary,
-                                local = localData,
-                                remote = remoteData,
-                                remotePayload = remotePayload,
-                                localHash = localHash,
-                                remoteMarker = remoteMarker,
-                                storedMarker = storedMarker,
-                            )
-                            return@withLock decision
-                        }
-                        SyncDecision.UP_TO_DATE -> acceptRemote(
-                            current,
-                            primaryTransport,
-                            remote,
-                            remotePayload,
-                            remoteData,
-                            includePasswords,
-                        )
-                        SyncDecision.MISSING_UPLOAD -> error("Remote sync data unexpectedly disappeared")
                     }
+                    if (regularDecision == SyncDecision.CONFLICT || keys.conflictCount > 0) {
+                        saveSyncConflict(
+                            current = current,
+                            primary = primary,
+                            local = localData,
+                            remote = remoteData,
+                            remotePayload = remotePayload,
+                            localHash = localHash,
+                            remoteMarker = remoteMarker,
+                            storedMarker = storedMarker,
+                            noBaselineKeyConflicts = keys.conflictCount,
+                        )
+                        return@withLock SyncDecision.CONFLICT
+                    }
+                    val chosen = if (regularDecision == SyncDecision.PUSH_LOCAL) localData else remoteData
+                    chosen.copy(apiKeys = keys.keys)
                 } else {
                     val merged = mergeSyncData(baselineData, localData, remoteData, json)
                     if (merged.hasConflicts) {
-                        decision = SyncDecision.CONFLICT
                         saveSyncConflict(
                             current = current,
                             primary = primary,
@@ -376,39 +398,28 @@ class SyncRepository @Inject constructor(
                             storedMarker = storedMarker,
                             conflictCounts = merged.conflictCounts,
                         )
-                        return@withLock decision
+                        return@withLock SyncDecision.CONFLICT
                     }
-                    if (merged.data == remoteData) {
-                        decision = if (localData == remoteData) SyncDecision.UP_TO_DATE else SyncDecision.PULL_REMOTE
-                        if (localData != merged.data) {
-                            applySemanticPreservingConcurrent(localData, merged.data, includePasswords)
-                        }
-                        canonical = acceptRemote(
-                            current,
-                            primaryTransport,
-                            remote,
-                            remotePayload,
-                            merged.data,
-                            includePasswords,
-                        )
-                    } else {
-                        decision = SyncDecision.PUSH_LOCAL
-                        canonical = uploadSemantic(
-                            current,
-                            primaryTransport,
-                            remote,
-                            merged.data,
-                            includePasswords,
-                        )
-                        if (localData != merged.data) {
-                            applySemanticPreservingConcurrent(localData, merged.data, includePasswords)
-                        }
+                    merged.data
+                }
+                if (resolvedData == remoteData) {
+                    decision = if (localData == resolvedData) SyncDecision.UP_TO_DATE else SyncDecision.PULL_REMOTE
+                    if (localData != resolvedData) {
+                        applySemanticPreservingConcurrent(localData, resolvedData, includePasswords, localKeys)
+                    }
+                    canonical = acceptRemote(
+                        current, primaryTransport, remote, remotePayload, resolvedData, includePasswords,
+                    )
+                } else {
+                    decision = SyncDecision.PUSH_LOCAL
+                    canonical = uploadSemantic(current, primaryTransport, remote, resolvedData, includePasswords)
+                    if (localData != resolvedData) {
+                        applySemanticPreservingConcurrent(localData, resolvedData, includePasswords, localKeys)
                     }
                 }
             }
             saveCanonical(primary, canonical)
-            val backupHealthy = reconcileOtherBackends(current.config, primary, canonical, force = false)
-            saveStatus(if (backupHealthy) SyncStatus.IDLE else SyncStatus.PARTIAL)
+            saveStatus(SyncStatus.IDLE)
             decision
         } catch (e: Exception) {
             if (current.conflictSummary != null) {
@@ -429,13 +440,19 @@ class SyncRepository @Inject constructor(
         saveBackendStatus(primary, BackendSyncStatus.SYNCING)
         try {
             val includePasswords = current.config.includeEncryptedPasswords
-            val local = snapshot(includePasswords)
-            val localData = semanticData(local, fallback = null, includePasswords = includePasswords)
+            val localKeys = snapshotApiKeys(includePasswords)
+            val localData = localSemanticData(includePasswords, localKeys)
             val transport = transport(primary, current.config.target(primary))
             val remote = transport.read()
             val baselineData = loadBaseline(includePasswords)
-            val resolvedData = if (remote != null && baselineData != null) {
-                val remoteData = semanticData(decodePayload(remote.content), baselineData, includePasswords)
+            val remoteData = remote?.let {
+                val payload = decodePayload(it.content)
+                // A legacy password-only file can be explicitly replaced after changing the
+                // passphrase. Never overwrite unreadable version-2 API key records this way.
+                if (baselineData == null && payload.version == SyncPayload.VERSION) null
+                else semanticData(payload, baselineData, includePasswords)
+            }
+            val resolvedData = if (remoteData != null && baselineData != null) {
                 mergeSyncData(
                     baselineData,
                     localData,
@@ -444,15 +461,19 @@ class SyncRepository @Inject constructor(
                     SyncConflictPreference.LOCAL,
                 ).data
             } else {
-                localData
+                localData.copy(apiKeys = mergeSyncApiKeys(
+                    baselineData?.apiKeys.orEmpty(),
+                    localData.apiKeys,
+                    remoteData?.apiKeys.orEmpty(),
+                    SyncConflictPreference.LOCAL,
+                ).keys)
             }
             val canonical = uploadSemantic(current, transport, remote, resolvedData, includePasswords)
             if (resolvedData != localData) {
-                applySemanticPreservingConcurrent(localData, resolvedData, includePasswords)
+                applySemanticPreservingConcurrent(localData, resolvedData, includePasswords, localKeys)
             }
             saveCanonical(primary, canonical)
-            val backupHealthy = reconcileOtherBackends(current.config, primary, canonical, force = true)
-            saveStatus(if (backupHealthy) SyncStatus.IDLE else SyncStatus.PARTIAL)
+            saveStatus(SyncStatus.IDLE)
         } catch (e: Exception) {
             if (current.conflictSummary != null) {
                 saveBackendStatus(primary, BackendSyncStatus.CONFLICT, e.message ?: "Sync failed")
@@ -467,15 +488,15 @@ class SyncRepository @Inject constructor(
 
     suspend fun forceDownload(source: SyncBackend? = null) = syncMutex.withLock {
         val current = configuredState()
-        val selected = source ?: current.config.primaryBackend
-        require(selected in current.config.enabledBackends) { "The selected sync storage is not enabled" }
+        val selected = requireActiveSyncRestoreSource(current.config.primaryBackend, source)
         saveStatus(SyncStatus.SYNCING)
         saveBackendStatus(selected, BackendSyncStatus.SYNCING)
         try {
             val sourceTransport = transport(selected, current.config.target(selected))
             val remote = sourceTransport.read() ?: throw IllegalStateException("No remote sync file exists")
             val includePasswords = current.config.includeEncryptedPasswords
-            val localData = semanticData(snapshot(includePasswords), null, includePasswords)
+            val localKeys = snapshotApiKeys(includePasswords)
+            val localData = localSemanticData(includePasswords, localKeys)
             val remotePayload = decodePayload(remote.content)
             val baselineData = loadBaseline(includePasswords)
             val remoteData = semanticData(remotePayload, baselineData ?: localData, includePasswords)
@@ -488,7 +509,9 @@ class SyncRepository @Inject constructor(
                     SyncConflictPreference.REMOTE,
                 ).data
             } else {
-                remoteData
+                remoteData.copy(apiKeys = mergeSyncApiKeys(
+                    emptyMap(), localData.apiKeys, remoteData.apiKeys, SyncConflictPreference.REMOTE,
+                ).keys)
             }
             val canonical = if (resolvedData == remoteData) {
                 acceptRemote(
@@ -502,10 +525,9 @@ class SyncRepository @Inject constructor(
             } else {
                 uploadSemantic(current, sourceTransport, remote, resolvedData, includePasswords)
             }
-            applySemanticPreservingConcurrent(localData, resolvedData, includePasswords)
+            applySemanticPreservingConcurrent(localData, resolvedData, includePasswords, localKeys)
             saveCanonical(selected, canonical)
-            val othersHealthy = reconcileOtherBackends(current.config, selected, canonical, force = true)
-            saveStatus(if (othersHealthy) SyncStatus.IDLE else SyncStatus.PARTIAL)
+            saveStatus(SyncStatus.IDLE)
         } catch (e: Exception) {
             if (current.conflictSummary != null) {
                 saveBackendStatus(selected, BackendSyncStatus.CONFLICT, e.message ?: "Sync failed")
@@ -555,7 +577,8 @@ class SyncRepository @Inject constructor(
         data: SemanticSyncData,
         includePasswords: Boolean,
     ): CanonicalSync {
-        val remoteGeneration = remote?.content?.let(::decodePayload)?.generation ?: 0
+        val previousPayload = remote?.content?.let(::decodePayload)
+        val remoteGeneration = previousPayload?.generation ?: 0
         val generation = maxOf(current.generation, remoteGeneration) + 1
         val payload = encodeSemanticPayload(
             data = data,
@@ -564,11 +587,11 @@ class SyncRepository @Inject constructor(
             updatedAt = System.currentTimeMillis(),
             writerDeviceId = ensureDeviceId(),
             includePasswords = includePasswords,
+            previousPayload = previousPayload,
         )
         val content = json.encodeToString(payload)
         val verified = writeAndVerify(transport, content, remote)
         return CanonicalSync(
-            content = content,
             localHash = semanticHash(data, includePasswords),
             generation = generation,
             remote = verified,
@@ -589,9 +612,9 @@ class SyncRepository @Inject constructor(
             updatedAt = remotePayload.updatedAt,
             writerDeviceId = remotePayload.writerDeviceId,
             includePasswords = includePasswords,
+            previousPayload = remotePayload,
         )
         return CanonicalSync(
-            content = remote.content,
             localHash = semanticHash(data, includePasswords),
             generation = remotePayload.generation,
             remote = remote,
@@ -627,24 +650,30 @@ class SyncRepository @Inject constructor(
         expectedLocal: SemanticSyncData,
         accepted: SemanticSyncData,
         includePasswords: Boolean,
+        localKeys: Map<String, PhoneApiKeyRecord>,
     ) {
-        lateinit var applied: SemanticSyncData
-        dataStore.edit { preferences ->
-            val current = semanticSnapshotFrom(preferences, includePasswords)
-            applied = if (current == expectedLocal) {
-                accepted
-            } else {
-                mergeSyncData(
-                    expectedLocal,
-                    current,
-                    accepted,
-                    json,
-                    SyncConflictPreference.LOCAL,
-                ).data
+        val expectedSettings = expectedLocal.copy(apiKeys = emptyMap())
+        val acceptedSettings = accepted.copy(apiKeys = emptyMap())
+        if (expectedSettings != acceptedSettings) {
+            lateinit var applied: SemanticSyncData
+            dataStore.edit { preferences ->
+                val current = semanticSnapshotFrom(preferences, includePasswords)
+                applied = if (current == expectedSettings) {
+                    acceptedSettings
+                } else {
+                    mergeSyncData(
+                        expectedSettings,
+                        current,
+                        acceptedSettings,
+                        json,
+                        SyncConflictPreference.LOCAL,
+                    ).data
+                }
+                applySemanticTo(preferences, applied, includePasswords)
             }
-            applySemanticTo(preferences, applied, includePasswords)
+            settingsRepository.updateSynchronousLocale(applied.payload.settings.appLanguage)
         }
-        settingsRepository.updateSynchronousLocale(applied.payload.settings.appLanguage)
+        if (includePasswords) phoneApiKeys.apply(localKeys, accepted.apiKeys)
     }
 
     private fun applySemanticTo(
@@ -686,8 +715,20 @@ class SyncRepository @Inject constructor(
         fallback: SemanticSyncData?,
         includePasswords: Boolean,
     ): SemanticSyncData {
-        val passwords = if (includePasswords) decryptPasswords(payload.encryptedSecrets) else emptyMap()
-        return canonicalizeSyncData(payload, passwords, fallback)
+        val secrets = if (includePasswords && payload.encryptedSecrets != null) {
+            withSyncPassphrase { json.decryptSyncSecrets(payload.encryptedSecrets, it) }
+        } else {
+            PasswordSecrets(emptyMap())
+        }
+        if (includePasswords && payload.version == SyncPayload.API_KEYS_VERSION) {
+            require(secrets.apiKeys.isNotEmpty()) { "Invalid encrypted API key records" }
+        }
+        return canonicalizeSyncData(
+            payload,
+            secrets.passwords,
+            fallback,
+            apiKeys = if (payload.version == SyncPayload.API_KEYS_VERSION) secrets.apiKeys else emptyMap(),
+        )
     }
 
     private fun encodeSemanticPayload(
@@ -697,13 +738,21 @@ class SyncRepository @Inject constructor(
         updatedAt: Long,
         writerDeviceId: String,
         includePasswords: Boolean,
+        previousPayload: SyncPayload?,
     ): SyncPayload {
         val encrypted = if (includePasswords) {
-            encryptPasswords(data.passwords)
+            withSyncPassphrase {
+                json.encryptSyncSecrets(PasswordSecrets(data.passwords, data.apiKeys), it)
+            }
         } else {
             null
         }
-        return data.payload.copy(
+        val payload = data.payload.copy(
+            version = if (includePasswords && data.apiKeys.isNotEmpty()) {
+                SyncPayload.API_KEYS_VERSION
+            } else {
+                SyncPayload.VERSION
+            },
             generation = generation,
             parentGeneration = parentGeneration,
             updatedAt = updatedAt,
@@ -711,14 +760,15 @@ class SyncRepository @Inject constructor(
             passwordsIncluded = includePasswords,
             encryptedSecrets = encrypted,
         )
+        return if (includePasswords) payload else payload.preserveOpaqueCredentials(previousPayload)
     }
 
-    private fun encryptPasswords(passwords: Map<String, String>): EncryptedSecrets {
+    private fun <T> withSyncPassphrase(block: (CharArray) -> T): T {
         val passphrase = secretStore.get(LocalSyncSecretStore.SecretKey.SYNC_PASSPHRASE)
-            ?: throw IllegalStateException("A sync passphrase is required to include passwords")
+            ?: throw IllegalStateException("A sync passphrase is required to sync encrypted credentials")
         val chars = passphrase.toCharArray()
         return try {
-            PasswordCrypto.encrypt(json.encodeToString(PasswordSecrets(passwords)).toByteArray(), chars)
+            block(chars)
         } finally {
             chars.fill('\u0000')
         }
@@ -740,7 +790,8 @@ class SyncRepository @Inject constructor(
         localHash: String,
         remoteMarker: String?,
         storedMarker: String?,
-        conflictCounts: Map<dev.minios.ocremote.data.sync.SyncConflictArea, Int>? = null,
+        conflictCounts: Map<SyncConflictArea, Int>? = null,
+        noBaselineKeyConflicts: Int = 0,
     ) {
         val summaryTimestamp = System.currentTimeMillis()
         val summary = buildSyncConflictSummary(
@@ -748,64 +799,16 @@ class SyncRepository @Inject constructor(
             remote = remote.payload.copy(
                 generation = remotePayload.generation,
                 updatedAt = remotePayload.updatedAt,
+                encryptedSecrets = remotePayload.encryptedSecrets,
             ),
             identity = "$primary\u0000$localHash\u0000${remoteMarker.orEmpty()}\u0000${storedMarker.orEmpty()}",
             json = json,
             now = summaryTimestamp,
             conflictCounts = conflictCounts,
+            noBaselineKeyConflicts = noBaselineKeyConflicts,
         )
         saveConflict(primary, summary)
         if (current.conflictSummary?.id != summary.id) conflictNotifier.notifyConflict()
-    }
-
-    private suspend fun reconcileOtherBackends(
-        config: SyncConfig,
-        source: SyncBackend,
-        canonical: CanonicalSync,
-        force: Boolean,
-    ): Boolean {
-        val canonicalHash = contentHash(canonical.content)
-        var healthy = true
-        config.enabledBackends.filterNot { it == source }.forEach { backend ->
-            saveBackendStatus(backend, BackendSyncStatus.SYNCING)
-            try {
-                val current = state.first()
-                val transport = transport(backend, current.config.target(backend))
-                val remote = transport.read()
-                val decision = if (force) {
-                    if (remote == null) BackupSyncDecision.CREATE else BackupSyncDecision.UPDATE
-                } else {
-                    decideBackupSync(
-                        remoteExists = remote != null,
-                        acknowledgedContentHash = current.backendState(backend).acknowledgedContentHash,
-                        remoteContentHash = remote?.content?.let(::contentHash),
-                        canonicalContentHash = canonicalHash,
-                    )
-                }
-                when (decision) {
-                    BackupSyncDecision.CREATE,
-                    BackupSyncDecision.UPDATE,
-                    -> {
-                        val verified = writeAndVerify(transport, canonical.content, remote)
-                        saveBackendSuccess(backend, verified)
-                    }
-
-                    BackupSyncDecision.UP_TO_DATE -> saveBackendSuccess(backend, remote!!)
-                    BackupSyncDecision.DIVERGED -> {
-                        healthy = false
-                        saveBackendStatus(
-                            backend,
-                            BackendSyncStatus.DIVERGED,
-                            "Backup changed independently; choose which version to keep",
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                healthy = false
-                saveBackendStatus(backend, BackendSyncStatus.ERROR, e.message ?: "Backup sync failed")
-            }
-        }
-        return healthy
     }
 
     private suspend fun writeAndVerify(
@@ -819,12 +822,14 @@ class SyncRepository @Inject constructor(
         return verified
     }
 
-    private suspend fun snapshot(includePasswords: Boolean): SyncPayload {
-        val preferences = dataStore.data.first()
-        val semantic = semanticSnapshotFrom(preferences, includePasswords)
-        val encrypted = if (includePasswords) encryptPasswords(semantic.passwords) else null
-        return semantic.payload.copy(passwordsIncluded = includePasswords, encryptedSecrets = encrypted)
-    }
+    private suspend fun snapshotApiKeys(includePasswords: Boolean): Map<String, PhoneApiKeyRecord> =
+        if (includePasswords) phoneApiKeys.snapshot() else emptyMap()
+
+    private suspend fun localSemanticData(
+        includePasswords: Boolean,
+        localKeys: Map<String, PhoneApiKeyRecord>,
+    ): SemanticSyncData = semanticSnapshotFrom(dataStore.data.first(), includePasswords)
+        .copy(apiKeys = localKeys.mapValues { it.value.key })
 
     private fun semanticSnapshotFrom(
         preferences: Preferences,
@@ -862,23 +867,15 @@ class SyncRepository @Inject constructor(
         return json.decodeSyncPayload(content)
     }
 
-    private fun decryptPasswords(envelope: EncryptedSecrets?): Map<String, String> {
-        if (envelope == null) return emptyMap()
-        val passphrase = secretStore.get(LocalSyncSecretStore.SecretKey.SYNC_PASSPHRASE)
-            ?: throw IllegalStateException("A sync passphrase is required to import encrypted passwords")
-        val chars = passphrase.toCharArray()
-        return try {
-            json.decodeFromString<PasswordSecrets>(PasswordCrypto.decrypt(envelope, chars).decodeToString()).passwords
-        } finally {
-            chars.fill('\u0000')
-        }
-    }
-
-    private fun transport(backend: SyncBackend, target: SyncTargetConfig): SyncTransport = when (backend) {
+    private fun transport(
+        backend: SyncBackend,
+        target: SyncTargetConfig,
+        proposedSecret: String? = null,
+    ): SyncTransport = when (backend) {
         SyncBackend.GIST -> GistSyncTransport(
             client,
             json,
-            secretStore.get(LocalSyncSecretStore.SecretKey.GITHUB_TOKEN)
+            proposedSecret ?: secretStore.get(LocalSyncSecretStore.SecretKey.GITHUB_TOKEN)
                 ?: error("GitHub token is missing"),
             target.endpoint,
         )
@@ -887,7 +884,7 @@ class SyncRepository @Inject constructor(
             client,
             target.endpoint,
             target.username,
-            secretStore.get(LocalSyncSecretStore.SecretKey.WEBDAV_PASSWORD)
+            proposedSecret ?: secretStore.get(LocalSyncSecretStore.SecretKey.WEBDAV_PASSWORD)
                 ?: error("WebDAV password is missing"),
         )
 
@@ -921,10 +918,6 @@ class SyncRepository @Inject constructor(
             preferences[ERROR] = "Local and primary sync data both need a choice"
             preferences[CONFLICT_SUMMARY] = json.encodeToString(SyncConflictSummary.serializer(), summary)
         }
-    }
-
-    private suspend fun saveBackendSuccess(backend: SyncBackend, remote: RemoteSyncFile) {
-        dataStore.edit { preferences -> writeBackendSuccess(preferences, backend, remote) }
     }
 
     private fun writeBackendSuccess(
@@ -966,9 +959,11 @@ class SyncRepository @Inject constructor(
         return dataStore.data.first()[DEVICE_ID] ?: generated
     }
 
-    private fun localPayloadHash(payload: SyncPayload, includePasswords: Boolean): String {
+    // Keep the legacy settings marker compatible; API keys are compared only in the decrypted
+    // three-way baseline and must not leave a standalone fingerprint in preferences or summaries.
+    private fun localPayloadHash(data: SemanticSyncData, includePasswords: Boolean): String {
         val passwordFingerprint = if (includePasswords) {
-            decryptPasswords(payload.encryptedSecrets)
+            data.passwords
                 .toSortedMap()
                 .entries
                 .joinToString("\u0001") { (id, password) -> "$id\u0000$password" }
@@ -976,13 +971,7 @@ class SyncRepository @Inject constructor(
             "excluded"
         }
         val canonical = json.encodeToString(
-            payload.copy(
-                generation = 0,
-                parentGeneration = null,
-                updatedAt = 0,
-                writerDeviceId = "",
-                encryptedSecrets = null,
-            ),
+            data.payload.copy(passwordsIncluded = includePasswords),
         ) + "\u0002passwords=$includePasswords\u0002" + passwordFingerprint
         return contentHash(canonical)
     }
@@ -1014,31 +1003,18 @@ class SyncRepository @Inject constructor(
         }
     }
 
-    private fun stateFrom(preferences: Preferences): SyncState {
-        val legacyBackend = runCatching {
+    private fun legacyBackendFrom(preferences: Preferences): SyncBackend =
+        runCatching {
             SyncBackend.valueOf(preferences[LEGACY_BACKEND] ?: SyncBackend.NONE.name)
         }.getOrDefault(SyncBackend.NONE)
-        val hasNewConfig = preferences[PRIMARY_BACKEND] != null
-        val primary = if (hasNewConfig) {
-            runCatching { SyncBackend.valueOf(preferences[PRIMARY_BACKEND] ?: SyncBackend.NONE.name) }
-                .getOrDefault(SyncBackend.NONE)
-        } else {
-            legacyBackend
-        }
-        val config = if (hasNewConfig) {
-            val storedGist = readTargetConfig(preferences, SyncBackend.GIST)
-            val storedWebDav = readTargetConfig(preferences, SyncBackend.WEBDAV)
-            val storedDocument = readTargetConfig(preferences, SyncBackend.DOCUMENT)
-            SyncConfig(
-                primaryBackend = primary,
-                gist = storedGist.copy(enabled = primary == SyncBackend.GIST),
-                webDav = storedWebDav.copy(enabled = primary == SyncBackend.WEBDAV),
-                document = storedDocument.copy(enabled = primary == SyncBackend.DOCUMENT),
-                autoSync = preferences[AUTO_SYNC] ?: false,
-                includeEncryptedPasswords = preferences[INCLUDE_PASSWORDS] ?: false,
-            )
-        } else {
-            migrateSingleBackendSyncConfig(
+
+    private fun configFrom(
+        preferences: Preferences,
+        legacyBackend: SyncBackend = legacyBackendFrom(preferences),
+    ): SyncConfig {
+        val primary = preferences[PRIMARY_BACKEND]
+        if (primary == null) {
+            return migrateSingleBackendSyncConfig(
                 backend = legacyBackend,
                 endpoint = preferences[LEGACY_ENDPOINT].orEmpty(),
                 username = preferences[LEGACY_USERNAME].orEmpty(),
@@ -1046,17 +1022,29 @@ class SyncRepository @Inject constructor(
                 includeEncryptedPasswords = preferences[INCLUDE_PASSWORDS] ?: false,
             )
         }
-        val gist = config.gist
-        val webDav = config.webDav
-        val document = config.document
+        val active = runCatching { SyncBackend.valueOf(primary) }.getOrDefault(SyncBackend.NONE)
+        return SyncConfig(
+            primaryBackend = active,
+            gist = readTargetConfig(preferences, SyncBackend.GIST, active),
+            webDav = readTargetConfig(preferences, SyncBackend.WEBDAV, active),
+            document = readTargetConfig(preferences, SyncBackend.DOCUMENT, active),
+            autoSync = preferences[AUTO_SYNC] ?: false,
+            includeEncryptedPasswords = preferences[INCLUDE_PASSWORDS] ?: false,
+        )
+    }
+
+    private fun stateFrom(preferences: Preferences): SyncState {
+        val legacyBackend = legacyBackendFrom(preferences)
+        val config = configFrom(preferences, legacyBackend)
+        val primary = config.primaryBackend
         return SyncState(
             config = config,
             hasGithubToken = hasSecret(LocalSyncSecretStore.SecretKey.GITHUB_TOKEN),
             hasWebDavPassword = hasSecret(LocalSyncSecretStore.SecretKey.WEBDAV_PASSWORD),
             hasSyncPassphrase = hasSecret(LocalSyncSecretStore.SecretKey.SYNC_PASSPHRASE),
-            gistState = readBackendState(preferences, SyncBackend.GIST, gist.enabled, legacyBackend),
-            webDavState = readBackendState(preferences, SyncBackend.WEBDAV, webDav.enabled, legacyBackend),
-            documentState = readBackendState(preferences, SyncBackend.DOCUMENT, document.enabled, legacyBackend),
+            gistState = readBackendState(preferences, SyncBackend.GIST, primary, legacyBackend),
+            webDavState = readBackendState(preferences, SyncBackend.WEBDAV, primary, legacyBackend),
+            documentState = readBackendState(preferences, SyncBackend.DOCUMENT, primary, legacyBackend),
             lastLocalPayloadHash = preferences[LOCAL_HASH] ?: preferences[LEGACY_LOCAL_HASH],
             generation = preferences[GENERATION] ?: 0,
             lastSyncTimestamp = preferences[LAST_SYNC] ?: preferences[LEGACY_LAST_SYNC],
@@ -1066,7 +1054,9 @@ class SyncRepository @Inject constructor(
                 } else {
                     SyncStatus.IDLE.name
                 })
-            }.getOrDefault(SyncStatus.DISCONNECTED),
+            }.getOrDefault(SyncStatus.DISCONNECTED).let { status ->
+                if (status == SyncStatus.PARTIAL) configuredOverallStatus(preferences, primary) else status
+            },
             error = preferences[ERROR],
             conflictSummary = preferences[CONFLICT_SUMMARY]?.let { encoded ->
                 runCatching { json.decodeFromString(SyncConflictSummary.serializer(), encoded) }.getOrNull()
@@ -1074,8 +1064,12 @@ class SyncRepository @Inject constructor(
         )
     }
 
-    private fun readTargetConfig(preferences: Preferences, backend: SyncBackend) = SyncTargetConfig(
-        enabled = preferences[targetEnabledKey(backend)] ?: false,
+    private fun readTargetConfig(
+        preferences: Preferences,
+        backend: SyncBackend,
+        active: SyncBackend,
+    ) = SyncTargetConfig(
+        enabled = backend == active,
         endpoint = preferences[targetEndpointKey(backend)].orEmpty(),
         username = preferences[targetUsernameKey(backend)].orEmpty(),
     )
@@ -1083,20 +1077,15 @@ class SyncRepository @Inject constructor(
     private fun readBackendState(
         preferences: Preferences,
         backend: SyncBackend,
-        enabled: Boolean,
+        active: SyncBackend,
         legacyBackend: SyncBackend,
     ): BackendSyncState {
+        if (backend != active) return BackendSyncState()
         val legacy = preferences[PRIMARY_BACKEND] == null && backend == legacyBackend
         return BackendSyncState(
             status = runCatching {
-                BackendSyncStatus.valueOf(
-                    preferences[backendStatusKey(backend)] ?: if (enabled) {
-                        BackendSyncStatus.IDLE.name
-                    } else {
-                        BackendSyncStatus.DISABLED.name
-                    },
-                )
-            }.getOrDefault(if (enabled) BackendSyncStatus.IDLE else BackendSyncStatus.DISABLED),
+                BackendSyncStatus.valueOf(preferences[backendStatusKey(backend)] ?: BackendSyncStatus.IDLE.name)
+            }.getOrDefault(BackendSyncStatus.IDLE),
             remoteRevision = preferences[backendRevisionKey(backend)]
                 ?: preferences[LEGACY_REVISION].takeIf { legacy },
             acknowledgedContentHash = preferences[backendContentHashKey(backend)],
@@ -1106,62 +1095,25 @@ class SyncRepository @Inject constructor(
         )
     }
 
-    private fun targetIdentityChanged(
-        preferences: Preferences,
-        backend: SyncBackend,
-        target: SyncTargetConfig,
-    ): Boolean {
-        if (preferences[PRIMARY_BACKEND] == null) {
-            val legacyBackend = runCatching {
-                SyncBackend.valueOf(preferences[LEGACY_BACKEND] ?: SyncBackend.NONE.name)
-            }.getOrDefault(SyncBackend.NONE)
-            if (legacyBackend == backend) {
-                return !target.enabled || preferences[LEGACY_ENDPOINT].orEmpty() != target.endpoint.trim()
-            }
-        }
-        return preferences[targetEnabledKey(backend)] != target.enabled ||
-            preferences[targetEndpointKey(backend)].orEmpty() != target.endpoint.trim() ||
-            preferences[targetUsernameKey(backend)].orEmpty() != target.username.trim()
-    }
-
-    private fun writeTargetConfig(
+    private fun writeTargetAddress(
         preferences: androidx.datastore.preferences.core.MutablePreferences,
         backend: SyncBackend,
         target: SyncTargetConfig,
-        identityChanged: Boolean,
     ) {
-        preferences[targetEnabledKey(backend)] = target.enabled
-        preferences[targetEndpointKey(backend)] = target.endpoint.trim()
-        preferences[targetUsernameKey(backend)] = target.username.trim()
-        if (!target.enabled) {
-            preferences[backendStatusKey(backend)] = BackendSyncStatus.DISABLED.name
-        } else if (identityChanged) {
-            preferences[backendStatusKey(backend)] = BackendSyncStatus.IDLE.name
-        }
+        preferences[targetEndpointKey(backend)] = target.endpoint
+        preferences[targetUsernameKey(backend)] = target.username
     }
 
     private fun configuredOverallStatus(
         preferences: Preferences,
-        config: SyncConfig,
+        active: SyncBackend,
     ): SyncStatus {
-        val primaryStatus = runCatching {
-            BackendSyncStatus.valueOf(
-                preferences[backendStatusKey(config.primaryBackend)] ?: BackendSyncStatus.IDLE.name,
-            )
-        }.getOrDefault(BackendSyncStatus.IDLE)
-        if (primaryStatus == BackendSyncStatus.CONFLICT) return SyncStatus.CONFLICT
-        if (primaryStatus == BackendSyncStatus.ERROR) return SyncStatus.ERROR
-        val hasUnhealthyBackup = config.enabledBackends
-            .filterNot { it == config.primaryBackend }
-            .map { backend ->
-                runCatching {
-                    BackendSyncStatus.valueOf(
-                        preferences[backendStatusKey(backend)] ?: BackendSyncStatus.IDLE.name,
-                    )
-                }.getOrDefault(BackendSyncStatus.IDLE)
-            }
-            .any { it in setOf(BackendSyncStatus.CONFLICT, BackendSyncStatus.DIVERGED, BackendSyncStatus.ERROR) }
-        return if (hasUnhealthyBackup) SyncStatus.PARTIAL else SyncStatus.IDLE
+        if (active == SyncBackend.NONE) return SyncStatus.DISCONNECTED
+        return when (preferences[backendStatusKey(active)]) {
+            BackendSyncStatus.CONFLICT.name -> SyncStatus.CONFLICT
+            BackendSyncStatus.ERROR.name -> SyncStatus.ERROR
+            else -> SyncStatus.IDLE
+        }
     }
 
     private fun clearBackendMetadata(
@@ -1200,7 +1152,6 @@ class SyncRepository @Inject constructor(
     private fun backendErrorKey(backend: SyncBackend) = stringPreferencesKey("${backendPrefix(backend)}_error")
 
     private data class CanonicalSync(
-        val content: String,
         val localHash: String,
         val generation: Long,
         val remote: RemoteSyncFile,

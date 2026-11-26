@@ -91,25 +91,10 @@ class OpenCodeVoiceGlobalGateway @Inject constructor(
         val cfg = config(id) ?: return false
         if (expected != null && expected.configuration?.matches(cfg) != true) return false
         val identity = VoiceGlobalServerConfiguration(ServerConnection.from(cfg.url, cfg.username, cfg.password))
-        val all = servers.servers.first()
-        if (all.any {
-            it.id != id && normalizeServerUrl(it.url) == normalizeServerUrl(cfg.url) &&
-                connections.connectionSnapshot(it.id, ServerConnection.from(it.url, it.username, it.password))
-                    .matchesConfiguration &&
-                (it.id in connections.connectedServerIds.value || it.id in connections.connectingServerIds.value)
-        }) return false
         if (config(id)?.let(identity::matches) != true) return false
         voiceRequireCurrentAdmission()
-        // Same intent as HomeViewModel.connectToServer. The native service revalidates the saved
-        // identity after its own configuration load; its stale cache is not a start precondition here.
-        val intent = Intent(context, OpenCodeConnectionService::class.java).apply {
-            putExtra("server_id", cfg.id)
-            putExtra("server_name", cfg.name)
-            putExtra("server_url", cfg.url)
-            putExtra("server_username", cfg.username)
-            putExtra("server_password", cfg.password)
-        }
-        ContextCompat.startForegroundService(context, intent)
+        // The service resolves the exact saved ID again after acknowledging foreground startup.
+        ContextCompat.startForegroundService(context, OpenCodeConnectionService.connectIntent(context, cfg.id))
         return true // Intent dispatched; not evidence of a successful connection.
     }
     override suspend fun disconnect(id: String) = disconnectSaved(id, null)
@@ -120,7 +105,7 @@ class OpenCodeVoiceGlobalGateway @Inject constructor(
         voiceRequireCurrentAdmission()
         val intent = Intent(context, OpenCodeConnectionService::class.java).apply {
             action = OpenCodeConnectionService.ACTION_DISCONNECT
-            putExtra("server_id", id)
+            putExtra(OpenCodeConnectionService.EXTRA_SERVER_ID, id)
         }
         ContextCompat.startForegroundService(context, intent)
         return true // The connection service owns asynchronous disconnection, including pending starts.

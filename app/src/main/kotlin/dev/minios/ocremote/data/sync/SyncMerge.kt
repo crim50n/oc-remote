@@ -14,7 +14,10 @@ import java.security.MessageDigest
 internal data class SemanticSyncData(
     val payload: SyncPayload,
     val passwords: Map<String, String>,
-)
+    val apiKeys: Map<String, String?> = emptyMap(),
+) {
+    override fun toString() = "SemanticSyncData(redacted)"
+}
 
 internal data class SyncMergeResult(
     val data: SemanticSyncData,
@@ -36,6 +39,7 @@ internal fun canonicalizeSyncData(
     payload: SyncPayload,
     passwords: Map<String, String>,
     fallback: SemanticSyncData? = null,
+    apiKeys: Map<String, String?> = emptyMap(),
 ): SemanticSyncData {
     val portableServers = payload.servers.filter { isPortableSyncServerUrl(it.url) }
     require(portableServers.map(SyncServer::id).distinct().size == portableServers.size) {
@@ -87,6 +91,7 @@ internal fun canonicalizeSyncData(
 
     val fallbackPayload = fallback?.payload
     val canonical = payload.copy(
+        version = SyncPayload.VERSION,
         generation = 0,
         parentGeneration = null,
         updatedAt = 0,
@@ -124,7 +129,42 @@ internal fun canonicalizeSyncData(
             .mapKeys { (id, _) -> idMapping.getValue(id) }
             .toSortedMap()
     }
-    return SemanticSyncData(canonical, canonicalPasswords)
+    return SemanticSyncData(canonical, canonicalPasswords, apiKeys)
+}
+
+internal data class ApiKeyMerge(val keys: Map<String, String?>, val conflictCount: Int) {
+    override fun toString() = "ApiKeyMerge(redacted)"
+}
+
+internal fun mergeSyncApiKeys(
+    base: Map<String, String?>,
+    local: Map<String, String?>,
+    remote: Map<String, String?>,
+    conflictPreference: SyncConflictPreference? = null,
+): ApiKeyMerge {
+    var conflicts = 0
+    val keys = buildMap {
+        // An absent scope tells us nothing, including when an old writer omitted the entire field.
+        // The base is the last agreed record; a null entry is an authenticated deletion, not absence.
+        for (scope in (base.keys + local.keys + remote.keys).sorted()) {
+            val original = base.entry(scope)
+            val here = if (local.containsKey(scope)) local.entry(scope) else original
+            val there = if (remote.containsKey(scope)) remote.entry(scope) else original
+            val chosen = when {
+                here == there -> here
+                here == original -> there
+                there == original -> here
+                conflictPreference == SyncConflictPreference.REMOTE -> there
+                conflictPreference == SyncConflictPreference.LOCAL -> here
+                else -> {
+                    conflicts++
+                    here
+                }
+            }
+            if (chosen is MapEntry.Present) put(scope, chosen.value)
+        }
+    }
+    return ApiKeyMerge(keys, conflicts)
 }
 
 internal fun mergeSyncData(
@@ -426,6 +466,11 @@ internal fun mergeSyncData(
         local.passwords,
         remote.passwords,
     )
+    val mergedKeys = mergeSyncApiKeys(base.apiKeys, local.apiKeys, remote.apiKeys, conflictPreference)
+    if (mergedKeys.conflictCount > 0) {
+        conflicts[SyncConflictArea.PASSWORDS] =
+            conflicts.getOrDefault(SyncConflictArea.PASSWORDS, 0) + mergedKeys.conflictCount
+    }
 
     val retainedServerIds = mergedServersById.keys
     val retainedCategoryIds = mergedCategoriesById.keys
@@ -446,6 +491,7 @@ internal fun mergeSyncData(
         canonicalizeSyncData(
             mergedPayload,
             mergedPasswords.filterKeys { it in retainedServerIds },
+            apiKeys = mergedKeys.keys,
         ),
         conflicts,
     )

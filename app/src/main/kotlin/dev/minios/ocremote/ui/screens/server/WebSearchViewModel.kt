@@ -1,8 +1,10 @@
 package dev.minios.ocremote.ui.screens.server
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
@@ -17,20 +19,24 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import javax.inject.Inject
+import dev.minios.ocremote.domain.model.ServerConfig
 
-@HiltViewModel
-class WebSearchViewModel @Inject constructor(
+@HiltViewModel(assistedFactory = WebSearchViewModel.Factory::class)
+class WebSearchViewModel @AssistedInject constructor(
     client: HttpClient,
     json: Json,
     api: OpenCodeApi,
     connections: ServerConnectionStateRepository,
-    savedStateHandle: SavedStateHandle,
+    @Assisted server: ServerConfig,
     settingsRepository: dev.minios.ocremote.data.repository.SettingsRepository,
 ) : ViewModel() {
-    private val serverId = savedStateHandle.get<String>("serverId").orEmpty()
-    private val conn = ServerConnection.from(savedStateHandle.get<String>("serverUrl").orEmpty(),
-        savedStateHandle.get<String>("username").orEmpty(), savedStateHandle.get<String>("password")?.ifBlank { null })
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): WebSearchViewModel
+    }
+
+    private val serverId = server.id
+    private val conn = ServerConnection.from(server.url, server.username, server.password)
     private val connectedIds = connections.connectedServerIdsFor(conn)
     val connected = connectedIds.map { serverId in it }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), serverId in connectedIds.value)

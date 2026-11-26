@@ -23,11 +23,9 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.navigation.NavHostController
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.*
@@ -526,13 +524,7 @@ class UnifiedTerminalIntegrationTest {
                                     listOf("ses_a", "ses_b").forEach { id -> TextButton(onClick = { navigation.navigate(f.route(id)) }) { Text("Open $id terminal") } }
                                 }
                             }
-                            composable(Screen.Chat.routePattern, arguments = listOf(
-                                navArgument("serverUrl") { type = NavType.StringType }, navArgument("username") { type = NavType.StringType },
-                                navArgument("password") { type = NavType.StringType }, navArgument("serverName") { type = NavType.StringType },
-                                navArgument("serverId") { type = NavType.StringType }, navArgument("sessionId") { type = NavType.StringType },
-                                navArgument("openTerminal") { type = NavType.BoolType; defaultValue = false },
-                                navArgument("ownerTabKey") { type = NavType.StringType; defaultValue = "" },
-                            )) { entry ->
+                            composable(Screen.Chat.routePattern, arguments = Screen.Chat.arguments) { entry ->
                                 val model = remember(entry) {
                                     if (entry.arguments!!.getString("sessionId") == "ses_a") f.vm else f.model("ses_b").also { b = it }
                                 }
@@ -609,12 +601,12 @@ class UnifiedTerminalIntegrationTest {
         private val api = OpenCodeApi(client, json, settings, MessageImageCache(context))
         private val models = ViewModelStore()
         lateinit var vm: ChatViewModel
-        fun route(id: String) = Screen.Chat.createRoute(peer.url, "", "", "Fixture", server.id, id, openTerminal = true)
+        fun route(id: String) = Screen.Chat.createRoute(server.id, id, openTerminal = true)
         fun model(id: String): ChatViewModel {
-            val model = ChatViewModel(context, SavedStateHandle(mapOf("serverId" to server.id, "serverUrl" to peer.url,
-                "serverName" to "Fixture", "sessionId" to id)), events, api, DraftRepository(context), settings,
+            val model = ChatViewModel(context, SavedStateHandle(mapOf("serverId" to server.id,
+                "sessionId" to id)), events, api, DraftRepository(context), settings,
                 PendingPromptRepository(context, json), connections, SessionWorkspaceRepository(context, json), json,
-                dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, scope))
+                dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, scope), server)
             models.put("terminal-$id", model)
             return model
         }

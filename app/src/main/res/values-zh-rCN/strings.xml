@@ -633,8 +633,8 @@
     <string name="sync_webdav_password">WebDAV 密码</string>
     <string name="sync_credential_saved_hint">留空则保留已安全存储的值</string>
     <string name="sync_open_gist">打开 Gist</string>
-    <string name="sync_encrypted_passwords">同步服务器密码</string>
-    <string name="sync_encrypted_passwords_desc">上传前用独立密码加密密码</string>
+    <string name="sync_encrypted_passwords">同步服务器密码和 API 密钥</string>
+    <string name="sync_encrypted_passwords_desc">在上传前，使用单独的密码对保存在本应用中的服务器密码和 API 密钥进行加密</string>
     <string name="sync_passphrase">加密口令</string>
     <string name="sync_passphrase_desc">每台设备都需输入，绝不会上传</string>
     <string name="sync_automatic">自动同步</string>
@@ -652,7 +652,7 @@
     <string name="sync_save_and_sync">保存并同步</string>
     <string name="sync_now">立即同步</string>
     <string name="sync_disconnect">断开同步</string>
-    <string name="sync_privacy_notice">消息、草稿、日志、服务商令牌、本地运行时凭据和同步凭据绝不会上传。仅在启用加密密码同步时，服务器密码才会被包含。</string>
+    <string name="sync_privacy_notice">仅通过加密凭证同步时，OC Remote 中保存的服务器密码和 API 密钥才会被包含。消息、草稿、日志、账户登录令牌、本地运行时凭证和同步凭证绝不会被上传。</string>
     <string name="sync_credential_stored">已安全保存；输入新值以替换</string>
     <string name="sync_credential_stored_short">已安全保存</string>
     <string name="sync_choose_version">选择同步版本</string>
@@ -733,8 +733,8 @@
     <string name="sync_conflict_item_counts">%1$s：本地 %2$d · 远程 %3$d</string>
     <string name="settings_hide_tool_details">隐藏工具详情</string>
     <string name="settings_hide_tool_details_desc">仅显示工具标题以减少内存占用</string>
-    <string name="sync_conflict_area_passwords">加密密码</string>
-    <string name="sync_conflict_passwords_hidden">加密密码值会进行比对，但内容保持隐藏。</string>
+    <string name="sync_conflict_area_passwords">已加密的凭证</string>
+    <string name="sync_conflict_passwords_hidden">在冲突审核期间，密码和 API 密钥的内容将保持隐藏。</string>
     <string name="sync_conflict_notification_text">相同设置有不同更改。点击查看冲突。</string>
     <string name="sync_conflict_comparison_limit">仅显示有重叠的更改。无关更改会自动合并。</string>
     <string name="sync_conflict_desc">两台设备上相同的值被不同方式更改。请选择冲突项的保留方式。</string>
@@ -819,9 +819,6 @@
     <string name="chat_inbox_title">待处理请求（%1$d）</string>
     <string name="chat_inbox_attachments">带附件的请求</string>
     <string name="chat_inbox_queue">已排队</string>
-    <string name="chat_inbox_steer">转向输入</string>
-    <string name="chat_inbox_set_queue">保留在队列中</string>
-    <string name="chat_inbox_set_steer">引导当前运行</string>
     <string name="chat_inbox_cancel">取消待处理请求</string>
     <string name="chat_inbox_action_failed">无法更新待处理请求。该请求可能已被处理。队列将自动刷新。</string>
     <string name="tabs_pin">固定标签页</string>
@@ -1807,9 +1804,7 @@
     <string name="voice_delete_key">删除已保存密钥</string>
     <string name="voice_delete_key_confirm">要删除设备已保存的语音密钥吗？此操作也会结束当前语音通话，但不会影响服务器账户。</string>
     <string name="voice_edit_key">输入或替换密钥</string>
-    <string name="voice_use_saved_key">使用已保存密钥</string>
     <string name="voice_saved_missing">未保存密钥。请输入并保存 API 密钥。</string>
-    <string name="voice_saved_available">本设备已保存加密密钥。需手动选择后才能使用。</string>
     <string name="voice_saved_selected">正在使用已保存的设备密钥。该密钥不会参与应用同步或导出。</string>
     <string name="voice_saved_corrupt">无法读取已保存密钥。请替换或删除；不会自动使用其他凭证。</string>
     <string name="voice_invalid_key">请输入非空、无空格或控制字符的 API 密钥。</string>
@@ -1893,7 +1888,6 @@
     <string name="voice_route_unavailable">此语音通道不受支持。服务器连接需 OpenCode V2 语音 API。设备密钥仅支持所列 GPT-Live 和 Realtime 通道。</string>
     <string name="voice_reasoning_title">文本助手</string>
     <string name="voice_reasoning_hint">读取关联对话，并将您的明确任务发送给其代码代理。</string>
-    <string name="voice_reasoning_session">会话模型</string>
     <string name="voice_reasoning_server">服务器模型</string>
     <string name="voice_reasoning_phone">独立 API 密钥</string>
     <string name="voice_reasoning_server_auth">使用服务器的当前凭证。本机保存的 ChatGPT 账号是独立的。</string>
@@ -1906,9 +1900,7 @@
     <string name="voice_background_unavailable">后台通话无法启动或服务已停止。请从此界面重新开始；录音不会自动恢复。</string>
     <string name="voice_notifications_required">请启用语音通话通知，以使用“结束”和“静音”控制。尚未开始麦克风通话。</string>
     <string name="voice_message_session">消息会话</string>
-    <string name="voice_reasoning_current">使用会话当前的模型。</string>
     <string name="voice_reasoning_choose_model">选择模型</string>
-    <string name="voice_reasoning_session_missing">请先在本会话中选择模型。</string>
     <string name="voice_reasoning_model_unavailable">已保存的模型不可用。请选择其他模型。</string>
     <string name="voice_reasoning_loading">正在加载模型…</string>
     <string name="voice_reasoning_load_error">无法加载模型。请重试。</string>
@@ -2147,4 +2139,5 @@
     <string name="chat_attach_location_permission_needed">允许访问大致位置以添加您的位置</string>
     <string name="chat_attach_location_unavailable">无法获取您的当前位置</string>
     <string name="chat_attach_location_draft">大致位置：%1$s</string>
+    <string name="sync_credentials_single_writer_warning">使用 Gist 或系统文件提供程序时，请确保同一时间只在一台设备上同步，并关闭自动同步。多设备同时写入可能会覆盖更改，包括 API 密钥的删除。</string>
 </resources>

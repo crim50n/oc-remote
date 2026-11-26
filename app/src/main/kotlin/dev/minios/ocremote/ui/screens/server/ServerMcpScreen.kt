@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import dev.minios.ocremote.ui.navigation.serverViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -32,7 +32,7 @@ fun ServerMcpScreen(
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
-    viewModel: ServerMcpViewModel = hiltViewModel(),
+    viewModel: ServerMcpViewModel = serverViewModel(ServerMcpViewModel.Factory::create),
 ) {
     val state by viewModel.uiState.collectAsState()
     val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()

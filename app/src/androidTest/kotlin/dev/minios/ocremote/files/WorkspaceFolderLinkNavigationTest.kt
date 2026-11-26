@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.text.format.Formatter
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -36,9 +38,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
-import androidx.navigation.NavType
 import androidx.navigation.compose.*
-import androidx.navigation.navArgument
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mikepenz.markdown.m3.Markdown
 import dev.minios.ocremote.R
@@ -52,7 +52,6 @@ import dev.minios.ocremote.ui.navigation.Screen
 import dev.minios.ocremote.ui.navigation.openWorkspaceLink
 import dev.minios.ocremote.ui.screens.files.WorkspaceFilesScreen
 import dev.minios.ocremote.ui.screens.files.WorkspaceFilesViewModel
-import dev.minios.ocremote.ui.screens.files.workspaceFileServerBinding
 import dev.minios.ocremote.ui.screens.server.ServerSettingsCapabilitiesViewModel
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import kotlinx.coroutines.*
@@ -83,18 +82,15 @@ class WorkspaceFolderLinkNavigationTest {
             compose.setContent {
                 nav = rememberNavController()
                 MaterialTheme {
-                    NavHost(nav, startDestination = "fixture-home") {
+                    // This fixture checks click routing and back stack ownership, not transition timing.
+                    NavHost(
+                        nav,
+                        startDestination = "fixture-home",
+                        enterTransition = { EnterTransition.None },
+                        exitTransition = { ExitTransition.None },
+                    ) {
                         composable("fixture-home") { androidx.compose.material3.Text("Fixture home") }
-                        composable(Screen.Chat.routePattern, arguments = listOf(
-                            navArgument("serverUrl") { type = NavType.StringType },
-                            navArgument("username") { type = NavType.StringType },
-                            navArgument("password") { type = NavType.StringType },
-                            navArgument("serverName") { type = NavType.StringType },
-                            navArgument("serverId") { type = NavType.StringType },
-                            navArgument("sessionId") { type = NavType.StringType },
-                            navArgument("openTerminal") { type = NavType.BoolType; defaultValue = false },
-                            navArgument("ownerTabKey") { type = NavType.StringType; defaultValue = "" },
-                        )) { entry ->
+                        composable(Screen.Chat.routePattern, arguments = Screen.Chat.arguments) { entry ->
                             SideEffect { chat = entry }
                             CompositionLocalProvider(LocalUriHandler provides object : UriHandler {
                                 override fun openUri(uri: String) { clicked += uri; nav.openWorkspaceLink(entry, root, uri, null) }
@@ -105,15 +101,7 @@ class WorkspaceFolderLinkNavigationTest {
                                 } }
                             }
                         }
-                        composable(Screen.WorkspaceFiles.routePattern, arguments = listOf(
-                            navArgument("serverUrl") { type = NavType.StringType },
-                            navArgument("username") { type = NavType.StringType },
-                            navArgument("password") { type = NavType.StringType },
-                            navArgument("directory") { type = NavType.StringType },
-                            navArgument("filePath") { type = NavType.StringType; defaultValue = "" },
-                            navArgument("serverId") { type = NavType.StringType; defaultValue = "" },
-                            navArgument("workspaceId") { type = NavType.StringType; defaultValue = "" },
-                        )) { entry ->
+                        composable(Screen.WorkspaceFiles.routePattern, arguments = Screen.WorkspaceFiles.arguments) { entry ->
                             val model = remember(entry) { fixture.model(entry) }
                             val caps = remember(entry) { fixture.capabilities(entry) }
                             val binding = fixture.binding(entry)
@@ -125,14 +113,22 @@ class WorkspaceFolderLinkNavigationTest {
                 }
             }
             compose.runOnIdle {
-                nav.navigate(Screen.Chat.createRoute(fixture.server.url, fixture.server.username, fixture.server.password.orEmpty(), "Fixture", fixture.server.id, "s"))
+                nav.navigate(Screen.Chat.createRoute(fixture.server.id, "s"))
+            }
+            compose.onNodeWithText("Folder 0").assertIsDisplayed()
+            val chatId = compose.runOnIdle {
+                assertEquals(Screen.Chat.routePattern, chat.destination.route)
+                assertEquals(fixture.server.id, chat.arguments?.getString("serverId"))
+                assertEquals("s", chat.arguments?.getString("sessionId"))
+                chat.id
             }
             links.forEachIndexed { index, href ->
-                compose.waitUntil(5_000) { nav.currentBackStackEntry?.let {
-                    it.destination.route == Screen.Chat.routePattern && it.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
-                } == true }
-                compose.runOnIdle { fixture.latest = null }
-                compose.onNodeWithText("Folder $index").performClick()
+                val link = compose.onNodeWithText("Folder $index").assertIsDisplayed()
+                compose.runOnIdle {
+                    assertEquals("Folder $index must be opened from the calling chat", chatId, nav.currentBackStackEntry?.id)
+                    fixture.latest = null
+                }
+                link.performClick()
                 compose.runOnIdle { assertEquals(index + 1, clicked.size); assertEquals("Markdown href", href, clicked.last()) }
                 try {
                     compose.waitUntil(10_000) { fixture.latest?.uiState?.value?.let { !it.isLoading && it.currentPath == "docs.v2" && it.entries.size == 1 } == true }
@@ -161,6 +157,7 @@ class WorkspaceFolderLinkNavigationTest {
                 val back = fixture.context.getString(R.string.back)
                 compose.onNodeWithContentDescription(back).performClick()
                 compose.onNodeWithText("Folder $index").assertIsDisplayed()
+                compose.runOnIdle { assertEquals(chatId, nav.currentBackStackEntry?.id) }
             }
             fixture.endpoint.assertHealthy()
             assertTrue(fixture.connectTargets.isEmpty())
@@ -651,45 +648,46 @@ class WorkspaceFolderLinkNavigationTest {
             updateConfigurations(servers); updateConnectedServerIds(setOf(server.id))
         }
         init { endpoint.expectedAuthorization = ServerConnection.from(server.url, server.username, server.password).authHeader }
-        fun binding(entry: NavBackStackEntry? = null): dev.minios.ocremote.ui.screens.files.WorkspaceFileServerBinding {
-            val args = state(entry)
-            return workspaceFileServerBinding(servers, args.get<String>("serverId").orEmpty(),
-                ServerConnection.from(args.get<String>("serverUrl").orEmpty(), args.get<String>("username").orEmpty().ifBlank { "opencode" },
-                    args.get<String>("password")?.ifEmpty { null }), connections.connectedServerIds.value, connections.connectingServerIds.value)
+        data class Binding(val server: ServerConfig?, val connected: Boolean, val connecting: Boolean)
+        fun binding(entry: NavBackStackEntry? = null): Binding {
+            val serverId = state(entry).get<String>("serverId")
+            val profile = servers.singleOrNull { it.id == serverId }
+            return Binding(profile, profile != null && profile.id in connections.connectedServerIds.value,
+                profile != null && profile.id in connections.connectingServerIds.value)
         }
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val events = ServerEventStore(scope)
         val stores = mutableSetOf<ViewModelStore>()
-        var latest: WorkspaceFilesViewModel? = null
+        @Volatile var latest: WorkspaceFilesViewModel? = null
         fun model(entry: NavBackStackEntry?, link: String = ""): WorkspaceFilesViewModel {
             val store = entry?.viewModelStore ?: ViewModelStore()
             stores += store
             val handle = state(entry, link)
             assertEquals(server.id, handle.get<String>("serverId"))
-            assertEquals(server.url, handle.get<String>("serverUrl"))
-            assertEquals(server.password.orEmpty(), handle.get<String>("password").orEmpty())
+            entry?.arguments?.let { args ->
+                assertTrue(listOf("serverUrl", "username", "password", "serverName").none(args::containsKey))
+            }
             assertTrue(server.id in connections.connectedServerIdsFor(ServerConnection.from(server.url, server.username, server.password)).value)
-            val model = WorkspaceFilesViewModel(handle, api, settings, connections, repository, events, context,
-                fixtureFileTransfers(context, api, connections, scope))
+            val model = WorkspaceFilesViewModel(handle, api, settings, connections, events, context,
+                fixtureFileTransfers(context, api, connections, scope), requireNotNull(binding(entry).server))
             store.put("folder-files", model); latest = model
             return model
         }
         fun capabilities(entry: NavBackStackEntry?): ServerSettingsCapabilitiesViewModel =
-            ServerSettingsCapabilitiesViewModel(state(entry), api, connections, settings).also {
+            ServerSettingsCapabilitiesViewModel(requireNotNull(binding(entry).server), api, connections, settings).also {
                 val store = entry?.viewModelStore ?: ViewModelStore().also(stores::add)
                 store.put("folder-capabilities", it)
             }
         private fun state(entry: NavBackStackEntry?, link: String = "") = SavedStateHandle(
-            entry?.arguments?.let { args -> listOf("serverUrl", "username", "password", "directory", "filePath", "serverId", "workspaceId")
+            entry?.arguments?.let { args -> listOf("directory", "filePath", "serverId", "workspaceId")
                 .associateWith { args.getString(it) } } ?: mapOf(
-                "serverUrl" to server.url, "serverId" to server.id,
+                "serverId" to server.id,
                 "directory" to when {
                     identityCapture -> FolderLinkHttpEndpoint.CAPTURE_IDENTITY_PARENT
                     screenshotCapture -> FolderLinkHttpEndpoint.CAPTURE_ROOT
                     else -> FolderLinkHttpEndpoint.ROOT
                 },
                 "filePath" to link,
-                "username" to server.username, "password" to server.password.orEmpty(),
             ),
         )
         override fun close() { scope.cancel(); client.close(); endpoint.close() }

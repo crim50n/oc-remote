@@ -894,9 +894,25 @@ class NativeChatPathRegressionTest {
             assertTrue("Actual history must reconcile the admitted user prompt",
                 fixture.reducer.messages.value[SESSION_ID].orEmpty().any { it.id == messageId })
 
-            // This click must reach the V2 interrupt endpoint through ChatViewModel.abortSession().
-            compose.onNodeWithContentDescription(label(R.string.chat_stop)).performClick()
-            fixture.awaitInterrupted()
+            fixture.peer.holdNextRunningStatus().use { held ->
+                assertTrue("Expected an in-flight running status read", held.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                // This click must reach the V2 interrupt endpoint through ChatViewModel.abortSession().
+                compose.onNodeWithContentDescription(label(R.string.chat_stop)).performClick()
+                fixture.awaitInterrupted()
+                val busyAfterInterrupt = CompletableDeferred<Unit>()
+                val observer = compose.runOnIdle {
+                    fixture.observeSessionStatus { if (it is SessionStatus.Busy) busyAfterInterrupt.complete(Unit) }
+                }
+                try {
+                    val inboxReads = fixture.inboxReads()
+                    held.close() // Deliver the pre-interrupt snapshot only after the terminal SSE has been reduced.
+                    // The next poll's inbox read proves the previous status reconciliation finished.
+                    compose.waitUntil(TIMEOUT_MS) { fixture.inboxReads() > inboxReads }
+                    assertFalse("Stale REST must not restore Busy after the interrupt", busyAfterInterrupt.isCompleted)
+                } finally {
+                    observer.cancel()
+                }
+            }
             assertEquals(1, fixture.peer.requests.count { it.method == "POST" && it.uri.path == "$SESSION_PATH/interrupt" })
             compose.onNodeWithContentDescription(label(R.string.chat_stop)).assertDoesNotExist()
             compose.onNodeWithText(STREAMED_TEXT).assertIsDisplayed()
@@ -1013,8 +1029,7 @@ class NativeChatPathRegressionTest {
                 vm = ChatViewModel(
                     appContext = context,
                     savedStateHandle = SavedStateHandle(mapOf(
-                        "serverId" to server.id, "serverUrl" to server.url, "serverName" to server.displayName,
-                        "sessionId" to SESSION_ID,
+                        "serverId" to server.id, "sessionId" to SESSION_ID,
                     )),
                     eventStores = events,
                     api = api,
@@ -1025,6 +1040,7 @@ class NativeChatPathRegressionTest {
                     sessionWorkspace = SessionWorkspaceRepository(context, json),
                     json = json,
                     globalTransfers = dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, scope),
+                    server = server,
                 )
                 models.put("native-chat", vm)
             }
@@ -1114,7 +1130,12 @@ class NativeChatPathRegressionTest {
         }
 
         fun historyReads() = peer.requests.count { it.method == "GET" && it.uri.path == "$SESSION_PATH/message" }
+        fun inboxReads() = peer.requests.count { it.method == "GET" && it.uri.path == "$SESSION_PATH/inbox" }
         fun promptWrites() = peer.requests.count { it.method == "POST" && it.uri.path == "$SESSION_PATH/prompt" }
+
+        fun observeSessionStatus(onStatus: (SessionStatus) -> Unit) = scope.launch {
+            reducer.sessionStatuses.collect { it[SESSION_ID]?.let(onStatus) }
+        }
 
         fun assertHealthy() {
             peer.assertHealthy()

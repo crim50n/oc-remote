@@ -7,6 +7,19 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceForegroundInitializationTest {
+    @Test fun observerReplayDoesNotRepeatAnAlreadyForegroundInitialization() = runTest {
+        var initialized = 0
+        val initialization = VoiceForegroundInitialization(this, {}, { initialized++ })
+        initialization.open(); runCurrent()
+        initialization.start(); runCurrent()
+        assertEquals(1, initialized)
+
+        initialization.stop()
+        initialization.start(); runCurrent()
+        assertEquals(2, initialized)
+        initialization.close()
+    }
+
     @Test fun delayedPreferenceHydrationStopStartResumesCatalogWithoutStartingCallOrChangingSelection() = runTest {
         val hydrated = CompletableDeferred<Unit>()
         var calls = 0

@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.activity.compose.BackHandler
-import androidx.hilt.navigation.compose.hiltViewModel
+import dev.minios.ocremote.ui.navigation.serverViewModel
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.FileNode
 import dev.minios.ocremote.domain.model.Project
@@ -160,17 +160,19 @@ fun SessionListScreen(
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
-    viewModel: SessionListViewModel = hiltViewModel()
+    viewModel: SessionListViewModel = serverViewModel(SessionListViewModel.Factory::create),
+    onSessionCreated: (String) -> Unit = { onNavigateToChat(it, false) },
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val groupByProject by viewModel.groupSessionsByProject.collectAsState()
     val recentDirectoryCount by viewModel.recentDirectoryCount.collectAsState()
     val isAmoled = isAmoledTheme()
     // Navigate to newly created session
+    val navigateToCreatedSession by rememberUpdatedState(onSessionCreated)
     LaunchedEffect(viewModel) {
         viewModel.navigateToSession
             .onEach { sessionId ->
-                onNavigateToChat(sessionId, false)
+                navigateToCreatedSession(sessionId)
             }
             .launchIn(this)
     }
@@ -287,7 +289,8 @@ fun SessionListScreen(
                     title = {
                         Column {
                             Text(
-                                text = uiState.serverName.ifEmpty { stringResource(R.string.sessions_title) },
+                                text = dev.minios.ocremote.ui.navigation.LocalNavigationServer.current?.displayName
+                                    ?: uiState.serverName.ifEmpty { stringResource(R.string.sessions_title) },
                                 style = MaterialTheme.typography.titleMedium
                             )
                             if (uiState.showingArchived) Text(stringResource(R.string.sessions_archive),

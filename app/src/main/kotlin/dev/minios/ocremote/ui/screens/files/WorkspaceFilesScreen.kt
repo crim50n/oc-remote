@@ -71,7 +71,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import dev.minios.ocremote.ui.navigation.serverViewModel
+import dev.minios.ocremote.ui.screens.server.ServerSettingsCapabilitiesViewModel
 import coil.compose.SubcomposeAsyncImage
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.components.MarkdownComponent
@@ -104,8 +105,9 @@ fun WorkspaceFilesScreen(
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
-    viewModel: WorkspaceFilesViewModel = hiltViewModel(),
-    capabilitiesViewModel: dev.minios.ocremote.ui.screens.server.ServerSettingsCapabilitiesViewModel = hiltViewModel(),
+    viewModel: WorkspaceFilesViewModel = serverViewModel(WorkspaceFilesViewModel.Factory::create),
+    capabilitiesViewModel: ServerSettingsCapabilitiesViewModel =
+        serverViewModel(ServerSettingsCapabilitiesViewModel.Factory::create),
 ) {
     val state by viewModel.uiState.collectAsState()
     val editorState by viewModel.editorState.collectAsState()

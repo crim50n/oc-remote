@@ -633,8 +633,8 @@
     <string name="sync_webdav_password">كلمة مرور WebDAV</string>
     <string name="sync_credential_saved_hint">اترك الحقل فارغًا للاحتفاظ بالقيمة المخزنة بأمان</string>
     <string name="sync_open_gist">فتح Gist</string>
-    <string name="sync_encrypted_passwords">مزامنة كلمات مرور الخوادم</string>
-    <string name="sync_encrypted_passwords_desc">تشفير كلمات المرور بعبارة مرور منفصلة قبل الرفع</string>
+    <string name="sync_encrypted_passwords">مزامنة كلمات مرور الخوادم ومفاتيح API</string>
+    <string name="sync_encrypted_passwords_desc">تشفير كلمات مرور الخوادم ومفاتيح API المحفوظة في هذا التطبيق باستخدام عبارة مرور منفصلة قبل الرفع</string>
     <string name="sync_passphrase">عبارة مرور التشفير</string>
     <string name="sync_passphrase_desc">مطلوبة على كل جهاز؛ ولا يتم رفعها أبدًا</string>
     <string name="sync_automatic">مزامنة تلقائية</string>
@@ -652,7 +652,7 @@
     <string name="sync_save_and_sync">احفظ وقم بالمزامنة</string>
     <string name="sync_now">مزامنة الآن</string>
     <string name="sync_disconnect">إيقاف المزامنة</string>
-    <string name="sync_privacy_notice">الرسائل، المسودات، السجلات، رموز المزوّدين، بيانات الاعتماد المحلية، وبيانات اعتماد المزامنة لا يتم رفعها أبدًا. كلمات مرور الخوادم تُرفع فقط عند تفعيل مزامنة كلمات المرور المشفرة.</string>
+    <string name="sync_privacy_notice">كلمات مرور الخوادم ومفاتيح API المحفوظة في OC Remote يتم تضمينها فقط مع مزامنة بيانات الاعتماد المشفرة. الرسائل، المسودات، السجلات، رموز تسجيل الدخول للحساب، بيانات الاعتماد المحلية، وبيانات اعتماد المزامنة لا يتم رفعها أبداً.</string>
     <string name="sync_credential_stored">محفوظ بأمان؛ أدخل قيمة جديدة لاستبدالها</string>
     <string name="sync_credential_stored_short">محفوظ بأمان</string>
     <string name="sync_choose_version">اختر إصدار المزامنة</string>
@@ -733,8 +733,8 @@
     <string name="sync_conflict_item_counts">%1$s: محلي %2$d · بعيد %3$d</string>
     <string name="settings_hide_tool_details">إخفاء تفاصيل الأداة</string>
     <string name="settings_hide_tool_details_desc">عرض رؤوس الأدوات فقط لتقليل استهلاك الذاكرة</string>
-    <string name="sync_conflict_area_passwords">كلمات المرور المشفرة</string>
-    <string name="sync_conflict_passwords_hidden">يتم مقارنة قيم كلمات المرور المشفرة لكنها تظل مخفية.</string>
+    <string name="sync_conflict_area_passwords">بيانات الاعتماد المشفرة</string>
+    <string name="sync_conflict_passwords_hidden">تظل قيم كلمة المرور ومفتاح API مخفية أثناء مراجعة التعارض.</string>
     <string name="sync_conflict_notification_text">تم تعديل نفس الإعدادات بشكل مختلف. اضغط لمراجعة التعارضات.</string>
     <string name="sync_conflict_comparison_limit">يتم عرض التغييرات المتداخلة فقط. يتم دمج التغييرات غير المرتبطة تلقائيًا.</string>
     <string name="sync_conflict_desc">تم تغيير نفس القيم بشكل مختلف على كلا الجهازين. اختر أي جهة تفضل لحل هذه التعارضات.</string>
@@ -819,9 +819,6 @@
     <string name="chat_inbox_title">الطلبات المعلقة (%1$d)</string>
     <string name="chat_inbox_attachments">طلب مع مرفقات</string>
     <string name="chat_inbox_queue">قيد الانتظار</string>
-    <string name="chat_inbox_steer">إدخال التوجيه</string>
-    <string name="chat_inbox_set_queue">الاحتفاظ في قائمة الانتظار</string>
-    <string name="chat_inbox_set_steer">توجيه التشغيل الحالي</string>
     <string name="chat_inbox_cancel">إلغاء الطلب المعلق</string>
     <string name="chat_inbox_action_failed">تعذر تحديث الطلب المعلق. قد يكون قد تم تسليمه بالفعل. ستتم إعادة تحديث قائمة الانتظار.</string>
     <string name="tabs_pin">تثبيت التبويب</string>
@@ -1807,9 +1804,7 @@
     <string name="voice_delete_key">حذف المفتاح المحفوظ</string>
     <string name="voice_delete_key_confirm">هل تريد حذف مفتاح الصوت المحفوظ على الجهاز؟ سيؤدي ذلك أيضاً إلى إنهاء أي مكالمة صوتية حالية. لن يؤثر ذلك على حسابات الخادم.</string>
     <string name="voice_edit_key">أدخل أو استبدل المفتاح</string>
-    <string name="voice_use_saved_key">استخدم المفتاح المحفوظ</string>
     <string name="voice_saved_missing">لا يوجد مفتاح محفوظ. أدخل واحفظ مفتاح API.</string>
-    <string name="voice_saved_available">تم حفظ مفتاح مشفر على هذا الجهاز. اختره صراحةً لاستخدامه.</string>
     <string name="voice_saved_selected">يتم استخدام مفتاح الجهاز المحفوظ. يتم استثناؤه من مزامنة التطبيق والتصدير.</string>
     <string name="voice_saved_corrupt">لا يمكن قراءة المفتاح المحفوظ. استبدله أو احذفه؛ لن يتم استخدام أي بيانات اعتماد أخرى تلقائياً.</string>
     <string name="voice_invalid_key">أدخل مفتاح API غير فارغ ولا يحتوي على مسافات داخلية أو رموز تحكم.</string>
@@ -1893,7 +1888,6 @@
     <string name="voice_route_unavailable">مسار الصوت هذا غير مدعوم. تتطلب اتصالات الخادم واجهة OpenCode V2 الصوتية. تدعم مفاتيح الجهاز مسارات GPT-Live وRealtime المدرجة.</string>
     <string name="voice_reasoning_title">مساعد النص</string>
     <string name="voice_reasoning_hint">يقرأ المحادثة المرتبطة ويرسل مهامك المحددة إلى وكيل البرمجة الخاص به.</string>
-    <string name="voice_reasoning_session">نموذج الجلسة</string>
     <string name="voice_reasoning_server">نموذج الخادم</string>
     <string name="voice_reasoning_phone">مفتاح API منفصل</string>
     <string name="voice_reasoning_server_auth">يستخدم بيانات الاعتماد النشطة على الخادم. حسابات ChatGPT المحفوظة على هذا الهاتف منفصلة.</string>
@@ -1906,9 +1900,7 @@
     <string name="voice_background_unavailable">تعذّر بدء المكالمة في الخلفية أو تم إيقاف خدمتها. يرجى البدء من هذه الشاشة مرة أخرى؛ لن يُعاد تشغيل التسجيل تلقائيًا.</string>
     <string name="voice_notifications_required">فعّل إشعارات المكالمات الصوتية لاستخدام عناصر التحكم في الإنهاء والكتم أثناء المكالمة. لم يتم بدء أي مكالمة باستخدام الميكروفون.</string>
     <string name="voice_message_session">جلسة رسائل</string>
-    <string name="voice_reasoning_current">يستخدم النموذج الحالي للجلسة.</string>
     <string name="voice_reasoning_choose_model">اختر النموذج</string>
-    <string name="voice_reasoning_session_missing">يرجى اختيار نموذج في هذه الجلسة أولاً.</string>
     <string name="voice_reasoning_model_unavailable">النموذج المحفوظ غير متوفر. يرجى اختيار نموذج آخر.</string>
     <string name="voice_reasoning_loading">جاري تحميل النماذج…</string>
     <string name="voice_reasoning_load_error">تعذر تحميل النماذج. حاول مرة أخرى.</string>
@@ -2149,4 +2141,5 @@
     <string name="chat_attach_location_permission_needed">اسمح بالوصول إلى الموقع التقريبي لإضافة موقعك</string>
     <string name="chat_attach_location_unavailable">تعذر الحصول على موقعك الحالي</string>
     <string name="chat_attach_location_draft">الموقع التقريبي: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">عند استخدام Gist أو موفر ملفات النظام، قم بالمزامنة من جهاز واحد فقط في كل مرة وأوقف المزامنة التلقائية. قد تؤدي الكتابة المتزامنة إلى استبدال التغييرات، بما في ذلك حذف مفاتيح API.</string>
 </resources>

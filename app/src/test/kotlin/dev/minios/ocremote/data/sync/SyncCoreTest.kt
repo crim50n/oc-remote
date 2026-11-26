@@ -185,7 +185,7 @@ class SyncCoreTest {
     }
 
     @Test
-    fun payloadRequiresExplicitFormatVersionOne() {
+    fun payloadRequiresExplicitSupportedVersionAndCredentialEnvelopeForVersionTwo() {
         assertEquals(1, Json.decodeSyncPayload("{\"version\":1}").version)
         assertThrows(IllegalArgumentException::class.java) {
             Json.decodeSyncPayload("{}")

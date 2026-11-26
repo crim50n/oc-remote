@@ -195,8 +195,9 @@ class GenerationFilesPipelineTest {
                 assertFalse("Only this owner's unfinished work is deleted on close", partial.exists())
                 assertTrue(other.file.isFile)
                 assertTrue(otherPartial.isFile)
-                val pruner = fixture.owner(otherFiles)
-                otherFiles.import(pruner, fixture.uri(png), imageOnly = true)
+                // Production keeps completed cache copies until storage pressure. Leave space for
+                // the existing partial reservation, one new slot and exactly the protected assets.
+                fixture.applyCachePressure(exporting.bytes + shared.bytes + other.bytes)
                 assertFalse("Unpinned old completed files must actually be pruned", abandoned.file.exists())
                 fixture.assertAsset(png.readBytes(), exporting)
                 fixture.assertAsset(jpeg.readBytes(), shared)
@@ -209,7 +210,7 @@ class GenerationFilesPipelineTest {
                 assertArrayEquals(jpeg.readBytes(), fixture.read(fixture.uri(shared.file)))
                 snapshot.close() // close() is idempotent, including the use{} close below.
             }
-            otherFiles.import(fixture.owner(otherFiles), fixture.uri(png), imageOnly = true)
+            fixture.applyCachePressure(shared.bytes + other.bytes)
             assertFalse("Released export lease must no longer prevent old-file pruning", exporting.file.exists())
             fixture.assertAsset(jpeg.readBytes(), shared)
             fixture.assertAsset(jpeg.readBytes(), other)
@@ -246,6 +247,11 @@ class GenerationFilesPipelineTest {
         private val cacheDirectory = File(root, "workspace/generation")
 
         fun owner(files: GenerationFiles = this.files): GenerationCache.Owner = files.owner().also { owners += it }
+
+        fun applyCachePressure(protectedBytes: Long) {
+            val limit = 2L * GENERATION_FILE_LIMIT + protectedBytes
+            GenerationCache(cacheDirectory, limit = limit).owner().use { it.create() }
+        }
 
         fun image(format: ImageFormat, width: Int = 257, height: Int = 193): File {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)

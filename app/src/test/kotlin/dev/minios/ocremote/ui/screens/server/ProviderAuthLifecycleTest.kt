@@ -4,7 +4,6 @@ import android.content.ContextWrapper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import dev.minios.ocremote.data.api.FixtureEngine
@@ -103,7 +102,7 @@ class ProviderAuthLifecycleTest {
         var job: Job? = null
         try {
             val vm = withContext(Dispatchers.Main) {
-                ServerSettingsViewModel(SavedStateHandle(mapOf("serverId" to config.id, "serverUrl" to config.url)),
+                ServerSettingsViewModel(config,
                     OpenCodeApi(client, json, settings, MessageImageCache(context)), settings,
                     DiagnosticLogRepository(data, json, context), connections).also {
                         store.put("settings", it)

@@ -633,8 +633,8 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_webdav_password">Password WebDAV</string>
     <string name="sync_credential_saved_hint">Lascia vuoto per mantenere il valore salvato in modo sicuro</string>
     <string name="sync_open_gist">Apri Gist</string>
-    <string name="sync_encrypted_passwords">Sincronizza password server</string>
-    <string name="sync_encrypted_passwords_desc">Cifra le password con una passphrase separata prima del caricamento</string>
+    <string name="sync_encrypted_passwords">Sincronizza le password del server e le chiavi API</string>
+    <string name="sync_encrypted_passwords_desc">Cifra le password del server e le chiavi API salvate in questa app con una passphrase separata prima del caricamento</string>
     <string name="sync_passphrase">Passphrase di cifratura</string>
     <string name="sync_passphrase_desc">Richiesta su ogni dispositivo; non viene mai caricata</string>
     <string name="sync_automatic">Sincronizzazione automatica</string>
@@ -652,7 +652,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_save_and_sync">Salva e sincronizza</string>
     <string name="sync_now">Sincronizza ora</string>
     <string name="sync_disconnect">Disconnetti sincronizzazione</string>
-    <string name="sync_privacy_notice">Messaggi, bozze, log, token dei provider, credenziali locali e di sincronizzazione non vengono mai caricati. Le password dei server sono incluse solo quando la sincronizzazione cifrata delle password è attiva.</string>
+    <string name="sync_privacy_notice">Le password del server e le chiavi API salvate in OC Remote sono incluse solo nella sincronizzazione delle credenziali cifrate. Messaggi, bozze, log, token di accesso agli account, credenziali locali e credenziali di sincronizzazione non vengono mai caricati.</string>
     <string name="sync_credential_stored">Salvato in modo sicuro; inserisci un nuovo valore per sostituirlo</string>
     <string name="sync_credential_stored_short">Salvato in modo sicuro</string>
     <string name="sync_choose_version">Scegli la versione di sincronizzazione</string>
@@ -733,8 +733,8 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_conflict_item_counts">%1$s: locale %2$d · remoto %3$d</string>
     <string name="settings_hide_tool_details">Nascondi dettagli dello strumento</string>
     <string name="settings_hide_tool_details_desc">Mostra solo le intestazioni degli strumenti per ridurre l’uso della memoria</string>
-    <string name="sync_conflict_area_passwords">Password crittografate</string>
-    <string name="sync_conflict_passwords_hidden">I valori delle password crittografate vengono confrontati ma restano nascosti.</string>
+    <string name="sync_conflict_area_passwords">Credenziali cifrate</string>
+    <string name="sync_conflict_passwords_hidden">Password e chiavi API restano nascoste durante la revisione dei conflitti.</string>
     <string name="sync_conflict_notification_text">Le stesse impostazioni sono state modificate in modo diverso. Tocca per esaminare i conflitti.</string>
     <string name="sync_conflict_comparison_limit">Sono elencate solo le modifiche sovrapposte. Le modifiche non correlate vengono unite automaticamente.</string>
     <string name="sync_conflict_desc">Gli stessi valori sono stati modificati in modo diverso su entrambi i dispositivi. Scegli quale versione deve prevalere per questi conflitti.</string>
@@ -819,9 +819,6 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_inbox_title">Richieste in sospeso (%1$d)</string>
     <string name="chat_inbox_attachments">Richiesta con allegati</string>
     <string name="chat_inbox_queue">In coda</string>
-    <string name="chat_inbox_steer">Input di sterzata</string>
-    <string name="chat_inbox_set_queue">Mantieni in coda</string>
-    <string name="chat_inbox_set_steer">Guida l\'esecuzione attuale</string>
     <string name="chat_inbox_cancel">Annulla richiesta in sospeso</string>
     <string name="chat_inbox_action_failed">Impossibile aggiornare la richiesta in sospeso. Potrebbe essere già stata consegnata. La coda verrà aggiornata.</string>
     <string name="tabs_pin">Fissa scheda</string>
@@ -1807,9 +1804,7 @@ Area di lavoro: %2$s</string>
     <string name="voice_delete_key">Elimina chiave salvata</string>
     <string name="voice_delete_key_confirm">Eliminare la chiave vocale salvata del dispositivo? Questo terminerà anche eventuali chiamate vocali in corso. Non modifica gli account server.</string>
     <string name="voice_edit_key">Inserisci o sostituisci chiave</string>
-    <string name="voice_use_saved_key">Usa chiave salvata</string>
     <string name="voice_saved_missing">Nessuna chiave salvata. Inserisci e salva una chiave API.</string>
-    <string name="voice_saved_available">Una chiave criptata è salvata su questo dispositivo. Selezionala esplicitamente per utilizzarla.</string>
     <string name="voice_saved_selected">Utilizzo della chiave dispositivo salvata. È esclusa dalla sincronizzazione e dall’esportazione dell’app.</string>
     <string name="voice_saved_corrupt">La chiave salvata non può essere letta. Sostituiscila o eliminala; nessun’altra credenziale verrà usata automaticamente.</string>
     <string name="voice_invalid_key">Inserisci una chiave API non vuota, senza spazi interni o caratteri di controllo.</string>
@@ -1893,7 +1888,6 @@ Area di lavoro: %2$s</string>
     <string name="voice_route_unavailable">Questo percorso vocale non è supportato. Le connessioni al server richiedono l’API vocale OpenCode V2. Le device key supportano i percorsi GPT-Live e Realtime elencati.</string>
     <string name="voice_reasoning_title">Assistente testuale</string>
     <string name="voice_reasoning_hint">Legge la conversazione collegata e invia i tuoi compiti espliciti al suo agente di codifica.</string>
-    <string name="voice_reasoning_session">Modello di sessione</string>
     <string name="voice_reasoning_server">Modello server</string>
     <string name="voice_reasoning_phone">Chiave API separata</string>
     <string name="voice_reasoning_server_auth">Utilizza le credenziali attive del server. Gli account ChatGPT salvati su questo telefono sono separati.</string>
@@ -1906,9 +1900,7 @@ Area di lavoro: %2$s</string>
     <string name="voice_background_unavailable">La chiamata in background non è potuta partire o il suo servizio si è interrotto. Riavvia da questa schermata; la registrazione non ripartirà automaticamente.</string>
     <string name="voice_notifications_required">Abilita le notifiche delle chiamate vocali per utilizzare i controlli Termina e Disattiva in corso. Nessuna chiamata con microfono è stata avviata.</string>
     <string name="voice_message_session">Sessione messaggi</string>
-    <string name="voice_reasoning_current">Utilizza il modello attuale della sessione.</string>
     <string name="voice_reasoning_choose_model">Scegli modello</string>
-    <string name="voice_reasoning_session_missing">Scegli prima un modello in questa sessione.</string>
     <string name="voice_reasoning_model_unavailable">Modello salvato non disponibile. Scegli un altro modello.</string>
     <string name="voice_reasoning_loading">Caricamento modelli…</string>
     <string name="voice_reasoning_load_error">Impossibile caricare i modelli. Riprova.</string>
@@ -2147,4 +2139,5 @@ Area di lavoro: %2$s</string>
     <string name="chat_attach_location_permission_needed">Consenti l’accesso alla posizione approssimativa per aggiungere la tua posizione</string>
     <string name="chat_attach_location_unavailable">Impossibile ottenere la tua posizione attuale</string>
     <string name="chat_attach_location_draft">Posizione approssimativa: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">Con Gist o un provider di file di sistema, sincronizza da un solo dispositivo alla volta e disattiva la sincronizzazione automatica. Scritture simultanee possono sovrascrivere le modifiche, inclusa l’eliminazione delle chiavi API.</string>
 </resources>

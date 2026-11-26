@@ -78,7 +78,7 @@ class VoiceGlobalGatewayTest {
             val server = servers.addServer("https://voice-connect.invalid", username = "fixture-user",
                 password = "fixture-password", name = "Saved server")
                 .copy(isHealthy = false, lastConnected = 42L)
-            servers.updateServer(server)
+            servers.updateServer(server, server.localConnectionRevision)
             val connections = ServerConnectionStateRepository().apply {
                 updateConfigurations(servers.servers.first())
             }
@@ -140,16 +140,20 @@ class VoiceGlobalGatewayTest {
             { it.copy(password = "replacement-password") },
         )) fixture { f ->
             val replacement = change(f.server)
-            f.beforeHealth = { f.servers.updateServer(replacement) }
+            f.beforeHealth = { f.servers.updateServer(replacement, f.server.localConnectionRevision) }
             assertFalse(f.gateway.health(f.server.id))
-            assertEquals(replacement, f.servers.getServer(f.server.id))
+            val saved = requireNotNull(f.servers.getServer(f.server.id))
+            assertNotEquals(f.server.localConnectionRevision, saved.localConnectionRevision)
+            assertEquals(replacement.copy(localConnectionRevision = saved.localConnectionRevision), saved)
             assertTrue(f.connections.connectedServerIds.value.isEmpty())
         }
     }
 
     @Test fun harmlessRenameDuringHealthPreservesConnectionIdentity() = runBlocking {
         fixture { f ->
-            f.beforeHealth = { f.servers.updateServer(f.server.copy(name = "Renamed server", autoConnect = true)) }
+            f.beforeHealth = {
+                f.servers.updateServer(f.server.copy(name = "Renamed server", autoConnect = true), f.server.localConnectionRevision)
+            }
             assertTrue(f.gateway.health(f.server.id))
             val saved = requireNotNull(f.servers.getServer(f.server.id))
             assertEquals("Renamed server", saved.name)
@@ -181,13 +185,32 @@ class VoiceGlobalGatewayTest {
         }
     }
 
+    @Test fun anotherProfileAtTheSameUrlDoesNotBlockConnect() = runBlocking {
+        fixture { f ->
+            val selected = f.servers.addServer(f.server.url, username = "selected-user", password = "selected-password")
+            f.connections.updateConfigurations(f.servers.servers.first())
+            val target = requireNotNull(f.gateway.server(selected.id))
+            assertFalse(target.connected)
+            assertFalse(target.connecting)
+
+            f.connections.updateConnectingServerIds(setOf(f.server.id))
+            assertTrue(f.gateway.connect(target))
+            f.connections.updateConnectingServerIds(emptySet())
+            f.connections.updateConnectedServerIds(setOf(f.server.id))
+            assertTrue(f.gateway.connect(target))
+
+            assertEquals(2, f.serviceStarts)
+            assertEquals(setOf(f.server.id), f.connections.connectedServerIds.value)
+        }
+    }
+
     @Test fun changedSavedProfileDoesNotInheritOldEndpointStatusOrRequireItsCachedConfiguration() = runBlocking {
         fixture { f ->
             f.connections.updateConnectedServerIds(setOf(f.server.id))
             f.connections.updateConnectingServerIds(setOf(f.server.id))
             val replacement = f.server.copy(url = "https://voice-changed-profile.invalid",
                 username = "changed-user", password = "changed-password")
-            f.servers.updateServer(replacement)
+            f.servers.updateServer(replacement, f.server.localConnectionRevision)
             val before = requireNotNull(f.gateway.server(f.server.id))
             assertFalse(before.connected)
             assertFalse(before.connecting)
@@ -209,7 +232,7 @@ class VoiceGlobalGatewayTest {
     @Test fun capturedSavedIdentityCannotDispatchAfterEndpointOrCredentialsAreReplaced() = runBlocking {
         fixture { f ->
             val expected = requireNotNull(f.gateway.server(f.server.id))
-            f.servers.updateServer(f.server.copy(password = "replacement-password"))
+            f.servers.updateServer(f.server.copy(password = "replacement-password"), f.server.localConnectionRevision)
             assertFalse(f.gateway.connect(expected))
             assertFalse(f.gateway.disconnect(expected))
             assertEquals(0, f.serviceStarts)

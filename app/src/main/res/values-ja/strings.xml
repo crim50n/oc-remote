@@ -633,8 +633,8 @@
     <string name="sync_webdav_password">WebDAVパスワード</string>
     <string name="sync_credential_saved_hint">空欄のままにすると安全に保存された値が保持されます</string>
     <string name="sync_open_gist">Gistを開く</string>
-    <string name="sync_encrypted_passwords">サーバーパスワードを同期</string>
-    <string name="sync_encrypted_passwords_desc">アップロード前に別のパスフレーズでパスワードを暗号化します</string>
+    <string name="sync_encrypted_passwords">サーバーパスワードとAPIキーを同期</string>
+    <string name="sync_encrypted_passwords_desc">このアプリに保存されたサーバーパスワードとAPIキーを、アップロード前に別のパスフレーズで暗号化します</string>
     <string name="sync_passphrase">暗号化パスフレーズ</string>
     <string name="sync_passphrase_desc">すべてのデバイスで必要です。アップロードされることはありません。</string>
     <string name="sync_automatic">自動同期</string>
@@ -652,7 +652,7 @@
     <string name="sync_save_and_sync">保存して同期</string>
     <string name="sync_now">今すぐ同期</string>
     <string name="sync_disconnect">同期を切断</string>
-    <string name="sync_privacy_notice">メッセージ、下書き、ログ、プロバイダートークン、ローカルランタイム認証情報、同期認証情報はアップロードされません。サーバーパスワードは、暗号化パスワード同期が有効な場合のみ含まれます。</string>
+    <string name="sync_privacy_notice">OC Remoteに保存されたサーバーパスワードとAPIキーは、暗号化された認証情報の同期時のみ含まれます。メッセージ、下書き、ログ、アカウントのサインイントークン、ローカル実行時の認証情報、同期用認証情報はアップロードされません。</string>
     <string name="sync_credential_stored">安全に保存されています。新しい値を入力すると上書きされます</string>
     <string name="sync_credential_stored_short">安全に保存されています</string>
     <string name="sync_choose_version">同期バージョンを選択</string>
@@ -733,8 +733,8 @@
     <string name="sync_conflict_item_counts">%1$s: ローカル %2$d · リモート %3$d</string>
     <string name="settings_hide_tool_details">ツールの詳細を非表示</string>
     <string name="settings_hide_tool_details_desc">メモリ使用量を抑えるため、ツールのヘッダーのみ表示</string>
-    <string name="sync_conflict_area_passwords">暗号化されたパスワード</string>
-    <string name="sync_conflict_passwords_hidden">暗号化されたパスワード値は比較されますが、表示されません。</string>
+    <string name="sync_conflict_area_passwords">暗号化された認証情報</string>
+    <string name="sync_conflict_passwords_hidden">パスワードとAPIキーの値は、競合の確認中は非表示のままです。</string>
     <string name="sync_conflict_notification_text">同じ設定が異なる内容で変更されています。タップして競合を確認してください。</string>
     <string name="sync_conflict_comparison_limit">重複している変更のみが表示されます。関係のない変更は自動的に統合されます。</string>
     <string name="sync_conflict_desc">両方のデバイスで同じ値が異なる内容に変更されています。どちらの内容を優先するか選択してください。</string>
@@ -819,9 +819,6 @@
     <string name="chat_inbox_title">保留中のリクエスト（%1$d）</string>
     <string name="chat_inbox_attachments">添付ファイル付きリクエスト</string>
     <string name="chat_inbox_queue">キューに追加済み</string>
-    <string name="chat_inbox_steer">ステアリング入力</string>
-    <string name="chat_inbox_set_queue">キューに残す</string>
-    <string name="chat_inbox_set_steer">現在の実行を操作する</string>
     <string name="chat_inbox_cancel">保留中のリクエストをキャンセル</string>
     <string name="chat_inbox_action_failed">保留中のリクエストを更新できませんでした。すでに配信されている可能性があります。キューを更新します。</string>
     <string name="tabs_pin">タブをピン留め</string>
@@ -1807,9 +1804,7 @@
     <string name="voice_delete_key">保存済みキーを削除</string>
     <string name="voice_delete_key_confirm">この端末に保存された音声キーを削除しますか？現在の音声通話も終了します。サーバーアカウントには影響しません。</string>
     <string name="voice_edit_key">キーを入力または置き換え</string>
-    <string name="voice_use_saved_key">保存済みキーを使用</string>
     <string name="voice_saved_missing">キーが保存されていません。APIキーを入力して保存してください。</string>
-    <string name="voice_saved_available">暗号化されたキーがこの端末に保存されています。使用するには明示的に選択してください。</string>
     <string name="voice_saved_selected">保存済み端末キーを使用中です。アプリの同期やエクスポートには含まれません。</string>
     <string name="voice_saved_corrupt">保存済みキーを読み取れません。置き換えまたは削除してください。他の認証情報は自動的に使用されません。</string>
     <string name="voice_invalid_key">空白や制御文字を含まない、空でないAPIキーを入力してください。</string>
@@ -1893,7 +1888,6 @@
     <string name="voice_route_unavailable">この音声ルートはサポートされていません。サーバー接続にはOpenCode V2の音声APIが必要です。デバイスキーでは、リストされたGPT-LiveおよびRealtimeルートに対応しています。</string>
     <string name="voice_reasoning_title">テキストアシスタント</string>
     <string name="voice_reasoning_hint">リンクされた会話を読み取り、明示的なタスクをコーディングエージェントに送信します。</string>
-    <string name="voice_reasoning_session">セッションモデル</string>
     <string name="voice_reasoning_server">サーバーモデル</string>
     <string name="voice_reasoning_phone">別のAPIキー</string>
     <string name="voice_reasoning_server_auth">サーバーの有効な認証情報を使用します。この端末に保存されているChatGPTアカウントとは別です。</string>
@@ -1906,9 +1900,7 @@
     <string name="voice_background_unavailable">バックグラウンド通話を開始できなかったか、サービスが停止しました。この画面から再度開始してください。録音は自動的に再開されません。</string>
     <string name="voice_notifications_required">進行中の「終了」と「ミュート」コントロールを利用するには、音声通話の通知を有効にしてください。マイク通話は開始されていません。</string>
     <string name="voice_message_session">メッセージセッション</string>
-    <string name="voice_reasoning_current">セッションの現在のモデルを使用します。</string>
     <string name="voice_reasoning_choose_model">モデルを選択</string>
-    <string name="voice_reasoning_session_missing">まずこのセッションでモデルを選択してください。</string>
     <string name="voice_reasoning_model_unavailable">保存済みモデルが利用できません。別のモデルを選択してください。</string>
     <string name="voice_reasoning_loading">モデルを読み込み中…</string>
     <string name="voice_reasoning_load_error">モデルを読み込めませんでした。再試行してください。</string>
@@ -2149,4 +2141,5 @@
     <string name="chat_attach_location_permission_needed">位置情報を追加するには、おおよその位置情報へのアクセスを許可してください</string>
     <string name="chat_attach_location_unavailable">現在地を取得できませんでした</string>
     <string name="chat_attach_location_draft">おおよその位置情報：%1$s</string>
+    <string name="sync_credentials_single_writer_warning">Gist またはシステムファイルプロバイダーを使用する場合は、必ず1台のデバイスのみで同期し、自動同期をオフにしてください。同時に書き込みを行うと、変更内容（APIキーの削除を含む）が上書きされる可能性があります。</string>
 </resources>

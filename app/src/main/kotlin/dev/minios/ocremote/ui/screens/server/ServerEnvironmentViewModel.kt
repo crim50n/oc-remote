@@ -1,8 +1,10 @@
 package dev.minios.ocremote.ui.screens.server
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
@@ -17,7 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import javax.inject.Inject
+import dev.minios.ocremote.domain.model.ServerConfig
 
 data class ServerEnvironmentUiState(
     val visible: Boolean = false,
@@ -30,16 +32,20 @@ data class ServerEnvironmentUiState(
     val organizations: List<ConsoleOrganization> = emptyList(),
 )
 
-@HiltViewModel
-class ServerEnvironmentViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+@HiltViewModel(assistedFactory = ServerEnvironmentViewModel.Factory::class)
+class ServerEnvironmentViewModel @AssistedInject constructor(
+    @Assisted server: ServerConfig,
     private val api: OpenCodeApi,
     private val connections: ServerConnectionStateRepository,
     settingsRepository: dev.minios.ocremote.data.repository.SettingsRepository,
 ) : ViewModel() {
-    private val serverId = savedStateHandle.get<String>("serverId").orEmpty()
-    private val conn = ServerConnection.from(savedStateHandle.get<String>("serverUrl").orEmpty(),
-        savedStateHandle.get<String>("username").orEmpty(), savedStateHandle.get<String>("password")?.ifEmpty { null })
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): ServerEnvironmentViewModel
+    }
+
+    private val serverId = server.id
+    private val conn = ServerConnection.from(server.url, server.username, server.password)
     private val _state = MutableStateFlow(ServerEnvironmentUiState())
     val state = _state.asStateFlow()
     private val canOpenOrganizations = settingsRepository.additionalApiFeatureGate(viewModelScope, conn, AdditionalApiFeature.CONSOLE_ORGANIZATIONS)

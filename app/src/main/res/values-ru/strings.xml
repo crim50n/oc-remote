@@ -634,8 +634,8 @@
     <string name="sync_webdav_password">Пароль WebDAV</string>
     <string name="sync_credential_saved_hint">Оставьте пустым, чтобы сохранить текущее значение</string>
     <string name="sync_open_gist">Открыть Gist</string>
-    <string name="sync_encrypted_passwords">Синхронизировать пароли серверов</string>
-    <string name="sync_encrypted_passwords_desc">Шифровать пароли отдельной фразой перед загрузкой</string>
+    <string name="sync_encrypted_passwords">Синхронизировать пароли серверов и API-ключи</string>
+    <string name="sync_encrypted_passwords_desc">Зашифруйте пароли серверов и API-ключи, сохранённые в этом приложении, отдельной фразой-паролем перед загрузкой</string>
     <string name="sync_passphrase">Парольная фраза для шифрования</string>
     <string name="sync_passphrase_desc">Требуется на каждом устройстве; никогда не загружается</string>
     <string name="sync_automatic">Автоматическая синхронизация</string>
@@ -653,7 +653,7 @@
     <string name="sync_save_and_sync">Сохранить и синхронизировать</string>
     <string name="sync_now">Синхронизировать сейчас</string>
     <string name="sync_disconnect">Отключить синхронизацию</string>
-    <string name="sync_privacy_notice">Сообщения, черновики, логи, токены провайдеров, локальные учётные данные и данные синхронизации никогда не загружаются. Пароли серверов включаются только при включённой зашифрованной синхронизации паролей.</string>
+    <string name="sync_privacy_notice">Пароли серверов и API-ключи, сохранённые в OC Remote, включаются только при синхронизации зашифрованных учётных данных. Сообщения, черновики, журналы, токены входа в аккаунт, локальные учётные данные и данные для синхронизации никогда не загружаются.</string>
     <string name="sync_credential_stored">Надёжно сохранено; введите новое значение для замены</string>
     <string name="sync_credential_stored_short">Надёжно сохранено</string>
     <string name="sync_choose_version">Выберите версию синхронизации</string>
@@ -734,8 +734,8 @@
     <string name="sync_conflict_item_counts">%1$s: локально %2$d · удалённо %3$d</string>
     <string name="settings_hide_tool_details">Скрыть детали инструмента</string>
     <string name="settings_hide_tool_details_desc">Показывать только заголовки инструментов для снижения использования памяти</string>
-    <string name="sync_conflict_area_passwords">Зашифрованные пароли</string>
-    <string name="sync_conflict_passwords_hidden">Зашифрованные значения паролей сравниваются, но остаются скрытыми.</string>
+    <string name="sync_conflict_area_passwords">Зашифрованные учётные данные</string>
+    <string name="sync_conflict_passwords_hidden">Значения паролей и API-ключей остаются скрытыми во время просмотра конфликтов.</string>
     <string name="sync_conflict_notification_text">Одни и те же настройки были изменены по-разному. Нажмите, чтобы просмотреть конфликты.</string>
     <string name="sync_conflict_comparison_limit">Показаны только пересекающиеся изменения. Несвязанные изменения объединяются автоматически.</string>
     <string name="sync_conflict_desc">Одни и те же значения были изменены по-разному на обоих устройствах. Выберите, какая версия должна остаться для этих конфликтов.</string>
@@ -820,9 +820,6 @@
     <string name="chat_inbox_title">Ожидающие запросы (%1$d)</string>
     <string name="chat_inbox_attachments">Запрос с вложениями</string>
     <string name="chat_inbox_queue">В очереди</string>
-    <string name="chat_inbox_steer">Управление рулём</string>
-    <string name="chat_inbox_set_queue">Оставить в очереди</string>
-    <string name="chat_inbox_set_steer">Управлять текущим запуском</string>
     <string name="chat_inbox_cancel">Отменить ожидающий запрос</string>
     <string name="chat_inbox_action_failed">Не удалось обновить ожидающий запрос. Возможно, он уже был доставлен. Очередь будет обновлена.</string>
     <string name="tabs_pin">Закрепить вкладку</string>
@@ -1807,9 +1804,7 @@
     <string name="voice_delete_key">Удалить сохранённый ключ</string>
     <string name="voice_delete_key_confirm">Удалить сохранённый голосовой ключ устройства? Это также завершит текущий голосовой вызов. Аккаунты серверов не изменятся.</string>
     <string name="voice_edit_key">Введите или замените ключ</string>
-    <string name="voice_use_saved_key">Использовать сохранённый ключ</string>
     <string name="voice_saved_missing">Ключ не сохранён. Введите и сохраните API-ключ.</string>
-    <string name="voice_saved_available">На этом устройстве сохранён зашифрованный ключ. Выберите его вручную для использования.</string>
     <string name="voice_saved_selected">Используется сохранённый ключ устройства. Он не синхронизируется с приложением и не экспортируется.</string>
     <string name="voice_saved_corrupt">Сохранённый ключ не может быть прочитан. Замените или удалите его; другие учётные данные не будут использоваться автоматически.</string>
     <string name="voice_invalid_key">Введите непустой API-ключ без пробелов и управляющих символов.</string>
@@ -1897,7 +1892,6 @@
     <string name="voice_route_unavailable">Этот голосовой маршрут не поддерживается. Для подключения к серверу необходим OpenCode V2 voice API. Ключи устройства поддерживают указанные маршруты GPT-Live и Realtime.</string>
     <string name="voice_reasoning_title">Текстовый ассистент</string>
     <string name="voice_reasoning_hint">Читает связанный разговор и отправляет ваши явные задачи своему агенту для кодирования.</string>
-    <string name="voice_reasoning_session">Модель сессии</string>
     <string name="voice_reasoning_server">Модель сервера</string>
     <string name="voice_reasoning_phone">Отдельный API-ключ</string>
     <string name="voice_reasoning_server_auth">Используются действующие учетные данные сервера. Аккаунты ChatGPT, сохранённые на этом устройстве, независимы.</string>
@@ -1910,9 +1904,7 @@
     <string name="voice_background_unavailable">Не удалось запустить фоновый звонок или его служба была остановлена. Начните заново с этого экрана; запись не возобновится автоматически.</string>
     <string name="voice_notifications_required">Включите уведомления о голосовых звонках, чтобы использовать кнопки Завершить и Отключить звук во время звонка. Микрофонный звонок не был запущен.</string>
     <string name="voice_message_session">Сессия сообщений</string>
-    <string name="voice_reasoning_current">Используется текущая модель сессии.</string>
     <string name="voice_reasoning_choose_model">Выбрать модель</string>
-    <string name="voice_reasoning_session_missing">Сначала выберите модель в этой сессии.</string>
     <string name="voice_reasoning_model_unavailable">Сохранённая модель недоступна. Выберите другую модель.</string>
     <string name="voice_reasoning_loading">Загрузка моделей…</string>
     <string name="voice_reasoning_load_error">Не удалось загрузить модели. Попробуйте ещё раз.</string>
@@ -2149,4 +2141,5 @@
     <string name="chat_attach_location_permission_needed">Разрешите доступ к примерному местоположению, чтобы добавить вашу локацию</string>
     <string name="chat_attach_location_unavailable">Не удалось определить ваше текущее местоположение</string>
     <string name="chat_attach_location_draft">Примерное местоположение: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">При использовании Gist или системного файлового провайдера синхронизируйте только с одного устройства одновременно и отключите автоматическую синхронизацию. Одновременная запись может привести к потере изменений, включая удаление API-ключей.</string>
 </resources>

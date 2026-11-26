@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.OffsetMapping
@@ -79,6 +80,10 @@ import androidx.compose.ui.window.DialogProperties
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
+const val HOME_SERVER_CONTENT_TAG = "homeServerContent"
+internal const val HOME_TOOLBAR_OVERFLOW_TAG = "homeToolbarOverflow"
+internal const val LOCAL_RUNTIME_OVERFLOW_TAG = "localRuntimeOverflow"
+
 internal fun moveServerByKey(
     servers: List<ServerConfig>,
     fromKey: Any?,
@@ -120,9 +125,9 @@ fun HomeScreen(
     onOpenTabs: () -> Unit = {},
     addServerRequest: Int = 0,
     onAddServerRequestHandled: () -> Unit = {},
-    onNavigateToSessions: (serverUrl: String, username: String, password: String, serverName: String, serverId: String) -> Unit = { _, _, _, _, _ -> },
+    onNavigateToSessions: (serverId: String) -> Unit = {},
     onNavigateToCrossServerSessions: () -> Unit = {},
-    onNavigateToServerSettings: (serverUrl: String, username: String, password: String, serverName: String, serverId: String) -> Unit = { _, _, _, _, _ -> },
+    onNavigateToServerSettings: (serverId: String) -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToAbout: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
@@ -275,7 +280,7 @@ fun HomeScreen(
                     dev.minios.ocremote.ui.components.SessionTabsButton(openTabCount, onOpenTabs)
                     var expanded by remember { mutableStateOf(false) }
                     Box {
-                        IconButton(onClick = { expanded = true }) {
+                        IconButton(onClick = { expanded = true }, modifier = Modifier.testTag(HOME_TOOLBAR_OVERFLOW_TAG)) {
                             Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options))
                         }
                         DropdownMenu(expanded, { expanded = false }) {
@@ -303,6 +308,7 @@ fun HomeScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface)
                 .padding(padding)
+                .testTag(HOME_SERVER_CONTENT_TAG)
         ) {
             when {
                 uiState.isLoading || uiState.hasFavoriteSessions == null -> {
@@ -382,27 +388,11 @@ fun HomeScreen(
                                     onStop = { requestLocalControl { viewModel.stopLocalServer(context) } },
                                     onOpenLocalSessions = {
                                         if (localServer == null) Toast.makeText(context, R.string.local_runtime_start_first, Toast.LENGTH_LONG).show()
-                                        localServer?.let { server ->
-                                            onNavigateToSessions(
-                                                server.url,
-                                                server.username,
-                                                server.password ?: "",
-                                                server.displayName,
-                                                server.id,
-                                            )
-                                        }
+                                        localServer?.let { onNavigateToSessions(it.id) }
                                     },
                                     onOpenLocalServerSettings = {
                                         if (localServer == null) Toast.makeText(context, R.string.local_runtime_start_first, Toast.LENGTH_LONG).show()
-                                        localServer?.let { server ->
-                                            onNavigateToServerSettings(
-                                                server.url,
-                                                server.username,
-                                                server.password ?: "",
-                                                server.displayName,
-                                                server.id,
-                                            )
-                                        }
+                                        localServer?.let { onNavigateToServerSettings(it.id) }
                                     },
                                     onInstallTermux = {
                                         val intent = Intent(
@@ -467,24 +457,8 @@ fun HomeScreen(
                                     showServerSettings = server.id in uiState.serverSettingsReadyIds,
                                     onConnect = { requestNotificationPermissionAndConnect(server.id) },
                                     onDisconnect = { viewModel.disconnectFromServer(server.id) },
-                                    onOpenSessions = {
-                                        onNavigateToSessions(
-                                            server.url,
-                                            server.username,
-                                            server.password ?: "",
-                                            server.displayName,
-                                            server.id
-                                        )
-                                    },
-                                    onServerSettings = {
-                                        onNavigateToServerSettings(
-                                            server.url,
-                                            server.username,
-                                            server.password ?: "",
-                                            server.displayName,
-                                            server.id
-                                        )
-                                    },
+                                    onOpenSessions = { onNavigateToSessions(server.id) },
+                                    onServerSettings = { onNavigateToServerSettings(server.id) },
                                     onEdit = { viewModel.showEditServerDialog(server) },
                                     onDelete = { viewModel.deleteServer(server.id) },
                                 )
@@ -777,7 +751,7 @@ internal fun LocalRuntimeCard(
                     Icon(Lucide.SlidersHorizontal, stringResource(R.string.home_local_launch_options), tint = contentColor)
                 }
                 Box {
-                    IconButton(onClick = { menuOpen = true }) {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag(LOCAL_RUNTIME_OVERFLOW_TAG)) {
                         BadgedBox(badge = { if (hasIssue) Badge(containerColor = MaterialTheme.colorScheme.error) }) {
                             Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options), tint = contentColor)
                         }

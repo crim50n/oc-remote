@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -66,20 +63,23 @@ class VoicePresentationRegressionTest {
     @Test fun idleOrbAnimatesWithoutStartingAudio() {
         compose.mainClock.autoAdvance = false
         compose.setContent { OpenCodeTheme(darkTheme = true) {
-            VoiceCallOrb(VoicePhase.IDLE, false, Modifier.size(240.dp).testTag("idleOrb"))
+            Box(Modifier.size(240.dp).testTag("idleOrb")) {
+                VoiceCallOrb(VoicePhase.IDLE, false, Modifier.fillMaxSize())
+            }
         } }
         settle()
-        fun points(): List<Color> {
-            val pixels = compose.onNodeWithTag("idleOrb", useUnmergedTree = true).captureToImage().toPixelMap()
-            return buildList { for (y in 10..40) for (x in 10..40)
-                add(pixels[pixels.width * x / 50, pixels.height * y / 50]) }
+        fun pixels(): IntArray {
+            compose.waitForIdle()
+            val image = compose.onNodeWithTag("idleOrb").captureToImage().asAndroidBitmap()
+            return IntArray(image.width * image.height).also {
+                image.getPixels(it, 0, image.width, 0, 0, image.width, image.height)
+            }
         }
-        // Compare actual pixels, not Bitmap identity/configuration.
-        points()
-        compose.mainClock.advanceTimeBy(300)
-        val first = points()
-        compose.mainClock.advanceTimeBy(1600)
-        assertNotEquals("The visible sphere must keep a quiet internal animation before Start", first, points())
+        // The moving arc can be completely outside the old central sampling grid.
+        val first = pixels()
+        compose.mainClock.advanceTimeBy(1_800)
+        assertFalse("The visible sphere must keep a quiet internal animation before Start",
+            first.contentEquals(pixels()))
     }
 
     @Test fun newSessionCannotInheritAnotherSessionsExpandedTextMode() {

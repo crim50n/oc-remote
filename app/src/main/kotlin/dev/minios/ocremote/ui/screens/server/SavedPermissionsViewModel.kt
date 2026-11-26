@@ -1,8 +1,10 @@
 package dev.minios.ocremote.ui.screens.server
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.OpenCodeHttpException
@@ -21,7 +23,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import javax.inject.Inject
+import dev.minios.ocremote.domain.model.ServerConfig
 
 data class SavedPermissionsUiState(
     val visible: Boolean = false, val projectId: String = "", val loading: Boolean = false,
@@ -31,15 +33,19 @@ data class SavedPermissionsUiState(
     val draftAction: String = "", val draftResource: String = "",
 )
 
-@HiltViewModel
-class SavedPermissionsViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle, private val api: OpenCodeApi,
+@HiltViewModel(assistedFactory = SavedPermissionsViewModel.Factory::class)
+class SavedPermissionsViewModel @AssistedInject constructor(
+    @Assisted server: ServerConfig, private val api: OpenCodeApi,
     private val connections: ServerConnectionStateRepository,
     settingsRepository: dev.minios.ocremote.data.repository.SettingsRepository,
 ) : ViewModel() {
-    private val serverId = savedStateHandle.get<String>("serverId").orEmpty()
-    private val conn = ServerConnection.from(savedStateHandle.get<String>("serverUrl").orEmpty(),
-        savedStateHandle.get<String>("username").orEmpty(), savedStateHandle.get<String>("password")?.ifEmpty { null })
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): SavedPermissionsViewModel
+    }
+
+    private val serverId = server.id
+    private val conn = ServerConnection.from(server.url, server.username, server.password)
     private val _state = MutableStateFlow(SavedPermissionsUiState())
     val state = _state.asStateFlow()
     val additionalApiFeatures = settingsRepository.observeAdditionalApiFeatures(viewModelScope)

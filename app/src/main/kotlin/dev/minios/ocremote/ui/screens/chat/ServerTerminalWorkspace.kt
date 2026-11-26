@@ -285,11 +285,6 @@ internal class ServerTerminalWorkspace(
         publishActiveState()
     }
 
-    fun sendActiveInput(input: String) {
-        val id = synchronized(lock) { activeTabLocked()?.id } ?: return
-        sendTabInput(id, input)
-    }
-
     fun sendTabInput(tabId: String, input: String) {
         val socket = synchronized(lock) { tabs.firstOrNull { it.id == tabId }?.socket } ?: return
         scope.launch {
@@ -469,34 +464,6 @@ internal class ServerTerminalWorkspace(
                     reconnectLoop(tabId = tab.id, immediate = true, onFirstResult = onResult)
                 }
                 publishTabsLocked()
-            }
-        }
-        publishActiveState()
-    }
-
-    fun closeAll() {
-        val all = synchronized(lock) {
-            val copy = tabs.toList()
-            tabs.clear()
-            _activeTabId.value = null
-            publishTabsLocked()
-            copy
-        }
-        all.forEach { tab ->
-            tab.readerJob?.cancel()
-            tab.reconnectJob?.cancel()
-            tab.resizeJob?.cancel()
-            tab.creationJob?.cancel()
-            scope.launch {
-                try {
-                    tab.socket?.close()
-                } catch (_: Exception) {
-                }
-                try {
-                    tab.ptyId?.let { api.removePty(conn, it, tab.directory, workspaceId) }
-                } catch (error: Exception) {
-                    Log.e(WORKSPACE_TAG, "Unable to remove terminal process", java.io.IOException(error.javaClass.simpleName))
-                }
             }
         }
         publishActiveState()

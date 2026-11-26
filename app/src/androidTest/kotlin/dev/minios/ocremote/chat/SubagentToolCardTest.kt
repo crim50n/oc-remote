@@ -49,8 +49,7 @@ class SubagentToolCardTest {
             MaterialTheme {
                 CompositionLocalProvider(LocalSubagentActivities provides activities) {
                     TaskToolCard(tool) { selected ->
-                        route = Screen.Chat.createRoute("https://fixture-A.example", "", "", "Fixture A",
-                            "server-A", selected, ownerTabKey = "server-A:parent")
+                        route = Screen.Chat.createRoute("server-A", selected, ownerTabKey = "server-A:parent")
                     }
                 }
             }
@@ -75,11 +74,11 @@ class SubagentToolCardTest {
         compose.onNodeWithTag("subagent-call").performClick()
         compose.runOnIdle {
             val destination = Uri.parse(route!!)
+            assertEquals("chat", destination.path)
             assertEquals("server-A", destination.getQueryParameter("serverId"))
             assertEquals(childId, destination.getQueryParameter("sessionId"))
-            assertEquals("https://fixture-A.example", destination.getQueryParameter("serverUrl"))
             assertEquals("server-A:parent", destination.getQueryParameter("ownerTabKey"))
-            assertNotEquals("parent", destination.getQueryParameter("sessionId"))
+            assertEquals(setOf("serverId", "sessionId", "ownerTabKey", "openTerminal"), destination.queryParameterNames)
         }
     }
 }

@@ -127,7 +127,7 @@ class VoiceModalNavigationUiTest {
         try {
             host(call, "home")
             compose.onNodeWithTag("openVoice").performClick()
-            awaitIdleSettings(call)
+            awaitIdleSettings(call, requireStartReady = true)
             assertModalOver("home")
             compose.onNodeWithTag("voiceCompactMute").assertIsEnabled().assertIsOff().performClick()
             compose.onNodeWithTag("voiceCompactSpeaker").assertIsEnabled().assertIsOff().performClick()
@@ -159,7 +159,7 @@ class VoiceModalNavigationUiTest {
             compose.runOnIdle { assertEquals(retainedId, call.registry.idlePresentation.value?.id) }
 
             compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
-            awaitIdleSettings(call)
+            awaitIdleSettings(call, requireStartReady = true)
             assertModalOver("home")
             compose.onNodeWithTag("voiceCompactMute").assertIsOn()
             compose.onNodeWithTag("voiceCompactSpeaker").assertIsOn()
@@ -181,31 +181,53 @@ class VoiceModalNavigationUiTest {
         try {
             host(call, "home")
             compose.onNodeWithTag("openVoice").performClick()
-            awaitIdleSettings(call)
+            awaitIdleSettings(call, requireStartReady = true)
             onMainWithin("request call twice through the shared owner") {
                 val first = call.attachments.last()
-                val second = call.attach()
-                assertTrue(first.controller === second.controller)
-                assertTrue(first.canStart())
-                first.controller.textDraft("Retain my first message")
-                var token: Long? = null
-                first.requestStartWithText { token = it }
-                assertNotNull(token)
-                second.requestStart { error("Must not replace the pending text-first start") }
-                first.permissionResult(requireNotNull(token), granted = false)
-                assertTrue(first.controller.state.value.permissionDenied)
-                assertEquals("Retain my first message", first.controller.state.value.textDraft)
+                val secondStore = ViewModelStore()
+                try {
+                    val second = call.attach().also { secondStore.put("voice", it) }
+                    assertSame(first.controller, second.controller)
+                    assertTrue("The first presentation must be able to start", first.canStart())
+                    first.controller.textDraft("Retain my first message")
+                    var token: Long? = null
+                    first.requestStartWithText { token = it }
+                    assertNotNull("Text-first start must request microphone permission", token)
+                    second.requestStart { error("Must not replace the pending text-first start") }
+                    first.permissionResult(requireNotNull(token), granted = false)
+                    assertTrue(first.controller.state.value.permissionDenied)
+                    assertEquals("Retain my first message", first.controller.state.value.textDraft)
+                } finally {
+                    secondStore.clear()
+                }
             }
             call.assertNeverStarted()
         } finally { close(call) }
     }
 
-    private fun awaitIdleSettings(call: RetainedModalCall) {
-        compose.waitUntil(5_000) {
-            call.attachments.lastOrNull()?.let { model ->
-                model.setup.value.preferencesLoaded && !model.setup.value.targetLoading &&
-                    !model.phoneState.value.busy && model.controller.state.value.phase == VoicePhase.IDLE
-            } == true
+    private fun awaitIdleSettings(call: RetainedModalCall, requireStartReady: Boolean = false) {
+        try {
+            compose.waitUntil(10_000) {
+                call.attachments.lastOrNull()?.let { model ->
+                    val setup = model.setup.value
+                    val phone = model.phoneState.value
+                    setup.preferencesLoaded && !setup.targetLoading && !phone.busy &&
+                        phone.saved != VoiceSavedKeyStatus.UNKNOWN && model.controller.state.value.phase == VoicePhase.IDLE &&
+                        (!requireStartReady || model.canStart())
+                } == true
+            }
+        } catch (error: ComposeTimeoutException) {
+            val model = call.attachments.lastOrNull()
+                ?: throw AssertionError("Voice dialog did not attach to the retained owner", error)
+            val ui = model.controller.state.value
+            val phone = model.phoneState.value
+            throw AssertionError(
+                "Voice settings did not settle: phase=${ui.phase}, catalogLoaded=${ui.loaded}, " +
+                    "preferencesLoaded=${model.setup.value.preferencesLoaded}, setupBusy=${model.setup.value.targetLoading}, " +
+                    "keyStatus=${phone.saved}, keyBusy=${phone.busy}, keyProblem=${phone.problem}, " +
+                    "startReady=${model.canStart()}, requireStartReady=$requireStartReady",
+                error,
+            )
         }
     }
 
@@ -680,8 +702,9 @@ private class RetainedModalCall private constructor(
     private val mediaStarts: () -> Int,
     private val cleanup: suspend () -> Unit,
 ) {
-    val attachments = mutableListOf<VoiceViewModel>()
-    fun attach(): VoiceViewModel = factory().also { attachments += it }
+    @Volatile var attachments = emptyList<VoiceViewModel>()
+        private set
+    fun attach(): VoiceViewModel = factory().also { attachments = attachments + it }
     fun assertRetained() = runBlocking {
         withContext(Dispatchers.Main.immediate) {
             val snapshot = requireNotNull(runtime.state.value)

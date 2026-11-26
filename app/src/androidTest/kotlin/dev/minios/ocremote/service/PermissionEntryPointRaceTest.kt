@@ -153,11 +153,10 @@ class PermissionEntryPointRaceTest {
             ))
             events.processEvent(SseEvent.PermissionAsked(REQUEST_ID, CHILD_SESSION, "bash"), server.id)
             chat = ChatViewModel(context, SavedStateHandle(mapOf(
-                "serverId" to server.id, "serverUrl" to server.url, "username" to server.username,
-                "password" to server.password, "sessionId" to "parent",
+                "serverId" to server.id, "sessionId" to "parent",
             )), events, api, DraftRepository(context), settings, PendingPromptRepository(context, json), connections,
                 SessionWorkspaceRepository(context, json), json,
-                dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, scope))
+                dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, scope), server)
             // Keep the screen inactive: only the targeted child permission action can issue HTTP.
             models.put("permission-race", chat)
         }

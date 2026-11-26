@@ -11,11 +11,94 @@ import org.junit.Test
 class ForegroundConnectionStartsTest {
     private val saved = ServerConfig("saved", "https://server.test", "user", "secret")
 
-    @Test fun `passwordless navigation intent retains the exact saved owner without inventing auth`() {
+    @Test fun `in-memory connection snapshots require the exact saved owner without inventing auth`() {
         val passwordless = saved.copy(password = null)
-        assertSame(passwordless, exactSavedConnectionOwner(passwordless.copy(password = ""), listOf(passwordless)))
-        assertNull(exactSavedConnectionOwner(passwordless.copy(password = "", username = "different"), listOf(passwordless)))
+        assertSame(passwordless, exactSavedConnectionOwner(passwordless, listOf(passwordless)))
+        assertNull(exactSavedConnectionOwner(passwordless.copy(password = ""), listOf(passwordless)))
+        assertNull(exactSavedConnectionOwner(saved.copy(username = "different"), listOf(saved)))
         assertNull(exactSavedConnectionOwner(passwordless.copy(password = "old"), listOf(passwordless)))
+    }
+
+    @Test fun `ID start uses the current passwordless profile when another profile shares its URL`() = runTest {
+        val ready = CompletableDeferred<Unit>()
+        val sibling = saved.copy(id = "other", username = "other-user", password = "other-pass")
+        val cleared = saved.copy(password = null)
+        var configurations = listOf(sibling, saved)
+        val events = mutableListOf<String>()
+        val accepted = mutableListOf<ServerConfig>()
+        val starter = ForegroundConnectionStarts(backgroundScope, Any(), { events += "foreground" },
+            { ready.await() }, { request -> exactSavedConnectionOwner(request, configurations)?.let(accepted::add) },
+            {}, { throw it })
+
+        starter.startSaved(saved.id) { id ->
+            events += "repository"
+            exactSavedConnectionById(id, configurations)
+        }
+        assertEquals(listOf("foreground"), events)
+        runCurrent()
+        assertEquals(listOf("foreground"), events)
+
+        configurations = listOf(sibling, cleared)
+        ready.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("foreground", "repository"), events)
+        assertSame(cleared, accepted.single())
+        assertNull(accepted.single().password)
+    }
+
+    @Test fun `ID start cannot use a deleted profile's URL or a stale service snapshot`() = runTest {
+        val ready = CompletableDeferred<Unit>()
+        val sibling = saved.copy(id = "other")
+        val changed = saved.copy(url = "https://new.test", password = null)
+        val observedConfigurations = listOf(saved, sibling)
+        var repositoryConfigurations = listOf(sibling)
+        val resolvedIds = mutableListOf<String>()
+        val admitted = mutableListOf<ServerConfig>()
+        var stops = 0
+        val starter = ForegroundConnectionStarts(backgroundScope, Any(), {}, { ready.await() },
+            { request -> exactSavedConnectionOwner(request, observedConfigurations)?.let(admitted::add) },
+            { stops++ }, { throw it })
+        val resolve: suspend (String) -> ServerConfig? = { id ->
+            resolvedIds += id
+            exactSavedConnectionById(id, repositoryConfigurations)
+        }
+
+        starter.startSaved("", resolve)
+        starter.startSaved(saved.id, resolve)
+        ready.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(saved.id), resolvedIds)
+        assertTrue(admitted.isEmpty())
+        assertEquals(1, stops)
+
+        repositoryConfigurations = listOf(changed, sibling)
+        starter.startSaved(saved.id, resolve)
+        runCurrent()
+        assertTrue(admitted.isEmpty())
+        assertEquals(2, stops)
+        assertNull(exactSavedConnectionById(saved.id, listOf(saved, changed)))
+    }
+
+    @Test fun `disconnect cancels an ID start during the repository read`() = runTest {
+        val readStarted = CompletableDeferred<Unit>()
+        val loaded = CompletableDeferred<ServerConfig>()
+        val admitted = mutableListOf<String>()
+        val starter = ForegroundConnectionStarts(backgroundScope, Any(), {}, {}, { admitted += it.id }, {}, { throw it })
+
+        starter.startSaved(saved.id) {
+            readStarted.complete(Unit)
+            loaded.await()
+        }
+        runCurrent()
+        assertTrue(readStarted.isCompleted)
+        starter.cancelPending(saved.id)
+        loaded.complete(saved)
+        runCurrent()
+        assertTrue(admitted.isEmpty())
+
+        starter.startSaved(saved.id) { saved }
+        runCurrent()
+        assertEquals(listOf(saved.id), admitted)
     }
 
     @Test fun `foreground ack precedes delayed config and ownership is resolved only after wait`() = runTest {

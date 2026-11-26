@@ -4,7 +4,6 @@ import android.content.ContextWrapper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import dev.minios.ocremote.data.api.FixtureEngine
@@ -71,7 +70,7 @@ class ServerProviderIntegrationsTest {
         val jobs = mutableListOf<Job>()
         suspend fun vm(id: String = "server", host: String = "a.example"): ServerSettingsViewModel =
             withContext(Dispatchers.Main) {
-                ServerSettingsViewModel(SavedStateHandle(mapOf("serverId" to id, "serverUrl" to "https://$host")),
+                ServerSettingsViewModel(ServerConfig(id, "https://$host"),
                     api, settings, diagnostics, connection).also {
                     store.put(id, it)
                     jobs += it.viewModelScope.coroutineContext[Job]!!
@@ -848,7 +847,7 @@ class ServerProviderIntegrationsTest {
             assertEquals(if (initialV2) ServerProtocol.V2 else ServerProtocol.V1, api.serverProtocol(conn))
             val providers = vm()
             val capabilities = withContext(Dispatchers.Main) {
-                ServerSettingsCapabilitiesViewModel(SavedStateHandle(mapOf("serverId" to "server", "serverUrl" to conn.baseUrl)),
+                ServerSettingsCapabilitiesViewModel(ServerConfig("server", conn.baseUrl),
                     api, connection, settings).also {
                     store.put("capabilities", it)
                     jobs += it.viewModelScope.coroutineContext[Job]!!

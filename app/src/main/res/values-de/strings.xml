@@ -633,8 +633,8 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_webdav_password">WebDAV-Passwort</string>
     <string name="sync_credential_saved_hint">Leer lassen, um den sicher gespeicherten Wert zu behalten</string>
     <string name="sync_open_gist">Gist öffnen</string>
-    <string name="sync_encrypted_passwords">Server-Passwörter synchronisieren</string>
-    <string name="sync_encrypted_passwords_desc">Passwörter vor dem Hochladen mit einer separaten Passphrase verschlüsseln</string>
+    <string name="sync_encrypted_passwords">Server-Passwörter und API-Schlüssel synchronisieren</string>
+    <string name="sync_encrypted_passwords_desc">Server-Passwörter und API-Schlüssel, die in dieser App gespeichert sind, vor dem Hochladen mit einer separaten Passphrase verschlüsseln</string>
     <string name="sync_passphrase">Verschlüsselungs-Passphrase</string>
     <string name="sync_passphrase_desc">Auf jedem Gerät erforderlich; wird niemals hochgeladen</string>
     <string name="sync_automatic">Automatische Synchronisierung</string>
@@ -652,7 +652,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_save_and_sync">Speichern und synchronisieren</string>
     <string name="sync_now">Jetzt synchronisieren</string>
     <string name="sync_disconnect">Synchronisierung trennen</string>
-    <string name="sync_privacy_notice">Nachrichten, Entwürfe, Protokolle, Provider-Tokens, lokale Laufzeit-Zugangsdaten und Sync-Zugangsdaten werden niemals hochgeladen. Server-Passwörter werden nur einbezogen, wenn die verschlüsselte Passwort-Synchronisierung aktiviert ist.</string>
+    <string name="sync_privacy_notice">Server-Passwörter und API-Schlüssel, die in OC Remote gespeichert sind, werden nur mit der Synchronisierung verschlüsselter Zugangsdaten einbezogen. Nachrichten, Entwürfe, Protokolle, Anmelde-Tokens, lokale Laufzeit-Zugangsdaten und Synchronisierungs-Zugangsdaten werden niemals hochgeladen.</string>
     <string name="sync_credential_stored">Sicher gespeichert; geben Sie einen neuen Wert ein, um ihn zu ersetzen</string>
     <string name="sync_credential_stored_short">Sicher gespeichert</string>
     <string name="sync_choose_version">Synchronisationsversion auswählen</string>
@@ -733,8 +733,8 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_conflict_item_counts">%1$s: lokal %2$d · entfernt %3$d</string>
     <string name="settings_hide_tool_details">Werkzeugdetails ausblenden</string>
     <string name="settings_hide_tool_details_desc">Nur Werkzeugüberschriften anzeigen, um den Speicherverbrauch zu reduzieren</string>
-    <string name="sync_conflict_area_passwords">Verschlüsselte Passwörter</string>
-    <string name="sync_conflict_passwords_hidden">Verschlüsselte Passwortwerte werden verglichen, bleiben jedoch verborgen.</string>
+    <string name="sync_conflict_area_passwords">Verschlüsselte Zugangsdaten</string>
+    <string name="sync_conflict_passwords_hidden">Passwort- und API-Schlüssel-Werte bleiben während der Konfliktprüfung verborgen.</string>
     <string name="sync_conflict_notification_text">Die gleichen Einstellungen wurden unterschiedlich geändert. Tippe, um die Konflikte zu überprüfen.</string>
     <string name="sync_conflict_comparison_limit">Nur sich überschneidende Änderungen werden angezeigt. Unabhängige Änderungen werden automatisch zusammengeführt.</string>
     <string name="sync_conflict_desc">Die gleichen Werte wurden auf beiden Geräten unterschiedlich geändert. Wähle aus, welche Seite bei diesen Konflikten gewinnt.</string>
@@ -819,9 +819,6 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_inbox_title">Ausstehende Anfragen (%1$d)</string>
     <string name="chat_inbox_attachments">Anfrage mit Anhängen</string>
     <string name="chat_inbox_queue">In Warteschlange</string>
-    <string name="chat_inbox_steer">Lenkeingabe</string>
-    <string name="chat_inbox_set_queue">In Warteschlange belassen</string>
-    <string name="chat_inbox_set_steer">Aktuellen Lauf steuern</string>
     <string name="chat_inbox_cancel">Ausstehende Anfrage abbrechen</string>
     <string name="chat_inbox_action_failed">Die ausstehende Anfrage konnte nicht aktualisiert werden. Sie wurde möglicherweise bereits zugestellt. Die Warteschlange wird aktualisiert.</string>
     <string name="tabs_pin">Tab anheften</string>
@@ -1807,9 +1804,7 @@ Workspace: %2$s</string>
     <string name="voice_delete_key">Gespeicherten Schlüssel löschen</string>
     <string name="voice_delete_key_confirm">Gespeicherten Sprachschlüssel des Geräts löschen? Dadurch wird auch ein laufender Sprachanruf beendet. Server-Konten bleiben unverändert.</string>
     <string name="voice_edit_key">Schlüssel eingeben oder ersetzen</string>
-    <string name="voice_use_saved_key">Gespeicherten Schlüssel verwenden</string>
     <string name="voice_saved_missing">Kein Schlüssel gespeichert. Geben Sie einen API-Schlüssel ein und speichern Sie ihn.</string>
-    <string name="voice_saved_available">Ein verschlüsselter Schlüssel ist auf diesem Gerät gespeichert. Wählen Sie ihn explizit aus, um ihn zu verwenden.</string>
     <string name="voice_saved_selected">Der gespeicherte Geräteschlüssel wird verwendet. Er ist von App-Synchronisierung und Exporten ausgeschlossen.</string>
     <string name="voice_saved_corrupt">Der gespeicherte Schlüssel kann nicht gelesen werden. Ersetzen oder löschen Sie ihn; keine andere Zugangsdaten werden automatisch verwendet.</string>
     <string name="voice_invalid_key">Geben Sie einen nicht-leeren API-Schlüssel ohne Leerzeichen oder Steuerzeichen ein.</string>
@@ -1893,7 +1888,6 @@ Workspace: %2$s</string>
     <string name="voice_route_unavailable">Diese Sprachroute wird nicht unterstützt. Serververbindungen erfordern die OpenCode V2 Voice API. Geräteschlüssel unterstützen die aufgeführten GPT-Live- und Realtime-Routen.</string>
     <string name="voice_reasoning_title">Textassistent</string>
     <string name="voice_reasoning_hint">Liest das verknüpfte Gespräch und sendet Ihre expliziten Aufgaben an den Coding-Agenten.</string>
-    <string name="voice_reasoning_session">Sitzungsmodell</string>
     <string name="voice_reasoning_server">Servermodell</string>
     <string name="voice_reasoning_phone">Separater API-Schlüssel</string>
     <string name="voice_reasoning_server_auth">Verwendet die aktiven Anmeldedaten des Servers. Auf diesem Gerät gespeicherte ChatGPT-Konten sind getrennt.</string>
@@ -1906,9 +1900,7 @@ Workspace: %2$s</string>
     <string name="voice_background_unavailable">Der Hintergrundanruf konnte nicht gestartet werden oder sein Dienst wurde beendet. Starte erneut von diesem Bildschirm; die Aufnahme wird nicht automatisch fortgesetzt.</string>
     <string name="voice_notifications_required">Aktiviere Benachrichtigungen für Sprachanrufe, um die laufenden Beenden- und Stummschalten-Steuerungen zu nutzen. Es wurde kein Mikrofonanruf gestartet.</string>
     <string name="voice_message_session">Nachrichtensitzung</string>
-    <string name="voice_reasoning_current">Verwendet das aktuelle Modell der Sitzung.</string>
     <string name="voice_reasoning_choose_model">Modell auswählen</string>
-    <string name="voice_reasoning_session_missing">Wähle zuerst ein Modell in dieser Sitzung aus.</string>
     <string name="voice_reasoning_model_unavailable">Gespeichertes Modell nicht verfügbar. Bitte wählen Sie ein anderes Modell.</string>
     <string name="voice_reasoning_loading">Modelle werden geladen…</string>
     <string name="voice_reasoning_load_error">Modelle konnten nicht geladen werden. Bitte versuchen Sie es erneut.</string>
@@ -2147,4 +2139,5 @@ Workspace: %2$s</string>
     <string name="chat_attach_location_permission_needed">Erlauben Sie den Zugriff auf den ungefähren Standort, um Ihren Standort hinzuzufügen</string>
     <string name="chat_attach_location_unavailable">Ihr aktueller Standort konnte nicht ermittelt werden</string>
     <string name="chat_attach_location_draft">Ungefährer Standort: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">Bei Verwendung von Gist oder einem System-Dateianbieter synchronisieren Sie immer nur von einem Gerät gleichzeitig und deaktivieren Sie die automatische Synchronisierung. Gleichzeitige Schreibvorgänge können Änderungen überschreiben, einschließlich dem Löschen von API-Schlüsseln.</string>
 </resources>

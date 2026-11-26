@@ -70,7 +70,7 @@ fun VoiceScreen(
     val showVoiceBackendAnswers by viewModel.showVoiceBackendAnswers.collectAsState(initial = false)
     val orbPlacement = viewModel.transcriptOrbPlacement
     val callId = viewModel.controller.activeCallIdentity()?.id
-    remember(orbPlacement, callId) { orbPlacement.bind(callId) }
+    SideEffect { orbPlacement.bind(callId) }
     val presentedCall = callSnapshot?.takeIf { it.ownerCallId == callId }
     val elapsed by produceState(0L, presentedCall?.id, presentedCall?.startedMonotonicMs) {
         if (presentedCall != null) while (true) {
@@ -343,7 +343,8 @@ internal fun VoiceModelPicker(state: VoiceUiState, choose: (String) -> Unit, pre
     if (state.modelCallStatus[selected].blocked()) Text(stringResource(R.string.voice_model_refresh_access),
         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     else if (state.loaded && preferred != null && state.models.none { it.model == preferred && it.available && VoiceEngine.of(it.model) != null })
-        Text(stringResource(R.string.voice_saved_model_unavailable), color = MaterialTheme.colorScheme.error)
+        Text(stringResource(R.string.voice_saved_model_unavailable), color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("voiceSavedModelUnavailable"))
 }
 
 internal fun voiceErrorString(reason: VoiceFailure.Reason, phone: Boolean) = when (reason) {

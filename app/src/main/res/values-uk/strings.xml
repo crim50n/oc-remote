@@ -633,8 +633,8 @@
     <string name="sync_webdav_password">Пароль WebDAV</string>
     <string name="sync_credential_saved_hint">Залиште порожнім, щоб зберегти захищене значення</string>
     <string name="sync_open_gist">Відкрити Gist</string>
-    <string name="sync_encrypted_passwords">Синхронізувати паролі серверів</string>
-    <string name="sync_encrypted_passwords_desc">Зашифруйте паролі окремою фразою перед завантаженням</string>
+    <string name="sync_encrypted_passwords">Синхронізувати паролі серверів та API-ключі</string>
+    <string name="sync_encrypted_passwords_desc">Зашифрувати паролі серверів та API-ключі, збережені в цьому додатку, окремою парольною фразою перед завантаженням</string>
     <string name="sync_passphrase">Парольна фраза для шифрування</string>
     <string name="sync_passphrase_desc">Потрібна на кожному пристрої; ніколи не завантажується</string>
     <string name="sync_automatic">Автоматична синхронізація</string>
@@ -652,7 +652,7 @@
     <string name="sync_save_and_sync">Зберегти та синхронізувати</string>
     <string name="sync_now">Синхронізувати зараз</string>
     <string name="sync_disconnect">Відключити синхронізацію</string>
-    <string name="sync_privacy_notice">Повідомлення, чернетки, журнали, токени постачальників, локальні облікові дані та облікові дані синхронізації ніколи не завантажуються. Паролі серверів включаються лише при ввімкненні зашифрованої синхронізації паролів.</string>
+    <string name="sync_privacy_notice">Паролі серверів та API-ключі, збережені в OC Remote, включаються лише під час синхронізації зашифрованих облікових даних. Повідомлення, чернетки, журнали, токени входу в обліковий запис, локальні облікові дані та облікові дані для синхронізації ніколи не завантажуються.</string>
     <string name="sync_credential_stored">Збережено безпечно; введіть нове значення, щоб замінити його</string>
     <string name="sync_credential_stored_short">Збережено безпечно</string>
     <string name="sync_choose_version">Виберіть версію синхронізації</string>
@@ -733,8 +733,8 @@
     <string name="sync_conflict_item_counts">%1$s: локально %2$d · віддалено %3$d</string>
     <string name="settings_hide_tool_details">Сховати деталі інструмента</string>
     <string name="settings_hide_tool_details_desc">Показувати лише заголовки інструментів для зменшення використання пам’яті</string>
-    <string name="sync_conflict_area_passwords">Зашифровані паролі</string>
-    <string name="sync_conflict_passwords_hidden">Зашифровані значення паролів порівнюються, але залишаються прихованими.</string>
+    <string name="sync_conflict_area_passwords">Зашифровані облікові дані</string>
+    <string name="sync_conflict_passwords_hidden">Значення паролів і API-ключів залишаються прихованими під час перегляду конфліктів.</string>
     <string name="sync_conflict_notification_text">Ті самі налаштування змінено по-різному. Торкніться, щоб переглянути конфлікти.</string>
     <string name="sync_conflict_comparison_limit">Показано лише конфліктні зміни. Незалежні зміни об’єднуються автоматично.</string>
     <string name="sync_conflict_desc">Ті самі значення змінено по-різному на обох пристроях. Виберіть, яка версія має перевагу для цих конфліктів.</string>
@@ -819,9 +819,6 @@
     <string name="chat_inbox_title">Очікувані запити (%1$d)</string>
     <string name="chat_inbox_attachments">Запит із вкладеннями</string>
     <string name="chat_inbox_queue">У черзі</string>
-    <string name="chat_inbox_steer">Керування</string>
-    <string name="chat_inbox_set_queue">Залишити в черзі</string>
-    <string name="chat_inbox_set_steer">Керувати поточним запуском</string>
     <string name="chat_inbox_cancel">Скасувати очікуваний запит</string>
     <string name="chat_inbox_action_failed">Не вдалося оновити очікуваний запит. Можливо, він уже був доставлений. Черга буде оновлена.</string>
     <string name="tabs_pin">Закріпити вкладку</string>
@@ -1807,9 +1804,7 @@
     <string name="voice_delete_key">Видалити збережений ключ</string>
     <string name="voice_delete_key_confirm">Видалити збережений голосовий ключ пристрою? Це також завершить поточний голосовий дзвінок. Облікові записи серверів не змінюються.</string>
     <string name="voice_edit_key">Введіть або замініть ключ</string>
-    <string name="voice_use_saved_key">Використати збережений ключ</string>
     <string name="voice_saved_missing">Ключ не збережено. Введіть і збережіть API-ключ.</string>
-    <string name="voice_saved_available">На цьому пристрої збережено зашифрований ключ. Щоб використати його, виберіть явно.</string>
     <string name="voice_saved_selected">Використовується збережений ключ пристрою. Він не синхронізується із застосунком і не експортується.</string>
     <string name="voice_saved_corrupt">Збережений ключ не вдалося прочитати. Замініть або видаліть його; інші облікові дані автоматично не використовуватимуться.</string>
     <string name="voice_invalid_key">Введіть непорожній API-ключ без пробілів чи керуючих символів.</string>
@@ -1893,7 +1888,6 @@
     <string name="voice_route_unavailable">Цей голосовий маршрут не підтримується. Підключення до сервера потребує OpenCode V2 voice API. Ключі пристрою підтримують зазначені маршрути GPT-Live та Realtime.</string>
     <string name="voice_reasoning_title">Текстовий асистент</string>
     <string name="voice_reasoning_hint">Зчитує пов’язану розмову та надсилає ваші явні завдання до свого агента програмування.</string>
-    <string name="voice_reasoning_session">Модель сесії</string>
     <string name="voice_reasoning_server">Модель сервера</string>
     <string name="voice_reasoning_phone">Окремий API-ключ</string>
     <string name="voice_reasoning_server_auth">Використовує активні облікові дані сервера. Облікові записи ChatGPT, збережені на цьому телефоні, є окремими.</string>
@@ -1906,9 +1900,7 @@
     <string name="voice_background_unavailable">Не вдалося запустити фоновий дзвінок або його сервіс було зупинено. Почніть з цього екрана ще раз; запис не відновиться автоматично.</string>
     <string name="voice_notifications_required">Увімкніть сповіщення про голосові дзвінки, щоб використовувати поточні кнопки Завершити та Вимкнути звук. Жоден дзвінок із мікрофона не було розпочато.</string>
     <string name="voice_message_session">Сесія повідомлень</string>
-    <string name="voice_reasoning_current">Використовує поточну модель сесії.</string>
     <string name="voice_reasoning_choose_model">Виберіть модель</string>
-    <string name="voice_reasoning_session_missing">Спочатку виберіть модель у цій сесії.</string>
     <string name="voice_reasoning_model_unavailable">Збережена модель недоступна. Виберіть іншу модель.</string>
     <string name="voice_reasoning_loading">Завантаження моделей…</string>
     <string name="voice_reasoning_load_error">Не вдалося завантажити моделі. Спробуйте ще раз.</string>
@@ -2149,4 +2141,5 @@
     <string name="chat_attach_location_permission_needed">Дозвольте доступ до приблизного місцезнаходження, щоб додати вашу локацію</string>
     <string name="chat_attach_location_unavailable">Не вдалося визначити ваше поточне місцезнаходження</string>
     <string name="chat_attach_location_draft">Приблизне місцезнаходження: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">Якщо використовуєте Gist або системний файловий провайдер, синхронізуйте лише з одного пристрою одночасно та вимкніть автоматичну синхронізацію. Одночасне редагування може призвести до перезапису змін, зокрема видалення API-ключів.</string>
 </resources>

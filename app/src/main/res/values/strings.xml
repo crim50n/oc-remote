@@ -1150,8 +1150,9 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_credential_stored">Stored securely; enter a new value to replace it</string>
     <string name="sync_credential_stored_short">Stored securely</string>
     <string name="sync_open_gist">Open Gist</string>
-    <string name="sync_encrypted_passwords">Sync server passwords</string>
-    <string name="sync_encrypted_passwords_desc">Encrypt passwords with a separate passphrase before upload</string>
+    <string name="sync_encrypted_passwords">Sync server passwords and API keys</string>
+    <string name="sync_encrypted_passwords_desc">Encrypt server passwords and API keys saved in this app with a separate passphrase before upload</string>
+    <string name="sync_credentials_single_writer_warning">With Gist or a system file provider, sync from only one device at a time and turn off automatic sync. Simultaneous writes can overwrite changes, including API key deletions.</string>
     <string name="sync_passphrase">Encryption passphrase</string>
     <string name="sync_passphrase_desc">Required on every device; it is never uploaded</string>
     <string name="sync_automatic">Automatic sync</string>
@@ -1174,10 +1175,10 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_conflict_area_assignments">Category assignments</string>
     <string name="sync_conflict_area_favorites">Favorites</string>
     <string name="sync_conflict_area_hidden_models">Hidden models</string>
-    <string name="sync_conflict_area_passwords">Encrypted passwords</string>
+    <string name="sync_conflict_area_passwords">Encrypted credentials</string>
     <string name="sync_conflict_changed_values">%1$s: %2$d values differ</string>
     <string name="sync_conflict_item_counts">%1$s: local %2$d · remote %3$d</string>
-    <string name="sync_conflict_passwords_hidden">Encrypted password values are compared but remain hidden.</string>
+    <string name="sync_conflict_passwords_hidden">Password and API key values remain hidden during conflict review.</string>
     <string name="sync_conflict_comparison_limit">Only overlapping changes are listed. Unrelated changes are merged automatically.</string>
     <string name="sync_status_partial">Backup needs attention</string>
     <string name="sync_status_error">Error</string>
@@ -1204,7 +1205,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_primary_backup_destination_direction_desc">Changes are resolved against the primary sync destination, then copied to the backup destination. Independently changed backup data is never overwritten automatically.</string>
     <string name="sync_now">Sync now</string>
     <string name="sync_disconnect">Disconnect sync</string>
-    <string name="sync_privacy_notice">Messages, drafts, logs, provider tokens, local-runtime credentials, and sync credentials are never uploaded. Server passwords are included only when encrypted password sync is enabled.</string>
+    <string name="sync_privacy_notice">Server passwords and API keys saved in OC Remote are included only with encrypted credential sync. Messages, drafts, logs, account sign-in tokens, local-runtime credentials, and sync credentials are never uploaded.</string>
     <string name="settings_favorites_enabled">Favorites</string>
     <string name="settings_favorites_enabled_desc">Show favorite sessions and favorite actions. Turning this off keeps your saved favorites.</string>
     <string name="settings_categories_enabled">Session categories</string>

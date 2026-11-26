@@ -13,7 +13,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -156,7 +155,10 @@ class AdditionalApiSettingsTest {
         compose.setContent {
             val amoled = InstrumentationRegistry.getArguments().getString("verifyAmoled") == "true"
             OpenCodeTheme(darkTheme = amoled, amoledDark = amoled) {
-                if (fixture.render.value) CompositionLocalProvider(LocalViewModelStoreOwner provides fixture) {
+                if (fixture.render.value) CompositionLocalProvider(
+                    LocalViewModelStoreOwner provides fixture,
+                    dev.minios.ocremote.ui.navigation.LocalNavigationServer provides fixture.server,
+                ) {
                     Column {
                         // Small settings preference UI fixture, sharing the actual repository with
                         // every production VM. No test-only gate or controller canOpen override.
@@ -239,12 +241,11 @@ class AdditionalApiSettingsTest {
         }
         private val client = HttpClient(engine) { install(ContentNegotiation) { json(json) } }
         private val api = OpenCodeApi(client, json, settings, MessageImageCache(context))
-        private val server = ServerConfig(id = UUID.randomUUID().toString(), url = "https://${UUID.randomUUID()}.invalid")
+        val server = ServerConfig(id = UUID.randomUUID().toString(), url = "https://${UUID.randomUUID()}.invalid")
         private val conn = ServerConnection.from(server.url, server.username, server.password)
         private val connections = ServerConnectionStateRepository().apply {
             updateConfigurations(listOf(server))
         }
-        private fun handle() = SavedStateHandle(mapOf("serverId" to server.id, "serverUrl" to server.url))
         lateinit var capabilities: ServerSettingsCapabilitiesViewModel
         lateinit var extensions: ServerExtensionsViewModel
         lateinit var environment: ServerEnvironmentViewModel
@@ -254,14 +255,14 @@ class AdditionalApiSettingsTest {
             runBlocking { withTimeout(10_000) { api.serverProtocol(conn) } }
             runBlocking(Dispatchers.Main.immediate) {
                 // Protocol is cached before construction so each fixture resolves the intended UI.
-                capabilities = keep(ServerSettingsCapabilitiesViewModel(handle(), api, connections, settings))
-                extensions = keep(ServerExtensionsViewModel(handle(), api, connections))
-                environment = keep(ServerEnvironmentViewModel(handle(), api, connections, settings))
+                capabilities = keep(ServerSettingsCapabilitiesViewModel(server, api, connections, settings))
+                extensions = keep(ServerExtensionsViewModel(server, api, connections))
+                environment = keep(ServerEnvironmentViewModel(server, api, connections, settings))
                 if (protocol == ServerProtocol.V2) {
-                    keep(SavedPermissionsViewModel(handle(), api, connections, settings))
-                    keep(GenerationViewModel(handle(), api, GenerationFiles(context), connections, settings))
-                    search = keep(WebSearchViewModel(client, json, api, connections, handle(), settings))
-                } else keep(LegacyDiagnosticsViewModel(handle(), api, connections, settings))
+                    keep(SavedPermissionsViewModel(server, api, connections, settings))
+                    keep(GenerationViewModel(server, api, GenerationFiles(context), connections, settings))
+                    search = keep(WebSearchViewModel(client, json, api, connections, server, settings))
+                } else keep(LegacyDiagnosticsViewModel(server, api, connections, settings))
                 if (online) connections.updateConnectedServerIds(setOf(server.id))
             }
         }

@@ -9,6 +9,9 @@ import dev.minios.ocremote.R
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.api.AgentInfo
 import dev.minios.ocremote.data.api.CommandInfo
@@ -62,7 +65,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
-import javax.inject.Inject
 
 private const val TAG = "ChatViewModel"
 
@@ -258,8 +260,8 @@ private data class ChatSessionContext(val directory: String, val workspaceId: St
 private data class ChatContextReadiness(val context: ChatSessionContext?, val directory: String? = null, val ready: Boolean? = null)
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-@HiltViewModel
-class ChatViewModel @Inject constructor(
+@HiltViewModel(assistedFactory = ChatViewModel.Factory::class)
+class ChatViewModel @AssistedInject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     savedStateHandle: SavedStateHandle,
     eventStores: dev.minios.ocremote.data.repository.ServerEventStore,
@@ -271,7 +273,12 @@ class ChatViewModel @Inject constructor(
     private val sessionWorkspace: dev.minios.ocremote.data.repository.SessionWorkspaceRepository,
     private val json: kotlinx.serialization.json.Json,
     private val globalTransfers: dev.minios.ocremote.data.repository.GlobalFileTransferManager,
+    @Assisted server: ServerConfig,
 ) : ViewModel() {
+    @AssistedFactory
+    interface Factory {
+        fun create(server: ServerConfig): ChatViewModel
+    }
 
     private val transferOwnerId = savedStateHandle.get<String>("transferOwnerId")
         ?: java.util.UUID.randomUUID().toString().also { savedStateHandle["transferOwnerId"] = it }
@@ -300,11 +307,8 @@ class ChatViewModel @Inject constructor(
     @Volatile
     private var sessionPromptable = false
 
-    private val serverUrl: String = savedStateHandle.get<String>("serverUrl").orEmpty()
-    private val username: String = savedStateHandle.get<String>("username").orEmpty()
-    private val password: String = savedStateHandle.get<String>("password").orEmpty()
-    val serverName: String = savedStateHandle.get<String>("serverName").orEmpty()
-    val serverId: String = savedStateHandle.get<String>("serverId").orEmpty()
+    val serverName: String = server.displayName
+    val serverId: String = server.id
     private val eventReducer = eventStores.forServer(serverId)
     val sessionId: String = savedStateHandle.get<String>("sessionId").orEmpty()
     val workspaceKey: String get() = "$serverId:$sessionId"
@@ -322,7 +326,7 @@ class ChatViewModel @Inject constructor(
     val readingHideStatus = settingsRepository.readingHideStatus.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     val readingHideNavigation = settingsRepository.readingHideNavigation.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    private val conn = ServerConnection.from(serverUrl, username, password.ifEmpty { null })
+    private val conn = ServerConnection.from(server.url, server.username, server.password)
     val additionalApiFeatures = settingsRepository.observeAdditionalApiFeatures(viewModelScope)
     val hasKnownProtocol: Boolean get() = ServerProtocolRegistry.knownProtocol(conn) != null
     private fun allowsAdditional(feature: AdditionalApiFeature) =
@@ -1301,10 +1305,17 @@ class ChatViewModel @Inject constructor(
     }
 
     private suspend fun reconcileActiveStatus() {
-        if (!isServerConnected()) return
-        val configuration = connectionStateRepository.configurationRevision(serverId)
+        val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
+        if (!connection.connected) return
         val directory = getSessionDirectory() ?: return
         val context = currentSessionContext()
+        val locationRevision = eventReducer.sessionLocationRevisions.value[sessionId]
+        val statusRevision = eventReducer.captureSessionStatusRevision()
+        fun isCurrent() = _screenActive.value &&
+            connection == connectionStateRepository.connectionSnapshot(serverId, conn) &&
+            context == currentSessionContext() && directory == getSessionDirectory() &&
+            locationRevision == eventReducer.sessionLocationRevisions.value[sessionId] &&
+            statusRevision == eventReducer.captureSessionStatusRevision()
         val localStatus = eventReducer.sessionStatuses.value[sessionId]
         val hasRunningTool = eventReducer.messages.value[sessionId].orEmpty().any { message ->
             eventReducer.parts.value[message.id].orEmpty().any { part ->
@@ -1316,14 +1327,15 @@ class ChatViewModel @Inject constructor(
 
         try {
             val remoteStatus = api.listSessionStatuses(conn, directory, context?.workspaceId)[sessionId] ?: SessionStatus.Idle
-            if (!isServerConnected() || configuration != connectionStateRepository.configurationRevision(serverId) || currentSessionContext() != context || getSessionDirectory() != directory) return
+            if (!isCurrent()) return
             if (hasPending || remoteStatus is SessionStatus.Idle && (localStatus !is SessionStatus.Idle || hasRunningTool)) {
                 val messages = api.listMessages(conn, sessionId, limit = 50, directory = directory)
-                if (!isServerConnected() || configuration != connectionStateRepository.configurationRevision(serverId) || currentSessionContext() != context || getSessionDirectory() != directory) return
+                if (!isCurrent()) return
                 eventReducer.mergeMessages(sessionId, messages, serverId = serverId)
                 reconcilePendingPrompts(messages, minimumAgeMs = 10_000L)
             }
-            eventReducer.updateSessionStatus(sessionId, remoteStatus)
+            // A delayed REST snapshot must not resurrect execution after an SSE interrupt (or ABA).
+            eventReducer.reconcileChildStatuses(statusRevision, mapOf(sessionId to remoteStatus))
         } catch (e: Exception) {
             e.rethrowCancellation()
             if (BuildConfig.DEBUG) Log.d(TAG, "Failed to reconcile active status for $sessionId: ${e.message}")
@@ -1813,11 +1825,6 @@ class ChatViewModel @Inject constructor(
         _confirmedFilePaths.value = _confirmedFilePaths.value + path
     }
 
-    /** Remove a confirmed file path */
-    fun removeFilePath(path: String) {
-        _confirmedFilePaths.value = _confirmedFilePaths.value - path
-    }
-
     /** Clear file search results (e.g. when popup is closed) */
     fun clearFileSearch() {
         fileSearchJob?.cancel()
@@ -2069,40 +2076,6 @@ class ChatViewModel @Inject constructor(
             check(pendingPromptRepository.remove(serverId, messageId)) { "Unable to discard local copy" }
             _pendingPrompts.update { it.filterNot { record -> record.messageId == messageId } }
         } catch (e: Exception) { Log.e(TAG, "Unable to discard local pending copy", e); _error.value = e.message }
-    }
-
-    private fun restoreMissingPendingPrompt(pending: PendingPromptRecord) {
-        if (_draftText.value.isNotBlank() || _draftAttachmentUris.value.isNotEmpty()) return
-        val text = pending.parts
-            .filter { it.type == "text" }
-            .mapNotNull(PromptPart::text)
-            .filter(String::isNotBlank)
-            .joinToString("\n")
-        val imageUris = pending.parts
-            .filter { it.type == "file" }
-            .mapNotNull(PromptPart::url)
-        val draft = Draft(
-            text = text,
-            imageUris = imageUris,
-            attachmentSources = pending.parts.mapNotNull { part -> part.url?.let { uri -> part.source?.let { uri to it } } }.toMap(),
-            selectedAgent = pending.agent,
-            selectedVariant = pending.variant,
-        )
-        _draftText.value = draft.text
-        _draftAttachmentUris.value = draft.imageUris
-        draftAttachmentSources = draft.attachmentSources
-        draftRepository.saveDraft(workspaceKey, draft)
-        _revertedDraftEvent.tryEmit(RevertedDraftPayload(draft.text, draft.imageUris))
-    }
-
-    private fun restoreDraftAfterFailedSend(snapshot: Draft) {
-        if (_draftText.value.isNotBlank() || _draftAttachmentUris.value.isNotEmpty()) return
-        _draftText.value = snapshot.text
-        _draftAttachmentUris.value = snapshot.imageUris
-        draftAttachmentSources = snapshot.attachmentSources
-        _confirmedFilePaths.value = snapshot.confirmedFilePaths.toSet()
-        draftRepository.saveDraft(workspaceKey, snapshot)
-        _revertedDraftEvent.tryEmit(RevertedDraftPayload(snapshot.text, snapshot.imageUris))
     }
 
     /**
@@ -2519,10 +2492,6 @@ class ChatViewModel @Inject constructor(
         terminal.select(tabId)
     }
 
-    fun closeTerminalTab(tabId: String) {
-        terminal.remove(tabId)
-    }
-
     fun recoverTerminalTab(tabId: String, onResult: (Boolean) -> Unit = {}) {
         if (!isServerConnected()) {
             onResult(false)
@@ -2577,31 +2546,4 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** Connection parameters for navigation to other sessions. */
-    fun getConnectionParams(): ConnectionParams = ConnectionParams(
-        serverUrl = serverUrl,
-        username = username,
-        password = password,
-        serverName = serverName,
-        serverId = serverId
-    )
-
-    /** Get the last assistant message text for copying. */
-    fun getLastAssistantText(): String? {
-        val msgs = uiState.value.messages
-        val last = msgs.lastOrNull { it.isAssistant } ?: return null
-        return last.parts
-            .filterIsInstance<Part.Text>()
-            .joinToString("") { it.text }
-            .ifBlank { null }
-    }
 }
-
-/** Holds server connection info for navigation purposes. */
-data class ConnectionParams(
-    val serverUrl: String,
-    val username: String,
-    val password: String,
-    val serverName: String,
-    val serverId: String
-)

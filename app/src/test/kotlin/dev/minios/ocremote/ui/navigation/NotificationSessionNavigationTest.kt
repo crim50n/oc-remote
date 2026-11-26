@@ -1,68 +1,65 @@
 package dev.minios.ocremote.ui.navigation
 
-import dev.minios.ocremote.data.api.ServerProtocol
+import dev.minios.ocremote.domain.model.ServerConfig
+import dev.minios.ocremote.service.OpenCodeConnectionService
 import org.junit.Assert.*
 import org.junit.Test
-import java.util.Base64
 
 class NotificationSessionNavigationTest {
-    @Test fun rawChildIdOverridesStaleParentPathForBothProtocolsAndServers() {
-        for (protocol in ServerProtocol.entries) {
-            for (base in listOf("https://one.test", "https://two.test/proxy")) {
-                val destination = notificationSessionDestination(false, "$base?token=hidden#secret", protocol,
-                    "nested child/%+é", "/old-directory/session/parent") as NotificationSessionDestination.Web
-                val link = destination.link
-                assertEquals(base, link.baseUrl)
-                assertEquals("nested%20child%2F%25%2B%C3%A9", link.path.substringAfter("/session/"))
-                assertEquals(base, String(Base64.getUrlDecoder().decode(link.path.split('/')[2]), Charsets.UTF_8))
-                assertFalse(link.url.contains("hidden"))
-                assertFalse(link.url.contains("old-directory"))
-            }
+    private val legacyExtras = mapOf(
+        "server_url" to "https://legacy-user:legacy-password@old.test/proxy",
+        "server_username" to "legacy-user",
+        "server_password" to "legacy-password",
+        "server_name" to "legacy-name",
+        "session_path" to "/old-directory/session/parent",
+    )
+
+    @Test fun currentProfileAndRawChildIdWinOverAllLegacyExtras() {
+        val server = ServerConfig(id = "server-2", url = "https://current.test/proxy", username = "current-user")
+        val extras = legacyExtras + mapOf(
+            OpenCodeConnectionService.EXTRA_SERVER_ID to server.id,
+            OpenCodeConnectionService.EXTRA_SESSION_ID to "nested child/%+é",
+        )
+        val keysRead = mutableListOf<String>()
+        val target = requireNotNull(notificationSessionTarget { key ->
+            keysRead += key
+            extras[key]
+        })
+        val saved = notificationSessionServer(target, listOf(server.copy(id = "server-1"), server))
+
+        assertEquals(listOf("server_id", "sessionId"), keysRead)
+        assertEquals(NotificationSessionTarget("server-2", "nested child/%+é"), target)
+        assertSame(server, saved)
+        assertNull(saved?.password)
+    }
+
+    @Test fun nativeRouteKeepsEncodedChildIdentity() {
+        assertEquals(
+            "chat?serverId=profile-b&sessionId=nested%20child%2F%25%2B%C3%A9&openTerminal=false",
+            Screen.Chat.createRoute("profile-b", "nested child/%+é"),
+        )
+    }
+
+    @Test fun legacyExtrasCannotSupplyMissingOrInvalidIds() {
+        val serverExtra = OpenCodeConnectionService.EXTRA_SERVER_ID
+        val sessionExtra = OpenCodeConnectionService.EXTRA_SESSION_ID
+        assertNull(notificationSessionTarget(legacyExtras::get))
+        assertNull(notificationSessionTarget((legacyExtras + (serverExtra to "server-2"))::get))
+        assertNull(notificationSessionTarget((legacyExtras + (sessionExtra to "ses_child"))::get))
+
+        for (invalid in listOf("", " \t ", ".", "..", "bad\nID")) {
+            val withInvalidServer = legacyExtras + mapOf(serverExtra to invalid, sessionExtra to "ses_child")
+            val withInvalidSession = legacyExtras + mapOf(serverExtra to "server-2", sessionExtra to invalid)
+            assertNull(notificationSessionTarget(withInvalidServer::get))
+            assertNull(notificationSessionTarget(withInvalidSession::get))
         }
     }
 
-    @Test fun oldNotificationsRecoverAnIdButNeverUseTheirPathAsAUrl() {
-        assertEquals("child", notificationSessionId("", "/L2ZpeHR1cmU/session/child/"))
-        assertEquals("child /+é", notificationSessionId("", "/server/old-key/session/child%20%2F+%C3%A9"))
-        for (path in listOf("https://evil.test/session/child", "//evil.test/session/child", "/session/child",
-            "/server/key/session/child?token=secret", "/server/key/session/child#fragment",
-            "/server/key/session/%ZZ", "/server/key/session/%0A", "/server/key/session/..")) {
-            assertNull(path, notificationSessionId("", path))
-        }
-        assertEquals("actual-child", notificationSessionId("actual-child", "https://evil.test"))
-        assertNull(notificationSessionId("bad\nID", "/dir/session/other"))
-    }
-
-    @Test fun unknownProtocolDoesNotProduceAWebRouteAndSanitizedRootIsAvailable() {
-        val id = notificationSessionId("actual-child", "")!!
-        assertEquals("actual-child", id) // Native fallback retains the ID even without a cached session.
-        assertNull(sessionWebLink("https://user:password@host/proxy?token=secret#fragment", null, id))
-        assertEquals("https://host/proxy", sessionWebBaseUrl("https://user:password@host/proxy?token=secret#fragment"))
-        assertNull(sessionWebBaseUrl("javascript:alert(1)"))
-        assertEquals(NotificationSessionDestination.Native("actual-child"),
-            notificationSessionDestination(false, "https://host", null, "actual-child", ""))
-        for (protocol in ServerProtocol.entries) {
-            assertEquals(NotificationSessionDestination.Native("actual-child"),
-                notificationSessionDestination(true, "https://host", protocol, "actual-child", "/dir/session/parent"))
-        }
-        assertEquals(NotificationSessionDestination.Web(SessionWebLink("https://host", "")),
-            notificationSessionDestination(false, "https://user:password@host?token=secret", null, "", ""))
-        assertNull(notificationSessionDestination(false, "javascript:alert(1)", null, "", ""))
-    }
-
-    @Test fun inPlaceNavigationRequiresSameSanitizedBaseAndAuthentication() {
-        assertTrue(notificationCanReuseWebView("HTTPS://HOST:443/proxy/", "user", "password",
-            "https://host/proxy", "user", "password"))
-        assertTrue(notificationCanReuseWebView("https://host/proxy", "user", "password",
-            "HTTPS://HOST:443/proxy/", "user", "password"))
-        for ((base, user, password) in listOf(
-            Triple("https://other.test/proxy", "user", "password"),
-            Triple("https://host/other", "user", "password"),
-            Triple("https://host/proxy", "other", "password"),
-            Triple("https://host/proxy", "user", "new-password"),
-            Triple("javascript:alert(1)", "user", "password"),
-        )) {
-            assertFalse(notificationCanReuseWebView(base, user, password, "https://host/proxy", "user", "password"))
-        }
+    @Test fun removedAndDuplicateProfileIdsFailClosed() {
+        val removed = ServerConfig(id = "profile-b", url = "https://shared.test")
+        val other = removed.copy(id = "profile-a")
+        val target = NotificationSessionTarget(removed.id, "shared")
+        assertNull(notificationSessionServer(target, listOf(other)))
+        assertNull(notificationSessionServer(target, listOf(removed, removed.copy(password = "different"))))
     }
 }

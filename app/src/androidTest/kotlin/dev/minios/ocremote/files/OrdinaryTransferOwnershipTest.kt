@@ -68,12 +68,14 @@ class OrdinaryTransferOwnershipTest {
             val payload = byteArrayOf(1, 2, 3)
             val id = requireNotNull(f.manager.saveImage("ownership", uri, payload, "image.bin", "application/octet-stream"))
             assertEquals(GlobalTransferStatus.COMPLETED, f.await(id).status)
-            withTimeout(10_000) { f.manager.downloads.first { files -> files.any { it.id == id && it.available } } }
+            assertNotNull("The completed SAF document must be available in Downloads",
+                withTimeoutOrNull(10_000) { f.manager.downloads.first { files -> files.any { it.id == id && it.available } } })
             val expired = f.expiredCacheEntry()
             assertTrue(expired.isFile)
             f.manager.dismiss(id)
             f.awaitMaintenance(expired)
             assertTrue(f.manager.transfers.value.none { it.id == id })
+            assertTrue(f.manager.downloads.value.any { it.id == id && it.available })
             assertArrayEquals(payload, f.context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
             val stats = f.stats(uri, token)
             assertTrue(stats.getBoolean("exists")); assertEquals(0, stats.getInt("deletes"))
@@ -102,12 +104,18 @@ class OrdinaryTransferOwnershipTest {
         private val settings = SettingsRepository(preferences, json, context)
         private val api = OpenCodeApi(client, json, settings, MessageImageCache(context))
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private val cache = File(context.cacheDir, "workspace/ownership-${UUID.randomUUID()}")
+        private val storage = File(context.cacheDir, "workspace/ownership-${UUID.randomUUID()}")
+        private val cache = File(storage, "cache")
         val manager = GlobalFileTransferManager(context, api, ServerConnectionStateRepository(), object : TransferForeground {
             override fun start(id: String) = Unit
             override suspend fun awaitReady(id: String) = Unit
             override fun finished(id: String) = Unit
-        }, scope, completedCache = TransferFileCache(cache))
+        }, scope,
+            // Production delegates cache lifetime to Android. Give this fixture an explicit
+            // retention policy so dismissal has an observable private-cache maintenance result.
+            completedCache = TransferFileCache(cache, maxAgeMs = DAY_MS),
+            localCatalogue = LocalDownloadStore(File(storage, "catalogue")),
+        )
         suspend fun await(id: String) = withTimeout(10_000) {
             manager.transfers.first { items -> items.firstOrNull { it.id == id }?.active == false }.first { it.id == id }
         }
@@ -115,17 +123,23 @@ class OrdinaryTransferOwnershipTest {
         fun expiredCacheEntry() = File(File(cache, UUID.randomUUID().toString()), "expired.bin").apply {
             check(parentFile!!.isDirectory || parentFile!!.mkdirs())
             writeBytes(byteArrayOf(7))
-            check(setLastModified(System.currentTimeMillis() - 2 * 86_400_000L))
+            check(setLastModified(System.currentTimeMillis() - 2 * DAY_MS))
         }
-        suspend fun awaitMaintenance(expired: File) = withTimeout(10_000) {
+        suspend fun awaitMaintenance(expired: File) {
             // The scope also owns a permanent transfer collector; wait for the real pruning result.
-            while (expired.exists()) delay(10)
+            val pruned = withTimeoutOrNull(10_000) {
+                while (expired.exists()) delay(10)
+                true
+            }
+            assertTrue("Dismissal must prune the expired private cache file", pruned == true)
         }
         suspend fun close() {
             manager.transfers.value.filter { it.active }.forEach { manager.cancel(it.id) }
             withTimeout(10_000) { manager.transfers.first { it.none { item -> item.active } } }
             scope.cancel(); withTimeout(10_000) { scope.coroutineContext[Job]!!.join() }
-            client.close(); cache.deleteRecursively()
+            client.close(); storage.deleteRecursively()
         }
     }
 }
+
+private const val DAY_MS = 86_400_000L

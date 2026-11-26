@@ -1,15 +1,9 @@
 package dev.minios.ocremote.ui.screens.server
 
-import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Bitmap
-import androidx.activity.ComponentActivity
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,15 +13,15 @@ import dev.minios.ocremote.domain.model.IntegrationConnectionStatus
 import dev.minios.ocremote.domain.model.McpOAuthMethod
 import dev.minios.ocremote.domain.model.ServerCredential
 import dev.minios.ocremote.domain.model.ServerIntegration
+import dev.minios.ocremote.testing.RussianFixtureActivity
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
-import java.util.Locale
 
 class ProviderAccountsUiTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createAndroidComposeRule<RussianFixtureActivity>()
 
     private val id = "fixture-copilot-login"
     private val name = "GitHub Copilot"
@@ -36,7 +30,7 @@ class ProviderAccountsUiTest {
     private val source = "file:///fixture/plugins/copilot/index.js"
     private val signInUrl = "https://fixture.invalid/reconnect"
     private val calls = mutableListOf<String>()
-    private val context get() = localized(compose.activity, compose.activity.resources.configuration)
+    private val context get() = compose.activity
 
     @Test fun compactRussianListAndMenusDispatchOnlyTheChosenAccount() {
         render(providers())
@@ -52,23 +46,20 @@ class ProviderAccountsUiTest {
         node(R.string.credentials_activate).assertDoesNotExist()
         capture("providers-v2-ru-list.png")
 
-        overflow(primary).performClick()
-        node(R.string.session_rename_button).assertIsDisplayed()
-        node(R.string.credentials_activate).assertDoesNotExist()
-        node(R.string.session_rename_button).performClick()
+        openAccountMenu(primary)
+        menuItem(R.string.session_rename_button).assertIsDisplayed()
+        menuNode(R.string.credentials_activate).assertDoesNotExist()
+        menuItem(R.string.session_rename_button).performClick()
         compose.runOnIdle { assertEquals(listOf("rename:${primary.id}"), calls) }
 
-        overflow(backup).performClick()
-        node(R.string.credentials_activate).assertIsDisplayed()
-        node(R.string.session_rename_button).assertIsDisplayed()
-        node(R.string.delete).assertIsDisplayed()
-        // The popup exposes semantics during the shared menu's entrance animation.
-        // The screenshot needs the fully rendered surface, not its first transparent frame.
-        compose.mainClock.advanceTimeBy(350)
+        openAccountMenu(backup)
+        menuItem(R.string.credentials_activate).assertIsDisplayed()
+        menuItem(R.string.session_rename_button).assertIsDisplayed()
+        menuItem(R.string.delete).assertIsDisplayed()
         capture("providers-v2-ru-menu.png")
-        node(R.string.credentials_activate).performClick()
-        overflow(backup).performClick()
-        node(R.string.delete).performClick()
+        menuItem(R.string.credentials_activate).performClick()
+        openAccountMenu(backup)
+        menuItem(R.string.delete).performClick()
         compose.onAllNodesWithText(context.getString(R.string.provider_accounts_add)).onFirst()
             .assertIsEnabled().performClick()
         compose.onNode(hasScrollAction()).performScrollToNode(hasText(context.getString(R.string.integration_sources_title)))
@@ -89,19 +80,20 @@ class ProviderAccountsUiTest {
         capture("providers-v2-ru-reconnect.png")
 
         description(R.string.provider_accounts_details, name).performClick()
-        compose.onNodeWithText("Copilot Enterprise").assertIsDisplayed()
-        compose.onNodeWithText(source, substring = true).assertIsDisplayed()
-        node(R.string.provider_accounts_shared).assertIsDisplayed()
-        node(R.string.provider_accounts_selection_hint).assertIsDisplayed()
+        assertDetailsCloseVisible()
+        dialogText("Copilot Enterprise").performScrollTo().assertIsDisplayed()
+        dialogText(source, substring = true).performScrollTo().assertIsDisplayed()
+        dialogText(context.getString(R.string.provider_accounts_shared)).performScrollTo().assertIsDisplayed()
+        dialogText(context.getString(R.string.provider_accounts_selection_hint)).performScrollTo().assertIsDisplayed()
         capture("providers-v2-ru-details.png")
-        node(R.string.close).performClick()
+        closeDetails()
 
         description(R.string.provider_accounts_details, "Detached route").performClick()
-        compose.onNodeWithText("fixture-detached", substring = true).assertIsDisplayed()
-        node(R.string.close).performClick()
+        dialogText("fixture-detached", substring = true).performScrollTo().assertIsDisplayed()
+        closeDetails()
 
-        overflow(backup).performClick()
-        node(R.string.provider_accounts_sign_in).performClick()
+        openAccountMenu(backup)
+        menuItem(R.string.provider_accounts_sign_in).performClick()
         description(R.string.provider_accounts_sign_in).performClick()
         compose.runOnIdle { assertEquals(listOf("add:$id", "status:$signInUrl"), calls) }
     }
@@ -119,10 +111,11 @@ class ProviderAccountsUiTest {
         compose.onNodeWithText(name).assertDoesNotExist()
         search.performTextReplacement("enterprise")
         compose.onNodeWithText(name).assertIsDisplayed()
+        search.performImeAction()
         description(R.string.chat_clear).performClick()
 
-        overflow(backup).performClick()
-        node(R.string.credentials_activate).assertIsDisplayed()
+        openAccountMenu(backup)
+        menuItem(R.string.credentials_activate).assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(isSaving = true) }
         node(R.string.provider_accounts_add).assertIsNotEnabled()
         overflow(backup).assertIsNotEnabled()
@@ -187,38 +180,32 @@ class ProviderAccountsUiTest {
         connected: MutableState<Boolean> = mutableStateOf(true),
     ) {
         compose.setContent {
-            val host = LocalContext.current
-            val config = LocalConfiguration.current
-            val translated = remember(host, config) { localized(host, config) }
             val query = remember { mutableStateOf("") }
             val state = liveState.value
-            CompositionLocalProvider(
-                LocalContext provides translated,
-                LocalConfiguration provides translated.resources.configuration,
+            OpenCodeTheme(
+                darkTheme = true,
+                amoledDark = InstrumentationRegistry.getArguments().getString("verifyAmoled") == "true",
             ) {
-                OpenCodeTheme(darkTheme = true,
-                    amoledDark = InstrumentationRegistry.getArguments().getString("verifyAmoled") == "true") {
-                    ServerProvidersList(
-                        onNavigateBack = {},
-                        isServerConnected = connected.value,
-                        isServerConnecting = false,
-                        onConnectServer = {},
-                        onRefresh = {},
-                        refreshEnabled = true,
-                        useCompactSearch = true,
-                        query = query.value,
-                        onQueryChange = { query.value = it },
-                    ) {
-                        providerAccountItems(
-                            state, query.value, connected.value,
-                            onAdd = { calls += "add:$it" },
-                            onActivate = { calls += "use:${it.id}" },
-                            onRename = { calls += "rename:${it.id}" },
-                            onRemove = { calls += "delete:${it.id}" },
-                            onOpenStatus = { calls += "status:$it" },
-                            onAdvancedSources = { calls += "sources" },
-                        )
-                    }
+                ServerProvidersList(
+                    onNavigateBack = {},
+                    isServerConnected = connected.value,
+                    isServerConnecting = false,
+                    onConnectServer = {},
+                    onRefresh = {},
+                    refreshEnabled = true,
+                    useCompactSearch = true,
+                    query = query.value,
+                    onQueryChange = { query.value = it },
+                ) {
+                    providerAccountItems(
+                        state, query.value, connected.value,
+                        onAdd = { calls += "add:$it" },
+                        onActivate = { calls += "use:${it.id}" },
+                        onRename = { calls += "rename:${it.id}" },
+                        onRemove = { calls += "delete:${it.id}" },
+                        onOpenStatus = { calls += "status:$it" },
+                        onAdvancedSources = { calls += "sources" },
+                    )
                 }
             }
         }
@@ -230,6 +217,35 @@ class ProviderAccountsUiTest {
         compose.onNodeWithContentDescription(context.getString(id, *args))
 
     private fun overflow(account: ServerCredential) = description(R.string.provider_accounts_actions, account.label)
+
+    private fun openAccountMenu(account: ServerCredential) {
+        overflow(account).performScrollTo().assertIsDisplayed().performClick()
+        // Shared menu semantics can be present before its entrance has finished placing the rows.
+        compose.mainClock.advanceTimeBy(350)
+    }
+
+    private fun menuNode(id: Int) =
+        compose.onNode(hasText(context.getString(id)) and hasAnyAncestor(isPopup()))
+
+    private fun menuItem(id: Int) = menuNode(id).performScrollTo()
+
+    private fun dialogText(value: String, substring: Boolean = false) =
+        compose.onNode(hasText(value, substring = substring) and hasAnyAncestor(isDialog()))
+
+    private fun detailsClose() =
+        compose.onNode(hasContentDescription(context.getString(R.string.close)) and hasClickAction() and hasAnyAncestor(isDialog()))
+
+    private fun assertDetailsCloseVisible() {
+        if (!detailsClose().isDisplayed()) {
+            throw AssertionError("Provider details Close must stay visible:\n${compose.onAllNodes(isDialog()).printToString()}")
+        }
+    }
+
+    private fun closeDetails() {
+        assertDetailsCloseVisible()
+        detailsClose().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+    }
 
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureProvidersUi") != "true") return
@@ -244,7 +260,4 @@ class ProviderAccountsUiTest {
             bitmap.recycle()
         }
     }
-
-    private fun localized(host: Context, config: Configuration): Context =
-        host.createConfigurationContext(Configuration(config).apply { setLocale(Locale.forLanguageTag("ru-RU")) })
 }

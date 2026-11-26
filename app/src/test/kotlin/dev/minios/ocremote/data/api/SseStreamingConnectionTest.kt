@@ -1,5 +1,6 @@
 package dev.minios.ocremote.data.api
 
+import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.domain.model.SseEvent
 import io.ktor.client.HttpClient
@@ -15,8 +16,10 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.take
@@ -28,9 +31,71 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
+import java.util.Collections
 
 class SseStreamingConnectionTest {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test fun sameUrlStreamsUseTheirOwnAuthAndCanShareRemoteIds() = runBlocking {
+        val endpoint = "https://sse-streaming-shared.example"
+        val a = ServerConnection.from(endpoint, "first", "first-password")
+        val b = ServerConnection.from(endpoint, "second", "second-password")
+        val aBody = ByteChannel(autoFlush = true)
+        val bBody = ByteChannel(autoFlush = true)
+        val engine = StreamingEngine(v1 = true) { request ->
+            when (request.headers[HttpHeaders.Authorization]) {
+                a.authHeader -> aBody
+                b.authHeader -> bBody
+                else -> error("Stream must use its profile's Authorization header")
+            }
+        }
+        fun frame(text: String) = ("data: " +
+            """{"directory":"/repo","payload":{"type":"message.part.updated","properties":{"part":{"id":"p","sessionID":"s","messageID":"m","type":"text","text":"$text"}}}}""" +
+            "\n\n").toByteArray()
+        val firstA = CompletableDeferred<Unit>()
+        val firstB = CompletableDeferred<Unit>()
+        val secondB = CompletableDeferred<Unit>()
+        HttpClient(engine) { install(HttpTimeout) }.use { client ->
+            val eventScope = CoroutineScope(coroutineContext + Job())
+            val store = ServerEventStore(eventScope)
+            val sse = SseClient(client, json)
+            val aStream = launch {
+                sse.connectToGlobalEvents(a).collect {
+                    store.processEvent(it.event, "profile-a", it.directory)
+                    firstA.complete(Unit)
+                }
+            }
+            val bStream = launch {
+                sse.connectToGlobalEvents(b).collect {
+                    store.processEvent(it.event, "profile-b", it.directory)
+                    if (!firstB.complete(Unit)) secondB.complete(Unit)
+                }
+            }
+            try {
+                withTimeout(5_000) {
+                    aBody.writeFully(frame("first"))
+                    bBody.writeFully(frame("second"))
+                    firstA.await()
+                    firstB.await()
+                    assertEquals("first", (store.forServer("profile-a").parts.value["m"]?.single() as Part.Text).text)
+                    assertEquals("second", (store.forServer("profile-b").parts.value["m"]?.single() as Part.Text).text)
+
+                    aStream.cancelAndJoin()
+                    assertTrue(aBody.isClosedForWrite)
+                    assertFalse(bBody.isClosedForWrite)
+                    bBody.writeFully(frame("second continues"))
+                    secondB.await()
+                    assertEquals("second continues",
+                        (store.forServer("profile-b").parts.value["m"]?.single() as Part.Text).text)
+                    assertEquals(listOf("/global/event", "/global/event"), engine.eventPaths)
+                }
+            } finally {
+                eventScope.cancel()
+                aStream.cancelAndJoin()
+                bStream.cancelAndJoin()
+            }
+        }
+    }
 
     @Test fun v1FullPartSnapshotBeyondOldLimitIsDeliveredIntact() = runBlocking {
         val text = "x".repeat(2 * 1024 * 1024) + "😀終"
@@ -170,11 +235,11 @@ class SseStreamingConnectionTest {
     @OptIn(io.ktor.util.InternalAPI::class)
     private class StreamingEngine(
         private val v1: Boolean = false,
-        private val eventBody: () -> ByteReadChannel,
+        private val eventBody: (HttpRequestData) -> ByteReadChannel,
     ) : HttpClientEngineBase("sse-streaming-fixture") {
         override val config = HttpClientEngineConfig()
         override val supportedCapabilities = setOf(HttpTimeout)
-        val eventPaths = mutableListOf<String>()
+        val eventPaths = Collections.synchronizedList(mutableListOf<String>())
         var responseJob: Job? = null
         var responseBody: ByteReadChannel? = null
 
@@ -183,7 +248,7 @@ class SseStreamingConnectionTest {
             val isEvent = path == "/api/event" || path == "/global/event"
             val status = if (path == "/api/info" && v1) HttpStatusCode.NotFound else HttpStatusCode.OK
             val body = when {
-                isEvent -> eventBody()
+                isEvent -> eventBody(data)
                 path == "/api/info" -> ByteReadChannel("""{"version":"2.2.5"}""")
                 path == "/global/health" -> ByteReadChannel("""{"healthy":true}""")
                 else -> error("Unexpected fixture request: $path")

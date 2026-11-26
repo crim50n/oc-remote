@@ -633,8 +633,8 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_webdav_password">WebDAV şifresi</string>
     <string name="sync_credential_saved_hint">Güvenli şekilde saklanan değeri korumak için boş bırakın</string>
     <string name="sync_open_gist">Gist’i aç</string>
-    <string name="sync_encrypted_passwords">Sunucu şifrelerini senkronize et</string>
-    <string name="sync_encrypted_passwords_desc">Şifreleri yüklemeden önce ayrı bir parola ile şifrele</string>
+    <string name="sync_encrypted_passwords">Sunucu şifrelerini ve API anahtarlarını eşitle</string>
+    <string name="sync_encrypted_passwords_desc">Bu uygulamada kaydedilen sunucu şifrelerini ve API anahtarlarını yüklemeden önce ayrı bir parola ile şifrele</string>
     <string name="sync_passphrase">Şifreleme parolası</string>
     <string name="sync_passphrase_desc">Her cihazda gereklidir; asla yüklenmez</string>
     <string name="sync_automatic">Otomatik senkronizasyon</string>
@@ -652,7 +652,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_save_and_sync">Kaydet ve senkronize et</string>
     <string name="sync_now">Şimdi senkronize et</string>
     <string name="sync_disconnect">Senkronizasyonu kes</string>
-    <string name="sync_privacy_notice">Mesajlar, taslaklar, günlükler, sağlayıcı tokenları, yerel çalışma zamanı kimlik bilgileri ve senkronizasyon kimlik bilgileri asla yüklenmez. Sunucu şifreleri yalnızca şifreli şifre senkronizasyonu etkinleştirildiğinde dahil edilir.</string>
+    <string name="sync_privacy_notice">OC Remote\'da kaydedilen sunucu şifreleri ve API anahtarları yalnızca şifrelenmiş kimlik bilgisi eşitlemesiyle dahil edilir. Mesajlar, taslaklar, günlükler, hesap oturum açma jetonları, yerel çalışma zamanı kimlik bilgileri ve eşitleme kimlik bilgileri asla yüklenmez.</string>
     <string name="sync_credential_stored">Güvenli bir şekilde saklandı; değiştirmek için yeni bir değer girin</string>
     <string name="sync_credential_stored_short">Güvenli bir şekilde saklandı</string>
     <string name="sync_choose_version">Senkronizasyon sürümünü seç</string>
@@ -733,8 +733,8 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_conflict_item_counts">%1$s: yerel %2$d · uzak %3$d</string>
     <string name="settings_hide_tool_details">Araç detaylarını gizle</string>
     <string name="settings_hide_tool_details_desc">Bellek kullanımını azaltmak için yalnızca araç başlıklarını göster</string>
-    <string name="sync_conflict_area_passwords">Şifrelenmiş parolalar</string>
-    <string name="sync_conflict_passwords_hidden">Şifrelenmiş parola değerleri karşılaştırılır ancak gizli kalır.</string>
+    <string name="sync_conflict_area_passwords">Şifrelenmiş kimlik bilgileri</string>
+    <string name="sync_conflict_passwords_hidden">Çakışma incelemesi sırasında şifre ve API anahtarı değerleri gizli kalır.</string>
     <string name="sync_conflict_notification_text">Aynı ayarlar farklı şekilde değiştirildi. Çakışmaları incelemek için dokunun.</string>
     <string name="sync_conflict_comparison_limit">Yalnızca çakışan değişiklikler listelenir. İlgisiz değişiklikler otomatik olarak birleştirilir.</string>
     <string name="sync_conflict_desc">Her iki cihazda da aynı değerler farklı şekilde değiştirildi. Bu çakışmalar için hangi tarafın kazanacağını seçin.</string>
@@ -819,9 +819,6 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_inbox_title">Bekleyen istekler (%1$d)</string>
     <string name="chat_inbox_attachments">Ekli dosyalı istek</string>
     <string name="chat_inbox_queue">Kuyrukta</string>
-    <string name="chat_inbox_steer">Direksiyon girişi</string>
-    <string name="chat_inbox_set_queue">Kuyrukta tut</string>
-    <string name="chat_inbox_set_steer">Mevcut işlemi yönlendir</string>
     <string name="chat_inbox_cancel">Bekleyen isteği iptal et</string>
     <string name="chat_inbox_action_failed">Bekleyen istek güncellenemedi. İstek zaten iletilmiş olabilir. Kuyruk yenilenecek.</string>
     <string name="tabs_pin">Sekmeyi sabitle</string>
@@ -1807,9 +1804,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_delete_key">Kayıtlı anahtarı sil</string>
     <string name="voice_delete_key_confirm">Cihazda kayıtlı sesli anahtarı silmek istiyor musunuz? Bu işlem mevcut sesli aramayı da sonlandırır. Sunucu hesaplarında değişiklik yapılmaz.</string>
     <string name="voice_edit_key">Anahtar gir veya değiştir</string>
-    <string name="voice_use_saved_key">Kayıtlı anahtarı kullan</string>
     <string name="voice_saved_missing">Kayıtlı anahtar yok. Bir API anahtarı girip kaydedin.</string>
-    <string name="voice_saved_available">Bu cihazda şifreli bir anahtar kayıtlı. Kullanmak için açıkça seçin.</string>
     <string name="voice_saved_selected">Kayıtlı cihaz anahtarı kullanılıyor. Uygulama senkronizasyonu ve dışa aktarmalara dahil edilmez.</string>
     <string name="voice_saved_corrupt">Kayıtlı anahtar okunamıyor. Değiştirin veya silin; başka bir kimlik bilgisi otomatik olarak kullanılmaz.</string>
     <string name="voice_invalid_key">Boş olmayan, içinde boşluk veya kontrol karakteri bulunmayan bir API anahtarı girin.</string>
@@ -1893,7 +1888,6 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_route_unavailable">Bu ses yolu desteklenmiyor. Sunucu bağlantıları için OpenCode V2 sesli API gereklidir. Cihaz anahtarları, listelenen GPT-Live ve Realtime yollarını destekler.</string>
     <string name="voice_reasoning_title">Metin asistanı</string>
     <string name="voice_reasoning_hint">Bağlı konuşmayı okur ve açıkça verdiğiniz görevleri kodlama ajanına iletir.</string>
-    <string name="voice_reasoning_session">Oturum modeli</string>
     <string name="voice_reasoning_server">Sunucu modeli</string>
     <string name="voice_reasoning_phone">Ayrı API anahtarı</string>
     <string name="voice_reasoning_server_auth">Sunucunun etkin kimlik bilgilerini kullanır. Bu telefonda kayıtlı ChatGPT hesapları ayrıdır.</string>
@@ -1906,9 +1900,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_background_unavailable">Arka planda arama başlatılamadı veya servisi durduruldu. Bu ekrandan tekrar başlatın; kayıt otomatik olarak yeniden başlamayacaktır.</string>
     <string name="voice_notifications_required">Devam eden Bitir ve Sessize Al kontrollerini kullanmak için sesli arama bildirimlerini etkinleştirin. Herhangi bir mikrofon araması başlatılmadı.</string>
     <string name="voice_message_session">Mesaj oturumu</string>
-    <string name="voice_reasoning_current">Oturumun mevcut modelini kullanır.</string>
     <string name="voice_reasoning_choose_model">Model seç</string>
-    <string name="voice_reasoning_session_missing">Önce bu oturumda bir model seçin.</string>
     <string name="voice_reasoning_model_unavailable">Kayıtlı model kullanılamıyor. Başka bir model seçin.</string>
     <string name="voice_reasoning_loading">Modeller yükleniyor…</string>
     <string name="voice_reasoning_load_error">Modeller yüklenemedi. Tekrar deneyin.</string>
@@ -2149,4 +2141,5 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="chat_attach_location_permission_needed">Konumunuzu eklemek için yaklaşık konum erişimine izin verin</string>
     <string name="chat_attach_location_unavailable">Mevcut konumunuz alınamadı</string>
     <string name="chat_attach_location_draft">Yaklaşık konum: %1$s</string>
+    <string name="sync_credentials_single_writer_warning">Gist veya bir sistem dosya sağlayıcısı ile, aynı anda yalnızca bir cihazdan senkronize edin ve otomatik senkronizasyonu kapatın. Eşzamanlı yazmalar, API anahtarı silmeleri dahil olmak üzere değişikliklerin üzerine yazabilir.</string>
 </resources>

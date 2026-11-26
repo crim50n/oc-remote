@@ -140,8 +140,6 @@ class ChatViewModelInitializationTest {
                         appContext = context,
                         savedStateHandle = SavedStateHandle(mapOf(
                             "serverId" to serverId,
-                            "serverUrl" to "http://127.0.0.1:1",
-                            "serverName" to "Offline initialization fixture",
                             "sessionId" to sessionId,
                         )),
                         eventStores = events,
@@ -153,6 +151,9 @@ class ChatViewModelInitializationTest {
                         sessionWorkspace = workspace,
                         json = json,
                         globalTransfers = dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, eventScope),
+                        server = dev.minios.ocremote.domain.model.ServerConfig(
+                            serverId, "http://127.0.0.1:1", name = "Offline initialization fixture",
+                        ),
                     )
                     viewModels.put("chat", created)
                     viewModelJob = created.viewModelScope.coroutineContext[Job]!!

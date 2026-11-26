@@ -44,6 +44,7 @@ internal fun buildSyncConflictSummary(
     json: Json,
     now: Long = System.currentTimeMillis(),
     conflictCounts: Map<SyncConflictArea, Int>? = null,
+    noBaselineKeyConflicts: Int = 0,
 ): SyncConflictSummary {
     val allDifferences = buildList {
         val localSettings = json.encodeToJsonElement(local.settings).jsonObject
@@ -89,6 +90,11 @@ internal fun buildSyncConflictSummary(
             local.hiddenModels.orEmpty().values.sumOf(Set<String>::size),
             remote.hiddenModels.orEmpty().values.sumOf(Set<String>::size),
         )
+        if (noBaselineKeyConflicts > 0) {
+            add(SyncConflictDifference(
+                SyncConflictArea.PASSWORDS, noBaselineKeyConflicts, noBaselineKeyConflicts, noBaselineKeyConflicts,
+            ))
+        }
     }
     val differences = if (conflictCounts == null) {
         allDifferences
@@ -111,7 +117,7 @@ internal fun buildSyncConflictSummary(
         remoteGeneration = remote.generation,
         differences = differences,
         encryptedPasswordsHidden = local.encryptedSecrets != null || remote.encryptedSecrets != null ||
-            conflictCounts?.containsKey(SyncConflictArea.PASSWORDS) == true,
+            conflictCounts?.containsKey(SyncConflictArea.PASSWORDS) == true || noBaselineKeyConflicts > 0,
     )
 }
 

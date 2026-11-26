@@ -8,6 +8,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
+import androidx.activity.ComponentActivity
 import androidx.compose.material3.Button
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import androidx.compose.material3.Text
@@ -17,7 +18,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -35,9 +36,12 @@ import dev.minios.ocremote.data.repository.*
 import dev.minios.ocremote.data.update.UpdateRepository
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure
+import dev.minios.ocremote.ui.screens.home.HOME_TOOLBAR_OVERFLOW_TAG
 import dev.minios.ocremote.ui.screens.home.HomeScreen
 import dev.minios.ocremote.ui.screens.home.HomeViewModel
+import dev.minios.ocremote.ui.screens.home.LOCAL_RUNTIME_OVERFLOW_TAG
 import io.ktor.client.request.HttpRequestPipeline
+import io.ktor.http.URLProtocol
 import io.ktor.http.encodedPath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,9 +64,15 @@ import java.util.concurrent.atomic.AtomicInteger
  * Requires the inert com.termux manifest fixture, never the user's real Termux device.
  */
 class LocalRuntimeHomeNavigationTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
-    private fun text(id: Int) = instrumentation.targetContext.getString(id)
+    private fun text(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
+    private fun runtimeOverflow() = compose.onNodeWithTag(LOCAL_RUNTIME_OVERFLOW_TAG)
+    private fun menuItem(label: Int) = compose.onNode(hasText(text(label)) and hasAnyAncestor(isPopup()))
+    private fun openHomeSettings() {
+        compose.onNodeWithTag(HOME_TOOLBAR_OVERFLOW_TAG).performClick()
+        menuItem(R.string.settings_title).assertIsDisplayed().performClick()
+    }
     private fun capture(name: String) {
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
@@ -77,7 +87,7 @@ class LocalRuntimeHomeNavigationTest {
 
     @Test fun homeStartsLegacyAndFreshManagerCanStopItWithoutInstallingController() {
         check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"))
-        val fixture = Fixture(allowLegacyActions = true)
+        val fixture = Fixture(compose.activity, allowLegacyActions = true)
         val visible = mutableStateOf(true)
         val store = ViewModelStore()
         lateinit var home: HomeViewModel
@@ -148,7 +158,7 @@ class LocalRuntimeHomeNavigationTest {
         check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk")) {
             "Run this simulated Termux fixture only on the emulator"
         }
-        val fixture = Fixture()
+        val fixture = Fixture(compose.activity)
         var creations = 0
         lateinit var current: HomeViewModel
         val visible = mutableStateOf(true)
@@ -189,13 +199,13 @@ class LocalRuntimeHomeNavigationTest {
             settled()
             assertEquals(1, fixture.commands.get())
             repeat(5) {
-                compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
+                openHomeSettings()
                 compose.onNodeWithText("Return Home").assertIsDisplayed().performClick()
                 settled()
                 assertEquals("Home return ${it + 1} must reuse installation discovery", 1, fixture.commands.get())
             }
             assertEquals("Navigation must really recreate the ViewModel", 6, creations)
-            compose.onNodeWithText(instrumentation.targetContext.getString(R.string.local_runtime_version_summary, "1.18.4", "V1"))
+            compose.onNodeWithText(text(R.string.local_runtime_version_summary, "1.18.4", "V1"))
                 .assertIsDisplayed()
             compose.onNodeWithText(text(R.string.local_runtime_legacy_upgrade_hint)).assertDoesNotExist()
             capture("local-server-stopped.png")
@@ -208,9 +218,9 @@ class LocalRuntimeHomeNavigationTest {
             compose.onNodeWithText(text(R.string.cancel)).performClick()
             assertEquals("Opening launch options must not dispatch a runtime command", 1, fixture.commands.get())
 
-            compose.onNodeWithContentDescription(text(R.string.more_options)).performClick()
+            runtimeOverflow().performClick()
             capture("local-server-menu.png")
-            compose.onNodeWithText(text(R.string.local_runtime_more_actions)).performClick()
+            menuItem(R.string.local_runtime_more_actions).performClick()
             compose.onNodeWithText(text(R.string.local_runtime_copy_check)).assertDoesNotExist()
             capture("local-server-more-actions.png")
             compose.onNodeWithText(text(R.string.local_runtime_technical_details)).performClick()
@@ -222,8 +232,8 @@ class LocalRuntimeHomeNavigationTest {
             assertEquals("More actions must not run a check or update", 1, fixture.commands.get())
             // Check is a direct menu action; a failed probe retains the confirmed installation.
             fixture.hold = true
-            compose.onNodeWithContentDescription(text(R.string.more_options)).performClick()
-            compose.onNodeWithText(text(R.string.local_runtime_check)).performClick()
+            runtimeOverflow().performClick()
+            menuItem(R.string.local_runtime_check).performClick()
             compose.waitUntil(10_000) { fixture.commands.get() == 2 && fixture.pending != null }
             compose.runOnIdle {
                 assertEquals("1.18.4", current.uiState.value.localControl.installed.version)
@@ -231,9 +241,9 @@ class LocalRuntimeHomeNavigationTest {
                 fixture.reply("""{"schemaVersion":1,"installed":true,"version":null,"channel":null,"source":"legacy","integrity":"unknown","busy":false,"controllerReady":false,"legacyLauncher":true,"running":"unknown","availableBytes":51754355916}""")
             }
             compose.waitUntil(10_000) { current.uiState.value.localProbeFailure == LocalRuntimeProbeFailure.UNAVAILABLE }
-            compose.onNodeWithText(instrumentation.targetContext.getString(R.string.local_runtime_version_summary, "1.18.4", "V1"))
+            compose.onNodeWithText(text(R.string.local_runtime_version_summary, "1.18.4", "V1"))
                 .assertIsDisplayed()
-            compose.onNodeWithContentDescription(text(R.string.settings_title)).performClick()
+            openHomeSettings()
             compose.onNodeWithText("Return Home").performClick()
             settled()
             assertEquals("Failed Check must not trigger another discovery on reentry", 2, fixture.commands.get())
@@ -271,7 +281,8 @@ class LocalRuntimeHomeNavigationTest {
 
     @Test fun externallyStartedServerWithWrongCredentialsStillHasProcessVerifiedStop() {
         check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"))
-        val fixture = Fixture(allowLegacyActions = true, initiallyRunning = true, rejectHttpAuth = true, managedControl = true)
+        val fixture = Fixture(compose.activity, allowLegacyActions = true, initiallyRunning = true,
+            rejectHttpAuth = true, managedControl = true)
         val store = ViewModelStore()
         val visible = mutableStateOf(true)
         lateinit var home: HomeViewModel
@@ -299,7 +310,7 @@ class LocalRuntimeHomeNavigationTest {
 
     @Test fun failedLegacyStartCanRetryAfterProcessCheckAndDoublePressSendsOneCommand() {
         check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"))
-        val fixture = Fixture(allowLegacyActions = true).apply { failNextLegacyStart = true }
+        val fixture = Fixture(compose.activity, allowLegacyActions = true).apply { failNextLegacyStart = true }
         val store = ViewModelStore()
         val visible = mutableStateOf(true)
         lateinit var home: HomeViewModel
@@ -335,7 +346,7 @@ class LocalRuntimeHomeNavigationTest {
 
     @Test fun legacyUpdateUsesOneConfirmationAndRetainsRunningServerOnFailureOrNoop() {
         check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"))
-        val fixture = Fixture(allowLegacyActions = true, initiallyRunning = true)
+        val fixture = Fixture(compose.activity, allowLegacyActions = true, initiallyRunning = true)
         val visible = mutableStateOf(true)
         val store = ViewModelStore()
         lateinit var home: HomeViewModel
@@ -349,8 +360,8 @@ class LocalRuntimeHomeNavigationTest {
             } }
             compose.waitUntil(15_000) { home.uiState.value.localControl.canUpdate && home.uiState.value.localControl.legacyRunning }
             fun openUpdate() {
-                compose.onNodeWithContentDescription(text(R.string.more_options)).performClick()
-                compose.onNodeWithText(text(R.string.local_runtime_update_opencode)).performClick()
+                runtimeOverflow().performClick()
+                menuItem(R.string.local_runtime_update_opencode).performClick()
                 compose.onNodeWithText(text(R.string.local_runtime_optional_launch_scripts)).assertDoesNotExist()
                 compose.onNodeWithText(text(R.string.local_runtime_choose_branch)).assertDoesNotExist()
                 compose.onNodeWithText(text(R.string.local_runtime_confirm_update)).assertIsDisplayed().assertIsEnabled()
@@ -397,7 +408,8 @@ class LocalRuntimeHomeNavigationTest {
 
     @Test fun oneWayUpgradeUsesExistingLegacyInstallationAndV2LaunchKeepsSavedCredentials() {
         check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"))
-        val fixture = Fixture(allowLegacyActions = true, initiallyRunning = true, initialVersion = "1.19.5", requireV2Auth = true)
+        val fixture = Fixture(compose.activity, allowLegacyActions = true, initiallyRunning = true,
+            initialVersion = "1.19.5", requireV2Auth = true)
         val visible = mutableStateOf(true)
         val dark = mutableStateOf(false)
         val store = ViewModelStore()
@@ -412,10 +424,10 @@ class LocalRuntimeHomeNavigationTest {
                 }
             } }
             compose.waitUntil(15_000) { home.uiState.value.localControl.canUpgradeToV2 && home.uiState.value.localControl.legacyRunning }
-            compose.onNodeWithContentDescription(text(R.string.more_options)).performClick()
-            compose.onNodeWithText(text(R.string.server_settings_title)).assertIsDisplayed()
+            runtimeOverflow().performClick()
+            menuItem(R.string.server_settings_title).assertIsDisplayed()
             capture("local-server-v1-menu.png")
-            compose.onNodeWithText(text(R.string.local_runtime_switch)).performClick()
+            menuItem(R.string.local_runtime_switch).performClick()
             compose.onNodeWithText(text(R.string.local_runtime_choose_branch)).assertDoesNotExist()
             compose.onNodeWithText(text(R.string.local_runtime_optional_launch_scripts)).assertDoesNotExist()
             compose.onNodeWithText(text(R.string.local_runtime_upgrade_warning)).assertIsDisplayed()
@@ -439,16 +451,16 @@ class LocalRuntimeHomeNavigationTest {
                 it.url.contains("127.0.0.1:4096") && it.username == "opencode" && it.password == password
             } }
             capture("local-server-v2-running.png")
-            compose.onNodeWithContentDescription(text(R.string.more_options)).performClick()
-            compose.onNodeWithText(text(R.string.local_runtime_switch)).assertDoesNotExist()
-            compose.onNodeWithText(text(R.string.local_runtime_more_actions)).performClick()
+            runtimeOverflow().performClick()
+            menuItem(R.string.local_runtime_switch).assertDoesNotExist()
+            menuItem(R.string.local_runtime_more_actions).performClick()
             compose.onNodeWithText(text(R.string.local_runtime_technical_details)).performClick()
             compose.onNodeWithText(text(R.string.local_runtime_copy_check)).assertDoesNotExist()
             compose.onNodeWithText(text(R.string.local_runtime_info_storage)).assertIsDisplayed()
             compose.waitUntil(10_000) { home.uiState.value.localResidentBytes == fixture.residentBytes }
             compose.onNodeWithText(text(R.string.local_runtime_info_memory)).assertIsDisplayed()
             compose.onNodeWithText(android.text.format.Formatter.formatShortFileSize(
-                instrumentation.targetContext, fixture.residentBytes)).assertIsDisplayed()
+                compose.activity, fixture.residentBytes)).assertIsDisplayed()
             val previousChecks = fixture.commands.get()
             fixture.residentBytes = 512_000_000L
             compose.onNodeWithText(text(R.string.local_runtime_check)).performScrollTo().performClick()
@@ -456,7 +468,7 @@ class LocalRuntimeHomeNavigationTest {
                 !home.uiState.value.localControl.checking }
             assertEquals(previousChecks + 1, fixture.commands.get())
             compose.onNodeWithText(android.text.format.Formatter.formatShortFileSize(
-                instrumentation.targetContext, fixture.residentBytes)).assertIsDisplayed()
+                compose.activity, fixture.residentBytes)).assertIsDisplayed()
             capture("local-server-v2-information-light.png")
             compose.runOnIdle { dark.value = true }
             capture("local-server-v2-information-dark.png")
@@ -483,7 +495,7 @@ class LocalRuntimeHomeNavigationTest {
 
     @Test fun healthyLegacyEndpointDoesNotNeedProcessDiscoveryOrAnotherStart() {
         check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"))
-        val fixture = Fixture(initiallyRunning = true)
+        val fixture = Fixture(compose.activity, initiallyRunning = true)
         try {
             val configuration = LocalRuntimeLaunchConfiguration(dev.minios.ocremote.domain.model.LocalServerChannel.V1,
                 false, "", "localhost,127.0.0.1", false, "", "", true, 10)
@@ -501,8 +513,15 @@ class LocalRuntimeHomeNavigationTest {
             transform(data.value).also { data.value = it }
     }
 
-    private class Fixture(private val allowLegacyActions: Boolean = false, initiallyRunning: Boolean = false, private val rejectHttpAuth: Boolean = false, private val managedControl: Boolean = false,
-        initialVersion: String = "1.18.4", private val requireV2Auth: Boolean = false) : ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
+    private class Fixture(
+        base: Context,
+        private val allowLegacyActions: Boolean = false,
+        initiallyRunning: Boolean = false,
+        private val rejectHttpAuth: Boolean = false,
+        private val managedControl: Boolean = false,
+        initialVersion: String = "1.18.4",
+        private val requireV2Auth: Boolean = false,
+    ) : ContextWrapper(base) {
         val commands = AtomicInteger()
         val httpAttempts = AtomicInteger()
         val legacyStarts = AtomicInteger()
@@ -557,7 +576,9 @@ class LocalRuntimeHomeNavigationTest {
         fun recreateManager() { manager = LocalServerManager(this, json) }
         private val client = NetworkModule.provideHttpClient(json).also {
             it.requestPipeline.intercept(HttpRequestPipeline.Before) {
-                if (context.url.host == "127.0.0.1" && context.url.encodedPath in listOf("/api/info", "/global/health")) return@intercept
+                if (context.url.protocol == URLProtocol.HTTP && context.url.host == "127.0.0.1" &&
+                    context.url.port == 4096 && context.url.encodedPath in setOf("/api/info", "/global/health")
+                ) return@intercept
                 httpAttempts.incrementAndGet()
                 throw IOException("Content requests forbidden in Home fixture")
             }
@@ -585,15 +606,19 @@ class LocalRuntimeHomeNavigationTest {
             if (args.last().contains("# OC_REMOTE_LEGACY_UPDATE")) {
                 check(allowLegacyActions)
                 check(!args.last().contains("upgrade-control"))
+                val installsV1 = "https://opencode.ai/install" in args.last()
+                val installsV2 = "https://opencode.ai/v2/install" in args.last()
+                check(installsV1 != installsV2) { "Legacy update must target exactly one official installer" }
                 legacyUpdates.incrementAndGet()
                 when {
                     failNextLegacyUpdate -> {
                         failNextLegacyUpdate = false
                         reply("""{"result":"failed","reason":"download"}""")
                     }
-                    installedVersion == "1.19.5" && !args.last().contains("https://registry.npmjs.org/@opencode/cli") -> reply("""{"result":"unchanged","version":"$installedVersion"}""")
+                    installedVersion == "1.19.5" && installsV1 ->
+                        reply("""{"result":"unchanged","version":"$installedVersion"}""")
                     else -> {
-                        installedVersion = if (args.last().contains("https://registry.npmjs.org/@opencode/cli")) "2.2.5" else "1.19.5"
+                        installedVersion = if (installsV2) "2.2.5" else "1.19.5"
                         healthy = false
                         reply("""{"result":"updated","version":"$installedVersion"}""")
                     }

@@ -1,7 +1,7 @@
 package dev.minios.ocremote.data.voice
 
 import dev.minios.ocremote.logging.AppLogger as Log
-import dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch
+import dev.minios.ocremote.domain.model.VoiceSessionLaunch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
