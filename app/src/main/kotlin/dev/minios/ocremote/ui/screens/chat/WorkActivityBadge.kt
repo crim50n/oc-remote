@@ -30,7 +30,9 @@ import kotlin.math.sin
 /** Decorative activity only, never fabricated progress or an estimate of work remaining. */
 @Composable
 internal fun WorkActivityPulse(modifier: Modifier = Modifier) {
-    dev.minios.ocremote.ui.components.ActivityIndicator(modifier, width = 22.dp, height = 14.dp)
+    dev.minios.ocremote.ui.components.ActivityIndicator(
+        modifier, width = 22.dp, height = 14.dp, color = MaterialTheme.colorScheme.primary,
+    )
 }
 
 @Composable

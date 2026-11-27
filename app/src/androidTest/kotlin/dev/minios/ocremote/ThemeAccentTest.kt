@@ -11,6 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.filters.SdkSuppress
 import dev.minios.ocremote.domain.model.AppAccentColor
@@ -20,6 +25,8 @@ import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import dev.minios.ocremote.ui.theme.accentSwatchColor
 import dev.minios.ocremote.ui.theme.baseThemeColors
+import dev.minios.ocremote.ui.screens.chat.ContextUsageDetails
+import dev.minios.ocremote.ui.screens.chat.ContextUsageDialog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -28,6 +35,29 @@ import org.junit.Test
 
 class ThemeAccentTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun normalContextUsagePaintsTheSelectedAccentAndStillWarnsAtHighUsage() {
+        val used = mutableStateOf(46)
+        var expected = Color.Unspecified
+        compose.setContent {
+            OpenCodeTheme(darkTheme = true, accentColor = AppAccentColor.TEAL) {
+                val scheme = MaterialTheme.colorScheme
+                val color = when (used.value) {
+                    46 -> scheme.primary
+                    75 -> scheme.tertiary
+                    else -> scheme.error
+                }
+                SideEffect { expected = color }
+                ContextUsageDialog(ContextUsageDetails(input = used.value), 100, {})
+            }
+        }
+        for (percent in listOf(46, 75, 95)) {
+            compose.runOnIdle { used.value = percent }
+            val bar = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+                .captureToImage().toPixelMap()
+            assertEquals(expected.toArgb(), bar[bar.width / 5, bar.height / 2].toArgb())
+        }
+    }
 
     @Test
     fun everyAccentPreservesNeutralAndSemanticRolesAndHasReadableCompanions() {

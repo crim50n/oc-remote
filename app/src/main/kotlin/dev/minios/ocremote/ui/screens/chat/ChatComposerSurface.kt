@@ -1,6 +1,5 @@
 package dev.minios.ocremote.ui.screens.chat
 
-import dev.minios.ocremote.ui.theme.baseThemeColors
 
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -1126,7 +1125,7 @@ private fun ChatComposerSettings(
             val color = when {
                 percentage >= 90 -> MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
                 percentage >= 70 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
-                else -> baseThemeColors().primary.copy(alpha = 0.75f)
+                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
             }
             val label = stringResource(R.string.chat_context_details)
             // The percentage is inside a fixed-size glyph; the dialog uses normal scaled text.
@@ -1175,7 +1174,7 @@ internal fun ContextUsageDialog(
     val progressColor = when {
         percentage >= 90 -> MaterialTheme.colorScheme.error
         percentage >= 70 -> MaterialTheme.colorScheme.tertiary
-        else -> baseThemeColors().primary
+        else -> MaterialTheme.colorScheme.primary
     }
     AppDialog(
         onDismissRequest = onDismiss,

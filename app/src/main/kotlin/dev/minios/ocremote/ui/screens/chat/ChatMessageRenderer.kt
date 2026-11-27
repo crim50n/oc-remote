@@ -839,7 +839,7 @@ private fun ToolCallCard(
     val stateColor = when (tool.state) {
         is ToolState.Pending -> MaterialTheme.colorScheme.outline
         is ToolState.Running -> MaterialTheme.colorScheme.tertiary
-        is ToolState.Completed -> baseThemeColors().primary
+        is ToolState.Completed -> MaterialTheme.colorScheme.primary
         is ToolState.Error -> MaterialTheme.colorScheme.error
     }
 
