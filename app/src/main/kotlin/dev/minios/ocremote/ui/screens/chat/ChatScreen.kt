@@ -1159,28 +1159,8 @@ internal fun ChatScreen(
                         }
                     }
                     Box {
-                        val isAmoled = isAmoledTheme()
                         IconButton(onClick = { showMenu = true }, enabled = state.sessionId.isNotBlank()) {
                             Icon(Lucide.EllipsisVertical, contentDescription = stringResource(R.string.more_options))
-                        }
-                        if (inputText.text.isNotEmpty()) {
-                            Surface(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(start = 3.dp, top = 3.dp)
-                                    .size(15.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Lucide.Paperclip,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(10.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                            }
                         }
                         SessionMenu()
                     }
