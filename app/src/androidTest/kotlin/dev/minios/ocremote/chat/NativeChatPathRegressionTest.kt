@@ -32,7 +32,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -40,6 +42,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -51,7 +54,9 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDialog
@@ -171,9 +176,11 @@ import kotlin.math.roundToInt
  * Loss is a real close of the established SSE TCP socket, with REST deliberately still online.
  * This does not claim coverage of service backoff, Android connectivity loss or process death.
  */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class NativeChatPathRegressionTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val historyMotion = NativeChatMotionScale()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = historyMotion)
 
     @Test
     fun emptyComposerExpandsOnFirstTapWithSettingsAndAttachmentBelowText() {
@@ -1238,6 +1245,154 @@ class NativeChatPathRegressionTest {
     }
 
     @Test
+    fun coldHistoryMorphsToActualVisibleRowsBeforeRevealingContentAndDoesNotReplay() {
+        val fixture = Fixture(initialDraft = "", seedCachedSession = false)
+        val visible = mutableStateOf(true)
+        val callbackRevision = mutableStateOf(0)
+        val tallHistoryText = "Measured history footer " + "different-height content ".repeat(15).trimEnd()
+        val tailKey = "u_$FOOTER_TEST_ID"
+        val messageTag = "chat-history-message:$tailKey"
+        val measured = compose.onNodeWithTag("chat-history-measured")
+        val generic = compose.onNodeWithTag("chat-history-skeleton")
+        val tail = compose.onNodeWithTag(messageTag)
+        val previous = compose.onNodeWithTag("chat-history-message:u_msg_timeline_35")
+        val placeholder = compose.onNodeWithTag("chat-history-placeholder:$tailKey")
+        val previousPlaceholder = compose.onNodeWithTag("chat-history-placeholder:u_msg_timeline_35")
+        val message = compose.onNodeWithText(tallHistoryText)
+        val copy = compose.onNode(
+            hasContentDescription(label(R.string.chat_copy)) and hasAnyAncestor(hasTestTag(messageTag)),
+        )
+        fun nextFrame() {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+        fun near(a: ComposeRect, b: ComposeRect): Boolean =
+            maxOf(abs(a.left - b.left), abs(a.top - b.top), abs(a.right - b.right), abs(a.bottom - b.bottom)) <= 1f
+
+        try {
+            fixture.peer.seedTimeline(36)
+            fixture.peer.seedFooterTestInput(tallHistoryText)
+            fixture.start()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                val connecting by fixture.connections.connectingServerIds.collectAsState()
+                val revision = callbackRevision.value
+                OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                    if (visible.value) ChatRoute(
+                        onNavigateBack = {},
+                        onOpenInWebView = { error("Unexpected navigation at revision $revision") },
+                        isServerConnected = fixture.server.id in connected,
+                        isServerConnecting = fixture.server.id in connecting,
+                        onConnectServer = fixture::connectSse,
+                        viewModel = fixture.vm,
+                    )
+                }
+            }
+
+            fixture.peer.holdNextHistory().use { history ->
+                compose.onNodeWithText(label(R.string.connect)).performClick()
+                awaitRequest("initial history for morph", history)
+                generic.assertIsDisplayed()
+                measured.assertDoesNotExist()
+                message.assertDoesNotExist()
+                compose.mainClock.autoAdvance = false
+            }
+            fixture.awaitReady { it.hasText(FOOTER_TEST_ID, tallHistoryText) }
+
+            var first: ComposeRect? = null
+            var moved = false
+            var finalPlaceholder: ComposeRect? = null
+            for (frame in 0 until 45) {
+                nextFrame()
+                if (message.isDisplayed()) break
+                if (!placeholder.isDisplayed() || !previousPlaceholder.isDisplayed()) continue
+                val position = placeholder.fetchSemanticsNode().boundsInRoot
+                if (first == null) first = position else if (!near(first, position)) moved = true
+                val finalBubble = tail.fetchSemanticsNode().boundsInRoot
+                val shortBubble = previous.fetchSemanticsNode().boundsInRoot
+                if (near(position, finalBubble) &&
+                    near(previousPlaceholder.fetchSemanticsNode().boundsInRoot, shortBubble)) {
+                    assertTrue("Measured placeholders must preserve the different row heights",
+                        finalBubble.height > shortBubble.height + 2f)
+                    assertFalse("Copy must not be displayed while the row is a placeholder", copy.isDisplayed())
+                    generic.assertDoesNotExist()
+                    finalPlaceholder = position
+                    break
+                }
+            }
+            assertTrue("At least one real placeholder must move before reaching its measured bounds", moved)
+            checkNotNull(finalPlaceholder) { "Both placeholders must reach the actual bounds before content appears" }
+            repeat(14) { nextFrame() }
+            measured.assertDoesNotExist()
+            message.assertIsDisplayed()
+            copy.assertIsDisplayed()
+            assertTrue("Revealing content must not move the row",
+                near(finalPlaceholder, tail.fetchSemanticsNode().boundsInRoot))
+            compose.onNodeWithTag("chat-history-message:u_msg_cached").assertDoesNotExist()
+            val range = compose.onNodeWithTag("chat-history-list").fetchSemanticsNode().config[
+                SemanticsProperties.VerticalScrollAxisRange
+            ]
+            assertEquals("The existing bottom anchor must be preserved", range.maxValue(), range.value(), 0f)
+
+            // Change a navigation callback and deliver a new message over SSE without a reload.
+            compose.runOnIdle { callbackRevision.value++ }
+            val pushedText = "New inbox entry after history was revealed"
+            fixture.peer.emitExternalSteer(pushedText)
+            fixture.awaitState { it.hasText(SSE_QUEUE_ID, pushedText) }
+            repeat(6) {
+                nextFrame()
+                measured.assertDoesNotExist()
+                generic.assertDoesNotExist()
+            }
+            compose.onNodeWithText(pushedText).assertIsDisplayed()
+        } finally {
+            compose.mainClock.autoAdvance = true
+            try { compose.runOnIdle { visible.value = false } } finally { fixture.close() }
+        }
+    }
+
+    @Test
+    fun reducedMotionShowsColdHistoryWithoutMeasuredHandoff() {
+        historyMotion.scaleFactor = 0f
+        val fixture = Fixture(initialDraft = "", seedCachedSession = false)
+        val visible = mutableStateOf(true)
+        val generic = compose.onNodeWithTag("chat-history-skeleton")
+        val measured = compose.onNodeWithTag("chat-history-measured")
+        val message = compose.onNodeWithText(CACHED_TEXT)
+        try {
+            fixture.start()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                MaterialTheme {
+                    if (visible.value) ChatRoute(
+                        onNavigateBack = {},
+                        isServerConnected = fixture.server.id in connected,
+                        onConnectServer = fixture::connectSse,
+                        viewModel = fixture.vm,
+                    )
+                }
+            }
+            fixture.peer.holdNextHistory().use { history ->
+                compose.onNodeWithText(label(R.string.connect)).performClick()
+                awaitRequest("initial history with zero motion scale", history)
+                generic.assertIsDisplayed()
+                compose.mainClock.autoAdvance = false
+            }
+            fixture.awaitReady()
+            repeat(4) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                measured.assertDoesNotExist()
+            }
+            message.assertIsDisplayed()
+            generic.assertDoesNotExist()
+        } finally {
+            compose.mainClock.autoAdvance = true
+            try { compose.runOnIdle { visible.value = false } } finally { fixture.close() }
+        }
+    }
+
+    @Test
     fun coldChatHistoryErrorOffersRetryAndSuccessfulEmptyIsNotASkeleton() {
         val fixture = Fixture(initialDraft = "", seedCachedSession = false)
         val visible = mutableStateOf(true)
@@ -1268,6 +1423,7 @@ class NativeChatPathRegressionTest {
             assertFalse(fixture.vm.historyLoaded.value)
             assertEquals(1, fixture.historyReads())
             skeleton.assertDoesNotExist()
+            compose.onNodeWithTag("chat-history-measured").assertDoesNotExist()
             empty.assertDoesNotExist()
             fixture.peer.holdNextHistory().use { history ->
                 retry.performClick()
@@ -1281,6 +1437,7 @@ class NativeChatPathRegressionTest {
             assertNull(fixture.vm.historyError.value)
             empty.assertIsDisplayed()
             skeleton.assertDoesNotExist()
+            compose.onNodeWithTag("chat-history-measured").assertDoesNotExist()
             retry.assertDoesNotExist()
         } finally {
             try { compose.runOnIdle { visible.value = false } } finally { fixture.close() }
@@ -1782,3 +1939,5 @@ class NativeChatPathRegressionTest {
         }
     }
 }
+
+private class NativeChatMotionScale(override var scaleFactor: Float = 1f) : MotionDurationScale
