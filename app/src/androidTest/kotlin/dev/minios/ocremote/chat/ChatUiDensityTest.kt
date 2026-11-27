@@ -55,7 +55,10 @@ class ChatUiDensityTest {
     @Suppress("DEPRECATION")
     @Test fun narrowPermissionActionsKeepReadingOrderAndAlwaysRequiresConfirmation() {
         val context = compose.activity
-        val config = Configuration(context.resources.configuration).apply { setLocale(Locale.FRENCH) }
+        val config = Configuration(context.resources.configuration).apply {
+            setLocale(Locale.FRENCH)
+            fontScale = 1.6f
+        }
         val localized = context.createConfigurationContext(config)
         // The platform permission dialog uses the activity's resources, not only the host locals.
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -73,7 +76,7 @@ class ChatUiDensityTest {
             CompositionLocalProvider(
                 LocalContext provides localized,
                 LocalConfiguration provides config,
-                LocalDensity provides Density(LocalDensity.current.density, 1.6f),
+                LocalDensity provides Density(LocalDensity.current.density, config.fontScale),
             ) {
                 MaterialTheme {
                     Box(Modifier.width(200.dp)) {
@@ -89,16 +92,26 @@ class ChatUiDensityTest {
         compose.onNodeWithText(position).assertDoesNotExist()
         compose.runOnIdle { showPosition.value = true }
         compose.onNodeWithText(position).assertIsDisplayed()
-        val bounds = listOf(reject, once, always).map { label ->
-            val text = compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+        fun assertLabelFits(text: SemanticsNodeInteraction, label: String) {
             val layouts = mutableListOf<TextLayoutResult>()
-            text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
-            assertFalse("$label must fit", layouts.single().hasVisualOverflow)
-            text.getUnclippedBoundsInRoot()
+            text.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            val layout = layouts.single()
+            assertEquals(1.6f, layout.layoutInput.density.fontScale, 0.01f)
+            assertFalse("$label must fit: ${layout.size}, text ${layout.multiParagraph.width}×${layout.multiParagraph.height}",
+                layout.hasVisualOverflow)
         }
-        // Flow can place adjacent labels on the same row, but it must never reorder them.
+        val bounds = listOf(reject, once, always).map { label ->
+            assertLabelFits(compose.onNodeWithText(label, useUnmergedTree = true), label)
+            compose.onNode(hasText(label) and hasClickAction())
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+        }
         bounds.zipWithNext().forEach { (first, next) ->
-            assertTrue(next.top >= first.bottom || (next.top < first.bottom && next.left >= first.right))
+            assertEquals(first.left, next.left)
+            assertEquals(first.right, next.right)
+            assertTrue(next.top >= first.bottom)
         }
         if (InstrumentationRegistry.getArguments().getString("captureFollowupUi") == "true") {
             File(context.cacheDir, "followup-permission-fr-large-font.png").outputStream().use {
@@ -106,6 +119,7 @@ class ChatUiDensityTest {
             }
         }
         compose.onNodeWithText(always).performClick()
+        assertLabelFits(compose.onNode(hasText(always) and hasAnyAncestor(isDialog()), useUnmergedTree = true), always)
         compose.runOnIdle { assertTrue(replies.isEmpty()) }
         compose.onNodeWithText(localized.getString(R.string.cancel)).performClick()
         compose.runOnIdle { assertTrue(replies.isEmpty()) }

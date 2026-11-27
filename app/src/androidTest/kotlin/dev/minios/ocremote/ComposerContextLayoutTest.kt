@@ -7,6 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -64,10 +66,15 @@ class ComposerContextLayoutTest {
                 LocalLayoutDirection provides direction,
             ) {
                 MaterialTheme {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                        Box(Modifier.width(width)
-                            .then(if (shortViewport) Modifier.heightIn(max = 102.dp) else Modifier)
-                            .testTag("composer-fixture")) {
+                    // Cap the usable space, not the space that still has to contain the entire IME.
+                    // In the normal case ChatInputBar handles the real insets itself.
+                    val insets = if (shortViewport) Modifier.navigationBarsPadding().imePadding() else Modifier
+                    Box(Modifier.fillMaxSize().then(insets), contentAlignment = Alignment.BottomCenter) {
+                        Box(
+                            Modifier.width(width)
+                                .then(if (shortViewport) Modifier.heightIn(max = 102.dp) else Modifier)
+                                .testTag("composer-fixture"),
+                        ) {
                             ChatInputBar(
                                 textFieldValue = draft,
                                 onTextFieldValueChange = { draft = it },
@@ -172,10 +179,20 @@ class ComposerContextLayoutTest {
         assertTrue(bounds(model).left >= bounds(context).right)
         capture("rtl-wrapped-ime")
         compose.runOnIdle { shortViewport = true }
+        field.assertIsFocused()
+        val shortBounds = bounds(compose.onNodeWithTag("composer-fixture"))
+        assertEquals(102 * density, shortBounds.height, 1f)
+        assertEquals(checkNotNull(imeTop()).toFloat(), shortBounds.bottom, 1f)
         assertTrue("The focused editor must retain visible height", bounds(field).height > 0f)
         context.performScrollTo()
         assertSquare(context, 48)
-        field.performScrollTo().assertIsFocused()
+        send.performScrollTo()
+        assertSquare(send, 48)
+        assertSquare(attach, 48)
+        assertSquare(mic, 48)
+        assertTrue(bounds(send).bottom <= checkNotNull(imeTop()) + 1)
+        field.performScrollTo().assertIsFocused().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(originalDraft, draft) }
         compose.runOnIdle { shortViewport = false }
         model.performTouchInput { click() }
         compose.runOnIdle {

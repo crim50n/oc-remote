@@ -36,7 +36,10 @@ internal class NativeChatLoopbackServer(
         val released = CountDownLatch(1)
     }
 
-    class HeldRequest(private val operation: String) : Closeable {
+    class HeldRequest(
+        private val operation: String,
+        private val onClose: (HeldRequest) -> Unit = {},
+    ) : Closeable {
         val captured = CountDownLatch(1)
         private val released = CountDownLatch(1)
 
@@ -45,7 +48,10 @@ internal class NativeChatLoopbackServer(
             check(released.await(30, TimeUnit.SECONDS)) { "$operation was not released" }
         }
 
-        override fun close() = released.countDown()
+        override fun close() {
+            released.countDown()
+            onClose(this)
+        }
     }
 
     private val listener = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
@@ -59,7 +65,7 @@ internal class NativeChatLoopbackServer(
     private val failure = AtomicReference<Throwable?>()
     private val nextRunningStatusHold = AtomicReference<HeldRequest?>()
     private val nextSseOpenHold = AtomicReference<HeldRequest?>()
-    private val nextSessionHold = AtomicReference<HeldRequest?>()
+    private val sessionMetadataHold = AtomicReference<HeldRequest?>()
     private val nextHistoryHold = AtomicReference<HeldRequest?>()
     private val nextHistoryStatus = AtomicReference<String?>()
     private val workers = Executors.newCachedThreadPool { task ->
@@ -174,7 +180,7 @@ internal class NativeChatLoopbackServer(
         }
         val response = synchronized(monitor) { route(request) }
         if (request.method == "GET") when (request.uri.path) {
-            SESSION_PATH -> nextSessionHold.getAndSet(null)?.awaitRelease()
+            SESSION_PATH -> sessionMetadataHold.get()?.awaitRelease()
             "$SESSION_PATH/message" -> nextHistoryHold.getAndSet(null)?.awaitRelease()
         }
         if (request.method == "GET" && request.uri.path == "/api/session/active" && response == RUNNING_STATUS) {
@@ -324,7 +330,12 @@ internal class NativeChatLoopbackServer(
 
     fun holdNextRunningStatus() = hold(nextRunningStatusHold, "Running status")
     fun holdNextSseOpen() = hold(nextSseOpenHold, "SSE open")
-    fun holdNextSession() = hold(nextSessionHold, "Session metadata")
+    // Foreground history and the background inbox poll both read this endpoint.
+    // Hold every matching response so the poll cannot consume the route's delay.
+    fun holdSessionMetadata(): HeldRequest =
+        HeldRequest("Session metadata") { sessionMetadataHold.compareAndSet(it, null) }
+            .also { check(sessionMetadataHold.compareAndSet(null, it)) }
+
     fun holdNextHistory() = hold(nextHistoryHold, "First history page")
 
     private fun hold(slot: AtomicReference<HeldRequest?>, operation: String) =

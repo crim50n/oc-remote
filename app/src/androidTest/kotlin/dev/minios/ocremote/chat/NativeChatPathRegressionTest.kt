@@ -150,6 +150,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -1072,9 +1073,18 @@ class NativeChatPathRegressionTest {
         val connect = compose.onNodeWithText(label(R.string.connect))
         val loading = compose.onNodeWithText(label(R.string.chat_history_loading))
         val anchorText = compose.onNodeWithText("Timeline checkpoint 4")
+        // Compose 1.7.6 reports 500 * firstVisibleItemIndex + firstVisibleItemScrollOffset.
+        // The initial history message and checkpoints 0–3 precede checkpoint 4.
+        val anchorPosition = (5 * 500 + anchor.offset).toFloat()
 
         fun scrollPosition(): Float = compose.onNodeWithTag("chat-history-list")
             .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+        fun awaitRestoredAnchor() {
+            compose.waitUntil("timeline checkpoint 4 at offset ${anchor.offset}px", TIMEOUT_MS) {
+                anchorText.isDisplayed() && scrollPosition() == anchorPosition
+            }
+        }
 
         fun verifyWebCallback(fixture: Fixture, revision: Int) {
             val count = callbacks.size
@@ -1118,17 +1128,17 @@ class NativeChatPathRegressionTest {
             compose.onNodeWithText(label(R.string.chat_empty)).assertDoesNotExist()
             assertTrue(primary.peer.requests.isEmpty())
             primary.peer.holdNextSseOpen().use { sse ->
-                primary.peer.holdNextSession().use { metadata ->
+                primary.peer.holdSessionMetadata().use { metadata ->
                     primary.peer.holdNextHistory().use { history ->
                         connect.performClick()
-                        assertTrue("Expected SSE handshake before headers", sse.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                        awaitRequest("cold SSE handshake before headers", sse)
                         compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1)
                         skeleton.assertIsDisplayed()
                         loading.assertDoesNotExist()
                         refresh.assertDoesNotExist()
                         connect.assertDoesNotExist()
                         sse.close()
-                        assertTrue("Expected held metadata read", metadata.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                        awaitRequest("cold session metadata", metadata)
                         loading.assertIsDisplayed()
                         skeleton.assertIsDisplayed()
                         offline.assertDoesNotExist()
@@ -1136,17 +1146,15 @@ class NativeChatPathRegressionTest {
                         assertEquals("Metadata must precede history", 0, primary.historyReads())
                         captureUi("followup-chat-cold-skeleton.png", "captureFollowupUi")
                         metadata.close()
-                        assertTrue("Expected held first history page", history.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                        awaitRequest("first history page after cold metadata", history)
                         loading.assertIsDisplayed()
                         compose.onNodeWithText(label(R.string.chat_empty)).assertDoesNotExist()
                     }
                 }
             }
             primary.awaitReady()
-            awaitDisplayedText("Timeline checkpoint 4")
+            awaitRestoredAnchor()
             skeleton.assertDoesNotExist()
-            compose.waitUntil(TIMEOUT_MS) { scrollPosition().toInt() == 5 }
-            val position = scrollPosition()
             verifyWebCallback(primary, revision = 1)
 
             compose.runOnIdle { selected.value = other }
@@ -1161,14 +1169,14 @@ class NativeChatPathRegressionTest {
                 primary.recreateViewModel()
                 assertEquals(anchor, primary.vm.restoredView)
             }
-            primary.peer.holdNextSession().use { metadata ->
+            val historyBeforeRestoration = primary.historyReads()
+            primary.peer.holdSessionMetadata().use { metadata ->
                 compose.runOnIdle { selected.value = primary }
-                assertTrue("Restored route must request metadata", metadata.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
-                awaitDisplayedText("Timeline checkpoint 4")
+                awaitRequest("session metadata after restoring the route", metadata)
+                awaitRestoredAnchor()
                 refresh.assertIsDisplayed()
                 skeleton.assertDoesNotExist()
-                compose.waitUntil(TIMEOUT_MS) { scrollPosition().toInt() == 5 }
-                assertEquals(position, scrollPosition(), 0.00001f)
+                assertEquals("Restoration must still be waiting for metadata", historyBeforeRestoration, primary.historyReads())
                 verifyWebCallback(primary, revision = 3)
             }
             primary.awaitReady()
@@ -1182,27 +1190,29 @@ class NativeChatPathRegressionTest {
             skeleton.assertDoesNotExist()
             captureUi("followup-chat-offline-banner.png", "captureFollowupUi")
             primary.peer.holdNextSseOpen().use { sse ->
-                primary.peer.holdNextSession().use { metadata ->
+                primary.peer.holdSessionMetadata().use { metadata ->
                     connect.performClick()
-                    assertTrue("Expected reconnect handshake", sse.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                    awaitRequest("reconnect SSE handshake", sse)
                     compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1)
                     anchorText.assertIsDisplayed()
                     skeleton.assertDoesNotExist()
                     refresh.assertDoesNotExist()
-                    assertEquals(position, scrollPosition(), 0.00001f)
+                    assertEquals(anchorPosition, scrollPosition(), 0f)
                     captureUi("followup-chat-cached-reconnect.png", "captureFollowupUi")
                     sse.close()
-                    assertTrue("Expected delayed reconnect metadata", metadata.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                    awaitRequest("session metadata after reconnect", metadata)
                     offline.assertDoesNotExist()
                     anchorText.assertIsDisplayed()
                     refresh.assertIsDisplayed()
                     skeleton.assertDoesNotExist()
-                    assertEquals(position, scrollPosition(), 0.00001f)
+                    assertEquals(anchorPosition, scrollPosition(), 0f)
+                    assertEquals("Reconnect must still be waiting for metadata", historyReads, primary.historyReads())
                 }
             }
             primary.awaitReady()
             assertTrue(primary.historyReads() > historyReads)
             assertEquals(2, primary.peer.streamOpens.get())
+            awaitRestoredAnchor()
             verifyWebCallback(primary, revision = 4)
             assertEquals(listOf(1, 2, 3, 4), callbacks.map { it.second })
             assertTrue((primary.peer.requests + other.peer.requests).none { it.method != "GET" })
@@ -1241,23 +1251,34 @@ class NativeChatPathRegressionTest {
                 }
             }
             compose.onNodeWithText(label(R.string.connect)).performClick()
-            fixture.awaitState { !it.isLoading && it.error != null }
-            retry.assertIsDisplayed()
+            // History failures are separate from general ChatUiState.error.
+            compose.waitUntil("history Retry after the scripted HTTP 500", TIMEOUT_MS) { retry.isDisplayed() }
+            assertTrue(fixture.vm.historyError.value.orEmpty().contains("HTTP 500"))
+            assertFalse(fixture.vm.historyLoaded.value)
+            assertEquals(1, fixture.historyReads())
             skeleton.assertDoesNotExist()
             empty.assertDoesNotExist()
             fixture.peer.holdNextHistory().use { history ->
                 retry.performClick()
-                assertTrue(history.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                awaitRequest("history retry", history)
+                assertEquals(2, fixture.historyReads())
                 skeleton.assertIsDisplayed()
                 retry.assertDoesNotExist()
+                empty.assertDoesNotExist()
             }
             fixture.awaitReady { it.messages.isEmpty() }
+            assertNull(fixture.vm.historyError.value)
             empty.assertIsDisplayed()
             skeleton.assertDoesNotExist()
             retry.assertDoesNotExist()
         } finally {
             try { compose.runOnIdle { visible.value = false } } finally { fixture.close() }
         }
+    }
+
+    private fun awaitRequest(operation: String, hold: NativeChatLoopbackServer.HeldRequest) {
+        // Route entry is scheduled by Compose; continue advancing frames while REST/SSE is held.
+        compose.waitUntil(operation, TIMEOUT_MS) { hold.captured.count == 0L }
     }
 
     @Test

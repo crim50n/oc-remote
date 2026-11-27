@@ -44,18 +44,8 @@ internal class NativeHardwareKeys(
     fun focus(field: SemanticsNodeInteraction) {
         field.performClick()
         field.assertIsFocused()
-        lateinit var fixtureRoot: View
-        inWindow { root ->
-            fixtureRoot = root
-            // Keep the fixture in the physical-keyboard state, without changing the emulator's IME settings.
-            // Otherwise Gboard can asynchronously recompose an existing word after the focus click.
-            ViewCompat.getWindowInsetsController(root)?.hide(WindowInsetsCompat.Type.ime())
-        }
-        compose.waitUntil(5_000) {
-            compose.runOnUiThread {
-                ViewCompat.getRootWindowInsets(fixtureRoot)?.isVisible(WindowInsetsCompat.Type.ime()) == false
-            }
-        }
+        // Otherwise Gboard can asynchronously recompose an existing word after the focus click.
+        hideIme()
         inWindow { root ->
             assertTrue("The fixture window must own native keyboard focus", root.hasWindowFocus())
             val focused = checkNotNull(root.findFocus()) { "The fixture needs a focused Android view" }
@@ -68,6 +58,19 @@ internal class NativeHardwareKeys(
             assertTrue("The fixture must accept finishing IME composition", connection.finishComposingText())
         }
         compose.waitForIdle()
+    }
+
+    /** Dismiss the fixture window's soft keyboard without sending Back to the dialog. */
+    fun hideIme() {
+        val ime = WindowInsetsCompat.Type.ime()
+        lateinit var fixtureRoot: View
+        inWindow { root ->
+            fixtureRoot = root
+            ViewCompat.getWindowInsetsController(root)?.hide(ime)
+        }
+        compose.waitUntil(5_000) {
+            compose.runOnUiThread { ViewCompat.getRootWindowInsets(fixtureRoot)?.isVisible(ime) == false }
+        }
     }
 
     fun send(code: Int, action: Int, repeat: Int = 0, modifiers: Int = 0) {

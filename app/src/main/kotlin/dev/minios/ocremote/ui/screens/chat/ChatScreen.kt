@@ -67,10 +67,12 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Path
@@ -2915,13 +2917,16 @@ internal fun PermissionCard(
     val contentColor = if (isAmoled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onTertiaryContainer
     var submitting by remember(permission.sessionId, permission.id) { mutableStateOf(false) }
     var confirmAlways by remember(permission.sessionId, permission.id) { mutableStateOf(false) }
+    val alwaysLabel = stringResource(R.string.permission_allow_always)
 
     if (confirmAlways) {
         AppSettingsDialog(
             title = stringResource(R.string.permission_always_confirm_title),
             onDismissRequest = { confirmAlways = false },
             actions = {
-                AppSecondaryButton(onClick = { confirmAlways = false }) { Text(stringResource(R.string.cancel)) }
+                AppSecondaryButton(onClick = { confirmAlways = false }) {
+                    PermissionActionLabel(stringResource(R.string.cancel))
+                }
                 AppPrimaryButton(onClick = {
                     if (confirmAlways && !submitting) {
                         confirmAlways = false
@@ -2929,7 +2934,7 @@ internal fun PermissionCard(
                         onReply("always") { submitting = false }
                     }
                 }) {
-                    Text(stringResource(R.string.permission_allow_always))
+                    PermissionActionLabel(alwaysLabel)
                 }
             },
         ) {
@@ -2989,8 +2994,9 @@ internal fun PermissionCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            val actions: @Composable () -> Unit = {
+            val actions: @Composable (Modifier) -> Unit = { actionModifier ->
                 AppSecondaryButton(
+                    modifier = actionModifier,
                     onClick = {
                         performHaptic(hapticView, hapticOn)
                         submitting = true
@@ -2999,9 +3005,10 @@ internal fun PermissionCard(
                     enabled = !submitting,
                     destructive = true,
                 ) {
-                    Text(stringResource(R.string.permission_deny))
+                    PermissionActionLabel(stringResource(R.string.permission_deny))
                 }
                 AppSecondaryButton(
+                    modifier = actionModifier,
                     onClick = {
                         performHaptic(hapticView, hapticOn)
                         submitting = true
@@ -3009,29 +3016,39 @@ internal fun PermissionCard(
                     },
                     enabled = !submitting,
                 ) {
-                    Text(stringResource(R.string.permission_allow_once))
+                    PermissionActionLabel(stringResource(R.string.permission_allow_once))
                 }
                 AppPrimaryButton(
+                    modifier = actionModifier,
                     onClick = { performHaptic(hapticView, hapticOn); confirmAlways = true },
                     enabled = !submitting,
                 ) {
-                    Text(stringResource(R.string.permission_allow_always))
+                    PermissionActionLabel(alwaysLabel)
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (maxWidth < 300.dp * LocalDensity.current.fontScale) {
                     // FlowRow's intrinsic widths can under-measure enlarged localized labels.
                     // Keep the same action order and allow each label the entire row when narrow.
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { actions() }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        actions(Modifier.fillMaxWidth().heightIn(min = 48.dp))
+                    }
                 } else {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) { actions() }
+                    ) { actions(Modifier) }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PermissionActionLabel(label: String) {
+    // Report the same paragraph to accessibility that is painted. Compose's String fast path
+    // reconstructs it from the maximum available width, even for a wrap-content text node.
+    Text(remember(label) { AnnotatedString(label) }, textAlign = TextAlign.Center)
 }
 
 internal fun isWorkingSessionStatus(status: SessionStatus): Boolean =

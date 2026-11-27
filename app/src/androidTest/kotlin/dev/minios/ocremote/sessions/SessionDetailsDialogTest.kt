@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.minios.ocremote.NativeHardwareKeys
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.Message
 import dev.minios.ocremote.domain.model.MessageWithParts
@@ -115,15 +116,26 @@ class SessionDetailsDialogTest {
 
     @Test fun uncertainCommandKeepsItsTextAndRunRemainsDisabledAfterReopen() {
         val gateway = show(Gateway().also { it.failCreate = true }, jobs = true)
+        val command = compose.onNodeWithTag("job-command")
+        val run = compose.onNodeWithTag("job-run")
         compose.onNodeWithTag("job-new").performScrollTo().performClick()
-        compose.onNodeWithTag("job-command").performScrollTo().performTextInput("touch result")
-        compose.onNodeWithTag("job-run").performScrollTo().performClick()
-        compose.onNodeWithTag("job-run").assertIsNotEnabled()
-        compose.onNodeWithTag("job-command").performScrollTo().assertTextContains("touch result")
+        command.performScrollTo().performTextInput("touch result")
+        // Dismiss the real IME before scrolling and tapping so its insets cannot move the target.
+        NativeHardwareKeys(compose, dialog = true).hideIme()
+        run.performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals("Run must reach the gateway once", 1, gateway.creates)
+            val state = manager.state.value
+            assertFalse(state.working)
+            assertTrue(state.commandUncertain)
+        }
+        run.performScrollTo().assertIsNotEnabled()
+        command.performScrollTo().assertTextContains("touch result")
         compose.onNodeWithText(label(R.string.close)).performClick()
+        command.assertDoesNotExist()
         compose.runOnIdle { manager.openJobs(session) }
-        compose.onNodeWithTag("job-command").performScrollTo().assertTextContains("touch result")
-        compose.onNodeWithTag("job-run").performScrollTo().assertIsNotEnabled()
+        command.performScrollTo().assertTextContains("touch result")
+        run.performScrollTo().assertIsNotEnabled()
         compose.runOnIdle { assertEquals(1, gateway.creates) }
     }
 
