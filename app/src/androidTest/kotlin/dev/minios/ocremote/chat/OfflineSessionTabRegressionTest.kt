@@ -1,5 +1,8 @@
 package dev.minios.ocremote.chat
 
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -19,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.core.view.children
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -30,6 +34,8 @@ import dev.minios.ocremote.SharedAttachmentIntent
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.CACHED_TEXT
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.TITLE
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.WEB_BOOTSTRAP_PATH
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.WEB_SESSION_TITLE
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.domain.model.SessionReadMarker
 import dev.minios.ocremote.domain.model.WebOpeningPreference
@@ -61,10 +67,16 @@ class OfflineSessionTabRegressionTest {
         ActivityScenario.launch(OfflineChatTabFixtureActivity::class.java).use { scenario ->
             lateinit var host: OfflineChatTabFixtureActivity
             scenario.onActivity { host = it }
-            // This fixture is for disposable test app data. Do not wake saved servers or local Termux.
-            check(runBlocking { host.servers.servers.first().isEmpty() } && host.workspace.tabs.isEmpty() &&
-                !host.localServer.isTermuxInstalled()
-            ) { "Offline tab fixture requires disposable app data and no local Termux runtime" }
+            // Home observes real saved profiles and local Termux. Fail closed before mounting it.
+            check(runBlocking { host.servers.servers.first().isEmpty() }) {
+                "Offline tab fixture requires disposable app data with no saved server profiles"
+            }
+            check(host.workspace.tabs.isEmpty()) {
+                "Offline tab fixture requires disposable app data with no open workspace tabs"
+            }
+            check(!host.localServer.isTermuxInstalled()) {
+                "Offline tab fixture requires an isolated test device without Termux installed"
+            }
             check(runBlocking { host.settings.webOpeningPreference.first() } == WebOpeningPreference.ASK) {
                 "Offline tab fixture requires the default Ask web-opening preference"
             }
@@ -212,9 +224,16 @@ class OfflineSessionTabRegressionTest {
             peer.renameTabSession(CHOOSER_TITLE, 4000)
             awaitCatalogTitle(CHOOSER_TITLE, 4000)
             compose.waitForIdle()
-            assertTrue(peer.requests.none { it.uri.path == peer.webPath })
+            assertTrue("Showing the chooser must not load the web session or its bootstrap page",
+                peer.requests.none { it.uri.path == peer.webPath || it.uri.path == WEB_BOOTSTRAP_PATH })
             inApp.performClick()
-            compose.waitUntil(TIMEOUT_MS) { peer.requests.any { it.method == "GET" && it.uri.path == peer.webPath } }
+            val webUrl = peer.url + peer.webPath
+            // An accepted socket request is not a committed WebView document or back-stack entry.
+            compose.waitUntil(TIMEOUT_MS) {
+                peer.assertHealthy()
+                compose.runOnUiThread { host.window.decorView.hasLoadedWebSession(webUrl) }
+            }
+            assertTrue(peer.requests.any { it.method == "GET" && it.uri.path == peer.webPath })
             compose.waitUntil(TIMEOUT_MS) { !hasChatText(PRIMARY_PROFILE) }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             awaitChat(PRIMARY_PROFILE, OTHER_PROFILE) // One Back returns to the session, not a second web destination.
@@ -247,6 +266,12 @@ class OfflineSessionTabRegressionTest {
 
     private fun awaitRequest(held: NativeChatLoopbackServer.HeldRequest) =
         compose.waitUntil(TIMEOUT_MS) { held.captured.count == 0L }
+
+    private fun View.hasLoadedWebSession(url: String): Boolean = when (this) {
+        is WebView -> this.url == url && title == WEB_SESSION_TITLE
+        is ViewGroup -> children.any { it.hasLoadedWebSession(url) }
+        else -> false
+    }
 
     private class MemoryPreferences : DataStore<Preferences> {
         private val mutex = Mutex()

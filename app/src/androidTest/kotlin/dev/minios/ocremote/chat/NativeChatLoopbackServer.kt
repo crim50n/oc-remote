@@ -156,11 +156,17 @@ internal class NativeChatLoopbackServer(
         val request = Request(start[0], URI(start[1]), headers, body.toString(Charsets.UTF_8))
         requests += request
 
-        if (offlineTabChecks && request.method == "GET" &&
-            (request.uri.path == webPath || request.uri.path == "/favicon.ico")
-        ) {
-            respond(socket, "200 OK", "<!doctype html><title>Loopback session</title>", "text/html")
-            return
+        if (offlineTabChecks && request.method == "GET") {
+            val title = when (request.uri.path) {
+                webPath -> WEB_SESSION_TITLE
+                // WebView still probes this legacy path. V2 serves its SPA shell here, not health JSON.
+                WEB_BOOTSTRAP_PATH, "/favicon.ico" -> "Loopback web shell"
+                else -> null
+            }
+            if (title != null) {
+                respond(socket, "200 OK", "<!doctype html><title>$title</title>", "text/html")
+                return
+            }
         }
         if (request.method == "GET" && request.uri.path == "/api/event") {
             nextSseOpenHold.getAndSet(null)?.awaitRelease()
@@ -464,6 +470,8 @@ internal class NativeChatLoopbackServer(
         const val SESSION_PATH = "/api/session/$SESSION_ID"
         const val DIRECTORY = "/native-chat-fixture"
         const val TITLE = "Native cached session"
+        const val WEB_BOOTSTRAP_PATH = "/global/health"
+        const val WEB_SESSION_TITLE = "Loopback session"
         const val CACHED_TEXT = "Cached native history"
         const val STREAMED_TEXT = "Answer delivered exclusively over SSE"
         const val RECOVERED_TEXT = "History refreshed after reconnect"

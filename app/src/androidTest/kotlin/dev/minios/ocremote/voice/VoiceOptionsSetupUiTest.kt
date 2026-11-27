@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
@@ -57,7 +58,8 @@ class VoiceOptionsSetupUiTest {
             darkTheme = true, accentColor = dev.minios.ocremote.domain.model.AppAccentColor.TEAL,
         ) {
             val scope = rememberCoroutineScope()
-            if (visible.value) VoiceSetupSurface(idle, current.value, phone,
+            if (visible.value) androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                VoiceSetupSurface(idle, current.value, phone,
                 onClose = {}, onModel = {}, onRefresh = {}, onKey = { it.fill('\u0000') },
                 onDeleteKey = {}, onDone = {},
                 onVoice = { id -> scope.launch {
@@ -71,6 +73,7 @@ class VoiceOptionsSetupUiTest {
                     current.value = current.value.copy(voiceOptions = options)
                 } },
                 modifier = Modifier.width(360.dp).height(560.dp))
+            }
         } }
         // The main setup shows only the selected voice; descriptions belong in the picker.
         compose.onAllNodes(hasText(compose.activity.getString(R.string.voice_sample_details_missing), substring = true))

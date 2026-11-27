@@ -5,7 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -265,7 +265,7 @@ class WebOpeningDialogTest {
                     onSelected = {},
                     onDismiss = {},
                     failed = failed.value,
-                    modifier = Modifier.widthIn(max = 280.dp).heightIn(max = 260.dp),
+                    modifier = Modifier.requiredWidth(210.dp).heightIn(max = 320.dp),
                 )
             }
         }
