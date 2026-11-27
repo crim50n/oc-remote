@@ -2,7 +2,6 @@ package dev.minios.ocremote.ui.screens.chat
 
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.PaddingValues
@@ -109,7 +108,7 @@ internal fun RunChatHistoryHandoff(
                 settled.padding,
                 settleSlots(sources.rects, settled.bubbles, handoff.lastDrawnPulse),
             )
-            handoff.morph.animateTo(1f, tween(380, easing = LinearEasing))
+            handoff.morph.animateTo(1f, tween(1_150, easing = LinearEasing))
             // Give the exact target geometry one frame before making the content apparent.
             withFrameNanos { }
             handoff.reveal.animateTo(1f, tween(260, easing = LinearEasing))
@@ -206,8 +205,10 @@ internal data class HistorySlot(
     val target: HistoryBubble?,
     val sourceAlpha: Float,
 ) {
-    fun stretch(progress: Float): Float =
-        FastOutSlowInEasing.transform(((progress - 0.17f) / 0.72f).coerceIn(0f, 1f))
+    fun stretch(progress: Float): Float {
+        val t = ((progress - 0.17f) / 0.72f).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
 
     fun bounds(progress: Float): Rect {
         val end = target?.bounds ?: return checkNotNull(source)
