@@ -35,28 +35,28 @@ internal class NamedPaletteColors(
         // canonical accent whenever it is already legible on the actual control surfaces.
         val accentContainer = base.tint(accent, if (dark) 0.11f else 0.04f)
         val selectedPanel = accentContainer.copy(alpha = 0.5f).compositeOver(raised)
-        val mutedText = subtext1.readableToward(foregroundAnchor, raised, foregroundOnAccent)
+        val mutedText = subtext1.readableToward(foregroundAnchor, listOf(raised, foregroundOnAccent))
         val secondaryContainer = base.tint(subtext1, 0.16f)
         val warningContainer = base.tint(warning, 0.15f)
         val errorContainer = base.tint(red, 0.16f)
         seed.copy(
-            primary = accent.readableToward(foregroundAnchor, raised, accentContainer, selectedPanel, foregroundOnAccent),
+            primary = accent.readableToward(foregroundAnchor, listOf(raised, accentContainer, selectedPanel, foregroundOnAccent)),
             onPrimary = foregroundOnAccent,
             primaryContainer = accentContainer,
             onPrimaryContainer = text,
-            inversePrimary = accent.readableToward(if (dark) Color.Black else Color.White, text),
+            inversePrimary = accent.readableToward(if (dark) Color.Black else Color.White, listOf(text)),
             secondary = mutedText,
             onSecondary = foregroundOnAccent,
             secondaryContainer = secondaryContainer,
-            onSecondaryContainer = text.readableToward(foregroundAnchor, secondaryContainer),
-            tertiary = warning.readableToward(foregroundAnchor, raised, foregroundOnAccent),
+            onSecondaryContainer = text.readableToward(foregroundAnchor, listOf(secondaryContainer)),
+            tertiary = warning.readableToward(foregroundAnchor, listOf(raised, foregroundOnAccent)),
             onTertiary = foregroundOnAccent,
             tertiaryContainer = warningContainer,
-            onTertiaryContainer = text.readableToward(foregroundAnchor, warningContainer),
-            error = red.readableToward(foregroundAnchor, raised, foregroundOnAccent),
+            onTertiaryContainer = text.readableToward(foregroundAnchor, listOf(warningContainer)),
+            error = red.readableToward(foregroundAnchor, listOf(raised, foregroundOnAccent)),
             onError = foregroundOnAccent,
             errorContainer = errorContainer,
-            onErrorContainer = text.readableToward(foregroundAnchor, errorContainer),
+            onErrorContainer = text.readableToward(foregroundAnchor, listOf(errorContainer)),
             background = base,
             onBackground = text,
             surface = base,
@@ -73,7 +73,7 @@ internal class NamedPaletteColors(
             onSurfaceVariant = mutedText,
             inverseSurface = text,
             inverseOnSurface = base,
-            outline = overlay2.readableToward(foregroundAnchor, raised, minimum = 3f),
+            outline = overlay2.readableToward(foregroundAnchor, listOf(raised), minimum = 3f),
             outlineVariant = overlay0,
             scrim = Color.Black,
         )
@@ -90,14 +90,14 @@ internal class NamedPaletteColors(
         surfaceContainerHigh = Color.Black.tint(raised, 0.44f),
         surfaceContainerHighest = Color.Black.tint(raised, 0.57f),
         surfaceVariant = Color.Black.tint(raised, 0.57f),
-        outlineVariant = overlay0.readableToward(Color.White, Color.Black, minimum = 4f),
+        outlineVariant = overlay0.readableToward(Color.White, listOf(Color.Black), minimum = 4f),
     )
 }
 
 private fun Color.tint(toward: Color, fraction: Float): Color = toward.copy(alpha = fraction).compositeOver(this)
 
 /** Keep the source color when readable; otherwise move just far enough toward the neutral anchor. */
-private fun Color.readableToward(anchor: Color, vararg backgrounds: Color, minimum: Float = 4.5f): Color {
+private fun Color.readableToward(anchor: Color, backgrounds: List<Color>, minimum: Float = 4.5f): Color {
     val luminances = backgrounds.map { it.luminance() }
     fun hasContrast(color: Color): Boolean {
         val luminance = color.luminance()
