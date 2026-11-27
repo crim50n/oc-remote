@@ -14,6 +14,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -70,7 +72,8 @@ class AccentSettingsTest {
             compose.setContent {
                 if (visible.value) {
                     val accent by fixture.settings.accentColor.collectAsState(AppAccentColor.DEFAULT)
-                    OpenCodeTheme(darkTheme = amoled, amoledDark = amoled, accentColor = accent) {
+                    val dynamic by fixture.settings.dynamicColor.collectAsState(false)
+                    OpenCodeTheme(darkTheme = amoled, amoledDark = amoled, accentColor = accent, dynamicColor = dynamic) {
                         SettingsScreen(onNavigateBack = {}, viewModel = fixture.viewModel)
                     }
                 }
@@ -84,6 +87,21 @@ class AccentSettingsTest {
             option(R.string.settings_accent_default).assertIsSelected().assertHasClickAction()
             option(R.string.settings_accent_teal).assertIsNotSelected().activate()
             verifyChoice(fixture, accentRow, null, AppAccentColor.TEAL, R.string.settings_accent_teal)
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                runBlocking { fixture.settings.setDynamicColor(true) }
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(accentRow and hasText(label(R.string.settings_dynamic_color_desc)))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                row.assertIsNotEnabled()
+                assertEquals(AppAccentColor.TEAL, runBlocking { fixture.settings.accentColor.first() })
+                runBlocking { fixture.settings.setDynamicColor(false) }
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(accentRow and hasText(label(R.string.settings_accent_teal)))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                row.assertIsEnabled()
+            }
             captureIfRequested(if (amoled) "accent-settings-amoled" else "accent-settings-light")
 
             row.activate()

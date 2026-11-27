@@ -121,8 +121,9 @@ fun OpenCodeTheme(
     accentColor: AppAccentColor = AppAccentColor.DEFAULT,
     content: @Composable () -> Unit
 ) {
+    val usesWallpaper = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val baseColorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        usesWallpaper -> {
             val context = LocalContext.current
             val scheme = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             if (darkTheme && amoledDark) {
@@ -144,7 +145,7 @@ fun OpenCodeTheme(
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
-    val colorScheme = remember(baseColorScheme, accentColor, darkTheme) {
+    val colorScheme = if (usesWallpaper) baseColorScheme else remember(baseColorScheme, accentColor, darkTheme) {
         baseColorScheme.withAccentColor(accentColor, darkTheme)
     }
 

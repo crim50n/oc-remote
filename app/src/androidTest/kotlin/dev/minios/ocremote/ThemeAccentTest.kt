@@ -36,7 +36,7 @@ class ThemeAccentTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 31)
-    fun everyAccentKeepsWallpaperBasedSchemesAndDefaultRestoresTheWallpaperAccent() {
+    fun wallpaperOwnsAllAccentRolesRegardlessOfSavedManualChoice() {
         verifySchemes(dynamic = true)
     }
 
@@ -94,10 +94,14 @@ class ThemeAccentTest {
                 assertEquals(original.active.primary, themed.defaultSwatch)
                 assertEquals(original.dialog, themed.dialog)
                 assertEquals(variant.amoled, themed.amoled)
-                assertEquals(current.primary, themed.currentSwatch)
                 assertEquals(current.primary, themed.textSelectionHandle)
-                if (!dynamic) assertNotEquals(original.active.primary, current.primary)
-                assertTrue(primaryColors.add(current.primary))
+                if (dynamic) {
+                    assertEquals(accentRoles(original.active), accentRoles(current))
+                } else {
+                    assertEquals(current.primary, themed.currentSwatch)
+                    assertNotEquals(original.active.primary, current.primary)
+                    assertTrue(primaryColors.add(current.primary))
+                }
                 assertContrast(current.primary, current.onPrimary)
                 assertContrast(current.primaryContainer, current.onPrimaryContainer)
                 assertContrast(current.primary, current.surface)

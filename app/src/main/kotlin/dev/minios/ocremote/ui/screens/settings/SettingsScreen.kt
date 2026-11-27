@@ -26,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -82,6 +83,7 @@ fun SettingsScreen(
     val currentTheme by viewModel.appTheme.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
     val accentColor by viewModel.accentColor.collectAsState()
+    val usesWallpaper = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val chatFontSize by viewModel.chatFontSize.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
 
@@ -122,7 +124,7 @@ fun SettingsScreen(
     var savingWebOpening by remember { mutableStateOf(false) }
     var webOpeningSaveFailed by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
-    var showAccentDialog by remember { mutableStateOf(false) }
+    var showAccentDialog by remember(usesWallpaper) { mutableStateOf(false) }
     var accentSaveFailed by remember { mutableStateOf(false) }
     var showFontSizeDialog by remember { mutableStateOf(false) }
     var showMessageCountDialog by remember { mutableStateOf(false) }
@@ -363,15 +365,16 @@ fun SettingsScreen(
                 headlineContent = { Text(stringResource(R.string.settings_accent_color)) },
                 supportingContent = {
                     Column {
-                        Text(stringResource(accentColor.labelResource()))
+                        Text(stringResource(if (usesWallpaper) R.string.settings_dynamic_color_desc else accentColor.labelResource()))
                         if (accentSaveFailed) {
                             Text(stringResource(R.string.error_unknown), color = MaterialTheme.colorScheme.error)
                         }
                     }
                 },
                 leadingContent = { Icon(Lucide.Palette, contentDescription = null) },
-                trailingContent = { AccentSwatch(accentColor) },
-                modifier = Modifier.clickable(role = Role.Button) {
+                trailingContent = { AccentSwatch(if (usesWallpaper) AppAccentColor.DEFAULT else accentColor) },
+                modifier = Modifier.alpha(if (usesWallpaper) 0.55f else 1f)
+                    .clickable(enabled = !usesWallpaper, role = Role.Button) {
                     accentSaveFailed = false
                     showAccentDialog = true
                 },
@@ -780,7 +783,7 @@ fun SettingsScreen(
             )
         }
 
-        if (showAccentDialog) {
+        if (showAccentDialog && !usesWallpaper) {
             AccentPickerDialog(
                 currentAccent = accentColor,
                 onAccentSelected = { selected ->
