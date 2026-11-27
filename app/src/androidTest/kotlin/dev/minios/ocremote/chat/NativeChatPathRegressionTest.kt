@@ -1322,7 +1322,10 @@ class NativeChatPathRegressionTest {
             }
             assertTrue("At least one real placeholder must move before reaching its measured bounds", moved)
             checkNotNull(finalPlaceholder) { "Both placeholders must reach the actual bounds before content appears" }
-            repeat(14) { nextFrame() }
+            for (frame in 0 until 32) {
+                if (!measured.isDisplayed()) break
+                nextFrame()
+            }
             measured.assertDoesNotExist()
             message.assertIsDisplayed()
             copy.assertIsDisplayed()

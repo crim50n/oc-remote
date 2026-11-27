@@ -598,7 +598,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
                 it.copy(
                     currentPath = relative,
                     listedDirectoryPath = it.listedDirectoryPath?.takeIf { sameListing },
-                    entries = it.entries.takeIf { sameListing && it.searchQuery.isBlank() }.orEmpty(),
+                    entries = if (sameListing && it.searchQuery.isBlank()) it.entries else emptyList(),
                     preview = null,
                     isLoading = true,
                     error = null,

@@ -2,6 +2,8 @@ package dev.minios.ocremote.ui.screens.chat
 
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -82,10 +84,10 @@ internal fun rememberChatHistoryHandoff(
                 return@LaunchedEffect
             }
             handoff.startMorph(measured)
-            handoff.morph.animateTo(1f, tween(220))
+            handoff.morph.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
             // Commit at least one measured, still-redacted frame before showing any content.
             withFrameNanos { }
-            handoff.reveal.animateTo(1f, tween(150))
+            handoff.reveal.animateTo(1f, tween(300, easing = LinearEasing))
         } finally {
             handoff.finish()
         }
@@ -139,13 +141,13 @@ internal class ChatHistoryHandoff {
                 if (source != null) available.remove(source)
                 add(HistoryPlaceholder(
                     key = key,
-                    from = source?.value ?: target.collapsed(),
+                    from = source?.value ?: target,
                     to = target,
                     fromAlpha = source?.let { pulseAlpha(pulse + it.key * 0.42f) } ?: 0f,
                 ))
             }
             available.forEach { source ->
-                add(HistoryPlaceholder(null, source.value, source.value.collapsed(), pulseAlpha(pulse + source.key * 0.42f)))
+                add(HistoryPlaceholder(null, source.value, source.value, pulseAlpha(pulse + source.key * 0.42f)))
             }
         }
     }
@@ -167,8 +169,6 @@ internal data class HistoryPlaceholder(
 )
 
 private fun pulseAlpha(phase: Float): Float = 0.56f + 0.44f * (1f - cos(phase)) / 2f
-
-private fun Rect.collapsed(): Rect = Rect(center.x, center.y, center.x, center.y)
 
 internal fun LazyListScope.historyItem(
     handoff: ChatHistoryHandoff?,
