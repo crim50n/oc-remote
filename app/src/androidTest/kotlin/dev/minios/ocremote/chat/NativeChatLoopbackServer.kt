@@ -16,6 +16,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -29,6 +30,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class NativeChatLoopbackServer(
     private val json: Json,
     private val modelPickerChecks: Boolean = false,
+    private val offlineTabChecks: Boolean = false,
 ) : Closeable {
     data class Request(val method: String, val uri: URI, val headers: Map<String, String>, val body: String)
 
@@ -57,6 +59,7 @@ internal class NativeChatLoopbackServer(
     private val listener = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${listener.localPort}"
     val port: Int get() = listener.localPort
+    val webPath = "/server/${Base64.getUrlEncoder().withoutPadding().encodeToString(url.toByteArray())}/session/$SESSION_ID"
     val requests = CopyOnWriteArrayList<Request>()
     val historyResponses = CopyOnWriteArrayList<String>()
     val streamOpens = AtomicInteger()
@@ -65,6 +68,7 @@ internal class NativeChatLoopbackServer(
     private val failure = AtomicReference<Throwable?>()
     private val nextRunningStatusHold = AtomicReference<HeldRequest?>()
     private val nextSseOpenHold = AtomicReference<HeldRequest?>()
+    private val nextRootCatalogHold = AtomicReference<HeldRequest?>()
     private val sessionMetadataHold = AtomicReference<HeldRequest?>()
     private val nextHistoryHold = AtomicReference<HeldRequest?>()
     private val nextHistoryStatus = AtomicReference<String?>()
@@ -78,6 +82,7 @@ internal class NativeChatLoopbackServer(
     private var interrupted = false
     private var recovered = false
     private var sequence = 0
+    private var tabSessionJson = SESSION_JSON
     private data class InboxEntry(val id: String, val delivery: String, val payload: JsonObject, val created: Long)
     private val externalInbox = linkedMapOf<String, InboxEntry>()
     val externalQueueMutation = CountDownLatch(1)
@@ -151,6 +156,12 @@ internal class NativeChatLoopbackServer(
         val request = Request(start[0], URI(start[1]), headers, body.toString(Charsets.UTF_8))
         requests += request
 
+        if (offlineTabChecks && request.method == "GET" &&
+            (request.uri.path == webPath || request.uri.path == "/favicon.ico")
+        ) {
+            respond(socket, "200 OK", "<!doctype html><title>Loopback session</title>", "text/html")
+            return
+        }
         if (request.method == "GET" && request.uri.path == "/api/event") {
             nextSseOpenHold.getAndSet(null)?.awaitRelease()
             val opened = Stream(socket)
@@ -182,14 +193,19 @@ internal class NativeChatLoopbackServer(
         if (request.method == "GET") when (request.uri.path) {
             SESSION_PATH -> sessionMetadataHold.get()?.awaitRelease()
             "$SESSION_PATH/message" -> nextHistoryHold.getAndSet(null)?.awaitRelease()
+            "/api/session" -> if (isRootCatalog(request)) nextRootCatalogHold.getAndSet(null)?.awaitRelease()
         }
         if (request.method == "GET" && request.uri.path == "/api/session/active" && response == RUNNING_STATUS) {
             // Capture just before interrupt, but release after it without blocking SSE or other HTTP.
             nextRunningStatusHold.getAndSet(null)?.awaitRelease()
         }
-        val bytes = response.toByteArray(Charsets.UTF_8)
+        respond(socket, status, response)
+    }
+
+    private fun respond(socket: Socket, status: String, body: String, contentType: String = "application/json") {
+        val bytes = body.toByteArray(Charsets.UTF_8)
         socket.getOutputStream().apply {
-            write(("HTTP/1.1 $status\r\nContent-Type: application/json\r\n" +
+            write(("HTTP/1.1 $status\r\nContent-Type: $contentType\r\n" +
                 "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
             write(bytes)
             flush()
@@ -198,10 +214,17 @@ internal class NativeChatLoopbackServer(
 
     private fun route(request: Request): String = when (request.method to request.uri.path) {
         "GET" to "/api/info" -> """{"version":"2.2.5","capabilities":{"persistentPty":false}}"""
-        "GET" to SESSION_PATH -> """{"data":$SESSION_JSON}"""
+        "GET" to "/api/project" -> {
+            check(offlineTabChecks)
+            """[{"id":"fixture-project","canonical":"$DIRECTORY"}]"""
+        }
+        "GET" to SESSION_PATH -> """{"data":$tabSessionJson}"""
         "GET" to "/api/session" -> {
-            check(request.uri.rawQuery.orEmpty().contains("parentID=$SESSION_ID")) { "Expected child-session read" }
-            """{"data":[]}"""
+            if (offlineTabChecks && isRootCatalog(request)) """{"data":[$tabSessionJson]}"""
+            else {
+                check(request.uri.rawQuery.orEmpty().contains("parentID=$SESSION_ID")) { "Expected child-session read" }
+                """{"data":[]}"""
+            }
         }
         "GET" to "$SESSION_PATH/message" -> history().also { historyResponses += it }
         "GET" to "$SESSION_PATH/inbox" -> {
@@ -330,6 +353,23 @@ internal class NativeChatLoopbackServer(
 
     fun holdNextRunningStatus() = hold(nextRunningStatusHold, "Running status")
     fun holdNextSseOpen() = hold(nextSseOpenHold, "SSE open")
+    fun holdNextRootCatalog() = hold(nextRootCatalogHold, "Root session catalog")
+
+    private fun isRootCatalog(request: Request) = "parentID=null" in request.uri.rawQuery.orEmpty().split('&')
+
+    fun renameTabSession(title: String, updatedAt: Long) = synchronized(monitor) {
+        check(offlineTabChecks)
+        val name = JsonPrimitive(title)
+        val session = json.parseToJsonElement(tabSessionJson).jsonObject
+        val time = session.getValue("time").jsonObject
+        check(updatedAt > time.getValue("updated").jsonPrimitive.content.toLong())
+        tabSessionJson = JsonObject(session + mapOf(
+            "title" to name,
+            "time" to JsonObject(time + ("updated" to JsonPrimitive(updatedAt))),
+        )).toString()
+        emit("session.renamed", """{"sessionID":"$SESSION_ID","title":$name}""", timestamp = updatedAt)
+    }
+
     // Foreground history and the background inbox poll both read this endpoint.
     // Hold every matching response so the poll cannot consume the route's delay.
     fun holdSessionMetadata(): HeldRequest =

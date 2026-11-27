@@ -51,7 +51,7 @@ class SessionNotificationIngressTest {
                         profiles
                     },
                     retrySavedServerRead = { retries++ },
-                    onOpen = { opened += it },
+                    onOpen = { target, _ -> opened += target },
                 )
             }
         }

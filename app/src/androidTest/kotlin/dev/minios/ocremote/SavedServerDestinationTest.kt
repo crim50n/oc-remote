@@ -115,7 +115,7 @@ class SavedServerDestinationTest {
             retryRead = { retries.value++ },
             authenticationRequired = ServerConnectionStateRepository().authenticationRequired,
             edit = { error("No authentication rejection") },
-            reconnect = { error("A storage retry is not a network request") },
+            reconnect = { _, _ -> error("A storage retry is not a network request") },
         )
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         lateinit var nav: NavHostController
@@ -158,7 +158,7 @@ class SavedServerDestinationTest {
             retryRead = { error("A connection retry is not a storage read") },
             authenticationRequired = states.authenticationRequired,
             edit = { edited += it },
-            reconnect = { reconnect += it },
+            reconnect = { _, server -> reconnect += server.id },
         )
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         lateinit var nav: NavHostController

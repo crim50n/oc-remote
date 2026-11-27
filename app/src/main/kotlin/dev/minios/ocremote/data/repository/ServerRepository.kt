@@ -426,6 +426,31 @@ class ServerRepository @Inject constructor(
         return result
     }
 
+    /** A Start from a saved tab may only update the exact, still-canonical profile it started. */
+    internal suspend fun updateStartedLocalCredentials(
+        expected: ServerConfig,
+        username: String,
+        password: String?,
+    ): ServerConfig {
+        lateinit var result: ServerConfig
+        dataStore.edit { preferences ->
+            val current = readServers(preferences)
+            val match = current.withIndex().singleOrNull { it.value.id == expected.id }
+                ?: throw StaleServerProfileException()
+            if (!match.value.matchesHealthTarget(expected) ||
+                current.indexOfFirst { !isPortableSyncServerUrl(it.url) } != match.index
+            ) throw StaleServerProfileException()
+            val updated = match.value.copy(username = username, password = password)
+            result = if (match.value.hasSameConnectionIdentity(updated)) match.value else {
+                val profiles = current.toMutableList().apply {
+                    this[match.index] = updated.copy(lastConnected = null, isHealthy = false)
+                }
+                writeServers(preferences, current, profiles)[match.index]
+            }
+        }
+        return result
+    }
+
     internal fun importSyncServersTo(
         preferences: MutablePreferences,
         remote: List<SyncServer>,

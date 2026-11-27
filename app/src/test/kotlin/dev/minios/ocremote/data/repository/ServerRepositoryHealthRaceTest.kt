@@ -58,6 +58,28 @@ class ServerRepositoryHealthRaceTest {
     )
 
     @Test
+    fun `verified runtime credentials update only the exact canonical profile and retain its rename`() = runBlocking {
+        val local = original.copy(url = LocalServerManager.LOCAL_SERVER_URL)
+        withFixture(FixtureResponse(), local) { fixture ->
+            val server = fixture.server
+            val renamed = fixture.repository.updateServer(server.copy(name = "Renamed runtime"), server.localConnectionRevision)
+            val duplicate = fixture.repository.addServer(local.url, password = "other")
+            assertTrue(runCatching {
+                fixture.repository.updateStartedLocalCredentials(duplicate, "opencode", "new")
+            }.exceptionOrNull() is StaleServerProfileException)
+            val updated = fixture.repository.updateStartedLocalCredentials(server, "opencode", "generated")
+            assertEquals(renamed.name, updated.name)
+            assertEquals(server.id, updated.id)
+            assertNotEquals(server.localConnectionRevision, updated.localConnectionRevision)
+            assertEquals(duplicate, fixture.repository.getServer(duplicate.id))
+            assertTrue(runCatching {
+                fixture.repository.updateStartedLocalCredentials(server, "opencode", "stale")
+            }.exceptionOrNull() is StaleServerProfileException)
+            assertEquals(updated, fixture.repository.getServer(server.id))
+        }
+    }
+
+    @Test
     fun `delayed unhealthy response cannot undo newer endpoint or credentials and health`() = runBlocking {
         for (replacement in replacements()) {
             checkReplacementSurvives(replacement, FixtureResponse("""{"healthy":false}"""))

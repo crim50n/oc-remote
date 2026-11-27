@@ -11,10 +11,12 @@ import android.os.Bundle
 import android.os.ResultReceiver
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Button
+import androidx.compose.material3.SnackbarHostState
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -39,6 +41,7 @@ import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure
 import dev.minios.ocremote.service.AndroidServerConnectionCommands
 import dev.minios.ocremote.service.OpenCodeConnectionService
+import dev.minios.ocremote.ui.navigation.savedServerConnect
 import dev.minios.ocremote.ui.screens.home.HOME_TOOLBAR_OVERFLOW_TAG
 import dev.minios.ocremote.ui.screens.home.HomeScreen
 import dev.minios.ocremote.ui.screens.home.HomeViewModel
@@ -86,6 +89,53 @@ class LocalRuntimeHomeNavigationTest {
                 image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
             }
             image.recycle()
+        }
+    }
+
+    @Test fun offlineSavedTabStartsVerifiedRuntimeAndAttachesOnceWithoutHome() {
+        check(android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk"))
+        val fixture = Fixture(compose.activity, allowLegacyActions = true, holdConnectionAdmission = true)
+        val store = ViewModelStore()
+        val profile = fixture.saveSecondProfile(LocalServerManager.LOCAL_SERVER_URL)
+        lateinit var home: HomeViewModel
+        try {
+            compose.runOnIdle { home = fixture.createHome(); store.put("home", home) }
+            compose.setContent {
+                OpenCodeTheme(darkTheme = false) {
+                    val registry = checkNotNull(LocalActivityResultRegistryOwner.current)
+                    CompositionLocalProvider(LocalContext provides fixture, LocalActivityResultRegistryOwner provides registry) {
+                        val nav = rememberNavController()
+                        val snackbar = remember { SnackbarHostState() }
+                        val connect = savedServerConnect(nav, home, fixture.connectionCommands, snackbar)
+                        NavHost(nav, startDestination = "saved-offline-tab") {
+                            composable("saved-offline-tab") { entry ->
+                                Button(onClick = { connect(entry, profile); connect(entry, profile) }) {
+                                    Text(text(R.string.connect))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            compose.onNodeWithText(text(R.string.connect)).assertIsDisplayed()
+            assertEquals(0, fixture.legacyStarts.get())
+            assertTrue(fixture.connectionIntents.isEmpty())
+            compose.onNodeWithText(text(R.string.connect)).performClick()
+            compose.waitUntil(20_000) { fixture.connectionIntents.isNotEmpty() }
+            val command = fixture.connectionIntents.single()
+            assertEquals(OpenCodeConnectionService.ACTION_CONNECT, command.action)
+            assertEquals(profile.id, command.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID))
+            assertNotNull(command.getStringExtra(OpenCodeConnectionService.EXTRA_CONNECTION_REVISION))
+            assertEquals("Readiness must precede attachment", "1.18.4", home.uiState.value.localControl.runningVersion)
+            assertEquals(1, fixture.legacyStarts.get())
+            fixture.acknowledgeConnection(command)
+            compose.waitUntil(5_000) { home.savedLocalConnect.value == null }
+            assertEquals(1, fixture.connectionIntents.size)
+            assertEquals(1, fixture.legacyStarts.get())
+            compose.onNodeWithText(text(R.string.connect)).assertIsDisplayed()
+        } finally {
+            instrumentation.runOnMainSync { store.clear() }
+            fixture.close()
         }
     }
 
@@ -662,14 +712,18 @@ class LocalRuntimeHomeNavigationTest {
             override fun bindService(intent: Intent, connection: ServiceConnection, flags: Int) = false
             override fun unbindService(connection: ServiceConnection) = Unit
         }
-        fun createHome() = HomeViewModel(app, servers, api, manager, settings, logs, updates, events,
-            AndroidServerConnectionCommands(app))
+        val connectionCommands = AndroidServerConnectionCommands(app)
+        fun createHome() = HomeViewModel(app, servers, api, manager, settings, logs, updates, events, connectionCommands)
 
         fun saveSecondProfile(url: String) = runBlocking { servers.addServer(url, username = "second", name = "Second") }
 
         @Suppress("DEPRECATION")
         fun acknowledgeConnection(intent: Intent) =
-            intent.getParcelableExtra<ResultReceiver>(OpenCodeConnectionService.EXTRA_COMMAND_COMPLETED)?.send(0, null)
+            intent.getParcelableExtra<ResultReceiver>(OpenCodeConnectionService.EXTRA_COMMAND_COMPLETED)?.send(
+                if (intent.hasExtra(OpenCodeConnectionService.EXTRA_CONNECTION_REVISION))
+                    OpenCodeConnectionService.RESULT_CONNECTION_ADMITTED else 0,
+                null,
+            )
 
         override fun startForegroundService(service: Intent): ComponentName {
             if (service.component?.className == OpenCodeConnectionService::class.java.name) {

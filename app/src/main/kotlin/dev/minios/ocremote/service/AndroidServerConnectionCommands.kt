@@ -18,18 +18,26 @@ class AndroidServerConnectionCommands @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : ServerConnectionCommands {
     override fun connect(serverId: String, onAdmissionFinished: (() -> Unit)?) =
-        dispatch(OpenCodeConnectionService.ACTION_CONNECT, serverId, onAdmissionFinished)
+        dispatch(OpenCodeConnectionService.ACTION_CONNECT, serverId, onFinished = onAdmissionFinished?.let { { _: Int -> it() } })
+
+    override fun connectRevision(serverId: String, revision: String, onAdmissionFinished: (Boolean) -> Unit) {
+        require(revision.isNotBlank())
+        dispatch(OpenCodeConnectionService.ACTION_CONNECT, serverId, revision) { code ->
+            onAdmissionFinished(code == OpenCodeConnectionService.RESULT_CONNECTION_ADMITTED)
+        }
+    }
 
     override fun disconnect(serverId: String, onProcessed: (() -> Unit)?) =
-        dispatch(OpenCodeConnectionService.ACTION_DISCONNECT, serverId, onProcessed)
+        dispatch(OpenCodeConnectionService.ACTION_DISCONNECT, serverId, onFinished = onProcessed?.let { { _: Int -> it() } })
 
-    private fun dispatch(action: String, serverId: String, onFinished: (() -> Unit)?) {
+    private fun dispatch(action: String, serverId: String, revision: String? = null, onFinished: ((Int) -> Unit)?) {
         require(serverId.isNotBlank())
         val intent = serviceIntent(context).setAction(action)
             .putExtra(OpenCodeConnectionService.EXTRA_SERVER_ID, serverId)
+        if (revision != null) intent.putExtra(OpenCodeConnectionService.EXTRA_CONNECTION_REVISION, revision)
         if (onFinished != null) {
             val completion = object : ResultReceiver(Handler(Looper.getMainLooper())) {
-                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) = onFinished()
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) = onFinished(resultCode)
             }
             intent.putExtra(OpenCodeConnectionService.EXTRA_COMMAND_COMPLETED, completion)
         }

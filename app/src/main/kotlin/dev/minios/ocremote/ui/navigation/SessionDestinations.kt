@@ -12,6 +12,7 @@ import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.voice.VoiceCallPhase
 import dev.minios.ocremote.data.voice.VoiceCallRuntime
 import dev.minios.ocremote.domain.model.Session
+import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.VoiceSessionLaunch
 import dev.minios.ocremote.ui.screens.chat.ChatReadTracking
 import dev.minios.ocremote.ui.screens.chat.ChatRoute
@@ -62,7 +63,7 @@ internal fun NavGraphBuilder.sessionDestinations(
     recovery: SavedServerRecovery,
     isConnected: (String) -> Boolean,
     isConnecting: (String) -> Boolean,
-    connect: (String) -> Unit,
+    connect: (NavBackStackEntry, ServerConfig) -> Unit,
     shares: SharedDraftNavigation,
     settings: SettingsRepository,
     sessions: () -> List<Session>,
@@ -76,13 +77,13 @@ internal fun NavGraphBuilder.sessionDestinations(
     onWebOpeningFailed: () -> Unit,
 ) {
     val back: () -> Unit = { nav.popBackStack() }
-    composable(Screen.CrossServerSessions.route) {
+    composable(Screen.CrossServerSessions.route) { entry ->
         CrossServerSessionsScreen(
             onNavigateBack = back,
             onOpenSession = { item ->
                 nav.navigate(Screen.Chat.createRoute(item.server.id, item.session.id))
             },
-            onConnectServer = { server -> connect(server.id) },
+            onConnectServer = { connect(entry, it) },
         )
     }
 
@@ -102,7 +103,7 @@ internal fun NavGraphBuilder.sessionDestinations(
             serverName = server.displayName,
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),
-            onConnectServer = { connect(server.id) },
+            onConnectServer = { connect(entry, server) },
             initialPath = initialPath,
             onNavigateBack = back,
         )
@@ -113,7 +114,7 @@ internal fun NavGraphBuilder.sessionDestinations(
         SessionListScreen(
             isServerConnected = isConnected(serverId),
             isServerConnecting = isConnecting(serverId),
-            onConnectServer = { connect(serverId) },
+            onConnectServer = { connect(entry, server) },
             onNavigateToChat = { sessionId, openTerminal ->
                 nav.navigate(Screen.Chat.createRoute(serverId, sessionId, openTerminal))
             },
@@ -225,15 +226,15 @@ internal fun NavGraphBuilder.sessionDestinations(
             startInTerminalMode = openTerminal,
             isServerConnected = isConnected(serverId),
             isServerConnecting = isConnecting(serverId),
-            onConnectServer = { connect(serverId) },
+            onConnectServer = { connect(entry, server) },
         )
     }
 
-    serverDestination(Screen.WorkspaceFiles, savedServers, back, recovery) { _, server ->
+    serverDestination(Screen.WorkspaceFiles, savedServers, back, recovery) { entry, server ->
         WorkspaceFilesScreen(
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),
-            onConnectServer = { connect(server.id) },
+            onConnectServer = { connect(entry, server) },
             onNavigateBack = back,
         )
     }

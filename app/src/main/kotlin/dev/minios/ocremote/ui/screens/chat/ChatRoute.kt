@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -41,6 +42,35 @@ internal class ChatReadTracking(
     val isCurrentEntry: () -> Boolean,
     val markRead: suspend (Session) -> Unit,
 )
+
+/** Keep the optional effect in its own restart group, separate from the route's collectors. */
+@Composable
+private fun TrackChatRead(tracking: ChatReadTracking?, ready: Boolean) {
+    if (tracking != null) {
+        // These callbacks read navigation state; they are not composable.
+        val foreground = tracking.isForeground()
+        val entryId = tracking.currentEntryId()
+        LaunchedEffect(foreground, entryId, ready, tracking.session.time) {
+            if (!ready || !tracking.isForeground() || !tracking.isCurrentEntry()) return@LaunchedEffect
+            withFrameNanos { }
+            // Navigation can replace this entry before the outgoing composition is disposed.
+            if (tracking.isForeground() && tracking.isCurrentEntry()) tracking.markRead(tracking.session)
+        }
+    }
+}
+
+private class ChatWebCallback {
+    var open: ((String) -> Unit)? = null
+}
+
+/** Update only after a successful composition; a callback change must not reset the chooser. */
+@Composable
+private fun BindChatWebCallback(callback: ChatWebCallback, onOpen: (String) -> Unit) {
+    SideEffect { callback.open = onOpen }
+    DisposableEffect(callback) {
+        onDispose { callback.open = null }
+    }
+}
 
 /**
  * Binds the saved-server destination's ViewModel to presentation.
@@ -124,30 +154,21 @@ internal fun ChatRoute(
         LaunchedEffect(conversation.sessionTitle) {
             if (conversation.sessionLoaded) viewModel.saveWorkspaceTitle(conversation.sessionTitle)
         }
-        if (readTracking != null) {
-            LaunchedEffect(
-                readTracking.isForeground(), readTracking.currentEntryId(), historyLoaded,
-                conversation.sessionLoaded, conversation.isLoading, conversation.error, historyError, readTracking.session.time,
-                isServerConnected,
-            ) {
-                if (readTracking.isForeground() && readTracking.isCurrentEntry() &&
-                    isServerConnected && historyLoaded && conversation.sessionLoaded &&
-                    !conversation.isLoading && conversation.error == null && historyError == null
-                ) {
-                    withFrameNanos { }
-                    if (readTracking.isForeground() && readTracking.isCurrentEntry()) readTracking.markRead(readTracking.session)
-                }
-            }
-        }
+        TrackChatRead(
+            readTracking,
+            isServerConnected && historyLoaded && conversation.sessionLoaded && !conversation.isLoading &&
+                conversation.error == null && historyError == null,
+        )
 
-        val currentOpenInWebView by rememberUpdatedState(onOpenInWebView)
-        val web = remember(viewModel, context, scope) {
+        val webCallback = remember(viewModel, context, scope) { ChatWebCallback() }
+        BindChatWebCallback(webCallback, onOpenInWebView)
+        val web = remember(webCallback) {
             SessionWebOpeningController(
                 scope = scope,
                 currentTarget = viewModel::currentSessionWebOpeningTarget,
                 readPreference = viewModel::readWebOpeningPreference,
                 savePreference = viewModel::saveWebOpeningPreference,
-                openInApp = { currentOpenInWebView(it.path) },
+                openInApp = { webCallback.open?.invoke(it.path) },
                 openExternal = { context.startActivity(sessionWebBrowserIntent(it)) },
                 onFailure = { notice(context.getString(R.string.web_opening_failed)) },
             )

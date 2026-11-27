@@ -94,6 +94,10 @@ class SessionNotificationActivityTest {
             override fun connect(serverId: String, onAdmissionFinished: (() -> Unit)?) {
                 selectedIds += serverId
             }
+            override fun connectRevision(serverId: String, revision: String, onAdmissionFinished: (Boolean) -> Unit) {
+                selectedIds += serverId
+                onAdmissionFinished(true)
+            }
             override fun disconnect(serverId: String, onProcessed: (() -> Unit)?) =
                 error("Navigation must never disconnect")
         }

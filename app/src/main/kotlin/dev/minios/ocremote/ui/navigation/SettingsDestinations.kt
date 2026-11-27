@@ -1,9 +1,11 @@
 package dev.minios.ocremote.ui.navigation
 
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import dev.minios.ocremote.data.repository.SavedServerRegistry
+import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.screens.about.AboutScreen
 import dev.minios.ocremote.ui.screens.server.ServerMcpScreen
 import dev.minios.ocremote.ui.screens.server.ServerModelFilterScreen
@@ -51,42 +53,42 @@ internal fun NavGraphBuilder.serverSettingsDestinations(
     recovery: SavedServerRecovery,
     isConnected: (String) -> Boolean,
     isConnecting: (String) -> Boolean,
-    connect: (String) -> Unit,
+    connect: (NavBackStackEntry, ServerConfig) -> Unit,
 ) {
     val back: () -> Unit = { nav.popBackStack() }
-    serverDestination(Screen.ServerSettings, servers, back, recovery) { _, server ->
+    serverDestination(Screen.ServerSettings, servers, back, recovery) { entry, server ->
         val id = server.id
         ServerSettingsScreen(
             isServerConnected = isConnected(id),
             isServerConnecting = isConnecting(id),
-            onConnectServer = { connect(id) },
+            onConnectServer = { connect(entry, server) },
             onNavigateBack = back,
             onOpenProviders = { nav.navigate(Screen.ServerProviders.createRoute(id)) },
             onOpenModels = { nav.navigate(Screen.ServerModelFilter.createRoute(id)) },
             onOpenMcp = { nav.navigate(Screen.ServerMcp.createRoute(id)) },
         )
     }
-    serverDestination(Screen.ServerProviders, servers, back, recovery) { _, server ->
+    serverDestination(Screen.ServerProviders, servers, back, recovery) { entry, server ->
         ServerProvidersScreen(
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),
-            onConnectServer = { connect(server.id) },
+            onConnectServer = { connect(entry, server) },
             onNavigateBack = back,
         )
     }
-    serverDestination(Screen.ServerModelFilter, servers, back, recovery) { _, server ->
+    serverDestination(Screen.ServerModelFilter, servers, back, recovery) { entry, server ->
         ServerModelFilterScreen(
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),
-            onConnectServer = { connect(server.id) },
+            onConnectServer = { connect(entry, server) },
             onNavigateBack = back,
         )
     }
-    serverDestination(Screen.ServerMcp, servers, back, recovery) { _, server ->
+    serverDestination(Screen.ServerMcp, servers, back, recovery) { entry, server ->
         ServerMcpScreen(
             isServerConnected = isConnected(server.id),
             isServerConnecting = isConnecting(server.id),
-            onConnectServer = { connect(server.id) },
+            onConnectServer = { connect(entry, server) },
             onNavigateBack = back,
         )
     }

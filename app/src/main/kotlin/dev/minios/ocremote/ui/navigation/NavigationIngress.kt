@@ -14,8 +14,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import dev.minios.ocremote.R
 import dev.minios.ocremote.SessionDeepLink
+import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.logging.AppLogger as Log
+import dev.minios.ocremote.ui.screens.home.usesManagedLocalConnect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -40,7 +42,10 @@ internal class SessionNotificationDelivery {
 }
 
 internal sealed interface SessionNotificationResolution {
-    data class Found(val target: NotificationSessionTarget) : SessionNotificationResolution
+    data class Found(
+        val target: NotificationSessionTarget,
+        val requiresExplicitLocalConnect: Boolean = false,
+    ) : SessionNotificationResolution
     data object Missing : SessionNotificationResolution
     data object ReadUnavailable : SessionNotificationResolution
 }
@@ -54,8 +59,9 @@ internal suspend fun resolveSessionNotification(
         return SessionNotificationResolution.Missing
     }
     return try {
-        if (notificationSessionServer(target, read()) == null) SessionNotificationResolution.Missing
-        else SessionNotificationResolution.Found(target)
+        val server = notificationSessionServer(target, read())
+        if (server == null) SessionNotificationResolution.Missing
+        else SessionNotificationResolution.Found(target, usesManagedLocalConnect(server, DistributionPolicy.LOCAL_RUNTIME))
     } catch (error: IOException) {
         Log.e("NavigationIngress", "Unable to read saved servers for session notification",
             IOException(error.javaClass.simpleName))
@@ -71,7 +77,7 @@ internal fun SessionNotificationIngress(
     isForegroundNow: () -> Boolean,
     read: suspend () -> List<ServerConfig>,
     retrySavedServerRead: () -> Unit,
-    onOpen: (NotificationSessionTarget) -> Unit,
+    onOpen: (NotificationSessionTarget, Boolean) -> Unit,
 ) {
     val pending by deliveries.pending.collectAsState()
     val readRegistry by rememberUpdatedState(read)
@@ -85,7 +91,7 @@ internal fun SessionNotificationIngress(
             if (!isForegroundNow()) return@withContext
             when (result) {
                 is SessionNotificationResolution.Found -> {
-                    if (deliveries.consume(attempt)) open(result.target)
+                    if (deliveries.consume(attempt)) open(result.target, result.requiresExplicitLocalConnect)
                 }
                 SessionNotificationResolution.Missing -> deliveries.consume(attempt)
                 SessionNotificationResolution.ReadUnavailable -> failed = attempt

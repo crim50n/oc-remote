@@ -1,6 +1,8 @@
 package dev.minios.ocremote.ui.navigation
 
 import dev.minios.ocremote.SessionDeepLink
+import dev.minios.ocremote.data.repository.LocalServerManager
+import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -44,6 +46,18 @@ class NavigationIngressTest {
         assertEquals(SessionNotificationResolution.Missing, resolveSessionNotification(link) {
             listOf(target, target.copy(password = "ambiguous"), sibling)
         })
+    }
+
+    @Test
+    fun managedNotificationOpensTheTabButLeavesRuntimeConnectExplicitInFull() = runTest {
+        val savedLocal = target.copy(url = LocalServerManager.LOCAL_SERVER_URL, name = "Renamed runtime")
+        assertEquals(
+            SessionNotificationResolution.Found(
+                NotificationSessionTarget(link.serverId, link.sessionId),
+                requiresExplicitLocalConnect = DistributionPolicy.LOCAL_RUNTIME,
+            ),
+            resolveSessionNotification(link) { listOf(sibling.copy(name = "Local OpenCode"), savedLocal) },
+        )
     }
 
     @Test

@@ -13,6 +13,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServerConnectionCommandsTest {
+    @Test fun revisionBoundConnectSendsNoCredentialsAndReportsAdmission() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val started = mutableListOf<Intent>()
+        val context = object : ContextWrapper(instrumentation.targetContext) {
+            override fun startForegroundService(service: Intent): ComponentName? {
+                started += service
+                return service.component
+            }
+        }
+        val adapter: ServerConnectionCommands = AndroidServerConnectionCommands(context)
+        val admission = mutableListOf<Boolean>()
+        adapter.connectRevision("exact-profile", "opaque-old-revision") { admission += it }
+        adapter.connectRevision("exact-profile", "opaque-current-revision") { admission += it }
+        val id = OpenCodeConnectionService.EXTRA_SERVER_ID
+        val revision = OpenCodeConnectionService.EXTRA_CONNECTION_REVISION
+        val callback = OpenCodeConnectionService.EXTRA_COMMAND_COMPLETED
+        assertEquals(listOf("opaque-old-revision", "opaque-current-revision"), started.map { it.getStringExtra(revision) })
+        started.forEach {
+            assertEquals(setOf(id, revision, callback), it.extras?.keySet())
+            assertEquals("exact-profile", it.getStringExtra(id))
+        }
+        @Suppress("DEPRECATION")
+        fun finish(index: Int, code: Int) = requireNotNull(started[index].getParcelableExtra<ResultReceiver>(callback)).send(code, null)
+
+        finish(0, 0)
+        finish(1, OpenCodeConnectionService.RESULT_CONNECTION_ADMITTED)
+        instrumentation.waitForIdleSync()
+        assertEquals(listOf(false, true), admission)
+    }
+
     @Test fun adapterSendsExactIdAndCompletesOnlyTheAcknowledgedCommand() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val starts = mutableListOf<Intent>()

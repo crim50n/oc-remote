@@ -49,12 +49,14 @@ import dev.minios.ocremote.data.repository.savedProfileRevision
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
+import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.ui.screens.home.HomeScreen
 import dev.minios.ocremote.ui.screens.home.HomeServerForm
 import dev.minios.ocremote.ui.screens.home.HomeViewModel
+import dev.minios.ocremote.ui.screens.home.usesManagedLocalConnect
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppPickerItemShape
@@ -221,14 +223,17 @@ internal fun NavGraph(
     tabsVisibility.targetState = showTabs && sessionFeatures.tabs
     var showClosedTabs by remember { mutableStateOf(false) }
     var pendingTabAction by remember { mutableStateOf<Pair<String, SessionTabAction>?>(null) }
-    fun connectServer(serverId: String) = connectionCommands.connect(serverId)
     val homeViewModel: HomeViewModel = hiltViewModel()
-    val recovery = remember(serverRepository, connectionState, homeViewModel, connectionCommands) {
+    val connectExplicit by rememberUpdatedState(
+        savedServerConnect(navController, homeViewModel, connectionCommands, desktopSnackbar),
+    )
+    val localConnect by homeViewModel.savedLocalConnect.collectAsState()
+    val recovery = remember(serverRepository, connectionState, homeViewModel) {
         SavedServerRecovery(
             retryRead = serverRepository::retrySavedServerRead,
             authenticationRequired = connectionState.authenticationRequired,
             edit = homeViewModel::showEditServerDialog,
-            reconnect = ::connectServer,
+            reconnect = { entry, server -> connectExplicit(entry, server) },
         )
     }
 
@@ -304,7 +309,15 @@ internal fun NavGraph(
         }
     }
     val currentConnectedServerIds by rememberUpdatedState(connectedServerIds)
-    val currentConnectingServerIds by rememberUpdatedState(connectingServerIds)
+    val localConnectingId = localConnect?.takeIf { attempt ->
+        exactNavigationServer(sharePickerServers, attempt.id)?.savedProfileRevision() == attempt
+    }?.id
+    // Service retries alone must not hide Connect for a runtime that might have stopped in Termux.
+    val managedLocalIds = sharePickerServers.filter { usesManagedLocalConnect(it, DistributionPolicy.LOCAL_RUNTIME) }
+        .mapTo(mutableSetOf(), ServerConfig::id)
+    val currentConnectingServerIds by rememberUpdatedState(
+        connectingServerIds - managedLocalIds + listOfNotNull(localConnectingId),
+    )
 
     val currentPage = pageTabForEntry(currentEntry, sharePickerServers, context)
 
@@ -569,9 +582,10 @@ internal fun NavGraph(
         },
         read = { serverRepository.servers.first() },
         retrySavedServerRead = serverRepository::retrySavedServerRead,
-    ) { target ->
+    ) { target, requiresExplicitLocalConnect ->
         // Notification taps always open native chat. The web preference belongs to the chat menu.
-        connectServer(target.serverId)
+        // Avoid an offline SSE retry loop hiding the explicit managed-runtime Connect action.
+        if (!requiresExplicitLocalConnect) connectionCommands.connect(target.serverId)
         navController.leaveChildSessions()
         val route = Screen.Chat.createRoute(target.serverId, target.sessionId)
         val entry = navController.currentBackStackEntry
@@ -758,7 +772,7 @@ internal fun NavGraph(
                         navController, savedServers, recovery,
                         isConnected = { it in currentConnectedServerIds },
                         isConnecting = { it in currentConnectingServerIds },
-                        connect = ::connectServer,
+                        connect = { entry, server -> connectExplicit(entry, server) },
                     )
                     sessionDestinations(
                         nav = navController,
@@ -766,7 +780,7 @@ internal fun NavGraph(
                         recovery = recovery,
                         isConnected = { it in currentConnectedServerIds },
                         isConnecting = { it in currentConnectingServerIds },
-                        connect = ::connectServer,
+                        connect = { entry, server -> connectExplicit(entry, server) },
                         shares = shares,
                         settings = settingsRepository,
                         sessions = { sharePickerSessions },

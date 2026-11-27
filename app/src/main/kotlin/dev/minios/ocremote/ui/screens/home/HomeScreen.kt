@@ -49,8 +49,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.core.content.ContextCompat
 import dev.minios.ocremote.R
-import dev.minios.ocremote.data.repository.LocalServerManager
-import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.screens.settings.LocalServerLaunchOptionsDialog
 import dev.minios.ocremote.ui.theme.StatusConnected
@@ -140,10 +138,9 @@ fun HomeScreen(
     val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
     val clipboardManager = LocalClipboardManager.current
     val launchInstaller = rememberUpdateInstallLauncher(viewModel::installerLaunched)
-    val localServerUrl = remember { normalizeServerUrl(LocalServerManager.LOCAL_SERVER_URL) }
-    val localServer = uiState.servers.firstOrNull { normalizeServerUrl(it.url) == localServerUrl }
+    val localServer = uiState.servers.firstOrNull(::isManagedLocalEndpoint)
     val remoteServers = uiState.servers.filterNot {
-        dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME && normalizeServerUrl(it.url) == localServerUrl
+        usesManagedLocalConnect(it, dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME)
     }
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
@@ -245,7 +242,7 @@ fun HomeScreen(
         if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
         val permissionState = ContextCompat.checkSelfPermission(
             context,
-            "com.termux.permission.RUN_COMMAND",
+            LOCAL_RUNTIME_RUN_COMMAND_PERMISSION,
         )
         if (permissionState == PackageManager.PERMISSION_GRANTED) {
             viewModel.startLocalServer(context)
@@ -253,16 +250,16 @@ fun HomeScreen(
         }
 
         pendingLocalStart = true
-        runCommandPermissionLauncher?.launch("com.termux.permission.RUN_COMMAND")
+        runCommandPermissionLauncher?.launch(LOCAL_RUNTIME_RUN_COMMAND_PERMISSION)
     }
 
     fun requestLocalControl(action: () -> Unit) {
         if (!dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME) return
-        if (ContextCompat.checkSelfPermission(context, "com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED) {
+        if (ContextCompat.checkSelfPermission(context, LOCAL_RUNTIME_RUN_COMMAND_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
             action()
         } else {
             pendingLocalControl = action
-            runCommandPermissionLauncher?.launch("com.termux.permission.RUN_COMMAND")
+            runCommandPermissionLauncher?.launch(LOCAL_RUNTIME_RUN_COMMAND_PERMISSION)
         }
     }
 

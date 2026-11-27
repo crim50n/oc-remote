@@ -182,6 +182,7 @@ class OpenCodeConnectionService : Service() {
     private val timeoutPreferences by lazy { getSharedPreferences("connection_lifecycle", Context.MODE_PRIVATE) }
     private val configurationsReady = kotlinx.coroutines.CompletableDeferred<Unit>()
     private var acceptedConfigurations: Map<String, ServerConfig> = emptyMap()
+    private val acceptedConnectionRevisions = MutableStateFlow<Map<String, String?>>(emptyMap())
     private val foregroundStarts by lazy {
         ForegroundConnectionStarts(serviceScope, this,
             acknowledge = ::ensureForegroundStarted,
@@ -330,6 +331,7 @@ class OpenCodeConnectionService : Service() {
                             dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.clearForServer(state.config.id)
                         }
                     }
+                    acceptedConnectionRevisions.value = acceptedConfigurations.mapValues { it.value.localConnectionRevision }
                 }
                 configurationsReady.complete(Unit)
             }
@@ -372,13 +374,26 @@ class OpenCodeConnectionService : Service() {
                 completion?.send(0, null)
             }
             ACTION_CONNECT -> {
+                val revision = intent?.getStringExtra(EXTRA_CONNECTION_REVISION)
                 // A user-initiated connection can wake a registry observer that failed to read
                 // its first snapshot while another observer was able to display the Home list.
                 if (!configurationsReady.isCompleted) serverRepository.retrySavedServerRead()
-                foregroundStarts.startSaved(serverId.orEmpty(), onFinished = { completion?.send(0, null) }) { id ->
+                foregroundStarts.startSaved(serverId.orEmpty(), onFinished = {
+                    val admitted = revision != null && serverId != null && synchronized(this) {
+                        connections[serverId]?.config?.localConnectionRevision == revision
+                    }
+                    completion?.send(if (admitted) RESULT_CONNECTION_ADMITTED else 0, null)
+                }) { id ->
                     // Read DataStore again for a warm service; the in-memory collector may still have
                     // an old configuration. Admission also checks the snapshot under the service lock.
-                    exactSavedConnectionById(id, serverRepository.servers.first())
+                    val saved = exactSavedConnectionById(id, serverRepository.servers.first())
+                    if (revision == null) saved else if (saved?.localConnectionRevision != revision) null else {
+                        // An explicit local Start can just have committed generated V2 credentials.
+                        // Wait for the service observer to process that revision before admission.
+                        acceptedConnectionRevisions.first { it[id] == revision }
+                        exactSavedConnectionById(id, serverRepository.servers.first())
+                            ?.takeIf { it.localConnectionRevision == revision }
+                    }
                 }
             }
             // A restart without a command lets auto-connect settle before removing an orphan FGS.
@@ -565,6 +580,13 @@ class OpenCodeConnectionService : Service() {
     fun isConnected(serverId: String): Boolean {
         return connections[serverId]?.sseJob?.isActive == true
     }
+
+    /** Includes a connecting stream, but never one owned by a retired saved revision. */
+    internal fun hasActiveStreamFor(profile: ServerConfig): Boolean =
+        connections[profile.id]?.let { state ->
+            !state.sseJob.isCompleted && state.config.localConnectionRevision == profile.localConnectionRevision &&
+                state.conn == ServerConnection.from(profile.url, profile.username, profile.password)
+        } == true
 
     // ============ WakeLock ============
 
@@ -1036,6 +1058,8 @@ class OpenCodeConnectionService : Service() {
         const val EXTRA_SERVER_ID = "server_id"
         const val EXTRA_SESSION_ID = "sessionId"
         internal const val EXTRA_COMMAND_COMPLETED = "connection_admission_completed"
+        internal const val EXTRA_CONNECTION_REVISION = "expected_connection_revision"
+        internal const val RESULT_CONNECTION_ADMITTED = 1
 
         internal fun sessionNotificationIntent(context: Context, serverId: String, sessionId: String?): Intent =
             Intent(context, MainActivity::class.java).apply {

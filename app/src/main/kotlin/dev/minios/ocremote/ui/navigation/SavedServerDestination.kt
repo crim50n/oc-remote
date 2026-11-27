@@ -58,7 +58,7 @@ internal class SavedServerRecovery(
     val retryRead: () -> Unit,
     val authenticationRequired: StateFlow<Set<ServerProfileRevision>>,
     val edit: (ServerConfig) -> Unit,
-    val reconnect: (String) -> Unit,
+    val reconnect: (NavBackStackEntry, ServerConfig) -> Unit,
 )
 
 @Composable
@@ -161,7 +161,7 @@ internal fun NavGraphBuilder.serverDestination(
                         R.string.home_server_auth_failed,
                         onBack,
                         onEdit = { recovery.edit(current.server) },
-                        onRetry = { recovery.reconnect(current.server.id) },
+                        onRetry = { recovery.reconnect(entry, current.server) },
                     )
                 } else {
                     val store = current.store
