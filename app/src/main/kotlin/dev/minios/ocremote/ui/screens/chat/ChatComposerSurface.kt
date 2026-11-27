@@ -226,12 +226,19 @@ internal fun ChatBottomPanel(
     elevated: Boolean,
     backgroundModifier: Modifier,
     modifier: Modifier = Modifier,
+    persistentBottomPadding: Dp = 0.dp,
+    persistentContent: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     // Elevation lives outside the collapse clip; its outline follows the remaining visible height.
     val shadowVisibility = if (elevated) 1f - collapse.coerceIn(0f, 1f) else 0f
-    Box(modifier.chatPanelShadow(top = false, visibility = shadowVisibility)) {
-        CollapsingChatPanel(collapse, top = false, backgroundModifier = backgroundModifier, content = content)
+    Column(
+        modifier.chatPanelShadow(top = false, visibility = shadowVisibility)
+            .then(backgroundModifier)
+            .padding(bottom = persistentBottomPadding),
+    ) {
+        persistentContent()
+        CollapsingChatPanel(collapse, top = false, content = content)
     }
 }
 

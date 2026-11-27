@@ -1231,60 +1231,25 @@ internal fun ChatScreen(
             }
         },
         bottomBar = {
-            Column {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
             val inputWidth = if (showDockedTerminal) (maxWidth - TerminalDividerWidth).coerceAtLeast(0.dp) * (1f - terminalPaneFraction) else maxWidth
-            Box(Modifier.width(inputWidth)) {
-            Column {
-                val showRootComposer = !isTerminalMode && uiState.sessionLoaded && uiState.parentSessionId == null
-                val runningTool = uiState.messages.any { message ->
-                    message.parts.any { it is Part.Tool && it.state is ToolState.Running }
-                }
-                val foregroundActivity = isBusy || runningTool
-                val activity = composerActivity(uiState.sessionLoaded, isTerminalMode, foregroundActivity,
-                    uiState.activeBackgroundSubagentCount)
-                val showCommandActivity = showBackgroundCommandActivity(
-                    uiState.sessionLoaded, isTerminalMode, foregroundActivity, backgroundCommands,
-                )
-                val foregroundStatus: @Composable () -> Unit = {
-                    if (activity == ComposerActivity.FOREGROUND) {
-                        val retry = uiState.sessionStatus as? SessionStatus.Retry
-                        if (retry != null) RetryStatusBanner(retry) else SessionActivityRow(uiState.messages)
-                    }
-                }
-                val backgroundBadges: @Composable () -> Unit = {
-                    if (activity == ComposerActivity.BACKGROUND || showCommandActivity) {
-                        BackgroundWorkActivityRow(
-                            if (activity == ComposerActivity.BACKGROUND) uiState.activeBackgroundSubagentCount else 0,
-                            backgroundCommands, backgroundCommandStrings, showCommandActivity, dialogs.backgroundCommands::open,
-                            onOpenAgents = { showBackgroundAgents = true },
-                        )
-                    }
-                }
-                if (!showRootComposer && (activity != ComposerActivity.HIDDEN || showCommandActivity)) {
-                    val density = LocalDensity.current
-                    val bottomInset = WindowInsets.navigationBars.getBottom(density)
-                    Column(Modifier.then(acrylicModifier).then(chatWidthModifier).padding(
-                        bottom = with(density) { (bottomInset * panelCollapse).toDp() },
-                    )) {
-                        foregroundStatus()
-                        backgroundBadges()
-                    }
-                }
-            ChatBottomPanel(
+            ChatSessionBottomBar(
+                conversation = uiState,
+                terminalMode = isTerminalMode,
                 collapse = panelCollapse,
-                elevated = showRootComposer,
-                backgroundModifier = if (!isTerminalMode) acrylicModifier else Modifier,
-            ) {
+                commands = backgroundCommands,
+                commandStrings = backgroundCommandStrings,
+                onOpenCommands = dialogs.backgroundCommands::open,
+                onOpenAgents = { showBackgroundAgents = true },
+                backgroundModifier = acrylicModifier,
+                chatWidthModifier = chatWidthModifier,
+                modifier = Modifier.width(inputWidth),
+            ) { working ->
             val modelLabel = if (uiState.selectedModelId != null && uiState.providers.isNotEmpty()) {
                 val provider = uiState.providers.find { it.id == uiState.selectedProviderId }
                 val model = provider?.models?.get(uiState.selectedModelId)
                 model?.name ?: uiState.selectedModelId ?: ""
             } else if (uiState.providers.isNotEmpty()) stringResource(R.string.chat_select_model) else ""
-            if (showRootComposer) {
-            Column(chatWidthModifier) {
-                backgroundBadges()
-            ComposerStatusFrame(status = foregroundStatus.takeIf { activity == ComposerActivity.FOREGROUND }) {
             Column(Modifier.hideInAppScreenshots()) {
             UncertainPromptBar(state.composer.uncertainPrompts, composer.copyPending, composer.dismissPending)
             val renderedDraftRevision = composerDraftRevision
@@ -1424,7 +1389,7 @@ internal fun ChatScreen(
                 },
                 onStop = composer.stop,
                 isSending = uiState.isSending,
-                isBusy = isWorkingSessionStatus(uiState.sessionStatus) || runningTool,
+                isBusy = working,
                 attachments = attachments.items,
                 onAttach = { showAttachmentOptions = true },
                 onPasteImage = attachments.receivePastedImage,
@@ -1529,12 +1494,6 @@ internal fun ChatScreen(
             }
             }
             }
-            }
-            }
-            }
-            }
-            }
-        }
         }
     ) { padding ->
         Row(Modifier.fillMaxSize().onSizeChanged { workspaceWidthPx = it.width.coerceAtLeast(1) }) {
@@ -3116,6 +3075,96 @@ private fun PermissionActionLabel(label: String) {
 
 internal fun isWorkingSessionStatus(status: SessionStatus): Boolean =
     status is SessionStatus.Busy || status is SessionStatus.Retry
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChatSessionBottomBar(
+    conversation: ChatUiState,
+    terminalMode: Boolean,
+    collapse: Float,
+    commands: BackgroundCommandsState,
+    commandStrings: BackgroundCommandsStrings,
+    onOpenCommands: () -> Unit,
+    onOpenAgents: () -> Unit,
+    backgroundModifier: Modifier,
+    chatWidthModifier: Modifier,
+    modifier: Modifier = Modifier,
+    composer: @Composable (working: Boolean) -> Unit,
+) {
+    if (terminalMode || !conversation.sessionLoaded) return
+    val showComposer = conversation.parentSessionId == null
+    val runningTool = remember(conversation.messages) {
+        conversation.messages.any { message ->
+            message.parts.any { it is Part.Tool && it.state is ToolState.Running }
+        }
+    }
+    val working = isWorkingSessionStatus(conversation.sessionStatus) || runningTool
+    val activity = composerActivity(conversation.sessionLoaded, terminalMode, working,
+        conversation.activeBackgroundSubagentCount)
+    val foreground = activity == ComposerActivity.FOREGROUND
+    val reading = collapse.coerceIn(0f, 1f)
+    // Keep the expanded foreground priority, but reveal concurrent work as the composer recedes.
+    val subagents = if (activity == ComposerActivity.BACKGROUND || (foreground && reading > 0f)) {
+        conversation.activeBackgroundSubagentCount
+    } else 0
+    val showCommands = showBackgroundCommandActivity(
+        conversation.sessionLoaded, terminalMode, foreground && reading == 0f, commands,
+    )
+    val showBadges = subagents > 0 || showCommands
+    if (!showComposer && !foreground && !showBadges) return
+
+    val density = LocalDensity.current
+    val navigationBars = WindowInsets.navigationBarsIgnoringVisibility
+    val horizontalInsets = navigationBars.only(WindowInsetsSides.Horizontal)
+    // Transfer the disappearing composer's share of the inset to the persistent activity.
+    // The safe space stays stable when immersive mode hides or transiently shows navigation.
+    val insetFraction = if (showComposer) reading else 1f
+    val bottomInset = with(density) { (navigationBars.getBottom(this) * insetFraction).toDp() }
+    Column(modifier) {
+        if (showBadges) {
+            // Measure the floating row for Scaffold's history padding, but give it no background
+            // or touch handler. Only the chips intercept touches over the conversation.
+            Box(Modifier.zIndex(1f)) {
+                CollapsingChatPanel(if (foreground) 1f - reading else 0f, top = false) {
+                    Box(chatWidthModifier.windowInsetsPadding(horizontalInsets)) {
+                        BackgroundWorkActivityRow(
+                            subagents, commands, commandStrings, showCommands, onOpenCommands, onOpenAgents,
+                        )
+                    }
+                }
+            }
+        }
+        if (showComposer || foreground) {
+            ChatBottomPanel(
+                collapse = reading,
+                elevated = showComposer,
+                backgroundModifier = backgroundModifier,
+                persistentBottomPadding = if (foreground) bottomInset else 0.dp,
+                persistentContent = {
+                    if (foreground) {
+                        Column(chatWidthModifier.windowInsetsPadding(horizontalInsets)) {
+                            val foregroundStatus: @Composable () -> Unit = {
+                                val retry = conversation.sessionStatus as? SessionStatus.Retry
+                                if (retry != null) RetryStatusBanner(retry) else SessionActivityRow(conversation.messages)
+                            }
+                            if (showComposer) ComposerStatusFrame(status = foregroundStatus) {}
+                            else foregroundStatus()
+                        }
+                    }
+                },
+            ) {
+                if (showComposer) {
+                    Column(chatWidthModifier) {
+                        // In idle/background-only chat the reserve still belongs to the composer.
+                        if (!foreground) ComposerStatusFrame(status = null) {}
+                        composer(working)
+                    }
+                }
+            }
+        }
+        if (showBadges && !foreground) Spacer(Modifier.height(bottomInset))
+    }
+}
 
 internal fun retryDelaySeconds(nextAtMillis: Long, nowMillis: Long): Long =
     ((nextAtMillis - nowMillis).coerceAtLeast(0) + 999) / 1_000
