@@ -1150,6 +1150,7 @@ class NativeChatPathRegressionTest {
                         compose.onNodeWithTag("chat-title-skeleton").assertIsDisplayed()
                         val bubbles = compose.onAllNodesWithTag("chat-history-skeleton-bubble")
                         val bubbleCount = bubbles.fetchSemanticsNodes().size
+                        val beforeBannerRemoval = bubbles.fetchSemanticsNodes().map { it.boundsInRoot }
                         assertTrue("The connecting viewport should show several placeholders", bubbleCount >= 3)
                         val viewport = compose.onNodeWithTag("chat-history-skeleton-bubbles").getUnclippedBoundsInRoot()
                         val lastBubble = bubbles[bubbleCount - 1].getUnclippedBoundsInRoot()
@@ -1164,6 +1165,12 @@ class NativeChatPathRegressionTest {
                         awaitRequest("cold session metadata", metadata)
                         skeleton.assertIsDisplayed()
                         assertColdHistoryLoadingStatus()
+                        val afterBannerRemoval = bubbles.fetchSemanticsNodes().map { it.boundsInRoot }
+                        assertEquals(beforeBannerRemoval.size, afterBannerRemoval.size)
+                        assertTrue("Removing the connection banner must not move the cold skeleton",
+                            beforeBannerRemoval.zip(afterBannerRemoval).all { (before, after) ->
+                                historyBoundsNear(before, after)
+                            })
                         offline.assertDoesNotExist()
                         refresh.assertDoesNotExist()
                         assertEquals("Metadata must precede history", 0, primary.historyReads())

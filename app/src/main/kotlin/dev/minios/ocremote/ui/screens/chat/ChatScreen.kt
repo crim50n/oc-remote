@@ -13,6 +13,7 @@ import dev.minios.ocremote.ui.screens.server.hideInAppScreenshots
 import dev.minios.ocremote.ui.components.undoIcon
 
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -376,6 +377,17 @@ internal fun ChatScreen(
     }
     val showHistoryOverlay = showColdHistory && (showHistorySkeleton ||
         (chatHistoryHandoff.armed && haveDrawnSkeleton && (connecting || isServerConnected)))
+    // Detach banner controls as soon as the connection opens, but keep the measured
+    // toolbar inset while the cold skeleton is on screen. Reclaim it before settling
+    // the real message anchor, never in the middle of the text dissolve.
+    var bannerHeightPx by remember(state.workspaceKey, desktopTabsVisible) { mutableIntStateOf(0) }
+    val keepBannerSpace = !isServerConnected || (showHistoryOverlay && !historyLoaded)
+    val bannerSpace by animateFloatAsState(
+        targetValue = if (keepBannerSpace) 1f else 0f,
+        animationSpec = tween(300),
+        label = "chat banner inset",
+    )
+    val bannerInset = with(LocalDensity.current) { (bannerHeightPx * bannerSpace).toDp() }
     PrepareChatHistoryHandoff(
         handoff = chatHistoryHandoff,
         workspaceKey = state.workspaceKey,
@@ -1103,10 +1115,10 @@ internal fun ChatScreen(
                         ServerConnectionBanner(
                             connecting = isServerConnecting,
                             onConnect = onConnectServer,
-                            modifier = acrylicModifier,
+                            modifier = acrylicModifier.onSizeChanged { bannerHeightPx = it.height },
                             containerColor = Color.Transparent,
                         )
-                    }
+                    } else if (bannerInset > 0.dp) Spacer(Modifier.height(bannerInset))
                 }
             } else Box {
             CollapsingChatPanel(
@@ -1211,9 +1223,10 @@ internal fun ChatScreen(
                     ServerConnectionBanner(
                         connecting = isServerConnecting,
                         onConnect = onConnectServer,
+                        modifier = Modifier.onSizeChanged { bannerHeightPx = it.height },
                         containerColor = Color.Transparent,
                     )
-                }
+                } else if (bannerInset > 0.dp) Spacer(Modifier.height(bannerInset))
             }
             }
             }
@@ -1536,7 +1549,8 @@ internal fun ChatScreen(
             RunChatHistoryHandoff(
                 handoff = chatHistoryHandoff,
                 active = historyReveal != null,
-                anchorReady = if (state.restoredView?.following == false) viewRestored else initialScrollDone,
+                anchorReady = (bannerHeightPx == 0 || (!keepBannerSpace && bannerSpace == 0f)) &&
+                    (if (state.restoredView?.following == false) viewRestored else initialScrollDone),
                 following = state.restoredView?.following != false,
                 conversation = uiState,
                 historyLoaded = historyLoaded,
