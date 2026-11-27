@@ -164,7 +164,13 @@ internal class NativeChatLoopbackServer(
                 else -> null
             }
             if (title != null) {
-                respond(socket, "200 OK", "<!doctype html><title>$title</title>", "text/html")
+                try {
+                    respond(socket, "200 OK", "<!doctype html><title>$title</title>", "text/html")
+                } catch (error: java.net.SocketException) {
+                    // Chromium may abandon a document or favicon during navigation. The tab test
+                    // separately requires the real session document to finish loading.
+                    if (error.message != "Broken pipe" && error.message != "Connection reset by peer") throw error
+                }
                 return
             }
         }
