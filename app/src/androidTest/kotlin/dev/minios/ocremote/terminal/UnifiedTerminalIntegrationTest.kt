@@ -61,7 +61,9 @@ class UnifiedTerminalIntegrationTest {
     private fun action(id: Int) { overflow(); compose.onNodeWithText(label(id)).performScrollTo().performClick(); compose.waitForIdle() }
     private fun await(predicate: () -> Boolean) = compose.waitUntil(15_000, predicate)
     private fun screenshot(name: String) {
-        val directory = File(compose.activity.getExternalFilesDir(null), "unified-terminal-validation").apply { check(mkdirs() || isDirectory) }
+        val base = if (InstrumentationRegistry.getArguments().getString("captureFollowupUi") == "true")
+            compose.activity.cacheDir else compose.activity.getExternalFilesDir(null)
+        val directory = File(base, "unified-terminal-validation").apply { check(mkdirs() || isDirectory) }
         File(directory, "$name.png").outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 

@@ -5,7 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.test.espresso.Espresso
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.VoiceApprovalRequest
 import dev.minios.ocremote.ui.screens.server.VoiceApprovalDialog
@@ -53,7 +53,8 @@ class VoiceApprovalDialogTest {
         compose.onNodeWithText(label(R.string.voice_interrupt_warning)).assertIsDisplayed()
         compose.onNodeWithText(label(R.string.side_question_session, request.sessionId)).assertExists()
         compose.onNodeWithTag("voiceApprovalConfirm").assert(hasText(label(R.string.chat_abort)))
-        Espresso.pressBack()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
         compose.onNodeWithTag("voiceUserApprovalDialog").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(false), decisions) }
     }

@@ -122,11 +122,11 @@ class VoiceOptionsSetupUiTest {
 
 /** Full native window capture with a finite deadline; never opens a call or requests permission. */
 internal fun captureVoiceLive11UiScreenshot(compose: ComposeTestRule, name: String) {
+    compose.waitForIdle()
     val worker = Executors.newSingleThreadExecutor { task ->
         Thread(task, "voice-live11-ui-capture").apply { isDaemon = true }
     }
     val capture = worker.submit(Callable {
-        compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         try {
