@@ -3,8 +3,29 @@ package dev.minios.ocremote.ui.screens.chat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertTrue
 
 class ChatApproximateLocationTest {
+    @Test
+    fun slowProviderDoesNotBlockTheOtherAndIsCancelledAfterSuccess() = runTest {
+        var cancelled = false
+        val result = firstChatCoordinates(listOf("slow", "ready")) {
+            if (it == "slow") try { awaitCancellation() } finally { cancelled = true }
+            else "1.23, 4.56"
+        }
+        assertEquals("1.23, 4.56", result)
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun cachedCoordinatesAreRoundedAndMustBeRecent() {
+        assertEquals("1.23, 4.56", recentChatCoordinates(1.234, 4.561, 59_000_000_000))
+        assertNull(recentChatCoordinates(1.234, 4.561, 61_000_000_000))
+        assertNull(recentChatCoordinates(1.234, 4.561, -1))
+    }
+
     @Test
     fun roundsBeforePuttingCoordinatesInDraft() {
         assertEquals("37.42, -122.08", formatChatApproximateCoordinates(37.4219983, -122.084))
