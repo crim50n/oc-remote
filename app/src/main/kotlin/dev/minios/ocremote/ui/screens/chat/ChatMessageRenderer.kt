@@ -169,6 +169,8 @@ internal fun ChatMessageBubble(
     inboxWorking: Boolean,
     inboxConnected: Boolean,
     onInboxAction: (PendingInboxDelivery, Boolean) -> Unit,
+    historyHandoff: ChatHistoryHandoff? = null,
+    historyKey: String? = null,
 ) {
     val chatMessage = chatMessages.last()
     val isUser = chatMessage.isUser
@@ -434,7 +436,7 @@ internal fun ChatMessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = alignment
     ) {
-        bubbleContent(Modifier)
+        ChatHistoryField(historyHandoff, historyKey, userBubble = isUser) { bubbleContent(Modifier) }
     }
 }
 

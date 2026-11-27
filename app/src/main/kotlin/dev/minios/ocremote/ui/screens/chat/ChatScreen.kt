@@ -51,8 +51,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.focus.FocusRequester
@@ -82,7 +80,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -107,6 +104,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import dev.minios.ocremote.data.repository.ChatViewSnapshot
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import dev.minios.ocremote.BuildConfig
@@ -335,12 +333,14 @@ internal fun ChatScreen(
     isServerConnecting: Boolean,
     onConnectServer: () -> Unit,
 ) {
+    val chatHistoryHandoff = rememberChatHistoryHandoff(state.workspaceKey)
     val uiState = state.conversation
+    val timeline = chatHistoryHandoff.frozen?.conversation ?: uiState
     val backgroundCommands = state.dialogs.backgroundCommands
     val menuCapabilities = state.dialogs.menu
     val additionalApiFeatures = state.additionalApiFeatures
     val historyLoaded = state.historyLoaded
-    val chatTurns = remember(uiState.messages) { groupChatTurns(uiState.messages) }
+    val chatTurns = remember(timeline.messages) { groupChatTurns(timeline.messages) }
     val hasHistoryError = state.historyError != null || uiState.error != null
     val coldHistory = state.sessionId.isNotBlank() && uiState.messages.isEmpty() && !historyLoaded
     val loadingHistory = isServerConnected && uiState.isLoading && state.historyError == null
@@ -368,6 +368,23 @@ internal fun ChatScreen(
     var showSubagentContextDetails by remember { mutableStateOf(false) }
     var showBackgroundAgents by remember(state.workspaceKey) { mutableStateOf(false) }
     var isTerminalMode by rememberSaveable { mutableStateOf(startInTerminalMode || state.restoredView?.terminal == true) }
+    val emptyHistoryResolved = historyLoaded && !uiState.isLoading && uiState.messages.isEmpty()
+    val showColdHistory = !isTerminalMode && !hasHistoryError && !emptyHistoryResolved
+    val haveDrawnSkeleton = chatHistoryHandoff.sourceGeometry != null
+    val historyReveal = chatHistoryHandoff.takeIf {
+        showColdHistory && isServerConnected && it.armed && haveDrawnSkeleton && uiState.messages.isNotEmpty()
+    }
+    val showHistoryOverlay = showColdHistory && (showHistorySkeleton ||
+        (chatHistoryHandoff.armed && haveDrawnSkeleton && (connecting || isServerConnected)))
+    PrepareChatHistoryHandoff(
+        handoff = chatHistoryHandoff,
+        workspaceKey = state.workspaceKey,
+        showGeneric = showColdHistory && showHistorySkeleton,
+        hasMessages = uiState.messages.isNotEmpty(),
+        historyLoaded = emptyHistoryResolved,
+        abandon = !showColdHistory || (!isServerConnected && !connecting),
+    )
+    val skeletonPhase = rememberActivityPhase((showHistoryOverlay && chatHistoryHandoff.frozen == null) || showTitleSkeleton)
     var terminalDocked by rememberSaveable { mutableStateOf(state.restoredView?.terminalDocked ?: false) }
     var terminalPaneFraction by rememberSaveable { mutableFloatStateOf((state.restoredView?.terminalPaneFraction ?: 0.45f).coerceIn(0.25f, 0.65f)) }
     var terminalInputFocused by remember { mutableStateOf(false) }
@@ -468,7 +485,8 @@ internal fun ChatScreen(
         }
     }
     val readingBlocked = tabsOverlayVisible || imeVisible || touchExploration || isTerminalMode || showModelPicker || showMenu || showSessionCapabilities || showRenameDialog ||
-        showAttachmentOptions || showGuiPrototype || uiState.pendingInteractions.isNotEmpty() || !isServerConnected || !uiState.sessionLoaded
+        showAttachmentOptions || showGuiPrototype || uiState.pendingInteractions.isNotEmpty() || !isServerConnected ||
+        !uiState.sessionLoaded || historyReveal != null
     val panelCollapse = if (readingBlocked) 0f else readingProgress
     val topPanelCollapse by androidx.compose.animation.core.animateFloatAsState(
         targetValue = panelCollapse,
@@ -531,8 +549,8 @@ internal fun ChatScreen(
     val confirmedFilePaths = state.composer.confirmedFilePaths
     val latestConfirmedFilePaths by rememberUpdatedState(confirmedFilePaths)
     val latestHaptics by rememberUpdatedState(preferences.haptics)
-    val chatWidthModifier = if (desktopTabsVisible && preferences.desktopFullWidth) Modifier.fillMaxWidth()
-        else Modifier.readableContentWidth(960.dp)
+    val chatWidthLimit = 960.dp.takeUnless { desktopTabsVisible && preferences.desktopFullWidth }
+    val chatWidthModifier = chatWidthLimit?.let { Modifier.readableContentWidth(it) } ?: Modifier.fillMaxWidth()
     val terminalVersion = state.terminal.version
     val terminalConnected = state.terminal.connected
     val terminalTabs = state.terminal.tabs
@@ -873,7 +891,8 @@ internal fun ChatScreen(
     }
 
     // When user touches the list, disable auto-scroll; re-enable when they reach the bottom
-    LaunchedEffect(listState.isScrollInProgress, isAtBottom) {
+    LaunchedEffect(listState.isScrollInProgress, isAtBottom, historyReveal) {
+        if (historyReveal != null) return@LaunchedEffect
         if (listState.isScrollInProgress) {
             // User is actively dragging/flinging — disable auto-scroll
             autoScrollEnabled = false
@@ -904,37 +923,35 @@ internal fun ChatScreen(
     val pendingInteractions = uiState.pendingInteractions
     val pendingCount = pendingInteractions.size
     val isBusy = isWorkingSessionStatus(uiState.sessionStatus)
-    LaunchedEffect(messageCount, lastPartCount, lastContentLength, pendingCount, isBusy) {
-        if (messageCount > 0 && autoScrollEnabled && viewRestored) {
+    val historyPlacementFrozen = chatHistoryHandoff.frozen != null
+    LaunchedEffect(messageCount, lastPartCount, lastContentLength, pendingCount, isBusy, historyReveal) {
+        if (messageCount > 0 && autoScrollEnabled && viewRestored && historyReveal == null) {
             val lastIndex = listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1
             listState.scrollToItem(lastIndex)
         }
     }
 
     // Also auto-scroll when first loading
-    LaunchedEffect(messageCount, isTerminalMode) {
-        if (!initialScrollDone && !isTerminalMode && messageCount > 0 && state.restoredView?.following != false) {
+    LaunchedEffect(messageCount, isTerminalMode, historyReveal) {
+        if (historyReveal == null && !initialScrollDone && !isTerminalMode &&
+            messageCount > 0 && state.restoredView?.following != false) {
             val lastIndex = listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1
             listState.scrollToItem(lastIndex)
             autoScrollEnabled = true
             initialScrollDone = true
         }
     }
-    val chatHistoryHandoff = rememberChatHistoryHandoff(
-        workspaceKey = state.workspaceKey,
-        showGeneric = showHistorySkeleton && !hasHistoryError && !isTerminalMode,
-        hasMessages = messageCount > 0,
-        historyLoaded = historyLoaded,
-        canReveal = isServerConnected && !hasHistoryError && !isTerminalMode,
-        abandon = hasHistoryError || isTerminalMode || (!isServerConnected && !connecting) ||
-            (historyLoaded && !uiState.isLoading && messageCount == 0),
-        anchorReady = if (state.restoredView?.following == false) viewRestored else initialScrollDone,
-        listState = listState,
-    )
-    val historyReveal = chatHistoryHandoff?.takeIf { messageCount > 0 }
-    val showGenericHistory = !isTerminalMode && !hasHistoryError && (showHistorySkeleton ||
-        (historyReveal != null && historyReveal.shapes == null))
-    val skeletonPhase = rememberActivityPhase(showGenericHistory || showTitleSkeleton)
+    LaunchedEffect(historyReveal, historyPlacementFrozen) {
+        if (historyReveal == null || historyPlacementFrozen || state.restoredView?.following == false) return@LaunchedEffect
+        // Catch padding or page changes even when the message count/revision does not change.
+        snapshotFlow {
+            listState.layoutInfo.totalItemsCount.takeIf { it > 0 && (!initialScrollDone || listState.canScrollForward) }
+        }.filterNotNull().collectLatest { count ->
+            listState.scrollToItem(count - 1)
+            autoScrollEnabled = true
+            initialScrollDone = true
+        }
+    }
 
     fun sessionNotice(message: String) { coroutineScope.launch { snackbarHostState.showSnackbar(message) } }
     fun performSessionAction(action: SessionMenuAction) {
@@ -1513,19 +1530,28 @@ internal fun ChatScreen(
         Box(
             modifier = Modifier
                 .weight(if (showDockedTerminal) 1f - terminalPaneFraction else 1f)
-                .fillMaxSize()
-                .padding(if ((isTerminalMode && isServerConnected) || (!isTerminalMode && uiState.messages.isNotEmpty())) PaddingValues(0.dp) else padding)
-                .then(if (historyReveal != null) Modifier.onGloballyPositioned {
-                    historyReveal.viewport = Rect(it.positionInRoot(), it.size.toSize())
-                } else Modifier)
+                .fillMaxSize(),
         ) {
+            val timelinePadding = chatHistoryHandoff.frozen?.padding ?: padding
+            RunChatHistoryHandoff(
+                handoff = chatHistoryHandoff,
+                active = historyReveal != null,
+                anchorReady = if (state.restoredView?.following == false) viewRestored else initialScrollDone,
+                following = state.restoredView?.following != false,
+                conversation = uiState,
+                historyLoaded = historyLoaded,
+                listState = listState,
+                contentPadding = padding,
+            )
+            val terminalPadding = if (isTerminalMode && !isServerConnected) Modifier.padding(padding) else Modifier
             when {
-                isTerminalMode && desktopTerminalControls -> DesktopTerminal(Modifier.fillMaxSize())
+                isTerminalMode && desktopTerminalControls -> DesktopTerminal(terminalPadding.fillMaxSize())
                 isTerminalMode -> {
                     val overlayHeightDp = if (desktopExtraKeys) with(density) { terminalOverlayHeightPx.toDp() } else 0.dp
 
                     ModalNavigationDrawer(
                         drawerState = terminalDrawerState,
+                        modifier = terminalPadding,
                         gesturesEnabled = true,
                         drawerContent = {
                             ModalDrawerSheet(
@@ -1908,6 +1934,7 @@ internal fun ChatScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
+                            .offset(y = (padding.calculateTopPadding() - padding.calculateBottomPadding()) / 2)
                             .padding(32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1928,11 +1955,12 @@ internal fun ChatScreen(
                         }
                     }
                 }
-                showHistorySkeleton -> Unit // The shared overlay below also covers the first real measure pass.
+                showHistorySkeleton || (showHistoryOverlay && messageCount == 0) -> Unit
                 uiState.messages.isEmpty() && (historyLoaded || state.sessionId.isBlank()) -> {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
+                            .offset(y = (padding.calculateTopPadding() - padding.calculateBottomPadding()) / 2)
                             .padding(32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1942,7 +1970,7 @@ internal fun ChatScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )
-                        if (uiState.hasOlderMessages) {
+                        if (timeline.hasOlderMessages) {
                             AppPrimaryButton(
                                 onClick = history.loadOlder,
                                 enabled = isServerConnected && !uiState.isLoadingOlder,
@@ -1964,8 +1992,8 @@ internal fun ChatScreen(
                         modifier = Modifier.fillMaxSize().then(chatWidthModifier).haze(chatHaze).testTag("chat-history-list")
                             .nestedScroll(readingScroll).chatTouchTrace("timeline"),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp,
-                            top = padding.calculateTopPadding() + 8.dp,
-                            bottom = padding.calculateBottomPadding() + 8.dp),
+                            top = timelinePadding.calculateTopPadding() + 8.dp,
+                            bottom = timelinePadding.calculateBottomPadding() + 8.dp),
                         verticalArrangement = Arrangement.spacedBy(messageSpacing)
                     ) {
                         // "Load earlier messages" button at the top
@@ -1977,7 +2005,7 @@ internal fun ChatScreen(
                                         .padding(vertical = 4.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (uiState.isLoadingOlder) {
+                                    if (timeline.isLoadingOlder) {
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
@@ -2001,7 +2029,7 @@ internal fun ChatScreen(
                             }
                         }
 
-                        historyMessages(chatTurns, historyReveal) { chatTurn ->
+                        items(chatTurns, key = { it.key }) { chatTurn ->
                             val chatMessage = chatTurn.messages.first()
                             // Detect compaction trigger messages (user messages with Part.Compaction)
                             val isCompactionTrigger = chatMessage.isUser && chatMessage.pendingInboxDelivery == null &&
@@ -2027,46 +2055,48 @@ internal fun ChatScreen(
                                     )
                                 }
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp, horizontal = 32.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.weight(1f),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.chat_summarized),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                        modifier = Modifier.padding(horizontal = 12.dp)
-                                    )
-                                    Box(
+                                ChatHistoryField(historyReveal, chatTurn.key) {
+                                    Row(
                                         modifier = Modifier
-                                            .size(48.dp)
-                                            .clickable { showRevertDialog = true },
-                                        contentAlignment = Alignment.Center,
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp, horizontal = 32.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Icon(
-                                            undoIcon(),
-                                            contentDescription = stringResource(R.string.chat_revert),
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                        HorizontalDivider(
+                                            modifier = Modifier.weight(1f),
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.chat_summarized),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                        )
+                                        Box(
+                                            modifier = Modifier.size(48.dp).clickable { showRevertDialog = true },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                undoIcon(),
+                                                contentDescription = stringResource(R.string.chat_revert),
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                            )
+                                        }
+                                        HorizontalDivider(
+                                            modifier = Modifier.weight(1f),
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
                                         )
                                     }
-                                    HorizontalDivider(
-                                        modifier = Modifier.weight(1f),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                                    )
                                 }
-                                return@historyMessages
+                                return@items
                             }
 
                             ChatMessageBubble(
                                 chatMessages = chatTurn.messages,
+                                historyHandoff = historyReveal,
+                                historyKey = chatTurn.key,
                                 onNavigateToChildSession = onNavigateToChildSession,
                                 inboxOwner = state.workspaceKey,
                                 inboxWorking = chatMessage.message.id in state.inboxActions,
@@ -2099,7 +2129,7 @@ internal fun ChatScreen(
                         }
 
                         // Revert banner
-                        if (uiState.revert != null) {
+                        if (timeline.revert != null) {
                             historyItem(historyReveal, key = "revert_banner") {
                                 RevertBanner(onRedo = {
                                     history.redo { ok ->
@@ -2113,10 +2143,11 @@ internal fun ChatScreen(
                             }
                         }
 
-                        pendingInteractions.firstOrNull()?.takeIf { isServerConnected }?.let { interaction ->
+                        val timelineInteractions = timeline.pendingInteractions
+                        timelineInteractions.firstOrNull()?.takeIf { isServerConnected }?.let { interaction ->
                             historyItem(historyReveal, key = "pending_${interaction::class.simpleName}_${interaction.sessionId}_${interaction.id}") {
-                                val position = if (pendingInteractions.size > 1) {
-                                    stringResource(R.string.pending_request_position, 1, pendingInteractions.size)
+                                val position = if (timelineInteractions.size > 1) {
+                                    stringResource(R.string.pending_request_position, 1, timelineInteractions.size)
                                 } else null
                                 when (interaction) {
                                     is PendingInteraction.Permission -> PermissionCard(
@@ -2241,18 +2272,19 @@ internal fun ChatScreen(
                     }
                 }
             }
-            if (showGenericHistory) {
-                val insets = if (historyReveal != null) Modifier.padding(padding) else Modifier
-                ChatHistorySkeleton(
-                    loadingConversation = loadingHistory || historyReveal != null,
-                    phase = skeletonPhase,
-                    modifier = Modifier.align(Alignment.TopCenter).then(insets).then(chatWidthModifier),
+            if (showHistoryOverlay) {
+                ChatHistoryOverlay(
                     handoff = chatHistoryHandoff,
+                    announceLoading = isServerConnected,
+                    blockHistoryInput = historyReveal != null,
+                    phase = skeletonPhase,
+                    padding = padding,
+                    maxContentWidth = chatWidthLimit,
+                    modifier = Modifier.matchParentSize(),
                 )
             }
-            if (historyReveal != null) ChatHistoryMorph(historyReveal, Modifier.matchParentSize())
-            if (!isTerminalMode && refreshingHistory && historyReveal == null) {
-                val top = if (uiState.messages.isNotEmpty()) padding.calculateTopPadding() else 0.dp
+            if (!isTerminalMode && refreshingHistory && !showHistoryOverlay) {
+                val top = padding.calculateTopPadding()
                 val label = stringResource(R.string.chat_history_loading)
                 AppLoadingEdge(
                     active = true,

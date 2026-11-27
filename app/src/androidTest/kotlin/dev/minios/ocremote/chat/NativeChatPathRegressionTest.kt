@@ -38,9 +38,11 @@ import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -1080,7 +1082,8 @@ class NativeChatPathRegressionTest {
         val refresh = compose.onNodeWithTag("chat-history-refresh")
         val offline = compose.onNodeWithText(label(R.string.chat_server_disconnected))
         val connect = compose.onNodeWithText(label(R.string.connect))
-        val loading = compose.onNodeWithText(label(R.string.chat_history_loading))
+        val loadingText = compose.onNodeWithText(label(R.string.chat_history_loading), useUnmergedTree = true)
+        val loadingStatus = compose.onNodeWithContentDescription(label(R.string.chat_history_loading))
         val anchorText = compose.onNodeWithText("Timeline checkpoint 4")
         // Compose 1.7.6 reports 500 * firstVisibleItemIndex + firstVisibleItemScrollOffset.
         // The initial history message and checkpoints 0–3 precede checkpoint 4.
@@ -1142,6 +1145,7 @@ class NativeChatPathRegressionTest {
                         connect.performClick()
                         awaitRequest("cold SSE handshake before headers", sse)
                         compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1)
+                        compose.onNodeWithText(label(R.string.home_connecting)).assertIsDisplayed()
                         skeleton.assertIsDisplayed()
                         compose.onNodeWithTag("chat-title-skeleton").assertIsDisplayed()
                         val bubbles = compose.onAllNodesWithTag("chat-history-skeleton-bubble")
@@ -1151,21 +1155,23 @@ class NativeChatPathRegressionTest {
                         val lastBubble = bubbles[bubbleCount - 1].getUnclippedBoundsInRoot()
                         assertTrue("Placeholders should reach the bottom of the chat viewport",
                             lastBubble.bottom >= viewport.bottom - 2.dp)
-                        loading.assertDoesNotExist()
+                        loadingText.assertDoesNotExist()
+                        loadingStatus.assertDoesNotExist()
                         refresh.assertDoesNotExist()
                         connect.assertDoesNotExist()
                         captureUi("followup-chat-connecting-skeleton.png", "captureFollowupUi")
                         sse.close()
                         awaitRequest("cold session metadata", metadata)
-                        loading.assertIsDisplayed()
                         skeleton.assertIsDisplayed()
+                        assertColdHistoryLoadingStatus()
                         offline.assertDoesNotExist()
                         refresh.assertDoesNotExist()
                         assertEquals("Metadata must precede history", 0, primary.historyReads())
                         captureUi("followup-chat-cold-skeleton.png", "captureFollowupUi")
                         metadata.close()
                         awaitRequest("first history page after cold metadata", history)
-                        loading.assertIsDisplayed()
+                        skeleton.assertIsDisplayed()
+                        assertColdHistoryLoadingStatus()
                         compose.onNodeWithText(label(R.string.chat_empty)).assertDoesNotExist()
                     }
                 }
@@ -1173,6 +1179,7 @@ class NativeChatPathRegressionTest {
             primary.awaitReady()
             awaitRestoredAnchor()
             skeleton.assertDoesNotExist()
+            loadingStatus.assertDoesNotExist()
             verifyWebCallback(primary, revision = 1)
 
             compose.runOnIdle { selected.value = other }
@@ -1249,25 +1256,60 @@ class NativeChatPathRegressionTest {
         val fixture = Fixture(initialDraft = "", seedCachedSession = false)
         val visible = mutableStateOf(true)
         val callbackRevision = mutableStateOf(0)
-        val tallHistoryText = "Measured history footer " + "different-height content ".repeat(15).trimEnd()
+        val clipboard = FooterClipboard()
+        val tallHistoryText = "Measured history footer " + "different-height content ".repeat(12).trimEnd()
         val tailKey = "u_$FOOTER_TEST_ID"
-        val messageTag = "chat-history-message:$tailKey"
+        val shortKey = "u_msg_timeline_35"
+        val keys = listOf(shortKey, tailKey)
+        val rows = keys.associateWith { compose.onNodeWithTag("chat-history-message:$it") }
+        val shapes = keys.associateWith { compose.onNodeWithTag("chat-history-placeholder:$it") }
+        val texts = mapOf(
+            shortKey to compose.onNodeWithText("Timeline checkpoint 35", useUnmergedTree = true),
+            tailKey to compose.onNodeWithText(tallHistoryText, useUnmergedTree = true),
+        )
         val measured = compose.onNodeWithTag("chat-history-measured")
         val generic = compose.onNodeWithTag("chat-history-skeleton")
-        val tail = compose.onNodeWithTag(messageTag)
-        val previous = compose.onNodeWithTag("chat-history-message:u_msg_timeline_35")
-        val placeholder = compose.onNodeWithTag("chat-history-placeholder:$tailKey")
-        val previousPlaceholder = compose.onNodeWithTag("chat-history-placeholder:u_msg_timeline_35")
-        val message = compose.onNodeWithText(tallHistoryText)
-        val copy = compose.onNode(
-            hasContentDescription(label(R.string.chat_copy)) and hasAnyAncestor(hasTestTag(messageTag)),
+        val slots = compose.onAllNodes(
+            SemanticsMatcher("history overlay slot") {
+                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("chat-history-slot:") == true
+            },
+            useUnmergedTree = true,
         )
+        val listTag = hasTestTag("chat-history-list")
+        val timeline = compose.onNode(listTag)
+        val historyActions = compose.onAllNodes(
+            (listTag or hasAnyAncestor(listTag)) and (
+                SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) or
+                    SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) or
+                    SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy)
+                ),
+            useUnmergedTree = false,
+        )
+        val copyMatcher = hasContentDescription(label(R.string.chat_copy)) and
+            hasAnyAncestor(hasTestTag("chat-history-message:$tailKey"))
+        val drawnCopy = compose.onNode(copyMatcher, useUnmergedTree = true)
+        val accessibleCopy = compose.onNode(copyMatcher)
+
         fun nextFrame() {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
         }
-        fun near(a: ComposeRect, b: ComposeRect): Boolean =
-            maxOf(abs(a.left - b.left), abs(a.top - b.top), abs(a.right - b.right), abs(a.bottom - b.bottom)) <= 1f
+
+        fun slotBounds() = slots.fetchSemanticsNodes().associate {
+            it.config[SemanticsProperties.TestTag] to it.boundsInRoot
+        }
+
+        fun assertRedacted() {
+            texts.values.forEach { assertFalse(it.isDisplayed()) }
+            assertFalse(drawnCopy.isDisplayed())
+            accessibleCopy.assertDoesNotExist()
+            historyActions.assertCountEquals(0)
+        }
+
+        fun assertBottom() {
+            val range = timeline.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertEquals("The existing bottom anchor must be preserved", range.maxValue(), range.value(), 0f)
+        }
 
         try {
             fixture.peer.seedTimeline(36)
@@ -1278,64 +1320,139 @@ class NativeChatPathRegressionTest {
                 val connecting by fixture.connections.connectingServerIds.collectAsState()
                 val revision = callbackRevision.value
                 OpenCodeTheme(darkTheme = false, dynamicColor = false) {
-                    if (visible.value) ChatRoute(
-                        onNavigateBack = {},
-                        onOpenInWebView = { error("Unexpected navigation at revision $revision") },
-                        isServerConnected = fixture.server.id in connected,
-                        isServerConnecting = fixture.server.id in connecting,
-                        onConnectServer = fixture::connectSse,
-                        viewModel = fixture.vm,
-                    )
+                    CompositionLocalProvider(LocalClipboardManager provides clipboard) {
+                        if (visible.value) ChatRoute(
+                            onNavigateBack = {},
+                            onOpenInWebView = { error("Unexpected navigation at revision $revision") },
+                            isServerConnected = fixture.server.id in connected,
+                            isServerConnecting = fixture.server.id in connecting,
+                            onConnectServer = fixture::connectSse,
+                            viewModel = fixture.vm,
+                        )
+                    }
                 }
             }
 
-            fixture.peer.holdNextHistory().use { history ->
+            val lastLoadingFrame = fixture.peer.holdNextHistory().use { history ->
                 compose.onNodeWithText(label(R.string.connect)).performClick()
                 awaitRequest("initial history for morph", history)
-                generic.assertIsDisplayed()
-                measured.assertDoesNotExist()
-                message.assertDoesNotExist()
                 compose.mainClock.autoAdvance = false
+                nextFrame()
+                generic.assertIsDisplayed()
+                assertColdHistoryLoadingStatus()
+                measured.assertDoesNotExist()
+                assertRedacted()
+                slotBounds().also { frame ->
+                    assertTrue("Expected multiple on-screen loading shapes: $frame",
+                        frame.size >= keys.size && frame.values.all { it.width > 0f && it.height > 0f })
+                }
             }
             fixture.awaitReady { it.hasText(FOOTER_TEST_ID, tallHistoryText) }
 
-            var first: ComposeRect? = null
-            var moved = false
-            var finalPlaceholder: ComposeRect? = null
-            for (frame in 0 until 45) {
+            // The REST reply is real, but it can't advance the manually driven Compose clock.
+            // Inspect *every* presented frame up to the handoff, including pre-measure frames.
+            val deadline = compose.mainClock.currentTime + 3_000L
+            while (!measured.isDisplayed() && compose.mainClock.currentTime < deadline) {
+                generic.assertIsDisplayed()
+                val current = slotBounds()
+                assertTrue("The loading shapes changed before the morph: $lastLoadingFrame -> $current",
+                    lastLoadingFrame.keys == current.keys && lastLoadingFrame.all { (id, original) ->
+                        historyBoundsNear(original, current.getValue(id))
+                    })
+                assertRedacted()
                 nextFrame()
-                if (message.isDisplayed()) break
-                if (!placeholder.isDisplayed() || !previousPlaceholder.isDisplayed()) continue
-                val position = placeholder.fetchSemanticsNode().boundsInRoot
-                if (first == null) first = position else if (!near(first, position)) moved = true
-                val finalBubble = tail.fetchSemanticsNode().boundsInRoot
-                val shortBubble = previous.fetchSemanticsNode().boundsInRoot
-                if (near(position, finalBubble) &&
-                    near(previousPlaceholder.fetchSemanticsNode().boundsInRoot, shortBubble)) {
-                    assertTrue("Measured placeholders must preserve the different row heights",
-                        finalBubble.height > shortBubble.height + 2f)
-                    assertFalse("Copy must not be displayed while the row is a placeholder", copy.isDisplayed())
-                    generic.assertDoesNotExist()
-                    finalPlaceholder = position
-                    break
+            }
+            measured.assertIsDisplayed()
+            generic.assertDoesNotExist()
+            assertRedacted()
+            val handedOffSlots = slotBounds()
+            lastLoadingFrame.forEach { (id, original) ->
+                val first = handedOffSlots[id]
+                assertTrue("$id jumped or disappeared when morphing began: $original -> $first",
+                    first != null && historyBoundsNear(original, first))
+            }
+            val unmatchedSources = lastLoadingFrame.values.toMutableList()
+            val firstMorphFrame = shapes.mapValues { (key, shape) ->
+                val first = shape.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val index = unmatchedSources.indexOfFirst { historyBoundsNear(it, first) }
+                assertTrue("$key appeared at $first rather than its on-screen source in $unmatchedSources",
+                    index >= 0)
+                unmatchedSources.removeAt(index)
+                first
+            }
+            val measuredRows = rows.mapValues { (_, row) -> row.fetchSemanticsNode().boundsInRoot }
+            assertTrue("Fixture must measure two actual rows of different heights: $measuredRows",
+                measuredRows.getValue(shortKey).height > 0f &&
+                    measuredRows.getValue(tailKey).height > measuredRows.getValue(shortKey).height + 2f)
+            assertBottom()
+
+            var previous = firstMorphFrame
+            var stretched = false
+            var settledBeforeContent = false
+            var firstTextBounds: Map<String, ComposeRect>? = null
+
+            while (measured.isDisplayed() && compose.mainClock.currentTime < deadline) {
+                val current = shapes.mapValues { (_, shape) ->
+                    shape.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 }
-            }
-            assertTrue("At least one real placeholder must move before reaching its measured bounds", moved)
-            checkNotNull(finalPlaceholder) { "Both placeholders must reach the actual bounds before content appears" }
-            for (frame in 0 until 32) {
-                if (!measured.isDisplayed()) break
+                keys.forEach { key ->
+                    val from = firstMorphFrame.getValue(key)
+                    val to = measuredRows.getValue(key)
+                    val shape = current.getValue(key)
+                    assertHistoryShapeProgress(key, from, previous.getValue(key), shape, to)
+                    if (abs(shape.width - from.width) > 1f && !historyBoundsNear(shape, to)) stretched = true
+                    val row = rows.getValue(key).fetchSemanticsNode().boundsInRoot
+                    assertTrue("$key moved under its reveal: $to -> $row", historyBoundsNear(to, row))
+                }
+                previous = current
+                assertBottom()
+                val atDestination = keys.all { historyBoundsNear(current.getValue(it), measuredRows.getValue(it)) }
+                if (texts.values.none { it.isDisplayed() }) {
+                    assertRedacted()
+                    if (atDestination) settledBeforeContent = true
+                } else {
+                    assertTrue("Text appeared before both shapes had reached their rows",
+                        settledBeforeContent && atDestination)
+                    val currentTextBounds = texts.mapValues { (_, text) ->
+                        text.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    }
+                    accessibleCopy.assertDoesNotExist()
+                    if (firstTextBounds == null) {
+                        firstTextBounds = currentTextBounds
+                        val icon = drawnCopy.assertIsDisplayed().fetchSemanticsNode().layoutInfo.coordinates
+                        // Children are laid out at the start of the dissolve, but the nearly invisible
+                        // button must not receive Android window touches or expose an accessibility action.
+                        nativeTap(compose.runOnIdle {
+                            icon.localToScreen(Offset(icon.size.width / 2f, icon.size.height / 2f))
+                        })
+                        assertTrue("Touching Copy during the reveal must not copy", clipboard.writes.isEmpty())
+                        compose.onNodeWithText(label(R.string.chat_copied_clipboard)).assertDoesNotExist()
+                    }
+                    currentTextBounds.forEach { (key, bounds) ->
+                        assertTrue("$key text moved during the reveal",
+                            historyBoundsNear(checkNotNull(firstTextBounds).getValue(key), bounds))
+                    }
+                }
                 nextFrame()
             }
+
             measured.assertDoesNotExist()
-            message.assertIsDisplayed()
-            copy.assertIsDisplayed()
-            assertTrue("Revealing content must not move the row",
-                near(finalPlaceholder, tail.fetchSemanticsNode().boundsInRoot))
+            generic.assertDoesNotExist()
+            assertTrue("No visible placeholder stretched in width before settling", stretched)
+            val revealStart = checkNotNull(firstTextBounds) { "Text did not appear while the settled morph was still visible" }
+            accessibleCopy.assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            repeat(3) {
+                keys.forEach { key ->
+                    val row = rows.getValue(key).fetchSemanticsNode().boundsInRoot
+                    val text = texts.getValue(key).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    assertTrue("$key moved when the history overlay was removed",
+                        historyBoundsNear(measuredRows.getValue(key), row) &&
+                            historyBoundsNear(revealStart.getValue(key), text))
+                }
+                assertBottom()
+                nextFrame()
+            }
             compose.onNodeWithTag("chat-history-message:u_msg_cached").assertDoesNotExist()
-            val range = compose.onNodeWithTag("chat-history-list").fetchSemanticsNode().config[
-                SemanticsProperties.VerticalScrollAxisRange
-            ]
-            assertEquals("The existing bottom anchor must be preserved", range.maxValue(), range.value(), 0f)
 
             // Change a navigation callback and deliver a new message over SSE without a reload.
             compose.runOnIdle { callbackRevision.value++ }
@@ -1348,9 +1465,52 @@ class NativeChatPathRegressionTest {
                 generic.assertDoesNotExist()
             }
             compose.onNodeWithText(pushedText).assertIsDisplayed()
+            assertTrue("The history reveal must not write to the server", fixture.peer.requests.all { it.method == "GET" })
         } finally {
             compose.mainClock.autoAdvance = true
-            try { compose.runOnIdle { visible.value = false } } finally { fixture.close() }
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally {
+                fixture.close()
+            }
+        }
+    }
+
+    private fun assertColdHistoryLoadingStatus() {
+        val loading = label(R.string.chat_history_loading)
+        compose.onNodeWithText(loading, useUnmergedTree = true).assertDoesNotExist()
+        compose.onAllNodesWithContentDescription(loading).assertCountEquals(1)
+        compose.onNodeWithContentDescription(loading)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+    }
+
+    private fun historyBoundsNear(a: ComposeRect, b: ComposeRect): Boolean =
+        a.historyEdges().zip(b.historyEdges()).all { (first, second) -> abs(first - second) <= 1f }
+
+    private fun ComposeRect.historyEdges() = listOf(left, top, right, bottom)
+
+    private fun assertHistoryShapeProgress(
+        key: String,
+        source: ComposeRect,
+        previous: ComposeRect,
+        current: ComposeRect,
+        destination: ComposeRect,
+    ) {
+        val edges = listOf("left", "top", "right", "bottom")
+        val sourceEdges = source.historyEdges()
+        val previousEdges = previous.historyEdges()
+        val destinationEdges = destination.historyEdges()
+        current.historyEdges().forEachIndexed { index, next ->
+            val start = sourceEdges[index]
+            val prior = previousEdges[index]
+            val end = destinationEdges[index]
+            val inOrder = if (start <= end) next in (prior - 1f)..(end + 1f) else next in (end - 1f)..(prior + 1f)
+            // Allow rounding, but not an edge that teleports over most of its entire trip in one frame.
+            val continuous = abs(next - prior) <= maxOf(2f, abs(end - start) * 0.5f)
+            assertTrue("$key ${edges[index]} jumped: source=$start, previous=$prior, next=$next, destination=$end",
+                inOrder && continuous)
         }
     }
 
@@ -1362,6 +1522,7 @@ class NativeChatPathRegressionTest {
         val generic = compose.onNodeWithTag("chat-history-skeleton")
         val measured = compose.onNodeWithTag("chat-history-measured")
         val message = compose.onNodeWithText(CACHED_TEXT)
+        val loadingStatus = compose.onNodeWithContentDescription(label(R.string.chat_history_loading))
         try {
             fixture.start()
             compose.setContent {
@@ -1379,6 +1540,7 @@ class NativeChatPathRegressionTest {
                 compose.onNodeWithText(label(R.string.connect)).performClick()
                 awaitRequest("initial history with zero motion scale", history)
                 generic.assertIsDisplayed()
+                assertColdHistoryLoadingStatus()
                 compose.mainClock.autoAdvance = false
             }
             fixture.awaitReady()
@@ -1389,9 +1551,15 @@ class NativeChatPathRegressionTest {
             }
             message.assertIsDisplayed()
             generic.assertDoesNotExist()
+            loadingStatus.assertDoesNotExist()
         } finally {
             compose.mainClock.autoAdvance = true
-            try { compose.runOnIdle { visible.value = false } } finally { fixture.close() }
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally {
+                fixture.close()
+            }
         }
     }
 
@@ -1402,6 +1570,7 @@ class NativeChatPathRegressionTest {
         val skeleton = compose.onNodeWithTag("chat-history-skeleton")
         val retry = compose.onNodeWithText(label(R.string.retry))
         val empty = compose.onNodeWithText(label(R.string.chat_empty))
+        val loadingStatus = compose.onNodeWithContentDescription(label(R.string.chat_history_loading))
         try {
             fixture.peer.serveEmptyHistory()
             fixture.peer.failNextHistory()
@@ -1426,6 +1595,7 @@ class NativeChatPathRegressionTest {
             assertFalse(fixture.vm.historyLoaded.value)
             assertEquals(1, fixture.historyReads())
             skeleton.assertDoesNotExist()
+            loadingStatus.assertDoesNotExist()
             compose.onNodeWithTag("chat-history-measured").assertDoesNotExist()
             empty.assertDoesNotExist()
             fixture.peer.holdNextHistory().use { history ->
@@ -1433,6 +1603,7 @@ class NativeChatPathRegressionTest {
                 awaitRequest("history retry", history)
                 assertEquals(2, fixture.historyReads())
                 skeleton.assertIsDisplayed()
+                assertColdHistoryLoadingStatus()
                 retry.assertDoesNotExist()
                 empty.assertDoesNotExist()
             }
@@ -1440,6 +1611,7 @@ class NativeChatPathRegressionTest {
             assertNull(fixture.vm.historyError.value)
             empty.assertIsDisplayed()
             skeleton.assertDoesNotExist()
+            loadingStatus.assertDoesNotExist()
             compose.onNodeWithTag("chat-history-measured").assertDoesNotExist()
             retry.assertDoesNotExist()
         } finally {

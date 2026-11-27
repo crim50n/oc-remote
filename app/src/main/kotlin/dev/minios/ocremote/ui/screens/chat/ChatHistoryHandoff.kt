@@ -5,16 +5,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,77 +20,103 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.roundToInt
 
-/** One presentation-only handoff per cold chat; the actual LazyColumn remains in charge of layout and scroll. */
 @Composable
-internal fun rememberChatHistoryHandoff(
+internal fun rememberChatHistoryHandoff(workspaceKey: String): ChatHistoryHandoff =
+    remember(workspaceKey) { ChatHistoryHandoff() }
+
+@Composable
+internal fun PrepareChatHistoryHandoff(
+    handoff: ChatHistoryHandoff,
     workspaceKey: String,
     showGeneric: Boolean,
     hasMessages: Boolean,
     historyLoaded: Boolean,
-    canReveal: Boolean,
     abandon: Boolean,
-    anchorReady: Boolean,
-    listState: LazyListState,
-): ChatHistoryHandoff? {
+) {
     var historyPresented by rememberSaveable(workspaceKey) { mutableStateOf(false) }
-    val handoff = remember(workspaceKey) { ChatHistoryHandoff() }
-    val durationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val motionEnabled = historyMotionEnabled(durationScale)
-    val latestAnchorReady by rememberUpdatedState(anchorReady)
-    val latestHistoryLoaded by rememberUpdatedState(historyLoaded)
-    val active = handoff.armed && hasMessages && canReveal && motionEnabled
-
+    val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val motionEnabled = historyMotionEnabled(scale)
     SideEffect {
-        if (abandon || !motionEnabled) handoff.finish()
-        else if (showGeneric && !historyPresented) handoff.armed = true
+        when {
+            abandon || (!motionEnabled && handoff.armed) ||
+                (hasMessages && handoff.sourceGeometry == null) -> handoff.finish()
+            motionEnabled && showGeneric && !historyPresented -> handoff.armed = true
+        }
         if (hasMessages || historyLoaded) historyPresented = true
     }
+}
 
-    LaunchedEffect(handoff, active) {
+/**
+ * Only lock the presentation once the real list has landed at its initial anchor and its
+ * actual bubble placements have settled. Waiting for a page to restore an anchor is not
+ * treated as a timeout. This never changes the real list's items, keys or scroll position.
+ */
+@Composable
+internal fun RunChatHistoryHandoff(
+    handoff: ChatHistoryHandoff,
+    active: Boolean,
+    anchorReady: Boolean,
+    following: Boolean,
+    conversation: ChatUiState,
+    historyLoaded: Boolean,
+    listState: LazyListState,
+    contentPadding: PaddingValues,
+) {
+    val latestConversation by rememberUpdatedState(conversation)
+    val latestReady by rememberUpdatedState(historyLoaded && !conversation.isLoading && anchorReady)
+    val latestFollowing by rememberUpdatedState(following)
+    val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    LaunchedEffect(handoff, active, contentPadding) {
         if (!active) return@LaunchedEffect
+        fun read(): HistoryPlacement? = if (latestReady &&
+            (!latestFollowing || !listState.canScrollForward) && !listState.isScrollInProgress) {
+            handoff.placement(
+                listState,
+                PaddingValues(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding()),
+            )
+        } else null
+
         try {
-            // Let the existing bottom/restore effects position the list. Do not hold the
-            // chat hostage to a saved anchor that requires another network page.
-            var measured = emptyList<Pair<String, Rect>>()
-            for (frame in 0 until 4) {
+            var settled: HistoryPlacement
+            while (true) {
+                settled = snapshotFlow { read() }.filterNotNull().first()
+                // Check again across committed placements, not a fixed reveal deadline.
                 withFrameNanos { }
-                measured = handoff.visibleMessages(listState)
-                if (latestHistoryLoaded && latestAnchorReady && measured.isNotEmpty()) break
+                if (settled == read()) break
             }
-            // An SSE message or optimistic row can arrive while REST is still outstanding.
-            // It is not a completed cold history load and must not start a morph.
-            if (!latestHistoryLoaded || measured.isEmpty() || !historyMotionEnabled(durationScale)) {
-                return@LaunchedEffect
-            }
-            handoff.startMorph(measured)
-            handoff.morph.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
-            // Commit at least one measured, still-redacted frame before showing any content.
+            if (!historyMotionEnabled(scale) || settled.bubbles.isEmpty()) return@LaunchedEffect
+            val sources = handoff.sourceGeometry ?: return@LaunchedEffect
+            if (sources.rects.isEmpty()) return@LaunchedEffect
+            handoff.begin(
+                latestConversation,
+                settled.padding,
+                settleSlots(sources.rects, settled.bubbles, handoff.lastDrawnPulse),
+            )
+            handoff.morph.animateTo(1f, tween(380, easing = LinearEasing))
+            // Give the exact target geometry one frame before making the content apparent.
             withFrameNanos { }
-            handoff.reveal.animateTo(1f, tween(300, easing = LinearEasing))
+            handoff.reveal.animateTo(1f, tween(260, easing = LinearEasing))
         } finally {
             handoff.finish()
         }
     }
-
-    return handoff.takeIf { active || showGeneric && !historyPresented && motionEnabled }
 }
 
 private fun historyMotionEnabled(scale: MotionDurationScale?): Boolean =
@@ -103,182 +126,171 @@ internal class ChatHistoryHandoff {
     var armed by mutableStateOf(false)
     val morph = Animatable(0f)
     val reveal = Animatable(0f)
-    private val generic = mutableMapOf<Int, Rect>()
-    private val messages = mutableStateMapOf<String, Rect>()
-    var phase: State<Float>? = null
-    internal var shapes by mutableStateOf<List<HistoryPlaceholder>?>(null)
+
+    var sourceGeometry by mutableStateOf<HistorySources?>(null)
+        private set
+    var lastDrawnPulse = 0f
         private set
     var viewport by mutableStateOf(Rect.Zero)
+    private val bubbleBounds = mutableStateMapOf<String, HistoryBubble>()
+    var frozen by mutableStateOf<FrozenChatHistory?>(null)
+        private set
 
-    fun recordGeneric(index: Int, bounds: Rect) {
-        generic[index] = bounds
+    fun drewSources(geometry: HistorySources, pulse: Float) {
+        lastDrawnPulse = pulse
+        if (sourceGeometry == null && geometry.rects.isNotEmpty()) sourceGeometry = geometry
     }
 
-    fun trimGeneric(count: Int) {
-        generic.keys.removeAll { it >= count }
+    fun recordBubble(bubble: HistoryBubble) {
+        bubbleBounds[bubble.key] = bubble
     }
 
-    fun recordMessage(key: String, bounds: Rect) {
-        messages[key] = bounds
-    }
-
-    fun measuredBounds(key: String): Rect? = messages[key]?.intersect(viewport)
-        ?.takeIf { it.width > 0f && it.height > 0f }
-
-    fun visibleMessages(listState: LazyListState): List<Pair<String, Rect>> =
-        listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
-            val key = (item.key as? String)?.takeIf { item.size > 0 } ?: return@mapNotNull null
-            measuredBounds(key)?.let { key to it }
-        }
-
-    fun startMorph(measured: List<Pair<String, Rect>>) {
-        val pulse = phase?.value ?: 0f
-        val sources = generic.entries.sortedBy { it.key }.filter { it.value.width > 0 && it.value.height > 0 }
-        val available = sources.toMutableList()
-        shapes = buildList {
-            measured.forEach { (key, target) ->
-                val source = available.minByOrNull { abs(it.value.center.y - target.center.y) }
-                if (source != null) available.remove(source)
-                add(HistoryPlaceholder(
-                    key = key,
-                    from = source?.value ?: target,
-                    to = target,
-                    fromAlpha = source?.let { pulseAlpha(pulse + it.key * 0.42f) } ?: 0f,
-                ))
-            }
-            available.forEach { source ->
-                add(HistoryPlaceholder(null, source.value, source.value, pulseAlpha(pulse + source.key * 0.42f)))
+    fun placement(listState: LazyListState, padding: PaddingValues): HistoryPlacement? {
+        if (sourceGeometry == null || viewport.isEmpty) return null
+        val layout = listState.layoutInfo
+        val visible = layout.visibleItemsInfo
+        if (visible.isEmpty()) return null
+        val bubbles = buildList {
+            for (item in visible) {
+                val key = item.key as? String ?: continue
+                if (item.size == 0 || !(key.startsWith("u_") || key.startsWith("t_"))) continue
+                // A placed, nonempty message must report its real bubble in the same viewport.
+                val bubble = bubbleBounds[key] ?: return null
+                // LazyList offsets exclude leading content padding. Reject geometry from the
+                // previous scroll/layout pass instead of animating to that stale position.
+                val placedTop = viewport.top + item.offset - layout.viewportStartOffset
+                if (abs(placedTop - bubble.bounds.top) > 1f) return null
+                if (bubble.bounds.overlaps(viewport)) {
+                    add(bubble.copy(bounds = bubble.bounds.translate(-viewport.topLeft)))
+                }
             }
         }
+        return HistoryPlacement(
+            viewport, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, bubbles, padding,
+        )
+    }
+
+    fun begin(conversation: ChatUiState, padding: PaddingValues, slots: List<HistorySlot>) {
+        frozen = FrozenChatHistory(conversation, padding, slots)
     }
 
     fun finish() {
         armed = false
-        shapes = null
-        generic.clear()
-        messages.clear()
-        phase = null
+        frozen = null
+        sourceGeometry = null
+        bubbleBounds.clear()
     }
 }
 
-internal data class HistoryPlaceholder(
-    val key: String?,
-    val from: Rect,
-    val to: Rect,
-    val fromAlpha: Float,
+internal data class HistoryPlacement(
+    val viewport: Rect,
+    val index: Int,
+    val offset: Int,
+    val bubbles: List<HistoryBubble>,
+    val padding: PaddingValues,
 )
 
-private fun pulseAlpha(phase: Float): Float = 0.56f + 0.44f * (1f - cos(phase)) / 2f
+internal data class FrozenChatHistory(
+    val conversation: ChatUiState,
+    val padding: PaddingValues,
+    val slots: List<HistorySlot>,
+)
+
+internal data class HistoryBubble(val key: String, val bounds: Rect, val userBubble: Boolean)
+
+internal data class HistorySources(val viewport: Rect, val rects: List<Rect>)
+
+internal data class HistorySlot(
+    val id: Int,
+    val source: Rect?,
+    val target: HistoryBubble?,
+    val sourceAlpha: Float,
+) {
+    fun stretch(progress: Float): Float =
+        FastOutSlowInEasing.transform(((progress - 0.17f) / 0.72f).coerceIn(0f, 1f))
+
+    fun bounds(progress: Float): Rect {
+        val end = target?.bounds ?: return checkNotNull(source)
+        val start = source ?: return end
+        return androidx.compose.ui.geometry.lerp(start, end, stretch(progress))
+    }
+
+    fun alpha(progress: Float): Float = when {
+        source == null -> ((progress - 0.89f) / 0.11f).coerceIn(0f, 1f)
+        target == null -> sourceAlpha * (1f - progress / 0.17f).coerceAtLeast(0f)
+        else -> sourceAlpha + (1f - sourceAlpha) * stretch(progress)
+    }
+}
+
+/** Assign nearest partners in order. Interpolating ordered, disjoint edges cannot cross. */
+private fun settleSlots(sources: List<Rect>, bubbles: List<HistoryBubble>, pulse: Float): List<HistorySlot> {
+    val targets = bubbles.sortedBy { it.bounds.top }
+    val matched = mutableMapOf<Int, Int>()
+    var next = 0
+    if (sources.size >= targets.size) {
+        targets.forEachIndexed { index, target ->
+            val partner = (next..sources.size - (targets.size - index)).minBy {
+                abs(sources[it].center.y - target.bounds.center.y)
+            }
+            matched[partner] = index
+            next = partner + 1
+        }
+    } else {
+        sources.forEachIndexed { index, source ->
+            val partner = (next..targets.size - (sources.size - index)).minBy {
+                abs(targets[it].bounds.center.y - source.center.y)
+            }
+            matched[index] = partner
+            next = partner + 1
+        }
+    }
+    return sources.mapIndexed { index, source ->
+        HistorySlot(index, source, matched[index]?.let(targets::get), historyPulse(pulse, index))
+    } + targets.mapIndexedNotNull { index, target ->
+        if (index in matched.values) null else HistorySlot(sources.size + index, null, target, 0f)
+    }
+}
 
 internal fun LazyListScope.historyItem(
     handoff: ChatHistoryHandoff?,
     key: String,
     content: @Composable LazyItemScope.() -> Unit,
 ) {
-    item(key) { ChatHistoryItem(handoff) { content() } }
-}
-
-internal fun LazyListScope.historyMessages(
-    messages: List<ChatTurn>,
-    handoff: ChatHistoryHandoff?,
-    content: @Composable LazyItemScope.(ChatTurn) -> Unit,
-) {
-    items(messages, key = { it.key }) { turn ->
-        ChatHistoryItem(handoff, turn.key) { content(turn) }
-    }
+    item(key) { ChatHistoryField(handoff) { content() } }
 }
 
 /**
- * Measure production content once, in its original lazy item. Until reveal, don't place
- * its children: unlike a transparent overlay, this leaves no hidden input/focus targets.
+ * Applied immediately around the real bubble (not its LazyColumn row). The boundary is
+ * placed to measure the background, while its children are unplaced until dissolve.
  */
 @Composable
-private fun ChatHistoryItem(
+internal fun ChatHistoryField(
     handoff: ChatHistoryHandoff?,
     messageKey: String? = null,
+    userBubble: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    var modifier: Modifier = Modifier
-    if (messageKey != null) {
-        modifier = modifier.testTag("chat-history-message:$messageKey")
-        if (handoff != null) modifier = modifier.onGloballyPositioned {
-            handoff.recordMessage(messageKey, it.boundsInRoot())
-        }
+    if (handoff == null && messageKey == null) {
+        content()
+        return
     }
-    // The wrapper itself is always placed so its geometry is available. Only its
-    // production children remain unplaced (and non-interactive) during the morph.
-    Layout(modifier = modifier, content = content) { measurables, constraints ->
+    val tag = messageKey?.let { Modifier.testTag("chat-history-message:$it") } ?: Modifier
+    val gate = if (handoff == null) Modifier else Modifier
+        .focusProperties { canFocus = false }
+        .clearAndSetSemantics { invisibleToUser() }
+    val measurement = if (handoff != null && messageKey != null) Modifier.onGloballyPositioned {
+        handoff.recordBubble(HistoryBubble(messageKey, Rect(it.positionInRoot(), it.size.toSize()), userBubble))
+    } else Modifier
+    Layout(modifier = tag.then(gate).then(measurement), content = content) { measurables, constraints ->
         val children = measurables.map { it.measure(constraints) }
         val width = children.maxOfOrNull { it.width } ?: constraints.minWidth
         val height = children.maxOfOrNull { it.height } ?: constraints.minHeight
         layout(width, height) {
-            if (handoff == null) {
-                children.forEach { it.place(0, 0) }
-            } else if (handoff.reveal.value > 0f) {
-                children.forEach { it.placeWithLayer(0, 0) { alpha = handoff.reveal.value } }
+            if (handoff == null) children.forEach { it.place(0, 0) }
+            else if (handoff.reveal.value > 0f) children.forEach {
+                // A fixed origin all the way through; only opacity changes.
+                it.placeWithLayer(0, 0) { alpha = handoff.reveal.value }
             }
         }
     }
 }
-
-@Composable
-internal fun ChatHistoryMorph(
-    handoff: ChatHistoryHandoff,
-    modifier: Modifier = Modifier,
-) {
-    val shapes = handoff.shapes ?: return
-    val color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
-    Layout(
-        modifier = modifier.clipToBounds().testTag("chat-history-measured"),
-        content = {
-            for (shape in shapes) {
-                val tag = shape.key?.let { Modifier.testTag("chat-history-placeholder:$it") } ?: Modifier
-                Spacer(
-                    tag.graphicsLayer {
-                        val fraction = handoff.morph.value
-                        val targetAlpha = if (shape.key != null) 1f else 0f
-                        alpha = blend(shape.fromAlpha, targetAlpha, fraction) * (1f - handoff.reveal.value)
-                    }.drawBehind {
-                        val radius = blend(14.dp.toPx(), 12.dp.toPx(), handoff.morph.value)
-                            .coerceAtMost(minOf(size.width, size.height) / 2f)
-                        drawRoundRect(color, cornerRadius = CornerRadius(radius))
-                    },
-                )
-            }
-        },
-    ) { measurables, constraints ->
-        val fraction = handoff.morph.value
-        val viewport = handoff.viewport
-        val width = constraints.maxWidth
-        val height = constraints.maxHeight
-        val rects = shapes.map { shape ->
-            val target = shape.key?.let(handoff::measuredBounds) ?: shape.to
-            val box = Rect(
-                blend(shape.from.left, target.left, fraction),
-                blend(shape.from.top, target.top, fraction),
-                blend(shape.from.right, target.right, fraction),
-                blend(shape.from.bottom, target.bottom, fraction),
-            )
-            Rect(
-                (box.left - viewport.left).coerceIn(0f, width.toFloat()),
-                (box.top - viewport.top).coerceIn(0f, height.toFloat()),
-                (box.right - viewport.left).coerceIn(0f, width.toFloat()),
-                (box.bottom - viewport.top).coerceIn(0f, height.toFloat()),
-            )
-        }
-        val items = measurables.mapIndexed { index, measurable ->
-            val rect = rects[index]
-            measurable.measure(Constraints.fixed(
-                rect.right.roundToInt() - rect.left.roundToInt(),
-                rect.bottom.roundToInt() - rect.top.roundToInt(),
-            ))
-        }
-        layout(width, height) {
-            items.forEachIndexed { index, item ->
-                item.place(rects[index].left.roundToInt(), rects[index].top.roundToInt())
-            }
-        }
-    }
-}
-
-private fun blend(from: Float, to: Float, fraction: Float): Float = from + (to - from) * fraction
