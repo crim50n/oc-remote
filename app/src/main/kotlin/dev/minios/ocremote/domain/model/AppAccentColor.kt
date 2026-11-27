@@ -6,7 +6,9 @@ enum class AppAccentColor(val id: String) {
     BLUE("blue"),
     TEAL("teal"),
     ROSE("rose"),
-    AMBER("amber");
+    AMBER("amber"),
+    PURPLE("purple"),
+    GREEN("green");
 
     companion object {
         fun fromStoredId(id: String?): AppAccentColor = entries.firstOrNull { it.id == id } ?: DEFAULT

@@ -2138,4 +2138,7 @@ Area di lavoro: %2$s</string>
     <string name="generation_running">Generazione…</string>
     <string name="generation_completed">Generazione completata</string>
     <string name="generation_cancelled">Generazione interrotta</string>
+    <string name="settings_accent_purple">Viola</string>
+    <string name="settings_accent_green">Verde</string>
+    <string name="settings_color_palette">Palette colori</string>
 </resources>

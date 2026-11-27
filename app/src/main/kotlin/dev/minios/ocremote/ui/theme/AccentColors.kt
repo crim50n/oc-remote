@@ -44,6 +44,16 @@ private val accentPalettes = mapOf(
         light = AccentRoles(Color(0xFF704600), Color.White, Color(0xFFFFDDB3), Color(0xFF2A1700)),
         dark = AccentRoles(Color(0xFFFFC66D), Color(0xFF472A00), Color(0xFF613D00), Color(0xFFFFDDB3)),
     ),
+    AppAccentColor.PURPLE to AccentPalette(
+        hue = 272f,
+        light = AccentRoles(Color(0xFF5E2B91), Color.White, Color(0xFFF0DBFF), Color(0xFF2E0753)),
+        dark = AccentRoles(Color(0xFFDDBBFF), Color(0xFF3F176F), Color(0xFF58298C), Color(0xFFF0DBFF)),
+    ),
+    AppAccentColor.GREEN to AccentPalette(
+        hue = 110f,
+        light = AccentRoles(Color(0xFF2C5421), Color.White, Color(0xFFD8F0C8), Color(0xFF12270A)),
+        dark = AccentRoles(Color(0xFFB5DAA4), Color(0xFF17350E), Color(0xFF2B4B20), Color(0xFFD8F0C8)),
+    ),
 )
 
 private data class SurfaceTones(

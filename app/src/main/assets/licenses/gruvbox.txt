@@ -1,0 +1,2 @@
+Gruvbox palette by morhetz — https://github.com/morhetz/gruvbox
+License: MIT/X11 (https://github.com/morhetz/gruvbox#license)

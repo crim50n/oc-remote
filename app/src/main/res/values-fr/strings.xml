@@ -2137,4 +2137,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="generation_running">Génération…</string>
     <string name="generation_completed">Génération terminée</string>
     <string name="generation_cancelled">Génération arrêtée</string>
+    <string name="settings_accent_purple">Violet</string>
+    <string name="settings_accent_green">Vert</string>
+    <string name="settings_color_palette">Palette de couleurs</string>
 </resources>

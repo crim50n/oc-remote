@@ -2138,4 +2138,7 @@
     <string name="generation_running">생성 중…</string>
     <string name="generation_completed">생성 완료</string>
     <string name="generation_cancelled">생성이 중지되었습니다</string>
+    <string name="settings_accent_purple">보라색</string>
+    <string name="settings_accent_green">초록색</string>
+    <string name="settings_color_palette">색상 팔레트</string>
 </resources>

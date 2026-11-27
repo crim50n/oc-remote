@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.ui.components.LocalAmoledTheme
 
 private val DarkColorScheme = darkColorScheme(
@@ -76,10 +77,9 @@ private val LightColorScheme = lightColorScheme(
  * Uses true black (#000000) for the main surface and very dark tones for containers,
  * ensuring cards/sheets are still visually distinguishable from the background.
  */
-private val AmoledDarkColorScheme = DarkColorScheme.copy(
+private fun ColorScheme.withAmoledSurfaces() = copy(
     background = Color.Black,
     surface = Color.Black,
-    onSurface = Color(0xFFE5E1E9),
     surfaceVariant = Color(0xFF1A1A22),
     surfaceContainer = Color(0xFF0D0D12),
     surfaceContainerLow = Color(0xFF080810),
@@ -88,7 +88,14 @@ private val AmoledDarkColorScheme = DarkColorScheme.copy(
     surfaceContainerHighest = Color(0xFF1C1C24)
 )
 
-private data class ThemeBase(val colors: ColorScheme, val dark: Boolean)
+private val AmoledDarkColorScheme = DarkColorScheme.withAmoledSurfaces()
+
+private data class ThemeBase(
+    val colors: ColorScheme,
+    val dark: Boolean,
+    val standaloneAccentBase: ColorScheme,
+    val standaloneAccentDark: Boolean,
+)
 
 private val LocalThemeBase = compositionLocalOf<ThemeBase?> { null }
 
@@ -96,21 +103,29 @@ private val LocalThemeBase = compositionLocalOf<ThemeBase?> { null }
 @Composable
 internal fun baseThemeColors(): ColorScheme = LocalThemeBase.current?.colors ?: MaterialTheme.colorScheme
 
+/** Effective theme mode, including a manual palette's fixed light/dark choice. */
+@Composable
+internal fun isAppDarkTheme(): Boolean = LocalThemeBase.current?.dark ?: isSystemInDarkTheme()
+
 @Composable
 internal fun accentSwatchColor(accentColor: AppAccentColor): Color {
     val base = LocalThemeBase.current
-    val colors = base?.colors ?: MaterialTheme.colorScheme
-    return colors.accentPrimary(accentColor, base?.dark ?: (colors.surface.luminance() < 0.5f))
+    val colors = base?.standaloneAccentBase ?: MaterialTheme.colorScheme
+    return colors.accentPrimary(accentColor, base?.standaloneAccentDark ?: (colors.surface.luminance() < 0.5f))
 }
+
+@Composable
+internal fun paletteSwatchColor(palette: AppPalette): Color =
+    palette.namedPaletteColors()?.scheme?.primary ?: accentSwatchColor(AppAccentColor.DEFAULT)
 
 /**
  * OpenCode Material 3 Theme
  * 
  * Supports:
- * - Light/Dark theme based on system settings
- * - Dynamic color on Android 12+ (Material You)
- * - AMOLED dark mode with pure black surfaces
- * - Optional manual accent palette when wallpaper colors are off or unavailable
+ * - App/system light or dark mode in the default palette
+ * - Fixed named palettes with their own light/dark mode, replacing any standalone accent
+ * - Dynamic color on Android 12+ (Material You), overriding the manual palette and accent
+ * - AMOLED pure black surfaces in the effective dark mode
  * - Edge-to-edge display
  */
 @Composable
@@ -119,38 +134,32 @@ fun OpenCodeTheme(
     dynamicColor: Boolean = false,
     amoledDark: Boolean = false,
     accentColor: AppAccentColor = AppAccentColor.DEFAULT,
-    content: @Composable () -> Unit
+    palette: AppPalette = AppPalette.DEFAULT,
+    content: @Composable () -> Unit,
 ) {
     val usesWallpaper = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val usesAmoled = darkTheme && amoledDark
+    val namedPalette = if (usesWallpaper) null else palette.namedPaletteColors()
+    val effectiveDark = if (usesWallpaper) darkTheme else palette.isDark ?: darkTheme
+    val usesAmoled = effectiveDark && amoledDark
     val baseColorScheme = when {
         usesWallpaper -> {
             val context = LocalContext.current
-            val scheme = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            if (usesAmoled) {
-                scheme.copy(
-                    background = Color.Black,
-                    surface = Color.Black,
-                    surfaceVariant = Color(0xFF1A1A22),
-                    surfaceContainer = Color(0xFF0D0D12),
-                    surfaceContainerLow = Color(0xFF080810),
-                    surfaceContainerLowest = Color.Black,
-                    surfaceContainerHigh = Color(0xFF141419),
-                    surfaceContainerHighest = Color(0xFF1C1C24)
-                )
-            } else {
-                scheme
-            }
+            val scheme = if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (usesAmoled) scheme.withAmoledSurfaces() else scheme
+        }
+        namedPalette != null -> if (usesAmoled) {
+            remember(namedPalette) { namedPalette.amoledScheme() }
+        } else {
+            namedPalette.scheme
         }
         usesAmoled -> AmoledDarkColorScheme
-        darkTheme -> DarkColorScheme
+        effectiveDark -> DarkColorScheme
         else -> LightColorScheme
     }
-    val colorScheme = if (usesWallpaper) {
-        baseColorScheme
-    } else {
-        remember(baseColorScheme, accentColor, darkTheme, usesAmoled) {
-            baseColorScheme.withAccentColor(accentColor, darkTheme, usesAmoled)
+    val colorScheme = when {
+        usesWallpaper || namedPalette != null || accentColor == AppAccentColor.DEFAULT -> baseColorScheme
+        else -> remember(baseColorScheme, accentColor, effectiveDark, usesAmoled) {
+            baseColorScheme.withAccentColor(accentColor, effectiveDark, usesAmoled)
         }
     }
 
@@ -161,14 +170,24 @@ fun OpenCodeTheme(
             // Use surface color for status bar (less jarring than primary)
             window.statusBarColor = colorScheme.surface.toArgb()
             window.navigationBarColor = colorScheme.surface.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
-            WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !darkTheme
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !effectiveDark
+            insetsController.isAppearanceLightNavigationBars = !effectiveDark
         }
     }
 
     CompositionLocalProvider(
         LocalAmoledTheme provides usesAmoled,
-        LocalThemeBase provides ThemeBase(baseColorScheme, darkTheme),
+        LocalThemeBase provides ThemeBase(
+            colors = baseColorScheme,
+            dark = effectiveDark,
+            standaloneAccentBase = when {
+                namedPalette == null -> baseColorScheme
+                darkTheme -> DarkColorScheme
+                else -> LightColorScheme
+            },
+            standaloneAccentDark = darkTheme,
+        ),
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

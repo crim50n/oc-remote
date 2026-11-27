@@ -1400,6 +1400,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -1422,6 +1424,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -3524,6 +3527,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -3546,6 +3551,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -5648,6 +5654,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -5670,6 +5678,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -7772,6 +7781,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -7794,6 +7805,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -9896,6 +9908,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -9918,6 +9932,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -12020,6 +12035,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -12042,6 +12059,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -14144,6 +14162,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -14166,6 +14186,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -16268,6 +16289,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -16290,6 +16313,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -18392,6 +18416,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -18414,6 +18440,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -20516,6 +20543,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -20538,6 +20567,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -22640,6 +22670,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -22662,6 +22694,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -24764,6 +24797,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -24786,6 +24821,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -26888,6 +26924,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -26910,6 +26948,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058
@@ -29012,6 +29051,8 @@ checksums:
         settings_accent_blue: 19e256b94dfa1a8b11cde478d1816e8a
         settings_accent_color: d3611faaca66f70a157b23a82d152a20
         settings_accent_default: e860efc7ba57150ebbc89bdd697e3778
+        settings_accent_green: c4e151290d37c1162f70568f0d932456
+        settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
         settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
@@ -29034,6 +29075,7 @@ checksums:
         settings_category_save: 630f9e35d406d311e2a514a718dcf115
         settings_code_word_wrap: 53ceda71c76ee5bc3875800a86aa6494
         settings_code_word_wrap_desc: d3a445e5a535a1d3e9197effe5b7ed9b
+        settings_color_palette: 39fa2bb153b1a41b1650336f118eac13
         settings_compact_messages: c91557685c45155f441d72caa9d539ec
         settings_compact_messages_desc: 1e980d6ad5c5269912c97fdd79acfb56
         settings_compress_images: 050c18168264d9736c31e39589949058

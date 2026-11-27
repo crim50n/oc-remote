@@ -2138,4 +2138,7 @@
     <string name="generation_running">正在生成…</string>
     <string name="generation_completed">生成完成</string>
     <string name="generation_cancelled">生成已停止</string>
+    <string name="settings_accent_purple">紫色</string>
+    <string name="settings_accent_green">绿色</string>
+    <string name="settings_color_palette">调色板</string>
 </resources>

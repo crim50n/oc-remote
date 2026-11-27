@@ -1,11 +1,13 @@
 package dev.minios.ocremote
 
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
@@ -17,16 +19,20 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.WindowCompat
 import androidx.test.filters.SdkSuppress
 import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
+import dev.minios.ocremote.ui.screens.chat.ContextUsageDetails
+import dev.minios.ocremote.ui.screens.chat.ContextUsageDialog
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import dev.minios.ocremote.ui.theme.accentSwatchColor
 import dev.minios.ocremote.ui.theme.baseThemeColors
-import dev.minios.ocremote.ui.screens.chat.ContextUsageDetails
-import dev.minios.ocremote.ui.screens.chat.ContextUsageDialog
+import dev.minios.ocremote.ui.theme.isAppDarkTheme
+import dev.minios.ocremote.ui.theme.paletteSwatchColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -72,6 +78,170 @@ class ThemeAccentTest {
         verifySchemes(dynamic = true)
     }
 
+    @Test
+    fun namedPalettesKeepTheirOwnModeAndIgnoreStandaloneAccentChoices() {
+        val requestedDark = mutableStateOf(false)
+        val amoled = mutableStateOf(false)
+        val palette = mutableStateOf(AppPalette.DEFAULT)
+        val accent = mutableStateOf(AppAccentColor.DEFAULT)
+        lateinit var observed: ThemeValues
+        compose.setContent {
+            OpenCodeTheme(
+                darkTheme = requestedDark.value,
+                amoledDark = amoled.value,
+                palette = palette.value,
+                accentColor = accent.value,
+            ) {
+                val values = readThemeValues()
+                SideEffect { observed = values }
+            }
+        }
+
+        for (flavor in NamedFlavor.entries) {
+            assertEquals(flavor.dark, flavor.palette.isDark)
+            compose.runOnIdle {
+                palette.value = AppPalette.DEFAULT
+                requestedDark.value = !flavor.dark
+                amoled.value = false
+                accent.value = AppAccentColor.DEFAULT
+            }
+            val standaloneSwatches = compose.runOnIdle { observed.swatches }
+            compose.runOnIdle { palette.value = flavor.palette }
+            val baseline = compose.runOnIdle {
+                assertSystemBars(dark = flavor.dark)
+                observed
+            }
+            assertEquals(flavor.dark, baseline.dark)
+            assertEquals(flavor.base, baseline.active.surface)
+            assertEquals(flavor.base, baseline.active.background)
+            assertEquals(flavor.text, baseline.active.onSurface)
+            assertEquals(flavor.accent, baseline.active.surfaceTint)
+            if (flavor.canonicalPrimary) {
+                assertEquals(flavor.accent, baseline.active.primary)
+            } else {
+                assertAccentHue(AppAccentColor.BLUE, baseline.active.primary)
+            }
+            assertEquals(baseline.active.primary, baseline.paletteSwatches[flavor.palette])
+            assertEquals(standaloneSwatches, baseline.swatches)
+            assertEquals(baseline.swatches[AppAccentColor.DEFAULT], baseline.paletteSwatches[AppPalette.DEFAULT])
+            assertEquals(schemeRoles(baseline.active), schemeRoles(baseline.base))
+            assertNamedControlContrast(baseline)
+
+            for (choice in listOf(AppAccentColor.GREEN, AppAccentColor.PURPLE)) {
+                compose.runOnIdle { accent.value = choice }
+                val themed = compose.runOnIdle { observed }
+                assertEquals(schemeRoles(baseline.base), schemeRoles(themed.base))
+                assertEquals(schemeRoles(baseline.active), schemeRoles(themed.active))
+                assertEquals(standaloneSwatches, themed.swatches)
+                assertEquals(baseline.paletteSwatches, themed.paletteSwatches)
+                assertNotEquals(themed.swatches[choice], themed.active.primary)
+                assertEquals(themed.active.primary, themed.textSelectionHandle)
+            }
+
+            // A change in the app/system mode still does not change the selected flavor.
+            compose.runOnIdle { requestedDark.value = flavor.dark }
+            compose.runOnIdle {
+                assertEquals(schemeRoles(baseline.active), schemeRoles(observed.active))
+                assertNotEquals(standaloneSwatches, observed.swatches)
+            }
+            compose.runOnIdle {
+                requestedDark.value = !flavor.dark
+                amoled.value = true
+            }
+            val withAmoled = compose.runOnIdle {
+                assertSystemBars(dark = flavor.dark)
+                observed
+            }
+            assertEquals(flavor.dark, withAmoled.amoled)
+            assertEquals(baseline.active.primary, withAmoled.base.primary)
+            assertEquals(baseline.active.primary, withAmoled.active.primary)
+            assertEquals(flavor.text, withAmoled.active.onSurface)
+            assertEquals(withAmoled.base.error, withAmoled.active.error)
+            assertEquals(withAmoled.base.tertiary, withAmoled.active.tertiary)
+            if (flavor.dark) {
+                assertBlackCanvas(withAmoled)
+                assertEquals(Color.Black, withAmoled.active.surfaceDim)
+                assertLuminanceIncreases(listOf(
+                    withAmoled.active.surface,
+                    withAmoled.active.surfaceContainerLow,
+                    withAmoled.active.surfaceContainer,
+                    withAmoled.active.surfaceContainerHigh,
+                    withAmoled.active.surfaceContainerHighest,
+                ))
+            } else {
+                assertEquals(flavor.base, withAmoled.active.surface)
+            }
+            assertNamedControlContrast(withAmoled)
+        }
+
+        compose.runOnIdle {
+            palette.value = AppPalette.DEFAULT
+            requestedDark.value = false
+            accent.value = AppAccentColor.GREEN
+        }
+        compose.runOnIdle {
+            assertEquals(observed.swatches[AppAccentColor.GREEN], observed.active.primary)
+            assertEquals(Mode.LIGHT.defaultSurface, observed.base.surface)
+        }
+        compose.runOnIdle { accent.value = AppAccentColor.DEFAULT }
+        compose.runOnIdle {
+            assertSystemBars(dark = false)
+            assertEquals(Mode.LIGHT.defaultSurface, observed.active.surface)
+            assertEquals(Mode.LIGHT.defaultPrimary, observed.active.primary)
+        }
+    }
+
+    @Test
+    fun materialYouOverridesManualChoicesAndTheirModeOnlyOnSupportedAndroid() {
+        val wallpaper = mutableStateOf(false)
+        lateinit var observed: ThemeValues
+        compose.setContent {
+            OpenCodeTheme(
+                darkTheme = false,
+                amoledDark = true,
+                dynamicColor = wallpaper.value,
+                palette = AppPalette.CATPPUCCIN_MOCHA,
+                accentColor = AppAccentColor.GREEN,
+            ) {
+                val values = readThemeValues()
+                SideEffect { observed = values }
+            }
+        }
+        val manual = compose.runOnIdle {
+            assertSystemBars(dark = true)
+            assertBlackCanvas(observed)
+            assertEquals(NamedFlavor.MOCHA.accent, observed.active.primary)
+            observed
+        }
+
+        compose.runOnIdle { wallpaper.value = true }
+        compose.runOnIdle {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val expected = dynamicLightColorScheme(compose.activity)
+                assertSystemBars(dark = false)
+                assertEquals(false, observed.dark)
+                assertEquals(false, observed.amoled)
+                assertEquals(schemeRoles(expected), schemeRoles(observed.base))
+                assertEquals(schemeRoles(expected), schemeRoles(observed.active))
+                assertEquals(expected.primary, observed.swatches[AppAccentColor.DEFAULT])
+            } else {
+                assertSystemBars(dark = true)
+                assertBlackCanvas(observed)
+                assertEquals(schemeRoles(manual.active), schemeRoles(observed.active))
+                assertEquals(schemeRoles(manual.base), schemeRoles(observed.base))
+            }
+        }
+
+        compose.runOnIdle { wallpaper.value = false }
+        compose.runOnIdle {
+            assertSystemBars(dark = true)
+            assertEquals(true, observed.dark)
+            assertEquals(true, observed.amoled)
+            assertEquals(schemeRoles(manual.active), schemeRoles(observed.active))
+            assertEquals(schemeRoles(manual.base), schemeRoles(observed.base))
+        }
+    }
+
     private fun verifySchemes(dynamic: Boolean) {
         val mode = mutableStateOf(Mode.LIGHT)
         val accent = mutableStateOf(AppAccentColor.DEFAULT)
@@ -83,15 +253,7 @@ class ThemeAccentTest {
                 dynamicColor = dynamic,
                 accentColor = accent.value,
             ) {
-                val values = ThemeValues(
-                    base = baseThemeColors(),
-                    active = MaterialTheme.colorScheme,
-                    swatches = AppAccentColor.entries.associateWith { accentSwatchColor(it) },
-                    textSelectionHandle = LocalTextSelectionColors.current.handleColor,
-                    dialog = appDialogContainerColor(),
-                    selected = appSelectedItemColor(),
-                    amoled = isAmoledTheme(),
-                )
+                val values = readThemeValues()
                 SideEffect { observed = values }
             }
         }
@@ -217,6 +379,41 @@ class ThemeAccentTest {
         assertEquals(Color.Black, themed.dialog)
     }
 
+    private fun assertNamedControlContrast(themed: ThemeValues) = with(themed.active) {
+        val selectedPanel = themed.selected.compositeOver(themed.dialog)
+        assertContrast(primary, selectedPanel)
+        assertContrast(onSurface, selectedPanel)
+        assertContrast(onPrimary, primary)
+        assertContrast(onPrimaryContainer, primaryContainer)
+        assertContrast(onSecondary, secondary)
+        assertContrast(onSecondaryContainer, secondaryContainer)
+        assertContrast(onTertiary, tertiary)
+        assertContrast(onTertiaryContainer, tertiaryContainer)
+        assertContrast(onError, error)
+        assertContrast(onErrorContainer, errorContainer)
+        assertContrast(inversePrimary, inverseSurface)
+        assertContrast(inverseOnSurface, inverseSurface)
+        assertContrast(outline, surfaceContainerHighest, minimum = 3f)
+        for (panel in listOf(surface, surfaceContainerHighest, themed.dialog)) {
+            assertContrast(primary, panel)
+            assertContrast(secondary, panel)
+            assertContrast(tertiary, panel)
+            assertContrast(error, panel)
+            assertContrast(onSurface, panel)
+            assertContrast(onSurfaceVariant, panel)
+        }
+        if (themed.amoled) {
+            assertContrast(outlineVariant.copy(alpha = 0.8f).compositeOver(Color.Black), Color.Black, minimum = 3f)
+        }
+    }
+
+    private fun assertSystemBars(dark: Boolean) {
+        val window = compose.activity.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        assertEquals(!dark, controller.isAppearanceLightStatusBars)
+        assertEquals(!dark, controller.isAppearanceLightNavigationBars)
+    }
+
     private fun assertAccentHue(accent: AppAccentColor, color: Color) {
         val matches = with(color) {
             when (accent) {
@@ -224,6 +421,8 @@ class ThemeAccentTest {
                 AppAccentColor.TEAL -> green >= blue && blue > red
                 AppAccentColor.ROSE -> red > blue && blue > green
                 AppAccentColor.AMBER -> red > green && green > blue
+                AppAccentColor.PURPLE -> blue > red && red > green
+                AppAccentColor.GREEN -> green > red && red > blue
                 AppAccentColor.DEFAULT -> false
             }
         }
@@ -267,13 +466,53 @@ class ThemeAccentTest {
         AMOLED(true, true, Color(0xFF9DA3FF), Color.Black),
     }
 
+    private enum class NamedFlavor(
+        val palette: AppPalette,
+        val dark: Boolean,
+        val base: Color,
+        val text: Color,
+        val accent: Color,
+        val canonicalPrimary: Boolean = true,
+    ) {
+        LATTE(AppPalette.CATPPUCCIN_LATTE, false, Color(0xFFEFF1F5), Color(0xFF4C4F69), Color(0xFF8839EF)),
+        FRAPPE(AppPalette.CATPPUCCIN_FRAPPE, true, Color(0xFF303446), Color(0xFFC6D0F5), Color(0xFFCA9EE6)),
+        MACCHIATO(AppPalette.CATPPUCCIN_MACCHIATO, true, Color(0xFF24273A), Color(0xFFCAD3F5), Color(0xFFC6A0F6)),
+        MOCHA(AppPalette.CATPPUCCIN_MOCHA, true, Color(0xFF1E1E2E), Color(0xFFCDD6F4), Color(0xFFCBA6F7)),
+        DRACULA(AppPalette.DRACULA, true, Color(0xFF282A36), Color(0xFFF8F8F2), Color(0xFFBD93F9)),
+        NORD(AppPalette.NORD, true, Color(0xFF2E3440), Color(0xFFECEFF4), Color(0xFF88C0D0)),
+        SOLARIZED_LIGHT(
+            AppPalette.SOLARIZED_LIGHT, false, Color(0xFFFDF6E3), Color(0xFF586E75), Color(0xFF268BD2),
+            canonicalPrimary = false,
+        ),
+        SOLARIZED_DARK(
+            AppPalette.SOLARIZED_DARK, true, Color(0xFF002B36), Color(0xFF93A1A1), Color(0xFF268BD2),
+            canonicalPrimary = false,
+        ),
+        GRUVBOX_DARK(AppPalette.GRUVBOX_DARK, true, Color(0xFF282828), Color(0xFFEBDBB2), Color(0xFFFE8019)),
+    }
+
+    @Composable
+    private fun readThemeValues(): ThemeValues = ThemeValues(
+        base = baseThemeColors(),
+        active = MaterialTheme.colorScheme,
+        swatches = AppAccentColor.entries.associateWith { accentSwatchColor(it) },
+        paletteSwatches = AppPalette.entries.associateWith { paletteSwatchColor(it) },
+        textSelectionHandle = LocalTextSelectionColors.current.handleColor,
+        dialog = appDialogContainerColor(),
+        selected = appSelectedItemColor(),
+        amoled = isAmoledTheme(),
+        dark = isAppDarkTheme(),
+    )
+
     private data class ThemeValues(
         val base: ColorScheme,
         val active: ColorScheme,
         val swatches: Map<AppAccentColor, Color>,
+        val paletteSwatches: Map<AppPalette, Color>,
         val textSelectionHandle: Color,
         val dialog: Color,
         val selected: Color,
         val amoled: Boolean,
+        val dark: Boolean,
     )
 }

@@ -8,6 +8,7 @@ import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.SyncRepository
 import dev.minios.ocremote.data.repository.SyncState
 import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.domain.model.WebOpeningPreference
 import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.CancellationException
@@ -82,13 +83,25 @@ class SettingsViewModel @Inject constructor(
     )
 
     fun setAccentColor(accentColor: AppAccentColor, onFailure: () -> Unit) {
+        setInterfaceColors(AppPalette.DEFAULT, accentColor, onFailure)
+    }
+
+    val palette = settingsRepository.palette.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), AppPalette.DEFAULT,
+    )
+
+    fun setPalette(palette: AppPalette, onFailure: () -> Unit) {
+        setInterfaceColors(palette, AppAccentColor.DEFAULT, onFailure)
+    }
+
+    fun setInterfaceColors(palette: AppPalette, accentColor: AppAccentColor, onFailure: () -> Unit) {
         viewModelScope.launch {
             try {
-                settingsRepository.setAccentColor(accentColor)
+                settingsRepository.setInterfaceColors(palette, accentColor)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("SettingsViewModel", "Unable to save accent color", e)
+                Log.e("SettingsViewModel", "Unable to save interface colors", e)
                 onFailure()
             }
         }

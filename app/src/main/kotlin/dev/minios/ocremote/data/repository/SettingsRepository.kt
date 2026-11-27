@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dev.minios.ocremote.data.sync.SyncSettings
 import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.domain.model.FavoriteSessionSnapshot
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.domain.model.SessionReadMarker
@@ -45,6 +46,7 @@ class SettingsRepository @Inject constructor(
         internal val ADDITIONAL_API_FEATURES_KEY = booleanPreferencesKey("additional_api_features")
         internal val WEB_OPENING_PREFERENCE_KEY = stringPreferencesKey("web_opening_preference")
         internal val ACCENT_COLOR_KEY = stringPreferencesKey("app_accent_color")
+        internal val PALETTE_KEY = stringPreferencesKey("app_palette")
 
         internal fun additionalApiFeaturesEnabled(preferences: Preferences): Boolean =
             preferences[ADDITIONAL_API_FEATURES_KEY] ?: false
@@ -356,11 +358,33 @@ class SettingsRepository @Inject constructor(
 
     /** Local appearance override, intentionally excluded from settings sync. */
     val accentColor: Flow<AppAccentColor> = dataStore.data.map { preferences ->
-        AppAccentColor.fromStoredId(preferences[ACCENT_COLOR_KEY])
+        if (AppPalette.fromStoredId(preferences[PALETTE_KEY]) == AppPalette.DEFAULT) {
+            AppAccentColor.fromStoredId(preferences[ACCENT_COLOR_KEY])
+        } else {
+            AppAccentColor.DEFAULT
+        }
     }
 
     suspend fun setAccentColor(accentColor: AppAccentColor) {
-        dataStore.edit { it[ACCENT_COLOR_KEY] = accentColor.id }
+        setInterfaceColors(AppPalette.DEFAULT, accentColor)
+    }
+
+    /** Local appearance palette, intentionally excluded from settings sync. */
+    val palette: Flow<AppPalette> = dataStore.data.map { preferences ->
+        AppPalette.fromStoredId(preferences[PALETTE_KEY])
+    }
+
+    suspend fun setPalette(palette: AppPalette) {
+        setInterfaceColors(palette, AppAccentColor.DEFAULT)
+    }
+
+    /** A named palette and a manual accent are alternative choices, stored together. */
+    suspend fun setInterfaceColors(palette: AppPalette, accentColor: AppAccentColor) {
+        dataStore.edit { preferences ->
+            preferences[PALETTE_KEY] = palette.id
+            preferences[ACCENT_COLOR_KEY] =
+                if (palette == AppPalette.DEFAULT) accentColor.id else AppAccentColor.DEFAULT.id
+        }
     }
 
     /** Local, app-global choice; old installs do not inherit a browser default. */

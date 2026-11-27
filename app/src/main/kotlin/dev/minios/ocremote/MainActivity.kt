@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
@@ -35,6 +36,7 @@ import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoicePreferences
 import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.ui.navigation.NavGraph
 import dev.minios.ocremote.ui.navigation.SessionNotificationDelivery
@@ -206,6 +208,7 @@ class MainActivity : ComponentActivity() {
             )
             val amoledDark by settingsRepository.amoledDark.collectAsState(initial = false)
             val accentColor by settingsRepository.accentColor.collectAsState(initial = AppAccentColor.DEFAULT)
+            val palette by settingsRepository.palette.collectAsState(initial = AppPalette.DEFAULT)
             val sessionFeatures by settingsRepository.sessionFeatures.collectAsState(
                 initial = null,
             )
@@ -225,17 +228,18 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = dynamicColor,
                 amoledDark = amoledDark,
                 accentColor = accentColor,
+                palette = palette,
             ) {
-                
-                // Set status bar color based on theme
+                // Match the rendered background: a palette can override the saved light/dark mode.
+                val lightBackground = MaterialTheme.colorScheme.background.luminance() > 0.5f
                 SideEffect {
                     val window = this.window
                     window.statusBarColor = Color.Transparent.toArgb()
                     window.navigationBarColor = Color.Transparent.toArgb()
                     
                     val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-                    insetsController.isAppearanceLightStatusBars = !darkTheme
-                    insetsController.isAppearanceLightNavigationBars = !darkTheme
+                    insetsController.isAppearanceLightStatusBars = lightBackground
+                    insetsController.isAppearanceLightNavigationBars = lightBackground
                 }
                 
                 dev.minios.ocremote.ui.screens.server.VoiceScreenshotHost(voiceScreenshots, this@MainActivity)

@@ -2140,4 +2140,7 @@
     <string name="generation_running">جارٍ التوليد…</string>
     <string name="generation_completed">اكتمل التوليد</string>
     <string name="generation_cancelled">تم إيقاف التوليد</string>
+    <string name="settings_accent_purple">أرجواني</string>
+    <string name="settings_accent_green">أخضر</string>
+    <string name="settings_color_palette">لوحة الألوان</string>
 </resources>

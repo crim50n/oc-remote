@@ -2140,4 +2140,7 @@ Odświeżenie listy nie testuje połączenia. Połączenia testowe mogą wiąza�
     <string name="generation_running">Generowanie…</string>
     <string name="generation_completed">Generowanie zakończone</string>
     <string name="generation_cancelled">Generowanie zatrzymane</string>
+    <string name="settings_accent_purple">Fioletowy</string>
+    <string name="settings_accent_green">Zielony</string>
+    <string name="settings_color_palette">Paleta kolorów</string>
 </resources>

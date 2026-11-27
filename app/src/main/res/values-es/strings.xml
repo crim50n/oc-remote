@@ -2138,4 +2138,7 @@ Espacio de trabajo: %2$s</string>
     <string name="generation_running">Generando…</string>
     <string name="generation_completed">Generación completada</string>
     <string name="generation_cancelled">Generación detenida</string>
+    <string name="settings_accent_purple">Morado</string>
+    <string name="settings_accent_green">Verde</string>
+    <string name="settings_color_palette">Paleta de colores</string>
 </resources>

@@ -2140,4 +2140,7 @@
     <string name="generation_running">生成中…</string>
     <string name="generation_completed">生成が完了しました</string>
     <string name="generation_cancelled">生成を停止しました</string>
+    <string name="settings_accent_purple">パープル</string>
+    <string name="settings_accent_green">グリーン</string>
+    <string name="settings_color_palette">カラーパレット</string>
 </resources>

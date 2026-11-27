@@ -557,6 +557,18 @@
     <string name="settings_accent_teal">Teal</string>
     <string name="settings_accent_rose">Rose</string>
     <string name="settings_accent_amber">Amber</string>
+    <string name="settings_accent_purple">Purple</string>
+    <string name="settings_accent_green">Green</string>
+    <string name="settings_color_palette">Color palette</string>
+    <string name="settings_palette_latte" translatable="false">Catppuccin Latte</string>
+    <string name="settings_palette_frappe" translatable="false">Catppuccin Frappé</string>
+    <string name="settings_palette_macchiato" translatable="false">Catppuccin Macchiato</string>
+    <string name="settings_palette_mocha" translatable="false">Catppuccin Mocha</string>
+    <string name="settings_palette_dracula" translatable="false">Dracula</string>
+    <string name="settings_palette_nord" translatable="false">Nord</string>
+    <string name="settings_palette_solarized_light" translatable="false">Solarized Light</string>
+    <string name="settings_palette_solarized_dark" translatable="false">Solarized Dark</string>
+    <string name="settings_palette_gruvbox_dark" translatable="false">Gruvbox Dark</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_system">System default</string>
     <string name="settings_notifications">Notifications</string>

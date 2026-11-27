@@ -2138,4 +2138,7 @@ Workspace: %2$s</string>
     <string name="generation_running">Gerando…</string>
     <string name="generation_completed">Geração concluída</string>
     <string name="generation_cancelled">Geração interrompida</string>
+    <string name="settings_accent_purple">Roxo</string>
+    <string name="settings_accent_green">Verde</string>
+    <string name="settings_color_palette">Paleta de cores</string>
 </resources>

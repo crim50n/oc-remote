@@ -2140,4 +2140,7 @@
     <string name="generation_running">Генерується…</string>
     <string name="generation_completed">Генерацію завершено</string>
     <string name="generation_cancelled">Генерацію зупинено</string>
+    <string name="settings_accent_purple">Фіолетовий</string>
+    <string name="settings_accent_green">Зелений</string>
+    <string name="settings_color_palette">Палітра кольорів</string>
 </resources>

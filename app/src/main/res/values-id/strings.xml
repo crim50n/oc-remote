@@ -2146,4 +2146,7 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="generation_running">Menghasilkan…</string>
     <string name="generation_completed">Pembuatan selesai</string>
     <string name="generation_cancelled">Pembuatan dihentikan</string>
+    <string name="settings_accent_purple">Ungu</string>
+    <string name="settings_accent_green">Hijau</string>
+    <string name="settings_color_palette">Palet warna</string>
 </resources>

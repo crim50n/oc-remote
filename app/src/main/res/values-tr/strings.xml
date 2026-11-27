@@ -2140,4 +2140,7 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="generation_running">Oluşturuluyor…</string>
     <string name="generation_completed">Oluşturma tamamlandı</string>
     <string name="generation_cancelled">Oluşturma durduruldu</string>
+    <string name="settings_accent_purple">Mor</string>
+    <string name="settings_accent_green">Yeşil</string>
+    <string name="settings_color_palette">Renk paleti</string>
 </resources>

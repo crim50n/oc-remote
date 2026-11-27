@@ -3,6 +3,7 @@ package dev.minios.ocremote
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -12,12 +13,14 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -28,8 +31,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModelStore
+import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.data.api.MessageImageCache
 import dev.minios.ocremote.data.api.OpenCodeApi
@@ -41,6 +49,7 @@ import dev.minios.ocremote.data.sync.LocalSyncSecretStore
 import dev.minios.ocremote.data.sync.SyncConflictNotifier
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.ui.screens.settings.SettingsScreen
 import dev.minios.ocremote.ui.screens.settings.SettingsViewModel
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
@@ -55,17 +64,20 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AccentSettingsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun globalSettingsExposesTheAccentAndExactlyOneSelectedRadioOption() {
+    fun globalSettingsExposesOneColorPaletteAndSavesExclusiveChoices() {
         val visible = mutableStateOf(true)
         val fixture = Fixture(compose.activity.applicationContext)
         val amoled = InstrumentationRegistry.getArguments().getString("verifyAccentAmoled") == "true"
@@ -74,54 +86,91 @@ class AccentSettingsTest {
                 if (visible.value) {
                     val accent by fixture.settings.accentColor.collectAsState(AppAccentColor.DEFAULT)
                     val dynamic by fixture.settings.dynamicColor.collectAsState(false)
-                    OpenCodeTheme(darkTheme = amoled, amoledDark = amoled, accentColor = accent, dynamicColor = dynamic) {
+                    val palette by fixture.settings.palette.collectAsState(AppPalette.DEFAULT)
+                    OpenCodeTheme(
+                        darkTheme = amoled,
+                        amoledDark = amoled,
+                        accentColor = accent,
+                        dynamicColor = dynamic,
+                        palette = palette,
+                    ) {
                         SettingsScreen(onNavigateBack = {}, viewModel = fixture.viewModel)
                     }
                 }
             }
 
-            val accentRow = hasText(label(R.string.settings_accent_color)) and hasRole(Role.Button)
-            val row = compose.onNode(accentRow)
+            compose.onAllNodes(
+                hasRole(Role.Button) and
+                    (hasText(label(R.string.settings_color_palette)) or hasText(label(R.string.settings_accent_default))),
+            ).assertCountEquals(1)
+            val row = compose.onNode(paletteRow)
             row.performScrollTo().assertIsDisplayed().assertHasClickAction()
-            compose.onNode(accentRow and hasText(label(R.string.settings_accent_default))).assertIsDisplayed()
-            row.activate()
+            assertPaletteSummary(R.string.settings_accent_default)
+            openPalette()
             option(R.string.settings_accent_default).assertIsSelected().assertHasClickAction()
             option(R.string.settings_accent_teal).assertIsNotSelected().activate()
-            verifyChoice(fixture, accentRow, null, AppAccentColor.TEAL, R.string.settings_accent_teal)
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                runBlocking { fixture.settings.setDynamicColor(true) }
-                compose.waitUntil(5_000) {
-                    compose.onAllNodes(accentRow and hasText(label(R.string.settings_dynamic_color_desc)))
-                        .fetchSemanticsNodes().isNotEmpty()
-                }
-                row.assertIsNotEnabled()
-                assertEquals(AppAccentColor.TEAL, runBlocking { fixture.settings.accentColor.first() })
-                runBlocking { fixture.settings.setDynamicColor(false) }
-                compose.waitUntil(5_000) {
-                    compose.onAllNodes(accentRow and hasText(label(R.string.settings_accent_teal)))
-                        .fetchSemanticsNodes().isNotEmpty()
-                }
-                row.assertIsEnabled()
-            }
+            verifyChoice(fixture, AppPalette.DEFAULT, AppAccentColor.TEAL, R.string.settings_accent_teal)
             captureIfRequested(if (amoled) "accent-settings-amoled" else "accent-settings-light")
 
-            row.activate()
+            openPalette()
             val options = listOf(
                 R.string.settings_accent_default,
                 R.string.settings_accent_blue,
                 R.string.settings_accent_teal,
                 R.string.settings_accent_rose,
                 R.string.settings_accent_amber,
+                R.string.settings_accent_purple,
+                R.string.settings_accent_green,
+                R.string.settings_palette_latte,
+                R.string.settings_palette_frappe,
+                R.string.settings_palette_macchiato,
+                R.string.settings_palette_mocha,
+                R.string.settings_palette_dracula,
+                R.string.settings_palette_nord,
+                R.string.settings_palette_solarized_light,
+                R.string.settings_palette_solarized_dark,
+                R.string.settings_palette_gruvbox_dark,
             )
-            options.forEach { id ->
-                if (id == R.string.settings_accent_teal) option(id).assertIsSelected()
-                else option(id).assertIsNotSelected()
-            }
+            assertSelectedOption(options, R.string.settings_accent_teal)
             option(R.string.settings_accent_teal).assertIsSelected()
             captureIfRequested(if (amoled) "accent-dialog-amoled" else "accent-dialog-light")
 
+            option(R.string.settings_palette_solarized_light).activate()
+            verifyChoice(fixture, AppPalette.SOLARIZED_LIGHT, AppAccentColor.DEFAULT, R.string.settings_palette_solarized_light)
+            assertTheme(R.string.settings_theme_light, enabled = false)
+
+            openPalette()
+            option(R.string.settings_palette_solarized_light).assertIsSelected()
+            option(R.string.settings_palette_mocha).activate()
+            verifyChoice(fixture, AppPalette.CATPPUCCIN_MOCHA, AppAccentColor.DEFAULT, R.string.settings_palette_mocha)
+            assertTheme(R.string.settings_theme_dark, enabled = false)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val dynamicRow = compose.onNode(hasText(label(R.string.settings_dynamic_color)) and hasClickAction())
+                dynamicRow.performScrollTo().activate()
+                assertPaletteSummary(R.string.settings_dynamic_color_desc)
+                row.assertIsNotEnabled().performTouchInput { click() }
+                compose.onNode(isDialog()).assertDoesNotExist()
+                fixture.assertColorsSaved(AppPalette.CATPPUCCIN_MOCHA, AppAccentColor.DEFAULT)
+                assertTheme(R.string.settings_theme_system, enabled = true)
+
+                dynamicRow.performScrollTo().activate()
+                assertPaletteSummary(R.string.settings_palette_mocha)
+                row.assertIsEnabled()
+                assertTheme(R.string.settings_theme_dark, enabled = false)
+            }
+
+            openPalette()
+            compose.onNode(radioOption(R.string.settings_palette_mocha)).assertIsDisplayed().assertIsSelected()
+            assertSelectedOption(options, R.string.settings_palette_mocha)
+            option(R.string.settings_accent_green).activate()
+            verifyChoice(fixture, AppPalette.DEFAULT, AppAccentColor.GREEN, R.string.settings_accent_green)
+            assertTheme(R.string.settings_theme_system, enabled = true)
+
+            openPalette()
+            option(R.string.settings_accent_green).assertIsSelected()
             option(R.string.settings_accent_default).activate()
-            verifyChoice(fixture, accentRow, AppAccentColor.TEAL.id, AppAccentColor.DEFAULT, R.string.settings_accent_default)
+            verifyChoice(fixture, AppPalette.DEFAULT, AppAccentColor.DEFAULT, R.string.settings_accent_default)
         } finally {
             compose.runOnIdle { visible.value = false }
             compose.waitForIdle()
@@ -138,7 +187,7 @@ class AccentSettingsTest {
         try {
             runBlocking {
                 fixture.settings.setAppTheme("dark")
-                fixture.settings.setAccentColor(AppAccentColor.TEAL)
+                fixture.seedLegacyAccent(AppAccentColor.TEAL)
             }
             compose.setContent {
                 val theme by fixture.settings.appTheme.collectAsState("dark")
@@ -147,6 +196,16 @@ class AccentSettingsTest {
                     SettingsScreen(onNavigateBack = {}, viewModel = fixture.viewModel)
                 }
             }
+
+            assertPaletteSummary(R.string.settings_accent_teal)
+            openPalette()
+            option(R.string.settings_accent_teal).assertIsSelected()
+            option(R.string.settings_accent_default).assertIsNotSelected()
+            Espresso.pressBack()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            assertPaletteSummary(R.string.settings_accent_teal)
+            fixture.assertLegacyAccentUnchanged(AppAccentColor.TEAL)
+
             for ((id, capture) in listOf(
                 R.string.settings_language to "language",
                 R.string.settings_recent_directories to "recent-directories",
@@ -168,12 +227,62 @@ class AccentSettingsTest {
         }
     }
 
+    @Test
+    fun failedColorPaletteWriteLeavesThePreviousChoiceAndCanBeRetried() {
+        val visible = mutableStateOf(true)
+        val fixture = Fixture(compose.activity.applicationContext)
+        try {
+            runBlocking { fixture.settings.setInterfaceColors(AppPalette.DEFAULT, AppAccentColor.BLUE) }
+            compose.setContent {
+                if (visible.value) OpenCodeTheme {
+                    SettingsScreen(onNavigateBack = {}, viewModel = fixture.viewModel)
+                }
+            }
+
+            assertPaletteSummary(R.string.settings_accent_blue)
+            openPalette()
+            fixture.failNextSettingsSave()
+            option(R.string.settings_palette_dracula).activate()
+            assertPaletteSummary(R.string.error_unknown)
+            verifyChoice(fixture, AppPalette.DEFAULT, AppAccentColor.BLUE, R.string.settings_accent_blue)
+
+            openPalette()
+            option(R.string.settings_accent_blue).assertIsSelected()
+            option(R.string.settings_palette_dracula).activate()
+            verifyChoice(fixture, AppPalette.DRACULA, AppAccentColor.DEFAULT, R.string.settings_palette_dracula)
+            compose.onNode(paletteRow and hasText(label(R.string.error_unknown))).assertDoesNotExist()
+        } finally {
+            compose.runOnIdle { visible.value = false }
+            compose.waitForIdle()
+            fixture.close()
+        }
+    }
+
+    private val paletteRow: SemanticsMatcher
+        get() = hasText(label(R.string.settings_color_palette)) and hasRole(Role.Button)
+
     private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 
+    private fun openPalette() {
+        compose.onNode(paletteRow).performScrollTo().activate()
+        compose.onAllNodes(isDialog()).assertCountEquals(1)
+        compose.onNode(hasAnyAncestor(isDialog()) and hasText(label(R.string.settings_color_palette)))
+            .assertIsDisplayed()
+    }
+
+    private fun assertSelectedOption(options: List<Int>, selected: Int) {
+        options.forEach { id ->
+            if (id == selected) option(id).assertIsSelected()
+            else option(id).assertIsNotSelected()
+        }
+    }
+
+    private fun radioOption(id: Int) =
+        hasAnyAncestor(isDialog()) and hasText(label(id)) and hasRole(Role.RadioButton) and hasClickAction()
+
     private fun option(id: Int): SemanticsNodeInteraction {
-        val dialog = hasAnyAncestor(isDialog())
-        val matcher = dialog and hasText(label(id)) and hasRole(Role.RadioButton) and hasClickAction()
-        compose.onNode(dialog and hasScrollAction()).performScrollToNode(matcher)
+        val matcher = radioOption(id)
+        compose.onNode(hasAnyAncestor(isDialog()) and hasScrollAction()).performScrollToNode(matcher)
         return compose.onNode(matcher).assertIsDisplayed()
     }
 
@@ -186,18 +295,27 @@ class AccentSettingsTest {
 
     private fun verifyChoice(
         fixture: Fixture,
-        row: SemanticsMatcher,
-        previousId: String?,
+        palette: AppPalette,
         accent: AppAccentColor,
         labelId: Int,
     ) {
         compose.onNode(isDialog()).assertDoesNotExist()
-        fixture.assertAccentSaved(previousId, accent)
-        val matcher = row and hasText(label(labelId))
-        compose.waitUntil("Settings row displays accent ${accent.id}", 5_000) {
+        fixture.assertColorsSaved(palette, accent)
+        assertPaletteSummary(labelId)
+    }
+
+    private fun assertPaletteSummary(labelId: Int) {
+        val matcher = paletteRow and hasText(label(labelId))
+        compose.waitUntil("Color palette row displays ${label(labelId)}", 5_000) {
             compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1
         }
-        compose.onNode(matcher).assertIsDisplayed()
+        compose.onNode(matcher).performScrollTo().assertIsDisplayed()
+    }
+
+    private fun assertTheme(labelId: Int, enabled: Boolean) {
+        val row = compose.onNode(hasText(label(R.string.settings_theme)) and hasText(label(labelId)))
+        row.performScrollTo().assertIsDisplayed()
+        if (enabled) row.assertIsEnabled() else row.assertIsNotEnabled()
     }
 
     private fun captureIfRequested(name: String) {
@@ -223,12 +341,19 @@ class AccentSettingsTest {
         private val file = File(app.cacheDir, "$name.preferences_pb")
         private val owner = SupervisorJob()
         private val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) { file }
+        private val failNextWrite = AtomicBoolean(false)
+        private val settingsStore = object : DataStore<Preferences> by store {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                if (failNextWrite.getAndSet(false)) throw IOException("Fixture rejected a settings write")
+                return store.updateData(transform)
+            }
+        }
         private val json = NetworkModule.provideJson()
         private val client = HttpClient(OkHttp) {
             engine { addInterceptor { error("Accent settings must not make HTTP requests") } }
         }
         private val viewModels = ViewModelStore()
-        val settings = SettingsRepository(store, json, context)
+        val settings = SettingsRepository(settingsStore, json, context)
         private val sync = SyncRepository(
             dataStore = store,
             settingsRepository = settings,
@@ -244,13 +369,29 @@ class AccentSettingsTest {
             SettingsViewModel(settings, sync).also { viewModels.put("settings", it) }
         }
 
-        fun assertAccentSaved(previousId: String?, expected: AppAccentColor): Unit = runBlocking {
-            val key = SettingsRepository.ACCENT_COLOR_KEY
-            val preferences = checkNotNull(withTimeoutOrNull(5_000) {
-                store.data.first { it[key] != previousId }
-            }) { "DataStore accent did not change from $previousId after selecting ${expected.id}" }
-            assertEquals("Unexpected accent ID written to DataStore", expected.id, preferences[key])
-            assertEquals(expected, settings.accentColor.first())
+        fun failNextSettingsSave() {
+            failNextWrite.set(true)
+        }
+
+        suspend fun seedLegacyAccent(accent: AppAccentColor) {
+            store.edit { it[SettingsRepository.ACCENT_COLOR_KEY] = accent.id }
+        }
+
+        fun assertLegacyAccentUnchanged(accent: AppAccentColor) = runBlocking {
+            val preferences = store.data.first()
+            assertNull(preferences[SettingsRepository.PALETTE_KEY])
+            assertEquals(accent.id, preferences[SettingsRepository.ACCENT_COLOR_KEY])
+        }
+
+        fun assertColorsSaved(palette: AppPalette, accent: AppAccentColor): Unit = runBlocking {
+            checkNotNull(withTimeoutOrNull(5_000) {
+                store.data.first {
+                    it[SettingsRepository.PALETTE_KEY] == palette.id && it[SettingsRepository.ACCENT_COLOR_KEY] == accent.id
+                }
+            }) { "DataStore did not save palette ${palette.id} and accent ${accent.id} together" }
+            assertTrue("The color choice was not written to the test DataStore file", file.isFile)
+            assertEquals(palette, settings.palette.first())
+            assertEquals(accent, settings.accentColor.first())
         }
 
         fun close() = runBlocking {
