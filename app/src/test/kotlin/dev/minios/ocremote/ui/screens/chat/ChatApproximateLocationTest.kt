@@ -20,6 +20,18 @@ class ChatApproximateLocationTest {
     }
 
     @Test
+    fun staleProviderResponseDoesNotCancelPendingFreshFix() = runTest {
+        val result = firstChatCoordinates(listOf("old", "new")) {
+            if (it == "old") recentChatCoordinates(0.0, 0.0, 75_000_000_000L)
+            else {
+                kotlinx.coroutines.delay(500)
+                recentChatCoordinates(1.234, 4.561, 0)
+            }
+        }
+        assertEquals("1.23, 4.56", result)
+    }
+
+    @Test
     fun cachedCoordinatesAreRoundedAndMustBeRecent() {
         assertEquals("1.23, 4.56", recentChatCoordinates(1.234, 4.561, 59_000_000_000))
         assertNull(recentChatCoordinates(1.234, 4.561, 61_000_000_000))

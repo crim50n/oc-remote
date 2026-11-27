@@ -40,7 +40,7 @@ internal suspend fun findChatApproximateCoordinates(context: Context): String? {
     }
     val result = cached() ?: firstChatCoordinates(providers) { provider ->
         locationProviderOrNull(provider) { currentChatLocation(context, manager, provider) }
-            ?.let { formatChatApproximateCoordinates(it.latitude, it.longitude) }
+            ?.let { recentChatCoordinates(it.latitude, it.longitude, SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) }
     } ?: cached()
     return result.takeIf { hasChatLocationPermission(context) && LocationManagerCompat.isLocationEnabled(manager) }
 }
