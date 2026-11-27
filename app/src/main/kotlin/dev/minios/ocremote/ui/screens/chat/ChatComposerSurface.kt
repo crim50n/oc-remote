@@ -497,7 +497,7 @@ internal fun ChatInputBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { composerPanelCoordinates = it }
-                .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
+                .padding(start = 2.dp, end = 4.dp, top = 2.dp, bottom = ComposerControlsGap),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // Image attachment thumbnails

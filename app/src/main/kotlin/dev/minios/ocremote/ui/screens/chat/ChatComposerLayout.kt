@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+internal val ComposerControlsGap = 2.dp
+
 /** Keep the frame tall enough for one line of status, without an empty row in the idle UI. */
 @Composable
 internal fun ComposerStatusFrame(
@@ -31,7 +33,7 @@ internal fun ComposerStatusFrame(
     val statusLineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
     val extraHeight = maxOf(14.dp, statusLineHeight) + 8.dp
     Column(
-        modifier.fillMaxWidth().then(if (status == null) Modifier.padding(vertical = extraHeight / 2) else Modifier),
+        modifier.fillMaxWidth().then(if (status == null) Modifier.padding(top = extraHeight) else Modifier),
     ) {
         if (status != null) {
             Box(Modifier.fillMaxWidth().heightIn(min = extraHeight), contentAlignment = Alignment.CenterStart) {
@@ -84,7 +86,7 @@ internal fun ChatComposerLayout(
         val compactHeight = maxOf(attach.height, right.height)
         val controlsHeight = maxOf(attach.height, controls.height, right.height)
         val rowGap = if (controlsHeight > 0) {
-            2.dp.roundToPx().coerceAtMost(constraints.maxHeight - controlsHeight)
+            ComposerControlsGap.roundToPx().coerceAtMost(constraints.maxHeight - controlsHeight)
         } else {
             0
         }
