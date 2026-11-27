@@ -341,6 +341,8 @@ internal fun ChatScreen(
     val loadingHistory = isServerConnected && uiState.isLoading && state.historyError == null
     val connecting = !isServerConnected && isServerConnecting
     val showHistorySkeleton = coldHistory && (connecting || loadingHistory)
+    val showTitleSkeleton = !uiState.sessionLoaded && (connecting || loadingHistory)
+    val skeletonPhase = dev.minios.ocremote.ui.components.rememberActivityPhase(showHistorySkeleton || showTitleSkeleton)
     val refreshingHistory = loadingHistory && (uiState.messages.isNotEmpty() || historyLoaded)
     var inputText by remember {
         mutableStateOf(TextFieldValue(state.composer.savedText, TextRange(state.composer.savedText.length)))
@@ -1071,8 +1073,8 @@ internal fun ChatScreen(
             TopAppBar(
                 title = {
                     Column {
-                        if (!uiState.sessionLoaded && (connecting || loadingHistory)) {
-                            dev.minios.ocremote.ui.components.SessionTitlePlaceholder()
+                        if (showTitleSkeleton) {
+                            dev.minios.ocremote.ui.components.SessionTitlePlaceholder(skeletonPhase)
                         } else Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = uiState.sessionTitle.ifBlank { stringResource(R.string.session_untitled) },
@@ -1916,6 +1918,7 @@ internal fun ChatScreen(
                 showHistorySkeleton -> {
                     ChatHistorySkeleton(
                         loadingConversation = loadingHistory,
+                        phase = skeletonPhase,
                         modifier = Modifier.align(Alignment.TopCenter).then(chatWidthModifier),
                     )
                 }

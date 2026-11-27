@@ -53,6 +53,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isPopup
@@ -62,6 +63,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
@@ -1134,9 +1136,18 @@ class NativeChatPathRegressionTest {
                         awaitRequest("cold SSE handshake before headers", sse)
                         compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1)
                         skeleton.assertIsDisplayed()
+                        compose.onNodeWithTag("chat-title-skeleton").assertIsDisplayed()
+                        val bubbles = compose.onAllNodesWithTag("chat-history-skeleton-bubble")
+                        val bubbleCount = bubbles.fetchSemanticsNodes().size
+                        assertTrue("The connecting viewport should show several placeholders", bubbleCount >= 3)
+                        val viewport = compose.onNodeWithTag("chat-history-skeleton-bubbles").getUnclippedBoundsInRoot()
+                        val lastBubble = bubbles[bubbleCount - 1].getUnclippedBoundsInRoot()
+                        assertTrue("Placeholders should reach the bottom of the chat viewport",
+                            lastBubble.bottom >= viewport.bottom - 2.dp)
                         loading.assertDoesNotExist()
                         refresh.assertDoesNotExist()
                         connect.assertDoesNotExist()
+                        captureUi("followup-chat-connecting-skeleton.png", "captureFollowupUi")
                         sse.close()
                         awaitRequest("cold session metadata", metadata)
                         loading.assertIsDisplayed()
