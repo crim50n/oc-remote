@@ -1063,10 +1063,20 @@ internal fun ChatScreen(
             if (desktopTabsVisible) {
                 Column {
                     Box(Modifier.fillMaxWidth()) { Box(Modifier.align(Alignment.TopEnd)) { SessionMenu() } }
-                    if (!isServerConnected) ServerConnectionBanner(connecting = isServerConnecting, onConnect = onConnectServer)
+                    if (!isServerConnected) {
+                        ServerConnectionBanner(
+                            connecting = isServerConnecting,
+                            onConnect = onConnectServer,
+                            modifier = acrylicModifier,
+                            containerColor = Color.Transparent,
+                        )
+                    }
                 }
             } else Box {
-            CollapsingChatPanel(topPanelCollapse, top = true, backgroundModifier = if (!isTerminalMode) acrylicModifier else Modifier) {
+            CollapsingChatPanel(
+                topPanelCollapse, top = true,
+                backgroundModifier = if (!isTerminalMode || !isServerConnected) acrylicModifier else Modifier,
+            ) {
             if (!isTerminalMode || !isServerConnected) {
             Column(modifier = if (isTerminalMode) Modifier.statusBarsPadding() else Modifier) {
             if (!isTerminalMode) {
@@ -1185,6 +1195,7 @@ internal fun ChatScreen(
                     ServerConnectionBanner(
                         connecting = isServerConnecting,
                         onConnect = onConnectServer,
+                        containerColor = Color.Transparent,
                     )
                 }
             }

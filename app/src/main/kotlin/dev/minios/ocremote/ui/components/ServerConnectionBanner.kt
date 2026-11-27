@@ -34,10 +34,11 @@ fun ServerConnectionBanner(
     onConnect: () -> Unit,
     modifier: Modifier = Modifier,
     canConnect: Boolean = true,
+    containerColor: Color = if (isAmoledTheme()) Color.Black else MaterialTheme.colorScheme.surfaceContainer,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = if (isAmoledTheme()) Color.Black else MaterialTheme.colorScheme.surfaceContainer,
+        color = containerColor,
     ) {
         Column {
             BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp)) {
