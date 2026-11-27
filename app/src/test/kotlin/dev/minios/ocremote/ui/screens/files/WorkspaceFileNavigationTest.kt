@@ -47,8 +47,11 @@ class WorkspaceFileNavigationTest {
 
     @Test fun projectSearchAfterExternalFolderReturnsToSearchResultParentAndProjectRoot(): Unit = withFixture {
         model.openLink("/external")
-        until { !model.uiState.value.isLoading && model.uiState.value.currentPath == "/external" }
+        until { !model.uiState.value.isLoading && model.uiState.value.listedDirectoryPath == "/external" }
         val beforeRejectedBack = engine.requests.size
+        assertTrue(model.uiState.value.folderBreadcrumbs.isEmpty())
+        assertFalse(model.browseBreadcrumb(""))
+        assertFalse(model.canBrowseDirectoryParent())
         assertFalse(model.navigateUp())
         assertEquals(beforeRejectedBack, engine.requests.size)
         model.searchFiles("inside")
@@ -78,6 +81,32 @@ class WorkspaceFileNavigationTest {
         main.scheduler.runCurrent()
         assertFalse(model.navigateUp())
         assertEquals(before, engine.requests.size)
+    }
+
+    @Test fun breadcrumbsReturnToAListedAncestorAndDoNotNavigateWhileOffline(): Unit = withFixture {
+        assertEquals(listOf(""), model.uiState.value.folderBreadcrumbs.map { it.relativePath })
+        model.open(model.uiState.value.entries.single { it.name == "docs" })
+        until { !model.uiState.value.isLoading && model.uiState.value.listedDirectoryPath == "docs" }
+        assertEquals(listOf("", "docs"), model.uiState.value.folderBreadcrumbs.map { it.relativePath })
+        assertFalse(model.browseBreadcrumb("docs"))
+        assertFalse(model.browseBreadcrumb("/project"))
+        assertFalse(model.browseBreadcrumb("../external"))
+        model.searchFiles("inside")
+        until { !model.uiState.value.isLoading && model.uiState.value.searchQuery == "inside" }
+        assertTrue(model.browseBreadcrumb(""))
+        until { !model.uiState.value.isLoading && model.uiState.value.listedDirectoryPath == "" }
+        assertEquals("", model.uiState.value.searchQuery)
+        model.open(model.uiState.value.entries.single { it.name == "docs" })
+        until { !model.uiState.value.isLoading && model.uiState.value.listedDirectoryPath == "docs" }
+
+        connections.updateConnectedServerIds(emptySet())
+        main.scheduler.runCurrent()
+        val requestCount = engine.requests.size
+        assertFalse(model.browseBreadcrumb(""))
+        assertEquals("docs", model.uiState.value.currentPath)
+        assertEquals(listOf("", "docs"), model.uiState.value.folderBreadcrumbs.map { it.relativePath })
+        main.scheduler.runCurrent()
+        assertEquals(requestCount, engine.requests.size)
     }
 
     private fun withFixture(block: suspend Fixture.() -> Unit) = runBlocking {

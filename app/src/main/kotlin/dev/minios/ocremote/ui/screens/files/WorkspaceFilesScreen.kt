@@ -6,25 +6,33 @@ import dev.minios.ocremote.ui.components.backIcon
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -48,6 +56,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,6 +73,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -88,6 +101,7 @@ import dev.minios.ocremote.data.api.resolveServerPath
 import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.ui.components.AppLoadingEdge
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
+import dev.minios.ocremote.ui.components.forwardChevronIcon
 import dev.minios.ocremote.ui.screens.chat.LocalCodeWordWrap
 import dev.minios.ocremote.ui.screens.chat.buildSafeHighlightedAnnotatedString
 import dev.minios.ocremote.ui.screens.chat.horizontallyScrollableMarkdownTable
@@ -214,7 +228,6 @@ fun WorkspaceFilesScreen(
     Scaffold(
         snackbarHost = { dev.minios.ocremote.ui.components.AppSnackbarHost(snackbarHostState) },
         topBar = {
-            val currentLocation = state.currentPath.ifEmpty { state.directory }
             if (preview != null) {
                 val copyPath = remember(preview.node.path, state.directory) {
                     val filePath = preview.node.path
@@ -287,46 +300,29 @@ fun WorkspaceFilesScreen(
                     }
                 }
             } else {
-            TopAppBar(
-                title = {
-                    if (state.gitStatuses != null) {
-                        Text(stringResource(R.string.workspace_changed_files), style = MaterialTheme.typography.titleMedium)
-                    } else {
-                        Text(
-                            text = currentLocation,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = navigateBack) {
-                        Icon(backIcon(), contentDescription = stringResource(R.string.back))
-                    }
-                },
-                actions = {
-                    if (state.gitStatuses == null) {
-                        IconButton(onClick = { viewModel.setGridView(!gridView) }) {
-                            Icon(if (gridView) Lucide.List else Lucide.LayoutGrid,
-                                stringResource(if (gridView) R.string.workspace_list_view else R.string.workspace_grid_view))
-                        }
-                        IconButton(onClick = {
-                            searchVisible = !searchVisible
-                            if (!searchVisible) viewModel.searchFiles("")
-                        }, enabled = isServerConnected) {
-                            Icon(
-                                if (searchVisible) Lucide.X else Lucide.Search,
-                                stringResource(if (searchVisible) R.string.close else R.string.workspace_search_files),
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { searchVisible = false; viewModel.browseParent() },
-                        enabled = isServerConnected && state.currentPath.isNotEmpty(),
-                    ) {
-                        Icon(Lucide.FolderUp, stringResource(R.string.workspace_parent_directory))
-                    }
+                val folderName = remember(state.directory, state.currentPath) {
+                    workspaceFolderName(state.directory, state.currentPath)
+                }
+                val breadcrumbs = remember(state.directory, state.currentPath, state.listedDirectoryPath) {
+                    state.folderBreadcrumbs
+                }
+                WorkspaceBrowserChrome(
+                    folderName = folderName,
+                    breadcrumbs = breadcrumbs,
+                    showingChanges = state.gitStatuses != null,
+                    searchVisible = searchVisible,
+                    gridView = gridView,
+                    connected = isServerConnected,
+                    canBrowseParent = viewModel.canBrowseDirectoryParent(),
+                    onBack = navigateBack,
+                    onParent = { searchVisible = false; viewModel.browseParent() },
+                    onBreadcrumb = { if (viewModel.browseBreadcrumb(it)) searchVisible = false },
+                    onSearch = {
+                        searchVisible = !searchVisible
+                        if (!searchVisible) viewModel.searchFiles("")
+                    },
+                    onToggleGridView = { viewModel.setGridView(!gridView) },
+                ) {
                     Box {
                         IconButton(onClick = { showActions = true }) { Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options)) }
                         AppDropdownMenu(showActions, { showActions = false }) {
@@ -352,15 +348,13 @@ fun WorkspaceFilesScreen(
                             }
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-            )
+                }
             }
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             if (state.fileChanged && state.preview != null) {
-                androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.workspace_file_changed), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     if (state.error == null) {
@@ -474,6 +468,150 @@ fun WorkspaceFilesScreen(
                 onDismiss = { uploadSource = null })
         }
     }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkspaceBrowserChrome(
+    folderName: String?,
+    breadcrumbs: List<WorkspaceFolderBreadcrumb>,
+    showingChanges: Boolean,
+    searchVisible: Boolean,
+    gridView: Boolean,
+    connected: Boolean,
+    canBrowseParent: Boolean,
+    onBack: () -> Unit,
+    onParent: () -> Unit,
+    onBreadcrumb: (String) -> Unit,
+    onSearch: () -> Unit,
+    onToggleGridView: () -> Unit,
+    moreActions: @Composable () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Give the folder title room on narrow screens without shrinking action touch targets.
+            val compact = maxWidth < 320.dp
+            val parentAction: @Composable () -> Unit = {
+                IconButton(enabled = connected && canBrowseParent, onClick = onParent) {
+                    Icon(Lucide.FolderUp, stringResource(R.string.workspace_parent_directory))
+                }
+            }
+            val browseActions: @Composable () -> Unit = {
+                IconButton(enabled = connected, onClick = onSearch) {
+                    Icon(
+                        if (searchVisible) Lucide.X else Lucide.Search,
+                        stringResource(if (searchVisible) R.string.close else R.string.workspace_search_files),
+                    )
+                }
+                IconButton(onClick = onToggleGridView) {
+                    Icon(
+                        if (gridView) Lucide.List else Lucide.LayoutGrid,
+                        stringResource(if (gridView) R.string.workspace_list_view else R.string.workspace_grid_view),
+                    )
+                }
+            }
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = when {
+                                showingChanges -> stringResource(R.string.workspace_changed_files)
+                                folderName != null -> folderName
+                                else -> stringResource(R.string.workspace_files_title)
+                            },
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(backIcon(), contentDescription = stringResource(R.string.back))
+                        }
+                    },
+                    actions = {
+                        if (showingChanges) parentAction() else if (!compact) browseActions()
+                        moreActions()
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                )
+                if (!showingChanges) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        parentAction()
+                        WorkspaceBreadcrumbTrail(breadcrumbs, connected, onBreadcrumb, Modifier.weight(1f))
+                        if (compact) browseActions()
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceBreadcrumbTrail(
+    breadcrumbs: List<WorkspaceFolderBreadcrumb>,
+    connected: Boolean,
+    onNavigate: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // A new location starts at the current folder; swiping back reveals earlier ancestors.
+    val scroll = key(breadcrumbs.lastOrNull()?.relativePath) { rememberScrollState() }
+    Row(
+        modifier.horizontalScroll(scroll, reverseScrolling = true),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        breadcrumbs.forEachIndexed { index, breadcrumb ->
+            if (index > 0) {
+                Icon(
+                    forwardChevronIcon(),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val current = index == breadcrumbs.lastIndex
+            val behavior = if (current) {
+                Modifier.semantics(mergeDescendants = true) { selected = true }
+            } else {
+                Modifier.clickable(enabled = connected, role = Role.Button) {
+                    onNavigate(breadcrumb.relativePath)
+                }
+            }
+            val color = when {
+                current -> MaterialTheme.colorScheme.onSecondaryContainer
+                connected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Box(
+                modifier = behavior.sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    Modifier
+                        .background(
+                            if (current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                            RoundedCornerShape(percent = 50),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (index == 0) Icon(Lucide.Folder, null, Modifier.size(15.dp), tint = color)
+                    Text(
+                        text = breadcrumb.name ?: stringResource(R.string.session_menu_workspace),
+                        color = color,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 

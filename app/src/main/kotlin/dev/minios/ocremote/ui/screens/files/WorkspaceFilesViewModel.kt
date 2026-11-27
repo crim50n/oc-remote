@@ -81,7 +81,11 @@ data class WorkspaceFilesUiState(
     val gitDiffLoading: Boolean = false,
     val gitDiffError: String? = null,
     val fileChanged: Boolean = false,
-)
+    val listedDirectoryPath: String? = null,
+) {
+    internal val folderBreadcrumbs: List<WorkspaceFolderBreadcrumb>
+        get() = workspaceFolderBreadcrumbs(directory, listedDirectoryPath?.takeIf { it == currentPath })
+}
 
 internal enum class WorkspaceFileKind {
     Directory,
@@ -377,7 +381,8 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
                 ensureActive()
                 if (version == navigationVersion && revision == connectionStateRepository.configurationRevision(serverId) &&
                     isServerConnected()) {
-                    _uiState.update { it.copy(entries = entries, gitStatuses = statuses.takeIf { snapshot.gitStatuses != null },
+                    _uiState.update { it.copy(entries = entries, listedDirectoryPath = snapshot.currentPath,
+                        gitStatuses = statuses.takeIf { snapshot.gitStatuses != null },
                         gitMode = WorkspaceDiffMode.WORKING, isLoading = false, error = null, availability = null) }
                 }
             } catch (e: CancellationException) { throw e }
@@ -419,7 +424,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
             val entries = linkResolver.list(state.currentPath)
             if (visible && version == navigationVersion && refreshVersion == directoryRefreshVersion && requestedFile == null &&
                 capturedContext != null && capturedContext == currentEditContext()) {
-                _uiState.update { it.copy(entries = entries) }
+                _uiState.update { it.copy(entries = entries, listedDirectoryPath = state.currentPath) }
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { Log.e(TAG, "Unable to refresh visible directory", e) }
@@ -567,6 +572,13 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
 
     fun loadDirectory(path: String) { navigateDirectory(path) }
 
+    internal fun browseBreadcrumb(relativePath: String): Boolean {
+        val state = _uiState.value
+        if (state.preview != null || state.gitStatuses != null ||
+            state.folderBreadcrumbs.dropLast(1).none { it.relativePath == relativePath }) return false
+        return navigateDirectory(relativePath)
+    }
+
     private fun navigateDirectory(path: String): Boolean {
         if (!isServerConnected()) return false
         val absolute = resolveServerPath(path.ifEmpty { "." }, directory)
@@ -582,13 +594,25 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         fileBackStack.clear()
         loadJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(currentPath = relative, preview = null, isLoading = true, error = null, availability = null, searchQuery = "", matches = emptyList(), gitStatuses = null)
+                val sameListing = it.listedDirectoryPath == relative
+                it.copy(
+                    currentPath = relative,
+                    listedDirectoryPath = it.listedDirectoryPath?.takeIf { sameListing },
+                    entries = it.entries.takeIf { sameListing && it.searchQuery.isBlank() }.orEmpty(),
+                    preview = null,
+                    isLoading = true,
+                    error = null,
+                    availability = null,
+                    searchQuery = "",
+                    matches = emptyList(),
+                    gitStatuses = null,
+                )
             }
             try {
                 val entries = linkResolver.list(relative)
                 ensureActive()
                 if (!canPublishFileRead(version, editContext)) return@launch
-                _uiState.update { it.copy(entries = entries, isLoading = false) }
+                _uiState.update { it.copy(entries = entries, listedDirectoryPath = relative, isLoading = false) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (!canPublishFileRead(version, editContext)) return@launch
@@ -609,8 +633,20 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         // Search is project-scoped even when started from an explicitly opened external folder.
         browseBoundary = directory
         fileBackStack.clear()
-        _uiState.update { it.copy(currentPath = workspaceRelativeDirectory(it.currentPath, directory) ?: "",
-            searchQuery = query, preview = null, isLoading = true, error = null, availability = null, gitStatuses = null) }
+        _uiState.update {
+            val path = workspaceRelativeDirectory(it.currentPath, directory) ?: ""
+            it.copy(
+                currentPath = path,
+                listedDirectoryPath = it.listedDirectoryPath?.takeIf { listed -> listed == path },
+                entries = if (path == it.currentPath) it.entries else emptyList(),
+                searchQuery = query,
+                preview = null,
+                isLoading = true,
+                error = null,
+                availability = null,
+                gitStatuses = null,
+            )
+        }
         requestedLink = null
         loadJob = viewModelScope.launch {
             try {
@@ -632,6 +668,10 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         }
     }
 
+    private fun directoryParent() = workspaceDirectoryParent(_uiState.value.currentPath, directory, browseBoundary)
+
+    internal fun canBrowseDirectoryParent(): Boolean = directoryParent() != null
+
     fun browseParent() {
         val file = _uiState.value.preview?.node
         if (file != null) {
@@ -640,8 +680,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
             loadDirectory(parent)
             return
         }
-        val current = _uiState.value.currentPath
-        if (current.isNotEmpty()) loadDirectory(workspaceParentPath(current))
+        directoryParent()?.let(::loadDirectory)
     }
 
     fun open(node: FileNode, line: Int? = null, endLine: Int? = null) {
@@ -776,12 +815,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
             navigationVersion++
             return true
         }
-        if (state.currentPath.isNotEmpty()) {
-            val parent = workspaceParentPath(state.currentPath)
-            if (parent == state.currentPath || workspaceRelativeDirectory(parent, browseBoundary) == null) return false
-            return navigateDirectory(parent)
-        }
-        return false
+        return directoryParent()?.let(::navigateDirectory) ?: false
     }
 
     fun retry() {
