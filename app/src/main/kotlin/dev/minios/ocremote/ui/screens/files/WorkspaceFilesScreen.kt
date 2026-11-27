@@ -93,7 +93,6 @@ import dev.minios.ocremote.ui.screens.chat.buildSafeHighlightedAnnotatedString
 import dev.minios.ocremote.ui.screens.chat.horizontallyScrollableMarkdownTable
 import dev.minios.ocremote.ui.screens.chat.safeHighlightedCodeBlock
 import dev.minios.ocremote.ui.screens.chat.safeHighlightedCodeFence
-import dev.minios.ocremote.ui.theme.baseThemeColors
 import dev.snipme.highlights.Highlights
 import dev.snipme.highlights.model.SyntaxThemes
 import org.intellij.markdown.IElementType
@@ -727,7 +726,7 @@ internal fun workspaceFileIcon(kind: WorkspaceFileKind): ImageVector = when (kin
 
 @Composable
 internal fun workspaceFileIconColor(kind: WorkspaceFileKind): Color {
-    val colors = baseThemeColors()
+    val colors = MaterialTheme.colorScheme
     return when (kind) {
         WorkspaceFileKind.Directory, WorkspaceFileKind.Image, WorkspaceFileKind.Table -> colors.primary
         WorkspaceFileKind.Code, WorkspaceFileKind.Audio, WorkspaceFileKind.Video -> colors.tertiary
