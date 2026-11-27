@@ -7,6 +7,7 @@ import dev.minios.ocremote.data.repository.LocalServerManager
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.SyncRepository
 import dev.minios.ocremote.data.repository.SyncState
+import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.domain.model.WebOpeningPreference
 import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.CancellationException
@@ -75,6 +76,23 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SettingsRepository.DEFAULT_DYNAMIC_COLOR,
     )
+
+    val accentColor = settingsRepository.accentColor.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), AppAccentColor.DEFAULT,
+    )
+
+    fun setAccentColor(accentColor: AppAccentColor, onFailure: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                settingsRepository.setAccentColor(accentColor)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SettingsViewModel", "Unable to save accent color", e)
+                onFailure()
+            }
+        }
+    }
 
     val chatFontSize = settingsRepository.chatFontSize.stateIn(
         scope = viewModelScope,

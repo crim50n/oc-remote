@@ -23,7 +23,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -93,6 +92,7 @@ import dev.minios.ocremote.ui.screens.chat.buildSafeHighlightedAnnotatedString
 import dev.minios.ocremote.ui.screens.chat.horizontallyScrollableMarkdownTable
 import dev.minios.ocremote.ui.screens.chat.safeHighlightedCodeBlock
 import dev.minios.ocremote.ui.screens.chat.safeHighlightedCodeFence
+import dev.minios.ocremote.ui.theme.baseThemeColors
 import dev.snipme.highlights.Highlights
 import dev.snipme.highlights.model.SyntaxThemes
 import org.intellij.markdown.IElementType
@@ -130,6 +130,8 @@ fun WorkspaceFilesScreen(
     val fileSavedMessage = stringResource(R.string.workspace_file_saved)
     val fileSaveFailedMessage = stringResource(R.string.workspace_file_save_failed)
     val preview = state.preview
+    val canRefreshPreview = isServerConnected && !state.isLoading
+    val searchContents = state.searchContents && state.capabilities.textSearch
     val previewBytes = remember(preview?.content) { preview?.content?.let(::workspaceFileBytes) }
     val previewMime = preview?.let { workspaceFileMimeType(it.node, it.content) }
     val isTextPreview = preview?.content?.type == "text" && previewMime?.startsWith("image/") != true
@@ -263,9 +265,11 @@ fun WorkspaceFilesScreen(
                     )
                     AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
                         onClick = openDownloads, leadingIcon = { Icon(Lucide.FolderDown, null) })
-                    AppDropdownMenuItem(text = { Text(stringResource(R.string.usage_refresh)) },
-                        enabled = isServerConnected, onClick = viewModel::retry,
-                        leadingIcon = { Icon(Lucide.RefreshCw, null) })
+                    if (!state.fileChanged && state.error == null) {
+                        AppDropdownMenuItem(text = { Text(stringResource(R.string.usage_refresh)) },
+                            enabled = canRefreshPreview, onClick = viewModel::retry,
+                            leadingIcon = { Icon(Lucide.RefreshCw, null) })
+                    }
                     if (additionalApiFeatures && settingsCapabilities.v1 && state.capabilities.gitStatus) {
                         AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_patch_title)) },
                             enabled = isServerConnected, onClick = { viewModel.patchController.open() },
@@ -310,7 +314,12 @@ fun WorkspaceFilesScreen(
                         IconButton(onClick = {
                             searchVisible = !searchVisible
                             if (!searchVisible) viewModel.searchFiles("")
-                        }, enabled = isServerConnected) { Icon(Lucide.Search, stringResource(R.string.workspace_search_files)) }
+                        }, enabled = isServerConnected) {
+                            Icon(
+                                if (searchVisible) Lucide.X else Lucide.Search,
+                                stringResource(if (searchVisible) R.string.close else R.string.workspace_search_files),
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { searchVisible = false; viewModel.browseParent() },
@@ -337,11 +346,6 @@ fun WorkspaceFilesScreen(
                                 onClick = { showActions = false; viewModel.patchController.open() },
                                 leadingIcon = { Icon(Lucide.GitBranch, null) },
                             )
-                            if (state.capabilities.textSearch) {
-                                AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_search_contents)) }, enabled = isServerConnected,
-                                    onClick = { searchVisible = true; viewModel.setContentSearch(!state.searchContents) },
-                                    leadingIcon = { Icon(if (state.searchContents) Lucide.Check else Lucide.Search, null) })
-                            }
                             if (state.capabilities.gitStatus) {
                                 AppDropdownMenuItem(text = { Text(stringResource(R.string.workspace_changed_files)) }, enabled = isServerConnected,
                                     onClick = { searchVisible = false; viewModel.loadGitStatus() }, leadingIcon = { Icon(Lucide.GitBranch, null) })
@@ -359,19 +363,24 @@ fun WorkspaceFilesScreen(
                 androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.workspace_file_changed), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = viewModel::retry, enabled = isServerConnected && !state.isLoading) {
-                        Text(stringResource(R.string.usage_refresh))
+                    if (state.error == null) {
+                        TextButton(onClick = viewModel::retry, enabled = canRefreshPreview) {
+                            Text(stringResource(R.string.usage_refresh))
+                        }
                     }
                 }
             }
-            if (searchVisible && state.preview == null) OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = viewModel::searchFiles,
-                label = { Text(stringResource(if (state.searchContents) R.string.workspace_search_contents else R.string.workspace_search_files)) },
-                singleLine = true,
-                enabled = isServerConnected,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+            if (searchVisible && preview == null && state.gitStatuses == null) {
+                WorkspaceFileSearch(
+                    query = state.searchQuery,
+                    onQueryChange = viewModel::searchFiles,
+                    contentSearchSupported = state.capabilities.textSearch,
+                    searchContents = searchContents,
+                    onContentSearch = viewModel::setContentSearch,
+                    connected = isServerConnected,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
             if (!isServerConnected) {
                 ServerConnectionBanner(
                     connecting = isServerConnecting,
@@ -391,7 +400,10 @@ fun WorkspaceFilesScreen(
                             text = state.error ?: stringResource(R.string.workspace_load_failed),
                             color = MaterialTheme.colorScheme.error,
                         )
-                        TextButton(onClick = viewModel::retry, enabled = isServerConnected) {
+                        TextButton(
+                            onClick = viewModel::retry,
+                            enabled = if (preview != null) canRefreshPreview else isServerConnected,
+                        ) {
                             Text(stringResource(R.string.retry))
                         }
                     }
@@ -414,7 +426,7 @@ fun WorkspaceFilesScreen(
                     base = state.gitBase, inferredBase = state.gitInferredBase, branches = state.gitBranches,
                     baseError = state.gitBaseError, onBase = viewModel::setGitBase,
                 )
-                state.searchContents && state.searchQuery.isNotBlank() -> LazyColumn(Modifier.fillMaxSize()) {
+                searchContents && state.searchQuery.isNotBlank() -> LazyColumn(Modifier.fillMaxSize()) {
                     items(state.matches) { match ->
                         ListItem(headlineContent = { Text("${match.path}:${match.lineNumber}") },
                             supportingContent = { Text(match.lines.trim(), maxLines = 3, overflow = TextOverflow.Ellipsis) },
@@ -713,16 +725,15 @@ internal fun workspaceFileIcon(kind: WorkspaceFileKind): ImageVector = when (kin
 }
 
 @Composable
-internal fun workspaceFileIconColor(kind: WorkspaceFileKind): Color = when (kind) {
-    WorkspaceFileKind.Directory -> MaterialTheme.colorScheme.primary
-    WorkspaceFileKind.Code -> MaterialTheme.colorScheme.tertiary
-    WorkspaceFileKind.Config -> MaterialTheme.colorScheme.secondary
-    WorkspaceFileKind.Image -> MaterialTheme.colorScheme.primary
-    WorkspaceFileKind.Pdf -> MaterialTheme.colorScheme.error
-    WorkspaceFileKind.Archive -> MaterialTheme.colorScheme.secondary
-    WorkspaceFileKind.Audio, WorkspaceFileKind.Video -> MaterialTheme.colorScheme.tertiary
-    WorkspaceFileKind.Table -> MaterialTheme.colorScheme.primary
-    WorkspaceFileKind.Document, WorkspaceFileKind.Generic -> MaterialTheme.colorScheme.onSurfaceVariant
+internal fun workspaceFileIconColor(kind: WorkspaceFileKind): Color {
+    val colors = baseThemeColors()
+    return when (kind) {
+        WorkspaceFileKind.Directory, WorkspaceFileKind.Image, WorkspaceFileKind.Table -> colors.primary
+        WorkspaceFileKind.Code, WorkspaceFileKind.Audio, WorkspaceFileKind.Video -> colors.tertiary
+        WorkspaceFileKind.Config, WorkspaceFileKind.Archive -> colors.secondary
+        WorkspaceFileKind.Pdf -> colors.error
+        WorkspaceFileKind.Document, WorkspaceFileKind.Generic -> colors.onSurfaceVariant
+    }
 }
 
 private const val MAX_HIGHLIGHTED_FILE_CHARS = 500_000

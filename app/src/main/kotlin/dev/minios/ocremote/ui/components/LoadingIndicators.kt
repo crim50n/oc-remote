@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.progressSemantics
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -20,6 +19,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.minios.ocremote.ui.theme.baseThemeColors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -27,7 +27,7 @@ import kotlin.math.sin
 /** Content loading: a fine orbit with a soft trailing crest, not the agent's waveform. */
 @Composable
 internal fun LoadingIndicator(modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.primary, strokeWidth: Dp = 2.dp) {
+    color: Color = baseThemeColors().primary, strokeWidth: Dp = 2.dp) {
     var visible by remember { mutableStateOf(false) }
     val phase = rememberActivityPhase(visible, 1900)
     Canvas(modifier.size(32.dp).progressSemantics().testTag("loadingIndicator")
@@ -50,7 +50,7 @@ internal fun LoadingIndicator(modifier: Modifier = Modifier,
 /** Connection negotiation: two endpoints and a travelling signal, shared by server/MCP/PTY. */
 @Composable
 internal fun ConnectionIndicator(modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.primary, strokeWidth: Dp = 2.dp) {
+    color: Color = baseThemeColors().primary, strokeWidth: Dp = 2.dp) {
     var visible by remember { mutableStateOf(false) }
     val phase = rememberActivityPhase(visible, 2200)
     Canvas(modifier.size(20.dp).progressSemantics().testTag("connectionIndicator")
@@ -74,7 +74,7 @@ internal fun ConnectionIndicator(modifier: Modifier = Modifier,
 
 /** Indeterminate reading/saving: a restrained light sweep. Measured progress uses its real value. */
 @Composable
-internal fun LoadingLine(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary,
+internal fun LoadingLine(modifier: Modifier = Modifier, color: Color = baseThemeColors().primary,
     trackColor: Color = color.copy(alpha = 0.10f)) {
     var visible by remember { mutableStateOf(false) }
     val phase = rememberActivityPhase(visible, 2400)

@@ -85,7 +85,7 @@ class VoiceOptionsSetupUiTest {
             .assertCountEquals(0)
         compose.onNodeWithTag("voiceAutoStandbySwitch").performScrollTo().assertIsOn().performClick().assertIsOff()
         compose.onNodeWithTag("voiceOutputVoiceField").assertIsDisplayed()
-        compose.onNodeWithText(compose.activity.getString(R.string.voice_output_voice_hint)).assertIsDisplayed()
+            .assert(hasText(compose.activity.getString(R.string.voice_output_voice_label)))
         captureVoiceLive11UiScreenshot(compose, "voice-options.png")
         val saved = runBlocking { preferences.read().options }
         assertEquals(VoiceOptions("willow", false, 30), saved)

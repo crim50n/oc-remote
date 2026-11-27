@@ -54,6 +54,7 @@ import dev.minios.ocremote.data.repository.normalizeServerUrl
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.screens.settings.LocalServerLaunchOptionsDialog
 import dev.minios.ocremote.ui.theme.StatusConnected
+import dev.minios.ocremote.ui.theme.baseThemeColors
 import dev.minios.ocremote.data.update.UpdateState
 import dev.minios.ocremote.data.update.UpdatePolicy
 import dev.minios.ocremote.ui.components.AppCardShape
@@ -62,8 +63,6 @@ import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.isAmoledTheme
-import dev.minios.ocremote.ui.components.appPopupBorder
-import dev.minios.ocremote.ui.components.appPopupContainerColor
 import dev.minios.ocremote.ui.components.rememberUpdateInstallLauncher
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -103,7 +102,7 @@ private fun PulsingDotsIndicator(
     modifier: Modifier = Modifier,
     dotSize: androidx.compose.ui.unit.Dp = 10.dp,
     dotSpacing: androidx.compose.ui.unit.Dp = 8.dp,
-    color: Color = MaterialTheme.colorScheme.primary
+    color: Color = baseThemeColors().primary
 ) {
     Box(modifier.size(dotSize * 3 + dotSpacing * 2, dotSize * 2), contentAlignment = Alignment.Center) {
         dev.minios.ocremote.ui.components.LoadingIndicator(Modifier.size(dotSize * 2), color = color)
@@ -286,15 +285,15 @@ fun HomeScreen(
                         }
                         DropdownMenu(expanded, { expanded = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.home_add_server)) },
-                                leadingIcon = { Icon(Lucide.Plus, null) }, onClick = { expanded = false; viewModel.showAddServerDialog() })
+                                leadingIcon = { Icon(Lucide.Plus, null) }, onClick = viewModel::showAddServerDialog)
                             DropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
-                                leadingIcon = { Icon(Lucide.FolderDown, null) }, onClick = { expanded = false; openDownloads() })
+                                leadingIcon = { Icon(Lucide.FolderDown, null) }, onClick = openDownloads)
                             DropdownMenuItem(text = { Text(stringResource(R.string.voice_transcript_assistant)) },
-                                leadingIcon = { Icon(Lucide.AudioLines, null) }, onClick = { expanded = false; onOpenVoice() })
+                                leadingIcon = { Icon(Lucide.AudioLines, null) }, onClick = onOpenVoice)
                             DropdownMenuItem(text = { Text(stringResource(R.string.settings_title)) },
-                                leadingIcon = { Icon(Lucide.Settings, null) }, onClick = { expanded = false; onNavigateToSettings() })
+                                leadingIcon = { Icon(Lucide.Settings, null) }, onClick = onNavigateToSettings)
                             DropdownMenuItem(text = { Text(stringResource(R.string.about_title)) },
-                                leadingIcon = { Icon(Lucide.Info, null) }, onClick = { expanded = false; onNavigateToAbout() })
+                                leadingIcon = { Icon(Lucide.Info, null) }, onClick = onNavigateToAbout)
                         }
                     }
                 },
@@ -392,8 +391,8 @@ fun HomeScreen(
                                         localServer?.let { onNavigateToSessions(it.id) }
                                     },
                                     onOpenLocalServerSettings = {
-                                        if (localServer == null) Toast.makeText(context, R.string.local_runtime_start_first, Toast.LENGTH_LONG).show()
-                                        localServer?.let { onNavigateToServerSettings(it.id) }
+                                        localServer?.id?.takeIf { it in viewModel.uiState.value.serverSettingsReadyIds }
+                                            ?.let(onNavigateToServerSettings)
                                     },
                                     onInstallTermux = {
                                         val intent = Intent(
@@ -586,11 +585,13 @@ private fun UpdateAvailableCard(
         else -> return
     }
     val isAmoled = isAmoledTheme()
+    val statusColors = baseThemeColors()
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = AppCardShape,
         colors = CardDefaults.cardColors(
-            containerColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.primaryContainer,
+            containerColor = if (isAmoled) Color.Black else statusColors.primaryContainer,
+            contentColor = if (isAmoled) statusColors.onSurface else statusColors.onPrimaryContainer,
         ),
         border = appAmoledBorder(),
     ) {
@@ -602,7 +603,7 @@ private fun UpdateAvailableCard(
             Icon(
                 Lucide.Download,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = statusColors.primary,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -746,29 +747,29 @@ internal fun LocalRuntimeCard(
                             Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options), tint = contentColor)
                         }
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
-                        modifier = Modifier.appPopupBorder(), containerColor = appPopupContainerColor()) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.server_settings_title)) },
-                            leadingIcon = { Icon(Lucide.Settings, null) },
-                            onClick = { menuOpen = false; onOpenLocalServerSettings() })
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (showLocalServerSettings) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.server_settings_title)) },
+                                leadingIcon = { Icon(Lucide.Settings, null) }, onClick = onOpenLocalServerSettings)
+                        }
                         DropdownMenuItem(text = { Text(stringResource(R.string.local_runtime_update_opencode)) },
                             leadingIcon = { Icon(Lucide.Download, null) },
-                            onClick = { menuOpen = false; onMaintenance(dev.minios.ocremote.domain.model.LocalRuntimeMaintenance.UPDATE) })
+                            onClick = { onMaintenance(dev.minios.ocremote.domain.model.LocalRuntimeMaintenance.UPDATE) })
                         if (control.installed.channel != dev.minios.ocremote.domain.model.LocalServerChannel.V2) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.local_runtime_switch)) },
                                 leadingIcon = { Icon(Lucide.ArrowUp, null) },
-                                onClick = { menuOpen = false; onMaintenance(dev.minios.ocremote.domain.model.LocalRuntimeMaintenance.UPGRADE_V2) })
+                                onClick = { onMaintenance(dev.minios.ocremote.domain.model.LocalRuntimeMaintenance.UPGRADE_V2) })
                         }
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text(stringResource(R.string.local_runtime_check)) },
                             leadingIcon = { Icon(Lucide.RefreshCw, null) },
                             enabled = !control.checking && !control.busy,
-                            onClick = { menuOpen = false; onCheck() })
+                            onClick = onCheck)
                         DropdownMenuItem(text = { Text(stringResource(R.string.local_runtime_more_actions)) },
                             leadingIcon = {
                                 Icon(if (hasIssue) Lucide.CircleAlert else Lucide.Wrench, null,
                                     tint = if (hasIssue) MaterialTheme.colorScheme.error else LocalContentColor.current)
-                            }, onClick = { menuOpen = false; onRuntime() })
+                            }, onClick = onRuntime)
                     }
                 }
             }
@@ -955,15 +956,10 @@ internal fun ServerCard(
                         DropdownMenu(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false },
-                            modifier = Modifier.appPopupBorder(),
-                            containerColor = appPopupContainerColor(),
                         ) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.home_edit)) },
-                                onClick = {
-                                    showMenu = false
-                                    onEdit()
-                                },
+                                onClick = onEdit,
                                 leadingIcon = {
                                     Icon(Lucide.Pencil, contentDescription = null)
                                 }
@@ -975,10 +971,7 @@ internal fun ServerCard(
                                         color = MaterialTheme.colorScheme.error,
                                     )
                                 },
-                                onClick = {
-                                    showMenu = false
-                                    showDeleteConfirmation = true
-                                },
+                                onClick = { showDeleteConfirmation = true },
                                 leadingIcon = {
                                     Icon(
                                         Lucide.Trash2,

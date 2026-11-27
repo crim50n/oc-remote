@@ -22,6 +22,7 @@ import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
+import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 
 private val WorktreeFormDraftSaver = listSaver<WorktreeFormDraft, Any>(
@@ -155,7 +156,7 @@ internal fun WorktreeDialog(
                             OutlinedTextField(metadata.start, { savedForm = form.copy(metadata = metadata.copy(start = it)) }, Modifier.fillMaxWidth(), enabled = enabled,
                                 label = { Text(stringResource(R.string.project_metadata_start)) })
                             Text(stringResource(R.string.project_metadata_start_hint), style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = saveMetadata, enabled = mutationsEnabled) {
+                            AppPrimaryButton(onClick = saveMetadata, enabled = mutationsEnabled) {
                                 Text(stringResource(R.string.server_save))
                             }
                         }
@@ -207,7 +208,7 @@ internal fun WorktreeDialog(
                                 submitEnabled = mutationsEnabled, onSubmit = createWorktree,
                                 label = { Text(stringResource(R.string.worktree_parent)) })
                         }
-                        TextButton(onClick = createWorktree, enabled = mutationsEnabled) {
+                        AppPrimaryButton(onClick = createWorktree, enabled = mutationsEnabled) {
                             Icon(Lucide.Plus, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.worktree_create))

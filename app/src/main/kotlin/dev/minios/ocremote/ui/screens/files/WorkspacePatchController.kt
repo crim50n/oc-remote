@@ -27,6 +27,7 @@ data class WorkspacePatchUiState(
     val draftPage: String = "",
     val draftOffset: Int = 0,
     val draftLength: Int = 0,
+    val draftHasContent: Boolean = false,
     val hasNextPage: Boolean = false,
     val error: WorkspacePatchError? = null,
     val availability: FeatureAvailability? = null,
@@ -95,7 +96,7 @@ class WorkspacePatchController(
         pageEnd = minOf(start + PATCH_PAGE_CHARS, draft.length)
         if (pageEnd < draft.length && pageEnd > start && draft[pageEnd - 1].isHighSurrogate()) pageEnd--
         _state.update { it.copy(draftPage = draft.substring(start, pageEnd), draftOffset = start,
-            draftLength = draft.length, hasNextPage = pageEnd < draft.length) }
+            draftLength = draft.length, draftHasContent = draft.isNotBlank(), hasNextPage = pageEnd < draft.length) }
     }
 
     fun loadRaw() = operation {
@@ -174,7 +175,7 @@ class WorkspacePatchController(
     fun copyFailed() { fail(WorkspacePatchError.FAILED) }
 
     fun applyDraft() {
-        if (draft.isBlank() || _state.value.applied) return
+        if (!_state.value.draftHasContent || _state.value.applied) return
         val snapshot = draft
         operation {
             ensureCurrent()

@@ -34,6 +34,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppSnackbarHost
 import dev.minios.ocremote.ui.components.LoadingLine
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
+import dev.minios.ocremote.ui.components.backIcon
 import kotlin.math.ceil
 
 /** An in-place workspace page, never a dialog or a second independently saved draft. */
@@ -79,7 +80,7 @@ internal fun WorkspaceFileEditorSurface(
                 Text(draft.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(draft.target.path, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } }, navigationIcon = { IconButton(onClick = close) { Icon(Lucide.ArrowLeft, stringResource(R.string.back)) } },
+            } }, navigationIcon = { IconButton(onClick = close) { Icon(backIcon(), stringResource(R.string.back)) } },
                 actions = {
                     IconButton(onClick = { onWordWrap(!wordWrap) }) {
                         Icon(Lucide.WrapText, stringResource(R.string.workspace_word_wrap),

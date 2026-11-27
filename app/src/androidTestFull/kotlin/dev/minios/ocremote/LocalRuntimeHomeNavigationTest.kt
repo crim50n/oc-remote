@@ -429,7 +429,7 @@ class LocalRuntimeHomeNavigationTest {
             } }
             compose.waitUntil(15_000) { home.uiState.value.localControl.canUpgradeToV2 && home.uiState.value.localControl.legacyRunning }
             runtimeOverflow().performClick()
-            menuItem(R.string.server_settings_title).assertIsDisplayed()
+            menuItem(R.string.server_settings_title).assertDoesNotExist()
             capture("local-server-v1-menu.png")
             menuItem(R.string.local_runtime_switch).performClick()
             compose.onNodeWithText(text(R.string.local_runtime_choose_branch)).assertDoesNotExist()

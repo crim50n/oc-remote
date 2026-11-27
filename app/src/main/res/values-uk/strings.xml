@@ -69,7 +69,7 @@
     <string name="server_name">Назва сервера</string>
     <string name="server_name_hint">Мій сервер OpenCode</string>
     <string name="server_name_required">Ім’я обов’язкове</string>
-    <string name="server_url_example">наприклад, http://192.168.0.10:4096 або https://my-server:443</string>
+    <string name="server_url_example">Наприклад: %1$s</string>
     <string name="server_add">Додати сервер</string>
     <string name="session_rename">Перейменувати сесію</string>
     <string name="session_rename_title">Заголовок</string>
@@ -540,7 +540,7 @@
     <string name="diagnostics_clear_confirm_title">Очистити діагностику?</string>
     <string name="diagnostics_clear_confirm_message">Усі зібрані діагностичні події буде остаточно видалено.</string>
     <string name="settings_background_wake_lock">Утримувати фонове підключення активним</string>
-    <string name="settings_background_wake_lock_desc">Більш надійні сповіщення при вимкненому екрані, але з більшим споживанням батареї. Якщо вимкнено, підключення відновлюється після активації екрана або зміни мережі.</string>
+    <string name="settings_background_wake_lock_desc">Більш надійні сповіщення, коли екран вимкнено, але з більшим використанням батареї.</string>
     <string name="notification_exit">Вийти</string>
     <string name="menu_reload_session">Перезавантажити сесію</string>
     <string name="session_pin">Закріпити сесію</string>
@@ -605,7 +605,7 @@
     <string name="chat_retry_waiting">Повтор через %1$d с · спроба №%2$d</string>
     <string name="chat_retry_now">Повторюємо зараз · спроба №%1$d</string>
     <string name="server_settings_mcp">Сервери MCP</string>
-    <string name="server_settings_mcp_desc">Переглядайте статус, підключайтеся, відключайтеся та автентифікуйте сервери MCP</string>
+    <string name="server_settings_mcp_desc">Підключення та авторизація MCP</string>
     <string name="server_mcp_title">Сервери MCP</string>
     <string name="server_mcp_refresh">Оновити сервери MCP</string>
     <string name="server_mcp_empty">Жодного сервера MCP не налаштовано</string>
@@ -698,7 +698,7 @@
     <string name="sync_document_access_persisted">Додаток зберігає доступ для ручної та автоматичної синхронізації</string>
     <string name="sync_document_permission_error">Потрібен постійний доступ для читання і запису. Виберіть провайдера, який підтримує збережений доступ до документів.</string>
     <string name="sync_settings_desc_v2">Синхронізуйте налаштування та сервери через Gist, WebDAV або системний файловий провайдер</string>
-    <string name="sync_single_storage_desc_v2">Виберіть одне сховище для синхронізації. Параметри підключення зберігаються окремо під час перемикання.</string>
+    <string name="sync_single_storage_desc_v2">Налаштування підключення зберігаються при перемиканні.</string>
     <string name="settings_history_response_limit">Обмеження пам’яті для історії відповідей</string>
     <string name="settings_history_response_limit_value">%1$d МБ</string>
     <string name="menu_workspace_files">Файли робочої області</string>
@@ -1592,7 +1592,7 @@
     <string name="session_link_unavailable">Посилання на сесію недоступне. Завантажте цю сесію та підтвердьте протокол сервера відповідно до поточної конфігурації сервера.</string>
     <string name="session_copy_failed">Не вдалося скопіювати в буфер обміну. Спробуйте ще раз.</string>
     <string name="settings_additional_api_features">Додаткові функції API</string>
-    <string name="settings_additional_api_features_desc">Показувати додаткові API-робочі процеси, окрім офіційного інтерфейсу OpenCode V1/V2, для всіх серверів у цьому додатку. За замовчуванням вимкнено. Вимкнення цієї опції приховує нові точки входу; відкриті робочі процеси, чернетки, результати та активні завдання залишаються доступними.</string>
+    <string name="settings_additional_api_features_desc">Показати додаткові можливості сервера. Вимкнення цієї опції не перериває вже розпочату роботу.</string>
     <string name="session_move_active_work_to_background">Перемістити активну роботу у фоновий режим</string>
     <string name="session_menu_data">Дані сесії</string>
     <string name="settings_web_opening">Відкрити веб-інтерфейс</string>
@@ -2028,11 +2028,11 @@
     <string name="settings_show_voice_backend_answers_desc">Показувати розгорнуті фінальні відповіді текстової моделі у голосових розмовах.</string>
     <string name="voice_backend_answer">Відповідь текстової моделі</string>
     <string name="voice_backend_answer_request">Запит: %1$s</string>
-    <string name="voice_output_voice_label">Голос</string>
+    <string name="voice_output_voice_label">Голос для нових дзвінків</string>
     <string name="voice_output_voice_title">Виберіть голос</string>
     <string name="voice_output_voice_hint">Вибраний голос буде використовуватися для нових дзвінків.</string>
     <string name="voice_auto_standby_label">Автоматичний режим очікування</string>
-    <string name="voice_auto_standby_description">Обробка голосу призупиняється після %1$d секунд неактивності. Дзвінок залишається підключеним і відновиться, коли ви заговорите.</string>
+    <string name="voice_auto_standby_description">Після %1$d секунд бездіяльності обробка призупиняється, не завершуючи дзвінок. Щоб відновити, просто промовте щось.</string>
     <string name="voice_standby_short">Режим очікування</string>
     <string name="voice_standby_waiting_for_speech">Почніть говорити, щоб розпочати. Ви зможете вводити текст після початку розмови.</string>
     <string name="voice_standby_ready">Почніть говорити, щоб відновити розмову. Текст залишається доступним.</string>
@@ -2094,4 +2094,16 @@
     <string name="chat_attach_location_draft">Приблизне місцезнаходження: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Якщо використовуєте Gist або системний файловий провайдер, синхронізуйте лише з одного пристрою одночасно та вимкніть автоматичну синхронізацію. Одночасне редагування може призвести до перезапису змін, зокрема видалення API-ключів.</string>
     <string name="saved_servers_read_unavailable">Не вдалося зчитати збережені сервери. Спробуйте ще раз.</string>
+    <string name="workspace_search_scope">Область пошуку</string>
+    <string name="workspace_search_scope_names">Імена файлів</string>
+    <string name="workspace_search_scope_contents">Вміст файлів</string>
+    <string name="server_url_required">Введіть URL сервера.</string>
+    <string name="server_url_https_required">Використовувати HTTPS для віддаленого сервера.</string>
+    <string name="settings_accent_color">Акцентний колір</string>
+    <string name="settings_accent_default">За замовчуванням</string>
+    <string name="settings_accent_blue">Синій</string>
+    <string name="settings_accent_teal">Бірюзовий</string>
+    <string name="settings_accent_rose">Рожевий</string>
+    <string name="settings_accent_amber">Бурштиновий</string>
+    <string name="sync_merge_help">Як синхронізація об\'єднує зміни</string>
 </resources>

@@ -69,7 +69,7 @@
     <string name="server_name">Nom du serveur</string>
     <string name="server_name_hint">Mon serveur OpenCode</string>
     <string name="server_name_required">Le nom est requis</string>
-    <string name="server_url_example">ex. : http://192.168.0.10:4096 ou https://mon-serveur:443</string>
+    <string name="server_url_example">Par exemple : %1$s</string>
     <string name="server_add">Ajouter un serveur</string>
     <string name="session_rename">Renommer la session</string>
     <string name="session_rename_title">Titre</string>
@@ -540,7 +540,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="diagnostics_clear_confirm_title">Effacer les diagnostics ?</string>
     <string name="diagnostics_clear_confirm_message">Tous les événements de diagnostic collectés seront supprimés définitivement.</string>
     <string name="settings_background_wake_lock">Maintenir la connexion en arrière-plan active</string>
-    <string name="settings_background_wake_lock_desc">Notifications plus fiables écran éteint, mais consommation accrue. Si désactivé, la connexion reprend au réveil ou lors d’un changement réseau.</string>
+    <string name="settings_background_wake_lock_desc">Notifications plus fiables lorsque l’écran est éteint, mais avec une consommation de batterie accrue.</string>
     <string name="notification_exit">Quitter</string>
     <string name="menu_reload_session">Recharger la session</string>
     <string name="session_pin">Épingler la session</string>
@@ -605,7 +605,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="chat_retry_waiting">Nouvelle tentative dans %1$d s · essai n°%2$d</string>
     <string name="chat_retry_now">Nouvelle tentative en cours · essai n°%1$d</string>
     <string name="server_settings_mcp">Serveurs MCP</string>
-    <string name="server_settings_mcp_desc">Afficher l’état, se connecter, se déconnecter et authentifier les serveurs MCP</string>
+    <string name="server_settings_mcp_desc">Connexions et autorisation MCP</string>
     <string name="server_mcp_title">Serveurs MCP</string>
     <string name="server_mcp_refresh">Actualiser les serveurs MCP</string>
     <string name="server_mcp_empty">Aucun serveur MCP configuré</string>
@@ -698,7 +698,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="sync_document_access_persisted">L’application conserve l’accès pour la synchronisation manuelle et automatique</string>
     <string name="sync_document_permission_error">Un accès permanent en lecture et écriture est requis. Choisissez un fournisseur qui prend en charge l’accès persistant aux documents.</string>
     <string name="sync_settings_desc_v2">Synchronisez les paramètres et les serveurs via Gist, WebDAV ou un fournisseur de fichiers système</string>
-    <string name="sync_single_storage_desc_v2">Choisissez un espace de stockage pour la synchronisation. Les paramètres de connexion sont conservés séparément lors du changement.</string>
+    <string name="sync_single_storage_desc_v2">Les paramètres de connexion sont conservés lors du changement.</string>
     <string name="settings_history_response_limit">Limite de mémoire pour l’historique des réponses</string>
     <string name="settings_history_response_limit_value">%1$d Mo</string>
     <string name="menu_workspace_files">Fichiers de l’espace de travail</string>
@@ -1591,7 +1591,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="session_link_unavailable">Lien de session indisponible. Chargez cette session et confirmez d’abord le protocole serveur avec la configuration actuelle.</string>
     <string name="session_copy_failed">Impossible de copier dans le presse-papiers. Réessayez.</string>
     <string name="settings_additional_api_features">Fonctionnalités API supplémentaires</string>
-    <string name="settings_additional_api_features_desc">Afficher des workflows API supplémentaires au-delà de l’interface officielle OpenCode V1/V2 pour tous les serveurs dans cette application. Désactivé par défaut. Désactiver cette option masque les nouveaux points d’entrée ; les workflows ouverts, brouillons, résultats et travaux en cours restent accessibles.</string>
+    <string name="settings_additional_api_features_desc">Afficher des fonctionnalités serveur supplémentaires. Désactiver cette option n’interrompt pas les tâches déjà en cours.</string>
     <string name="session_move_active_work_to_background">Déplacer le travail en cours en arrière-plan</string>
     <string name="session_menu_data">Données de session</string>
     <string name="settings_web_opening">Ouvrir l’interface web</string>
@@ -2025,11 +2025,11 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="settings_show_voice_backend_answers_desc">Afficher les réponses finales extensibles du modèle texte dans les conversations vocales.</string>
     <string name="voice_backend_answer">Réponse du modèle texte</string>
     <string name="voice_backend_answer_request">Demande : %1$s</string>
-    <string name="voice_output_voice_label">Voix</string>
+    <string name="voice_output_voice_label">Voix pour les nouveaux appels</string>
     <string name="voice_output_voice_title">Choisir une voix</string>
     <string name="voice_output_voice_hint">La voix sélectionnée sera utilisée pour les nouveaux appels.</string>
     <string name="voice_auto_standby_label">Mise en veille automatique</string>
-    <string name="voice_auto_standby_description">Le traitement vocal se met en pause après %1$d secondes d\'inactivité. L\'appel reste connecté et reprend dès que vous parlez.</string>
+    <string name="voice_auto_standby_description">Après %1$d secondes d’inactivité, le traitement est mis en pause sans mettre fin à l’appel. Parlez pour reprendre.</string>
     <string name="voice_standby_short">Veille</string>
     <string name="voice_standby_waiting_for_speech">Parlez pour commencer. Vous pourrez saisir du texte une fois la conversation lancée.</string>
     <string name="voice_standby_ready">Parlez pour reprendre la conversation. Le texte reste disponible.</string>
@@ -2091,4 +2091,16 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="chat_attach_location_draft">Localisation approximative : %1$s</string>
     <string name="sync_credentials_single_writer_warning">Avec Gist ou un fournisseur de fichiers système, synchronisez depuis un seul appareil à la fois et désactivez la synchronisation automatique. Les écritures simultanées peuvent écraser des modifications, y compris la suppression de clés API.</string>
     <string name="saved_servers_read_unavailable">Impossible de lire les serveurs enregistrés. Veuillez réessayer.</string>
+    <string name="workspace_search_scope">Portée de la recherche</string>
+    <string name="workspace_search_scope_names">Noms de fichiers</string>
+    <string name="workspace_search_scope_contents">Contenu des fichiers</string>
+    <string name="server_url_required">Saisissez une URL de serveur.</string>
+    <string name="server_url_https_required">Utiliser HTTPS pour un serveur distant.</string>
+    <string name="settings_accent_color">Couleur d’accentuation</string>
+    <string name="settings_accent_default">Par défaut</string>
+    <string name="settings_accent_blue">Bleu</string>
+    <string name="settings_accent_teal">Bleu sarcelle</string>
+    <string name="settings_accent_rose">Rose</string>
+    <string name="settings_accent_amber">Ambre</string>
+    <string name="sync_merge_help">Comment la synchronisation fusionne les modifications</string>
 </resources>

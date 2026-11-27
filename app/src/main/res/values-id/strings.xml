@@ -20,7 +20,7 @@
     <string name="server_name_required">Nama wajib diisi</string>
     <string name="server_url">URL Server</string>
     <string name="server_url_hint">http://192.168.1.100:4096</string>
-    <string name="server_url_example">misal: http://192.168.0.10:4096 atau https://my-server:443</string>
+    <string name="server_url_example">Contoh: %1$s</string>
     <string name="server_username">Username</string>
     <string name="server_username_hint">opencode</string>
     <string name="server_password">Password</string>
@@ -546,7 +546,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="diagnostics_clear_confirm_title">Hapus diagnostik?</string>
     <string name="diagnostics_clear_confirm_message">Semua data diagnostik yang terkumpul akan dihapus secara permanen.</string>
     <string name="settings_background_wake_lock">Jaga koneksi latar belakang tetap aktif</string>
-    <string name="settings_background_wake_lock_desc">Notifikasi lebih andal saat layar mati, namun penggunaan baterai lebih tinggi. Jika dinonaktifkan, koneksi akan pulih setelah layar aktif atau ada perubahan jaringan.</string>
+    <string name="settings_background_wake_lock_desc">Notifikasi lebih andal saat layar mati, dengan penggunaan baterai lebih tinggi.</string>
     <string name="notification_exit">Keluar</string>
     <string name="menu_reload_session">Muat ulang sesi</string>
     <string name="session_pin">Sematkan sesi</string>
@@ -611,7 +611,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_retry_waiting">Mencoba ulang dalam %1$d detik · percobaan ke-%2$d</string>
     <string name="chat_retry_now">Mencoba ulang sekarang · percobaan ke-%1$d</string>
     <string name="server_settings_mcp">Server MCP</string>
-    <string name="server_settings_mcp_desc">Lihat status, sambungkan, putuskan, dan autentikasi server MCP</string>
+    <string name="server_settings_mcp_desc">Koneksi dan otorisasi MCP</string>
     <string name="server_mcp_title">Server MCP</string>
     <string name="server_mcp_refresh">Muat ulang server MCP</string>
     <string name="server_mcp_empty">Tidak ada server MCP yang dikonfigurasi</string>
@@ -704,7 +704,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_document_access_persisted">Aplikasi tetap memiliki akses untuk sinkronisasi manual dan otomatis</string>
     <string name="sync_document_permission_error">Akses baca dan tulis permanen diperlukan. Pilih penyedia yang mendukung akses dokumen secara persisten.</string>
     <string name="sync_settings_desc_v2">Sinkronkan pengaturan dan server melalui Gist, WebDAV, atau penyedia file sistem</string>
-    <string name="sync_single_storage_desc_v2">Pilih satu penyimpanan untuk sinkronisasi. Pengaturan koneksi disimpan secara terpisah saat Anda beralih.</string>
+    <string name="sync_single_storage_desc_v2">Pengaturan koneksi tetap tersimpan saat Anda beralih.</string>
     <string name="settings_history_response_limit">Batas memori respons riwayat</string>
     <string name="settings_history_response_limit_value">%1$d MB</string>
     <string name="menu_workspace_files">Berkas workspace</string>
@@ -1598,7 +1598,7 @@ Workspace: %2$s</string>
     <string name="session_link_unavailable">Tautan sesi tidak tersedia. Muat sesi ini dan pastikan protokol server-nya sesuai dengan konfigurasi server saat ini terlebih dahulu.</string>
     <string name="session_copy_failed">Tidak dapat menyalin ke papan klip. Coba lagi.</string>
     <string name="settings_additional_api_features">Fitur API tambahan</string>
-    <string name="settings_additional_api_features_desc">Tampilkan alur kerja API tambahan selain antarmuka resmi OpenCode V1/V2 untuk semua server di aplikasi ini. Nonaktif secara default. Jika dinonaktifkan, titik masuk baru akan disembunyikan; alur kerja yang sudah dibuka, draf, hasil, dan pekerjaan yang sedang berjalan tetap tersedia.</string>
+    <string name="settings_additional_api_features_desc">Tampilkan fitur server tambahan. Mematikan ini tidak akan mengganggu pekerjaan yang sedang berlangsung.</string>
     <string name="session_move_active_work_to_background">Pindahkan pekerjaan aktif ke latar belakang</string>
     <string name="session_menu_data">Data sesi</string>
     <string name="settings_web_opening">Buka antarmuka web</string>
@@ -2034,11 +2034,11 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="settings_show_voice_backend_answers_desc">Tampilkan jawaban akhir yang dapat diperluas dari model teks dalam percakapan suara.</string>
     <string name="voice_backend_answer">Jawaban model teks</string>
     <string name="voice_backend_answer_request">Permintaan: %1$s</string>
-    <string name="voice_output_voice_label">Suara</string>
+    <string name="voice_output_voice_label">Suara untuk panggilan baru</string>
     <string name="voice_output_voice_title">Pilih suara</string>
     <string name="voice_output_voice_hint">Suara yang dipilih akan digunakan untuk panggilan baru.</string>
     <string name="voice_auto_standby_label">Siaga otomatis</string>
-    <string name="voice_auto_standby_description">Pemrosesan suara akan dijeda setelah %1$d detik tidak ada aktivitas. Panggilan tetap terhubung dan akan berlanjut saat Anda berbicara.</string>
+    <string name="voice_auto_standby_description">Setelah %1$d detik tidak ada aktivitas, pemrosesan akan dijeda tanpa mengakhiri panggilan. Bicara untuk melanjutkan.</string>
     <string name="voice_standby_short">Siaga</string>
     <string name="voice_standby_waiting_for_speech">Bicara untuk memulai. Anda bisa mengetik setelah percakapan dimulai.</string>
     <string name="voice_standby_ready">Bicara untuk melanjutkan percakapan. Teks tetap tersedia.</string>
@@ -2100,4 +2100,16 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="chat_attach_location_draft">Lokasi perkiraan: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Dengan Gist atau penyedia file sistem, sinkronkan hanya dari satu perangkat dalam satu waktu dan matikan sinkronisasi otomatis. Penulisan secara bersamaan dapat menimpa perubahan, termasuk penghapusan kunci API.</string>
     <string name="saved_servers_read_unavailable">Tidak dapat membaca server yang tersimpan. Coba lagi.</string>
+    <string name="workspace_search_scope">Cakupan pencarian</string>
+    <string name="workspace_search_scope_names">Nama file</string>
+    <string name="workspace_search_scope_contents">Isi file</string>
+    <string name="server_url_required">Masukkan URL server.</string>
+    <string name="server_url_https_required">Gunakan HTTPS untuk server jarak jauh.</string>
+    <string name="settings_accent_color">Warna aksen</string>
+    <string name="settings_accent_default">Default</string>
+    <string name="settings_accent_blue">Biru</string>
+    <string name="settings_accent_teal">Teal</string>
+    <string name="settings_accent_rose">Rose</string>
+    <string name="settings_accent_amber">Amber</string>
+    <string name="sync_merge_help">Cara sinkronisasi menggabungkan perubahan</string>
 </resources>

@@ -69,7 +69,7 @@
     <string name="server_name">Nome do servidor</string>
     <string name="server_name_hint">Meu servidor OpenCode</string>
     <string name="server_name_required">Nome obrigatório</string>
-    <string name="server_url_example">ex.: http://192.168.0.10:4096 ou https://meu-servidor:443</string>
+    <string name="server_url_example">Por exemplo: %1$s</string>
     <string name="server_add">Adicionar servidor</string>
     <string name="session_rename">Renomear sessão</string>
     <string name="session_rename_title">Título</string>
@@ -540,7 +540,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="diagnostics_clear_confirm_title">Limpar diagnósticos?</string>
     <string name="diagnostics_clear_confirm_message">Todos os eventos de diagnóstico coletados serão excluídos permanentemente.</string>
     <string name="settings_background_wake_lock">Manter conexão em segundo plano ativa</string>
-    <string name="settings_background_wake_lock_desc">Notificações mais confiáveis com a tela desligada, mas com maior consumo de bateria. Quando desativado, as conexões são restabelecidas ao ligar a tela ou mudar de rede.</string>
+    <string name="settings_background_wake_lock_desc">Notificações mais confiáveis enquanto a tela está desligada, com maior consumo de bateria.</string>
     <string name="notification_exit">Sair</string>
     <string name="menu_reload_session">Recarregar sessão</string>
     <string name="session_pin">Fixar sessão</string>
@@ -605,7 +605,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_retry_waiting">Tentando novamente em %1$d s · tentativa nº %2$d</string>
     <string name="chat_retry_now">Tentando novamente agora · tentativa nº %1$d</string>
     <string name="server_settings_mcp">Servidores MCP</string>
-    <string name="server_settings_mcp_desc">Visualize o status, conecte, desconecte e autentique servidores MCP</string>
+    <string name="server_settings_mcp_desc">Conexões e autorização MCP</string>
     <string name="server_mcp_title">Servidores MCP</string>
     <string name="server_mcp_refresh">Atualizar servidores MCP</string>
     <string name="server_mcp_empty">Nenhum servidor MCP configurado</string>
@@ -698,7 +698,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_document_access_persisted">O app mantém acesso para sincronização manual e automática</string>
     <string name="sync_document_permission_error">É necessário acesso permanente de leitura e escrita. Escolha um provedor que ofereça acesso persistente ao documento.</string>
     <string name="sync_settings_desc_v2">Sincronize configurações e servidores via Gist, WebDAV ou um provedor de arquivos do sistema</string>
-    <string name="sync_single_storage_desc_v2">Escolha um armazenamento para sincronização. As configurações de conexão são mantidas separadas ao alternar.</string>
+    <string name="sync_single_storage_desc_v2">As configurações de conexão são mantidas ao alternar.</string>
     <string name="settings_history_response_limit">Limite de memória para histórico de respostas</string>
     <string name="settings_history_response_limit_value">%1$d MB</string>
     <string name="menu_workspace_files">Arquivos do workspace</string>
@@ -1592,7 +1592,7 @@ Workspace: %2$s</string>
     <string name="session_link_unavailable">Link da sessão indisponível. Carregue esta sessão e confirme o protocolo do servidor com a configuração atual antes.</string>
     <string name="session_copy_failed">Não foi possível copiar para a área de transferência. Tente novamente.</string>
     <string name="settings_additional_api_features">Recursos adicionais da API</string>
-    <string name="settings_additional_api_features_desc">Exibe fluxos de trabalho extras da API além da interface oficial OpenCode V1/V2 para todos os servidores neste app. Desativado por padrão. Ao desativar, novos pontos de acesso são ocultados; fluxos de trabalho abertos, rascunhos, resultados e tarefas em andamento continuam disponíveis.</string>
+    <string name="settings_additional_api_features_desc">Mostrar recursos adicionais do servidor. Desativar isso não interrompe o trabalho já em andamento.</string>
     <string name="session_move_active_work_to_background">Mover trabalho ativo para segundo plano</string>
     <string name="session_menu_data">Dados da sessão</string>
     <string name="settings_web_opening">Abrir interface web</string>
@@ -2026,11 +2026,11 @@ Workspace: %2$s</string>
     <string name="settings_show_voice_backend_answers_desc">Mostrar respostas finais expansíveis do modelo de texto em conversas por voz.</string>
     <string name="voice_backend_answer">Resposta do modelo de texto</string>
     <string name="voice_backend_answer_request">Solicitação: %1$s</string>
-    <string name="voice_output_voice_label">Voz</string>
+    <string name="voice_output_voice_label">Voz para novas chamadas</string>
     <string name="voice_output_voice_title">Escolha uma voz</string>
     <string name="voice_output_voice_hint">A voz selecionada será usada em novas chamadas.</string>
     <string name="voice_auto_standby_label">Espera automática</string>
-    <string name="voice_auto_standby_description">O processamento de voz é pausado após %1$d segundos de inatividade. A chamada permanece conectada e será retomada quando você falar.</string>
+    <string name="voice_auto_standby_description">Após %1$d segundos de inatividade, o processamento é pausado sem encerrar a chamada. Fale para retomar.</string>
     <string name="voice_standby_short">Espera</string>
     <string name="voice_standby_waiting_for_speech">Fale para começar. Você poderá digitar assim que a conversa iniciar.</string>
     <string name="voice_standby_ready">Fale para retomar a conversa. O texto continua disponível.</string>
@@ -2092,4 +2092,16 @@ Workspace: %2$s</string>
     <string name="chat_attach_location_draft">Localização aproximada: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Com o Gist ou um provedor de arquivos do sistema, sincronize de apenas um dispositivo por vez e desative a sincronização automática. Escritas simultâneas podem sobrescrever alterações, incluindo exclusão de chaves de API.</string>
     <string name="saved_servers_read_unavailable">Não foi possível ler os servidores salvos. Tente novamente.</string>
+    <string name="workspace_search_scope">Escopo da pesquisa</string>
+    <string name="workspace_search_scope_names">Nomes de arquivos</string>
+    <string name="workspace_search_scope_contents">Conteúdo dos arquivos</string>
+    <string name="server_url_required">Digite uma URL do servidor.</string>
+    <string name="server_url_https_required">Usar HTTPS para um servidor remoto.</string>
+    <string name="settings_accent_color">Cor de destaque</string>
+    <string name="settings_accent_default">Padrão</string>
+    <string name="settings_accent_blue">Azul</string>
+    <string name="settings_accent_teal">Verde-água</string>
+    <string name="settings_accent_rose">Rosa</string>
+    <string name="settings_accent_amber">Âmbar</string>
+    <string name="sync_merge_help">Como a sincronização mescla alterações</string>
 </resources>

@@ -193,7 +193,6 @@ class ProviderAccountsUiTest {
                     onConnectServer = {},
                     onRefresh = {},
                     refreshEnabled = true,
-                    useCompactSearch = true,
                     query = query.value,
                     onQueryChange = { query.value = it },
                 ) {

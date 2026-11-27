@@ -342,14 +342,15 @@ class ServerSettingsViewModel @AssistedInject constructor(
                 // Model/default/provider metadata is not a prerequisite for exact credential management.
                 // A failed refresh retains the last accepted routes but never marks that catalog fresh.
                 try {
-                    val response = api.getProviders(conn)
+                    // getProviders is already the connected subset of this same catalog.
                     val catalog = api.listProviderCatalog(conn)
                     currentCoroutineContext().ensureActive()
                     if (!isCurrent(scope) || token != providersGeneration) return@launch
                     if (BuildConfig.DEBUG) Log.d(TAG, "loadProviders: catalog.connected=${catalog.connected}")
-                    _allProviders.value = response.providers
+                    val connectedProviders = catalog.connected.toSet()
+                    _allProviders.value = catalog.all.filter { it.id in connectedProviders }
                     _providerCatalog.value = catalog.all
-                    _providerConnected.value = catalog.connected.toSet()
+                    _providerConnected.value = connectedProviders
                     _uiState.update { it.copy(providerCatalogFresh = true) }
                     rebuildUi()
                 } catch (e: CancellationException) { throw e

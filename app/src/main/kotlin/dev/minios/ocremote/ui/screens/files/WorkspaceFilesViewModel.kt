@@ -925,6 +925,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         navigationVersion, fileChangeRevision, currentEditContext(), share, remote)
 
     fun setContentSearch(enabled: Boolean) {
+        if (!isServerConnected() || (enabled && !_uiState.value.capabilities.textSearch)) return
         _uiState.update { it.copy(searchContents = enabled, matches = emptyList()) }
         searchFiles(_uiState.value.searchQuery)
     }

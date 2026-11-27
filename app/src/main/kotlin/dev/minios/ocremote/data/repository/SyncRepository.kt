@@ -42,8 +42,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -109,6 +110,8 @@ data class SyncState(
     val status: SyncStatus = SyncStatus.DISCONNECTED,
     val error: String? = null,
     val conflictSummary: SyncConflictSummary? = null,
+    /** Process-local operation ownership; the stored last status is not a lease. */
+    val isSyncRunning: Boolean = false,
 ) {
     fun backendState(backend: SyncBackend): BackendSyncState = when (backend) {
         SyncBackend.GIST -> gistState
@@ -116,6 +119,26 @@ data class SyncState(
         SyncBackend.DOCUMENT -> documentState
         SyncBackend.NONE -> BackendSyncState()
     }
+}
+
+internal fun SyncState.withLiveSyncStatus(running: Boolean): SyncState {
+    fun BackendSyncState.recover(): BackendSyncState = if (!running && status == BackendSyncStatus.SYNCING) {
+        copy(status = if (conflictSummary != null) BackendSyncStatus.CONFLICT else BackendSyncStatus.IDLE)
+    } else this
+    val visibleStatus = when {
+        running -> SyncStatus.SYNCING
+        status != SyncStatus.SYNCING -> status
+        config.primaryBackend == SyncBackend.NONE -> SyncStatus.DISCONNECTED
+        conflictSummary != null -> SyncStatus.CONFLICT
+        else -> SyncStatus.IDLE
+    }
+    return copy(
+        gistState = gistState.recover(),
+        webDavState = webDavState.recover(),
+        documentState = documentState.recover(),
+        status = visibleStatus,
+        isSyncRunning = running,
+    )
 }
 
 internal fun migrateSingleBackendSyncConfig(
@@ -166,9 +189,21 @@ class SyncRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private val syncMutex = Mutex()
+    private val syncRunning = MutableStateFlow(false)
     private val phoneApiKeys by lazy { PhoneApiKeyStorage(context) }
 
-    val state: Flow<SyncState> = dataStore.data.map(::stateFrom)
+    val state: Flow<SyncState> = combine(dataStore.data, syncRunning) { preferences, running ->
+        stateFrom(preferences).withLiveSyncStatus(running)
+    }
+
+    private suspend fun <T> withSyncOperation(block: suspend () -> T): T = syncMutex.withLock {
+        syncRunning.value = true
+        try {
+            block()
+        } finally {
+            syncRunning.value = false
+        }
+    }
 
     suspend fun setAutomaticSync(enabled: Boolean) = syncMutex.withLock {
         // Finish persistence and scheduling together even if the settings screen is closed.
@@ -318,7 +353,7 @@ class SyncRepository @Inject constructor(
         }
     }
 
-    suspend fun syncNow(): SyncDecision = syncMutex.withLock {
+    suspend fun syncNow(): SyncDecision = withSyncOperation {
         val current = configuredState()
         val primary = current.config.primaryBackend
         saveStatus(SyncStatus.SYNCING)
@@ -380,7 +415,7 @@ class SyncRepository @Inject constructor(
                             storedMarker = storedMarker,
                             noBaselineKeyConflicts = keys.conflictCount,
                         )
-                        return@withLock SyncDecision.CONFLICT
+                        return@withSyncOperation SyncDecision.CONFLICT
                     }
                     val chosen = if (regularDecision == SyncDecision.PUSH_LOCAL) localData else remoteData
                     chosen.copy(apiKeys = keys.keys)
@@ -398,7 +433,7 @@ class SyncRepository @Inject constructor(
                             storedMarker = storedMarker,
                             conflictCounts = merged.conflictCounts,
                         )
-                        return@withLock SyncDecision.CONFLICT
+                        return@withSyncOperation SyncDecision.CONFLICT
                     }
                     merged.data
                 }
@@ -433,7 +468,7 @@ class SyncRepository @Inject constructor(
         }
     }
 
-    suspend fun forceUpload() = syncMutex.withLock {
+    suspend fun forceUpload() = withSyncOperation {
         val current = configuredState()
         val primary = current.config.primaryBackend
         saveStatus(SyncStatus.SYNCING)
@@ -486,7 +521,7 @@ class SyncRepository @Inject constructor(
         }
     }
 
-    suspend fun forceDownload(source: SyncBackend? = null) = syncMutex.withLock {
+    suspend fun forceDownload(source: SyncBackend? = null) = withSyncOperation {
         val current = configuredState()
         val selected = requireActiveSyncRestoreSource(current.config.primaryBackend, source)
         saveStatus(SyncStatus.SYNCING)

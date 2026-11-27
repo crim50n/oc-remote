@@ -22,6 +22,7 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.LoadingIndicator
+import dev.minios.ocremote.ui.components.LoadingLine
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.components.getProviderIconRes
 import dev.minios.ocremote.ui.components.isAmoledTheme
@@ -30,7 +31,8 @@ internal fun shouldShowInitialModelLoading(
     isServerConnected: Boolean,
     isLoading: Boolean,
     hasLoadedProviders: Boolean,
-): Boolean = isServerConnected && (isLoading || !hasLoadedProviders)
+    hasModels: Boolean = false,
+): Boolean = !hasModels && isServerConnected && (isLoading || !hasLoadedProviders)
 
 @Composable
 fun ServerModelFilterScreen(
@@ -58,6 +60,10 @@ internal fun ModelFilterContent(
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     val query = search.trim()
+    val hasModels = state.groups.isNotEmpty()
+    val emptyMessage = stringResource(
+        if (query.isBlank()) R.string.server_settings_empty else R.string.websearch_results_empty,
+    )
     val filtered = remember(state.groups, query) {
         state.groups.mapNotNull { group ->
             if (group.providerName.contains(query, ignoreCase = true) ||
@@ -80,27 +86,50 @@ internal fun ModelFilterContent(
                 ServerSettingSearch(search, { search = it }, stringResource(R.string.server_settings_search_placeholder))
                 Spacer(Modifier.height(16.dp))
                 when {
-                    shouldShowInitialModelLoading(connected, state.isLoading, state.hasLoadedProviders) ->
+                    shouldShowInitialModelLoading(connected, state.isLoading, state.hasLoadedProviders, hasModels) ->
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
-                    state.error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    !hasModels && state.error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Lucide.TriangleAlert, null, tint = MaterialTheme.colorScheme.error)
                             ServerSettingNote(state.error, color = MaterialTheme.colorScheme.error)
-                            AppPrimaryButton(onClick = onRetry, enabled = connected) { Text(stringResource(R.string.retry)) }
+                            AppPrimaryButton(onClick = onRetry, enabled = connected && !state.isLoading) {
+                                Text(stringResource(R.string.retry))
+                            }
                         }
                     }
-                    filtered.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        ServerSettingNote(stringResource(if (query.isBlank()) R.string.server_settings_empty else R.string.websearch_results_empty))
-                    }
-                    else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                    ) {
-                        items(filtered.size, key = { filtered[it].providerId }) { index ->
-                            val group = filtered[index]
-                            ModelGroupCard(group, state.selectedModel, state.selectedSmallModel,
-                                onVisibility = { model, visible -> onVisibility(group.providerId, model.modelId, visible) })
+                    filtered.isEmpty() && state.error == null && !state.isLoading ->
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            ServerSettingNote(emptyMessage)
+                        }
+                    else -> Column(Modifier.fillMaxSize()) {
+                        if (state.isLoading) LoadingLine(Modifier.fillMaxWidth())
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                        ) {
+                            state.error?.let { error ->
+                                item("catalog-error") {
+                                    Column {
+                                        ServerSettingNote(error, color = MaterialTheme.colorScheme.error)
+                                        TextButton(onClick = onRetry, enabled = connected && !state.isLoading) {
+                                            Text(stringResource(R.string.retry))
+                                        }
+                                    }
+                                }
+                            }
+                            if (filtered.isEmpty()) {
+                                item("catalog-empty") {
+                                    Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                                        ServerSettingNote(emptyMessage)
+                                    }
+                                }
+                            }
+                            items(filtered.size, key = { index -> "model-group:${filtered[index].providerId}" }) { index ->
+                                val group = filtered[index]
+                                ModelGroupCard(group, state.selectedModel, state.selectedSmallModel,
+                                    onVisibility = { model, visible -> onVisibility(group.providerId, model.modelId, visible) })
+                            }
                         }
                     }
                 }

@@ -1,5 +1,7 @@
 package dev.minios.ocremote.ui.screens.chat
 
+import dev.minios.ocremote.ui.theme.baseThemeColors
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -11,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -58,11 +60,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 @Composable
-private fun toolOutputContainerColor(isAmoled: Boolean): Color {
+internal fun toolOutputContainerColor(isAmoled: Boolean): Color {
+    val colors = MaterialTheme.colorScheme
     return when {
         isAmoled -> Color.Black
-        isSystemInDarkTheme() -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.82f)
+        // Use the palette actually drawing this screen, including a forced light/dark theme.
+        colors.surface.luminance() < 0.5f -> colors.secondaryContainer
+        else -> colors.secondaryContainer.copy(alpha = 0.82f)
     }
 }
 
@@ -798,7 +802,7 @@ private fun ReasoningBlock(part: Part.Reasoning) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                    .background(baseThemeColors().primary, CircleShape),
             )
             Text(
                 text = reasoningTitle,
@@ -835,7 +839,7 @@ private fun ToolCallCard(
     val stateColor = when (tool.state) {
         is ToolState.Pending -> MaterialTheme.colorScheme.outline
         is ToolState.Running -> MaterialTheme.colorScheme.tertiary
-        is ToolState.Completed -> MaterialTheme.colorScheme.primary
+        is ToolState.Completed -> baseThemeColors().primary
         is ToolState.Error -> MaterialTheme.colorScheme.error
     }
 
@@ -1297,7 +1301,7 @@ private fun UnifiedPatchView(patch: String) {
                             color = when {
                                 added -> Color(0xFF2E7D32)
                                 removed -> Color(0xFFC62828)
-                                header -> MaterialTheme.colorScheme.primary
+                                header -> baseThemeColors().primary
                                 else -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f)
                             },
                         ),
@@ -2409,7 +2413,7 @@ private fun TodoListCard(tool: Part.Tool) {
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                         tint = if (completedCount == totalCount) {
-                            MaterialTheme.colorScheme.primary
+                            baseThemeColors().primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }

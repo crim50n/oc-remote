@@ -15,6 +15,30 @@ import java.util.concurrent.TimeUnit
 class WorkspacePatchControllerTest {
     private suspend fun WorkspacePatchController.settled() = withTimeout(5_000) { state.first { !it.busy } }
 
+    @Test fun applyEligibilityUsesTheEntireDraftNotTheVisiblePage(): Unit = runBlocking {
+        val blankPage = " ".repeat(PATCH_PAGE_CHARS)
+        var writes = 0
+        val controller = WorkspacePatchController(this, { true }, { 1 }, { "" }, {
+            writes++
+            assertEquals("${blankPage}patch", it)
+            true
+        }, {}, canOpen = { true })
+        controller.open()
+        controller.editPage(blankPage)
+        assertFalse(controller.state.value.draftHasContent)
+        controller.applyDraft()
+        assertEquals(0, writes)
+        controller.importPatch(controller.prepareImport()!!) {
+            ByteArrayInputStream("${blankPage}patch".toByteArray())
+        }
+        val imported = controller.settled()
+        assertEquals(blankPage, imported.draftPage)
+        assertTrue(imported.draftHasContent)
+        controller.applyDraft()
+        assertTrue(controller.settled().applied)
+        assertEquals(1, writes)
+    }
+
     @Test fun readsImportEditAndReopenNeverApplyAndFailuresPreserveDraft(): Unit = runBlocking {
         var writes = 0
         var refreshes = 0

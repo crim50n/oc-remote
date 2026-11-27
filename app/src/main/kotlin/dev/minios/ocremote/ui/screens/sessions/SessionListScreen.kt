@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
@@ -28,7 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,10 +40,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -70,7 +71,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogShape
 import dev.minios.ocremote.ui.components.AppPrimaryButton
-import dev.minios.ocremote.ui.components.AppSearchShape
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.SessionCardContent
 import dev.minios.ocremote.ui.components.AppCardShape
@@ -78,12 +78,12 @@ import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.appDialogElevation
 import dev.minios.ocremote.ui.components.appPopupBorder
-import dev.minios.ocremote.ui.components.appPopupContainerColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.AppLoadingEdge
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
+import dev.minios.ocremote.ui.screens.server.ServerSettingSearch
 import dev.minios.ocremote.ui.screens.settings.SessionCategoriesDialog
 import com.google.accompanist.swiperefresh.SwipeRefresh
 import com.google.accompanist.swiperefresh.SwipeRefreshState
@@ -99,6 +99,9 @@ internal fun shouldRevealPromotedSession(
     previousTopSessionId != currentTopSessionId &&
     firstVisibleItemIndex <= 2 &&
     !searchActive
+
+internal fun canCreateSession(connected: Boolean, showingArchived: Boolean, selectionMode: Boolean): Boolean =
+    connected && !showingArchived && !selectionMode
 
 internal data class RecentSessionDirectory(
     val directory: String,
@@ -167,6 +170,7 @@ fun SessionListScreen(
     val groupByProject by viewModel.groupSessionsByProject.collectAsState()
     val recentDirectoryCount by viewModel.recentDirectoryCount.collectAsState()
     val isAmoled = isAmoledTheme()
+    val newSessionEnabled = canCreateSession(isServerConnected, uiState.showingArchived, uiState.isSelectionMode)
     // Navigate to newly created session
     val navigateToCreatedSession by rememberUpdatedState(onSessionCreated)
     LaunchedEffect(viewModel) {
@@ -178,7 +182,7 @@ fun SessionListScreen(
     }
 
     // Rename dialog state
-    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameCandidate by remember { mutableStateOf<dev.minios.ocremote.domain.model.Session?>(null) }
     var archiveCandidate by remember { mutableStateOf<dev.minios.ocremote.domain.model.Session?>(null) }
     val worktreeState by viewModel.worktrees.state.collectAsState()
     val importState by viewModel.sessionImport.state.collectAsState()
@@ -191,8 +195,6 @@ fun SessionListScreen(
         if (!session.isArchived && !uiState.canRestoreArchived) archiveCandidate = session
         else viewModel.setArchived(session, !session.isArchived)
     }
-    var renameSessionId by remember { mutableStateOf("") }
-    var renameText by remember { mutableStateOf("") }
 
     // Delete confirmation dialog state
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -338,7 +340,7 @@ fun SessionListScreen(
             }
         },
         floatingActionButton = {
-            if (!uiState.isSelectionMode && isServerConnected && !uiState.showingArchived) {
+            if (newSessionEnabled) {
                 FloatingActionButton(
                     onClick = {
                         // If there are known projects, show the quick dialog first;
@@ -455,11 +457,13 @@ fun SessionListScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )
-                        Text(
-                            text = stringResource(R.string.sessions_tap_plus),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                        )
+                        if (newSessionEnabled) {
+                            Text(
+                                text = stringResource(R.string.sessions_tap_plus),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                            )
+                        }
                     }
                 }
                 else -> {
@@ -470,23 +474,11 @@ fun SessionListScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item(key = "session-search") {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 4.dp),
-                                leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
-                                trailingIcon = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }) {
-                                            Icon(Lucide.X, contentDescription = stringResource(R.string.close))
-                                        }
-                                    }
-                                },
-                                placeholder = { Text(stringResource(R.string.search_sessions)) },
-                                singleLine = true,
-                                shape = AppSearchShape,
+                            ServerSettingSearch(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                label = stringResource(R.string.search_sessions),
+                                modifier = Modifier.padding(bottom = 4.dp),
                             )
                         }
                         if (visibleGroups.isEmpty()) {
@@ -530,11 +522,7 @@ fun SessionListScreen(
                                     },
                                     onSaveCategory = viewModel::saveSessionCategory,
                                     onDeleteCategory = viewModel::deleteSessionCategory,
-                                    onRename = {
-                                        renameSessionId = item.session.id
-                                        renameText = item.session.title ?: ""
-                                        showRenameDialog = true
-                                    },
+                                    onRename = { renameCandidate = item.session },
                                     onDelete = {
                                         deleteSessionId = item.session.id
                                         deleteSessionTitle = item.session.title ?: untitledLabel
@@ -567,7 +555,7 @@ fun SessionListScreen(
                                         }
                                     },
                                     onNewSession = { viewModel.createNewSession(group.directory) },
-                                     newSessionEnabled = isServerConnected && !uiState.showingArchived,
+                                     newSessionEnabled = newSessionEnabled,
                                 )
                             }
                                 if (expanded) items(group.sessions, key = { it.session.id }) { item ->
@@ -596,11 +584,7 @@ fun SessionListScreen(
                                     },
                                     onSaveCategory = viewModel::saveSessionCategory,
                                     onDeleteCategory = viewModel::deleteSessionCategory,
-                                    onRename = {
-                                        renameSessionId = item.session.id
-                                        renameText = item.session.title ?: ""
-                                        showRenameDialog = true
-                                    },
+                                    onRename = { renameCandidate = item.session },
                                     onDelete = {
                                         deleteSessionId = item.session.id
                                         deleteSessionTitle = item.session.title ?: untitledLabel
@@ -688,7 +672,6 @@ fun SessionListScreen(
         }
     }
 
-    // Rename dialog
     if (worktreeState.visible) WorktreeDialog(worktreeState, isServerConnected,
         onDismiss = viewModel.worktrees::close, onProject = viewModel.worktrees::select,
         onRefresh = { viewModel.worktrees.refresh(discover = worktreeState.v2) },
@@ -718,45 +701,14 @@ fun SessionListScreen(
         }
     }
 
-    if (showRenameDialog) {
-        val submitRename = {
-            if (showRenameDialog && renameText.isNotBlank()) {
-                showRenameDialog = false
-                viewModel.renameSession(renameSessionId, renameText)
-            }
-        }
-        AppDialog(onDismissRequest = { showRenameDialog = false }, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.session_rename),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    dev.minios.ocremote.ui.components.HardwareSubmitTextField(
-                        value = renameText,
-                        onValueChange = { renameText = it },
-                        label = { Text(stringResource(R.string.session_rename_title)) },
-                        submitEnabled = renameText.isNotBlank(),
-                        onSubmit = submitRename,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        AppSecondaryButton(onClick = { showRenameDialog = false }) {
-                            Text(stringResource(R.string.cancel))
-                        }
-                        AppPrimaryButton(
-                            onClick = submitRename,
-                            enabled = renameText.isNotBlank()
-                        ) {
-                            Text(stringResource(R.string.session_rename_button))
-                        }
-                    }
+    renameCandidate?.let { session ->
+        key(session.id) {
+            SessionRenameDialog(session.title.orEmpty(), enabled = isServerConnected, onDismiss = { renameCandidate = null }) { title ->
+                if (isServerConnected && renameCandidate?.id == session.id) {
+                    renameCandidate = null
+                    viewModel.renameSession(session.id, title)
                 }
+            }
         }
     }
 
@@ -973,72 +925,13 @@ private fun OpenProjectDialog(
                     }
                 }
 
-                // Search field
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(AppSearchShape)
-                        .background(
-                            if (isAmoled) {
-                                Color.Black
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            }
-                        )
-                        .then(
-                            if (isAmoled) {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                                    shape = AppSearchShape
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Lucide.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                    )
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester),
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        decorationBox = { innerTextField ->
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.sessions_search_folders),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                )
-                            }
-                            innerTextField()
-                        }
-                    )
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(
-                                Lucide.X,
-                                contentDescription = stringResource(R.string.chat_clear),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            )
-                        }
-                    }
-                }
+                ServerSettingSearch(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    label = stringResource(R.string.sessions_search_folders),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    fieldModifier = Modifier.focusRequester(focusRequester),
+                )
 
                 // Breadcrumb / current path (when not searching)
                 if (!isSearching && currentDir != null) {
@@ -1574,8 +1467,6 @@ private fun SessionRow(
                         DropdownMenu(
                             expanded = showActions,
                             onDismissRequest = { showActions = false },
-                            modifier = Modifier.appPopupBorder(),
-                            containerColor = appPopupContainerColor(),
                         ) {
                             if (dev.minios.ocremote.ui.components.LocalSessionFeatures.current.favorites) DropdownMenuItem(
                                 text = {
@@ -1743,14 +1634,16 @@ internal fun SessionCategoryPickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .selectableGroup(),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelect(null) }
+                        .selectable(selected = selectedCategoryId == null, role = Role.RadioButton) { onSelect(null) }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1766,7 +1659,9 @@ internal fun SessionCategoryPickerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelect(category.id) }
+                            .selectable(selected = selectedCategoryId == category.id, role = Role.RadioButton) {
+                                onSelect(category.id)
+                            }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

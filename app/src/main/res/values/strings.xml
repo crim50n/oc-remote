@@ -20,7 +20,7 @@
     <string name="play_open_listing">Open Google Play</string>
     <string name="play_gui_bundled_only">This edition supports the bundled GUI prototype. Downloaded server GUI bundles are unavailable.</string>
     <string name="settings_additional_api_features">Additional API features</string>
-    <string name="settings_additional_api_features_desc">Show extra API workflows beyond the official OpenCode V1/V2 interface for all servers in this app. Off by default. Turning this off hides new entry points; opened workflows, drafts, results and running work remain available.</string>
+    <string name="settings_additional_api_features_desc">Show additional server features. Turning this off doesn’t interrupt work already in progress.</string>
     <string name="gui_prototype_title">GUI plugin — Prototype</string>
     <string name="gui_prototype_scope">Read-only upstream Context statistics port. Uses up to 256 loaded messages from this session only; costs exclude child sessions. Raw content, export and desktop hooks are unsupported. Plugin text is English.</string>
     <string name="gui_plugin_scope">Read-only renderer sandbox using this session’s cached metadata (up to 256 messages). Message content, client credentials, network access and desktop hooks are unavailable. Bundled Context statistics exclude child sessions; plugin text is English.</string>
@@ -65,6 +65,9 @@
     <string name="workspace_changed_files">Changed files</string>
     <string name="workspace_download_progress">Downloaded %1$d KiB</string>
     <string name="workspace_search_files">Search files</string>
+    <string name="workspace_search_scope">Search scope</string>
+    <string name="workspace_search_scope_names">File names</string>
+    <string name="workspace_search_scope_contents">File contents</string>
     <string name="workspace_parent_directory">Parent directory</string>
     <string name="workspace_show_source">Show source</string>
     <string name="workspace_show_preview">Show preview</string>
@@ -222,7 +225,7 @@
     <string name="server_name_required">Name is required</string>
     <string name="server_url">Server URL</string>
     <string name="server_url_hint">http://192.168.1.100:4096</string>
-    <string name="server_url_example">e.g. http://192.168.0.10:4096 or https://my-server:443</string>
+    <string name="server_url_example">For example: %1$s</string>
     <string name="server_username">Username</string>
     <string name="server_username_hint">opencode</string>
     <string name="server_password">Password</string>
@@ -234,6 +237,8 @@
     <string name="server_delete_confirm_message">Delete “%1$s”? This cannot be undone.</string>
     <string name="server_add">Add Server</string>
     <string name="server_invalid_url">Invalid URL format</string>
+    <string name="server_url_required">Enter a server URL.</string>
+    <string name="server_url_https_required">Use HTTPS for a remote server.</string>
     <string name="server_auto_connect">Auto-connect on app launch</string>
     <string name="server_auto_connect_desc">Automatically connect when the app starts</string>
     
@@ -545,6 +550,12 @@
     <string name="settings_theme_system">System default</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
+    <string name="settings_accent_color">Accent color</string>
+    <string name="settings_accent_default">Default</string>
+    <string name="settings_accent_blue">Blue</string>
+    <string name="settings_accent_teal">Teal</string>
+    <string name="settings_accent_rose">Rose</string>
+    <string name="settings_accent_amber">Amber</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_system">System default</string>
     <string name="settings_notifications">Notifications</string>
@@ -599,7 +610,7 @@
     <string name="settings_reconnect_normal">Normal (1–30s)</string>
     <string name="settings_reconnect_conservative">Conservative (1–60s)</string>
     <string name="settings_background_wake_lock">Keep background connection awake</string>
-    <string name="settings_background_wake_lock_desc">More reliable notifications while the screen is off, with higher battery use. When disabled, connections recover after wake or network changes.</string>
+    <string name="settings_background_wake_lock_desc">More reliable notifications while the screen is off, with higher battery use.</string>
     <string name="settings_keep_screen_on">Keep screen on</string>
     <string name="settings_keep_screen_on_desc">Prevent screen timeout while in chat</string>
     <string name="settings_compress_images">Optimize image attachments</string>
@@ -684,7 +695,7 @@
     <string name="server_settings_copy_model_name">Copy model name: %1$s</string>
     <string name="server_settings_models_desc">Model visibility and defaults</string>
     <string name="server_settings_mcp">MCP servers</string>
-    <string name="server_settings_mcp_desc">View status, connect, disconnect, and authenticate MCP servers</string>
+    <string name="server_settings_mcp_desc">MCP connections and authorization</string>
     <string name="server_mcp_title">MCP servers</string>
     <string name="server_mcp_refresh">Refresh MCP servers</string>
     <string name="server_mcp_empty">No MCP servers configured</string>
@@ -1129,7 +1140,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_backend">Storage</string>
     <string name="sync_storage_desc">Enable one or both storages and choose which one is the source of truth. The other storage is maintained as a backup.</string>
     <string name="sync_single_storage_desc">Choose one storage for synchronization. Gist and WebDAV connection settings are kept separately when you switch.</string>
-    <string name="sync_single_storage_desc_v2">Choose one storage for synchronization. Connection settings are kept separately when you switch.</string>
+    <string name="sync_single_storage_desc_v2">Connection settings are kept when you switch.</string>
     <string name="sync_backend_gist">GitHub Gist</string>
     <string name="sync_backend_webdav">WebDAV</string>
     <string name="sync_backend_document">File</string>
@@ -1201,6 +1212,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_save_connection">Save connection</string>
     <string name="sync_synchronize_changes">Synchronize changes</string>
     <string name="sync_direction_desc">Local and remote changes are merged automatically. You’ll be asked only when the same value changed differently.</string>
+    <string name="sync_merge_help">How sync merges changes</string>
     <string name="sync_primary_direction_desc">Changes are resolved against the primary storage, then copied to the backup. Independently changed backup data is never overwritten automatically.</string>
     <string name="sync_primary_backup_direction_desc">Changes are resolved against the primary sync storage, then copied to the backup sync storage. Independently changed backup data is never overwritten automatically.</string>
     <string name="sync_primary_backup_destination_direction_desc">Changes are resolved against the primary sync destination, then copied to the backup destination. Independently changed backup data is never overwritten automatically.</string>
@@ -2100,11 +2112,11 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_created_message_unconfirmed">Session created. Message delivery is unconfirmed. Its text is kept as a draft in this chat; check the conversation before sending it again.</string>
 
     <!-- Live voice selection and automatic standby -->
-    <string name="voice_output_voice_label">Voice</string>
+    <string name="voice_output_voice_label">Voice for new calls</string>
     <string name="voice_output_voice_title">Choose a voice</string>
     <string name="voice_output_voice_hint">The selected voice is used for new calls.</string>
     <string name="voice_auto_standby_label">Automatic standby</string>
-    <string name="voice_auto_standby_description">Voice processing pauses after %1$d seconds of inactivity. The call stays connected and resumes when you speak.</string>
+    <string name="voice_auto_standby_description">After %1$d seconds of inactivity, processing pauses without ending the call. Speak to resume.</string>
     <string name="voice_standby_short">Standby</string>
     <string name="voice_standby_waiting_for_speech">Speak to start. You can type once the conversation begins.</string>
     <string name="voice_standby_ready">Speak to resume the conversation. Text remains available.</string>

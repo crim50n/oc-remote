@@ -1,5 +1,7 @@
 package dev.minios.ocremote.ui.components
 
+import dev.minios.ocremote.ui.theme.baseThemeColors
+
 import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
@@ -174,7 +176,8 @@ fun GlobalFileTransfers(
                     if (current?.active == true || restoring) {
                         val percent = current?.progressPercent
                         if (percent == null) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth().height(2.dp))
-                        else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                        else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = baseThemeColors().primary)
                     }
                 }
             }
@@ -332,7 +335,7 @@ private fun TransferItem(
     ) {
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(statusIcon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(statusIcon, null, Modifier.size(24.dp), tint = baseThemeColors().primary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(item.file.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(transferStatusLabel(item), style = MaterialTheme.typography.bodySmall,
@@ -360,7 +363,8 @@ private fun TransferItem(
         val percent = item.progressPercent
         if (item.status !in setOf(GlobalTransferStatus.COMPLETED, GlobalTransferStatus.CANCELED)) {
             if (item.active && percent == null) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-            else if (percent != null) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+            else if (percent != null) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth(),
+                color = baseThemeColors().primary)
         }
         val reason = when {
             item.cleanupIncomplete -> R.string.global_transfers_cleanup_warning

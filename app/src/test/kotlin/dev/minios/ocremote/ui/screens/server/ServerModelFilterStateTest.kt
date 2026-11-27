@@ -37,4 +37,16 @@ class ServerModelFilterStateTest {
             ),
         )
     }
+
+    @Test
+    fun `available models are not replaced while waiting for credentials or refresh`() {
+        assertFalse(
+            shouldShowInitialModelLoading(
+                isServerConnected = true,
+                isLoading = true,
+                hasLoadedProviders = false,
+                hasModels = true,
+            ),
+        )
+    }
 }

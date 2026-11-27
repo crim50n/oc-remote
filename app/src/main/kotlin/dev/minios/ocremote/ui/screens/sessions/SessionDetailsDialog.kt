@@ -24,6 +24,7 @@ import dev.minios.ocremote.ui.components.ApiFeatureMessage
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppDialogShape
+import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.rememberVisibleWindowSize
@@ -205,7 +206,7 @@ private fun InstructionEditor(state: SessionDetailsUiState, enabled: Boolean, ma
         DetailsActions {
             TextButton(onClick = onDiscard, enabled = !state.working) { Text(stringResource(R.string.details_ux_discard)) }
             TextButton(onClick = manager::keepInstructionDraft) { Text(stringResource(R.string.details_ux_keep_draft)) }
-            Button(onClick = { manager.saveInstruction() }, enabled = enabled && !state.instructionContextChanged,
+            AppPrimaryButton(onClick = { manager.saveInstruction() }, enabled = enabled && !state.instructionContextChanged,
                 modifier = Modifier.testTag("instruction-save")) { Text(stringResource(R.string.server_save)) }
         }
     }

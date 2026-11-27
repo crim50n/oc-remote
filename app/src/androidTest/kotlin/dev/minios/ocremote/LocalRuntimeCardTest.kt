@@ -1,6 +1,7 @@
 package dev.minios.ocremote
 
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -8,6 +9,7 @@ import dev.minios.ocremote.domain.model.LocalRuntimeControlState
 import dev.minios.ocremote.domain.model.LocalRuntimeInstallation
 import dev.minios.ocremote.domain.model.LocalServerChannel
 import dev.minios.ocremote.ui.screens.home.LocalRuntimeCard
+import dev.minios.ocremote.ui.screens.home.LOCAL_RUNTIME_OVERFLOW_TAG
 import dev.minios.ocremote.ui.screens.home.LocalRuntimeStatus
 import dev.minios.ocremote.ui.screens.home.LocalRuntimeDialog
 import dev.minios.ocremote.domain.model.LocalRuntimeMaintenance
@@ -83,6 +85,25 @@ class LocalRuntimeCardTest {
         show(LocalRuntimeControlState(runningVersion = "1.19.3", ownedRunning = false), LocalRuntimeStatus.Running)
         compose.onNodeWithText(label(R.string.home_local_stop)).assertIsEnabled()
         compose.onNodeWithContentDescription(label(R.string.home_local_launch_options)).assertIsDisplayed()
+    }
+
+    @Test fun localSettingsMenuRequiresTheProfileToBeReady() {
+        val ready = mutableStateOf(false)
+        var opens = 0
+        compose.setContent {
+            OpenCodeTheme {
+                LocalRuntimeCard(
+                    LocalRuntimeControlState(), {}, true, LocalRuntimeStatus.Running,
+                    false, false, ready.value, {}, {}, {}, { opens++ }, {},
+                )
+            }
+        }
+        compose.onNodeWithTag(LOCAL_RUNTIME_OVERFLOW_TAG).performClick()
+        val settings = compose.onNode(hasText(label(R.string.server_settings_title)) and hasAnyAncestor(isPopup()))
+        settings.assertDoesNotExist()
+        compose.runOnIdle { ready.value = true }
+        settings.assertIsDisplayed().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, opens) }
     }
 
     @Test fun explicitRecheckKeepsKnownVersionAndEnabledStart() {

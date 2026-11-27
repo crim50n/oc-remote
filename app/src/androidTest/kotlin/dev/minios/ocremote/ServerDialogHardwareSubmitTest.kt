@@ -25,7 +25,8 @@ import org.junit.Test
 
 class ServerDialogHardwareSubmitTest {
     @get:Rule val compose = createComposeRule()
-    private fun label(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
+    private fun label(id: Int, vararg args: String) =
+        InstrumentationRegistry.getInstrumentation().targetContext.getString(id, *args)
     private fun field(id: Int) = compose.onNodeWithText(label(id)).performScrollTo()
     private val keys by lazy { NativeHardwareKeys(compose, dialog = true) }
     private fun key(code: Int, action: Int, repeat: Int = 0) = keys.send(code, action, repeat)
@@ -77,16 +78,24 @@ class ServerDialogHardwareSubmitTest {
                     onPair = { _, _ -> error("No pairing expected") })
             }
         }
-        keys.focus(field(R.string.server_url)) // Initial "http://" is invalid.
+        val example = label(R.string.server_url_example,
+            if (BuildConfig.IS_PLAY) "https://my-server.example" else "http://192.168.0.10:4096")
+        compose.onNodeWithText(example).performScrollTo().assertIsDisplayed()
+        keys.focus(field(R.string.server_url))
         key(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN)
         key(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+        compose.onNodeWithText(label(R.string.server_url_required)).assertIsDisplayed()
+        compose.onNodeWithText(example).assertDoesNotExist()
+        field(R.string.server_url).performTextReplacement("http://")
+        compose.onNodeWithText(label(R.string.server_save)).performClick()
         compose.onNodeWithText(label(R.string.server_invalid_url)).assertIsDisplayed()
         compose.onNodeWithText(label(R.string.server_save)).assertIsEnabled()
         compose.runOnIdle { assertEquals(0, saved.size) }
         if (BuildConfig.IS_PLAY) {
             field(R.string.server_url).performTextReplacement("http://retry.example:4096")
             compose.onNodeWithText(label(R.string.server_save)).performClick()
-            compose.onNodeWithText(label(R.string.server_invalid_url)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.server_url_https_required)).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(example).assertDoesNotExist()
             compose.runOnIdle { assertEquals(0, saved.size) }
         }
         // Omitted schemes default to HTTP, allowed for an exact loopback host in both flavors.

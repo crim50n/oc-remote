@@ -81,6 +81,32 @@ class ServerSettingsPresentationTest {
         compose.runOnIdle { assertEquals(listOf(Triple("openai", "fixture-gpt-mini", true)), calls) }
     }
 
+    @Test fun partialCatalogueFailureKeepsModelsSearchAndRetryUsable() {
+        val error = "Fixture account request failed"
+        val groups = listOf(ModelGroup("openai", "OpenAI", listOf(ModelToggle("fixture", "Fixture model", true))))
+        val state = mutableStateOf(ServerSettingsUiState(isLoading = true, groups = groups))
+        var retries = 0
+        render {
+            ModelFilterContent(state.value, true, false, {}, {}, { retries++ }) { _, _, _ -> }
+        }
+        text("Fixture model").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(isLoading = false, hasLoadedProviders = true, error = error) }
+        text(error).assertIsDisplayed()
+        text("Fixture model").assertIsDisplayed()
+        node(R.string.retry).assertIsEnabled().performClick()
+        description(R.string.server_settings_search_placeholder).performTextReplacement("unmatched")
+        node(R.string.websearch_results_empty).assertIsDisplayed()
+        text(error).assertIsDisplayed()
+        text("Fixture model").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, retries)
+            state.value = state.value.copy(groups = emptyList())
+        }
+        node(R.string.websearch_results_empty).assertDoesNotExist()
+        text(error).assertIsDisplayed()
+        node(R.string.retry).assertIsEnabled()
+    }
+
     @Test fun mcpKeepsAuthErrorsAndConfirmedRemovalWithOfflineGuard() {
         val state = mutableStateOf(ServerMcpUiState(isLoading = false, v2 = true, servers = listOf(
             McpServerItem("mcp_fixture_docs", "connected", title = "Документация"),

@@ -1,7 +1,6 @@
 package dev.minios.ocremote.ui.screens.server
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -17,6 +16,9 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.VoiceOptions
+import dev.minios.ocremote.ui.components.AppPrimaryButton
+import dev.minios.ocremote.ui.components.AppSwitch
+import dev.minios.ocremote.ui.components.backIcon
 
 @Composable
 internal fun VoiceSetupSurface(
@@ -37,7 +39,7 @@ internal fun VoiceSetupSurface(
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Lucide.ArrowLeft, stringResource(R.string.back)) }
+            IconButton(onClick = onClose) { Icon(backIcon(), stringResource(R.string.back)) }
             Text(stringResource(R.string.voice_setup_title), style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f))
         }
@@ -66,7 +68,7 @@ internal fun VoiceSetupSurface(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = showBackendAnswers, onCheckedChange = null)
+                    AppSwitch(checked = showBackendAnswers, onCheckedChange = null)
                 }
             }
             VoiceSettingSection(stringResource(R.string.voice_network_section), Lucide.Globe) {
@@ -78,7 +80,7 @@ internal fun VoiceSetupSurface(
             setup.targetProblem?.let { Text(stringResource(codingErrorString(it)), color = MaterialTheme.colorScheme.error) }
         }
         HorizontalDivider()
-        Button(onClick = onDone, enabled = doneEnabled,
+        AppPrimaryButton(onClick = onDone, enabled = doneEnabled,
             modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("voiceSetupDone")) {
             Text(stringResource(R.string.voice_setup_done))
         }
@@ -98,8 +100,6 @@ private fun VoiceOutputSettings(
     LaunchedEffect(editable, options.voice) { expanded = false }
     VoiceSettingField(stringResource(R.string.voice_output_voice_label), choices[selectedIndex].label,
         editable, { expanded = true }, Modifier.testTag("voiceOutputVoiceField"))
-    Text(stringResource(R.string.voice_output_voice_hint), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (expanded && editable) VoicePreviewPicker(
         selected = options.voice,
         voices = choices,
@@ -118,6 +118,6 @@ private fun VoiceOutputSettings(
             Text(stringResource(R.string.voice_auto_standby_description, options.standbyIdleTimeoutSeconds),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = options.standbyEnabled, onCheckedChange = null, enabled = editable)
+        AppSwitch(checked = options.standbyEnabled, onCheckedChange = null, enabled = editable)
     }
 }

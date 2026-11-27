@@ -157,10 +157,19 @@ internal fun ServerSettingNote(text: String, modifier: Modifier = Modifier, colo
 }
 
 @Composable
-internal fun ServerSettingSearch(query: String, onQueryChange: (String) -> Unit, label: String = stringResource(R.string.websearch_search)) {
+internal fun ServerSettingSearch(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    label: String = stringResource(R.string.websearch_search),
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    fieldModifier: Modifier = Modifier,
+) {
     val focus = LocalFocusManager.current
+    val textColor = MaterialTheme.colorScheme.onSurface.let { if (enabled) it else it.copy(alpha = 0.38f) }
+    val secondaryColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else textColor
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = AppSearchShape,
         color = if (isAmoledTheme()) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow,
         border = appAmoledBorder(),
@@ -170,25 +179,26 @@ internal fun ServerSettingSearch(query: String, onQueryChange: (String) -> Unit,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(Lucide.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Lucide.Search, null, Modifier.size(18.dp), tint = secondaryColor)
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                modifier = Modifier.weight(1f).semantics { contentDescription = label },
+                modifier = Modifier.weight(1f).then(fieldModifier).semantics { contentDescription = label },
+                enabled = enabled,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = textColor),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                 decorationBox = { field ->
                     Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) Text(label, style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            color = secondaryColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         field()
                     }
                 },
             )
-            if (query.isNotEmpty()) IconButton(onClick = { onQueryChange("") }) {
+            if (query.isNotEmpty()) IconButton(onClick = { onQueryChange("") }, enabled = enabled) {
                 Icon(Lucide.X, stringResource(R.string.chat_clear), Modifier.size(18.dp))
             }
         }

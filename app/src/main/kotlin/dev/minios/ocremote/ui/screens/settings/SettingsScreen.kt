@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.LocalServerManager
+import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
@@ -58,6 +59,7 @@ import dev.minios.ocremote.ui.components.SessionCategoryIconKeys
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
 import dev.minios.ocremote.data.repository.SyncStatus
+import dev.minios.ocremote.ui.theme.accentSwatchColor
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -79,6 +81,7 @@ fun SettingsScreen(
     val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
     val currentTheme by viewModel.appTheme.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
+    val accentColor by viewModel.accentColor.collectAsState()
     val chatFontSize by viewModel.chatFontSize.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
 
@@ -119,6 +122,8 @@ fun SettingsScreen(
     var savingWebOpening by remember { mutableStateOf(false) }
     var webOpeningSaveFailed by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showAccentDialog by remember { mutableStateOf(false) }
+    var accentSaveFailed by remember { mutableStateOf(false) }
     var showFontSizeDialog by remember { mutableStateOf(false) }
     var showMessageCountDialog by remember { mutableStateOf(false) }
     var showMessageHistoryResponseLimitDialog by remember { mutableStateOf(false) }
@@ -352,6 +357,24 @@ fun SettingsScreen(
                     )
                 },
                 modifier = Modifier.clickable { showThemeDialog = true }
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_accent_color)) },
+                supportingContent = {
+                    Column {
+                        Text(stringResource(accentColor.labelResource()))
+                        if (accentSaveFailed) {
+                            Text(stringResource(R.string.error_unknown), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                },
+                leadingContent = { Icon(Lucide.Palette, contentDescription = null) },
+                trailingContent = { AccentSwatch(accentColor) },
+                modifier = Modifier.clickable(role = Role.Button) {
+                    accentSaveFailed = false
+                    showAccentDialog = true
+                },
             )
 
             // Dynamic colors (only on Android 12+)
@@ -754,6 +777,17 @@ fun SettingsScreen(
                     showThemeDialog = false
                 },
                 onDismiss = { showThemeDialog = false }
+            )
+        }
+
+        if (showAccentDialog) {
+            AccentPickerDialog(
+                currentAccent = accentColor,
+                onAccentSelected = { selected ->
+                    showAccentDialog = false
+                    viewModel.setAccentColor(selected) { accentSaveFailed = true }
+                },
+                onDismiss = { showAccentDialog = false },
             )
         }
 
@@ -1378,6 +1412,7 @@ private object FullStringMaskTransformation : VisualTransformation {
  * @param onSelect    Called with the key when an option is tapped.
  * @param onDismiss   Called when the dialog should close.
  * @param maxHeight   Maximum dialog height in dp (useful for long lists).
+ * @param leadingContent Optional decorative content before the option label.
  */
 @Composable
 internal fun <K> SettingsPickerDialog(
@@ -1386,7 +1421,8 @@ internal fun <K> SettingsPickerDialog(
     selectedKey: K,
     onSelect: (K) -> Unit,
     onDismiss: () -> Unit,
-    maxHeight: Int = 480
+    maxHeight: Int = 480,
+    leadingContent: (@Composable (K) -> Unit)? = null,
 ) {
     val isAmoled = isAmoledTheme()
 
@@ -1443,6 +1479,7 @@ internal fun <K> SettingsPickerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    leadingContent?.invoke(key)
                     Text(
                         text = label,
                         modifier = Modifier.weight(1f),
@@ -1464,6 +1501,40 @@ internal fun <K> SettingsPickerDialog(
             }
         }
     }
+}
+
+private fun AppAccentColor.labelResource(): Int = when (this) {
+    AppAccentColor.DEFAULT -> R.string.settings_accent_default
+    AppAccentColor.BLUE -> R.string.settings_accent_blue
+    AppAccentColor.TEAL -> R.string.settings_accent_teal
+    AppAccentColor.ROSE -> R.string.settings_accent_rose
+    AppAccentColor.AMBER -> R.string.settings_accent_amber
+}
+
+@Composable
+private fun AccentSwatch(accent: AppAccentColor) {
+    Box(
+        Modifier
+            .size(20.dp)
+            .background(accentSwatchColor(accent), CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), CircleShape),
+    )
+}
+
+@Composable
+private fun AccentPickerDialog(
+    currentAccent: AppAccentColor,
+    onAccentSelected: (AppAccentColor) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SettingsPickerDialog(
+        title = stringResource(R.string.settings_accent_color),
+        options = AppAccentColor.entries.map { it to stringResource(it.labelResource()) },
+        selectedKey = currentAccent,
+        onSelect = onAccentSelected,
+        onDismiss = onDismiss,
+        leadingContent = { AccentSwatch(it) },
+    )
 }
 
 @Composable

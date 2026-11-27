@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.ServerShellJob
+import dev.minios.ocremote.ui.components.AppPrimaryButton
 
 /** Dedicated non-interactive command surface; not the session's transfer-to-background action. */
 @Composable
@@ -55,7 +56,7 @@ internal fun SessionJobsDialog(state: SessionDetailsUiState, connected: Boolean,
                         DetailsActions {
                             TextButton(onClick = { discard = true }, enabled = !state.working && !state.commandUncertain) { Text(stringResource(R.string.details_ux_discard)) }
                             TextButton(onClick = manager::keepCommandDraft) { Text(stringResource(R.string.details_ux_keep_draft)) }
-                            Button(onClick = { manager.createJob(state.command) {} },
+                            AppPrimaryButton(onClick = { manager.createJob(state.command) {} },
                                 enabled = enabled && !state.commandUncertain && !state.commandContextChanged && state.command.isNotBlank(),
                                 modifier = Modifier.testTag("job-run")) { Text(stringResource(R.string.session_jobs_run)) }
                         }
@@ -99,7 +100,7 @@ internal fun SessionJobsDialog(state: SessionDetailsUiState, connected: Boolean,
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(stringResource(R.string.jobs_ux_list_help), style = MaterialTheme.typography.bodySmall)
-                            Button(onClick = manager::editCommand, enabled = !state.working,
+                            AppPrimaryButton(onClick = manager::editCommand, enabled = !state.working,
                                 modifier = Modifier.testTag("job-new")) {
                                 Text(stringResource(if (state.command.isBlank() && !state.commandUncertain) R.string.jobs_ux_new_command else R.string.details_ux_continue_draft))
                             }

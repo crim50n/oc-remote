@@ -328,7 +328,7 @@ class WorkspaceFolderLinkNavigationTest {
             assertEquals(licensePositions, positions())
             folder.performClick()
             open("sample-build.apk")
-            compose.onAllNodesWithText("sample-build.apk").assertCountEquals(2)
+            compose.onAllNodesWithText("sample-build.apk").assertCountEquals(1)
             compose.onNodeWithText(Formatter.formatShortFileSize(fixture.context, 5_242_880)).assertIsDisplayed()
             compose.onNodeWithText(fixture.context.getString(R.string.workspace_preview_unavailable)).assertIsDisplayed()
             edit.assertIsNotEnabled()

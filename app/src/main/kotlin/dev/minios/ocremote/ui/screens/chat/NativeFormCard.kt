@@ -41,7 +41,7 @@ import dev.minios.ocremote.ui.components.mirrorForRtl
 import kotlinx.serialization.json.*
 
 @Composable
-internal fun NativeFormCard(form: JsonObject, position: String,
+internal fun NativeFormCard(form: JsonObject, position: String?,
     onSubmit: (List<List<String>>, (Boolean) -> Unit) -> Unit, onReject: ((Boolean) -> Unit) -> Unit,
     singleCodeSubmit: Boolean = false,
 ) {
@@ -81,7 +81,7 @@ internal fun NativeFormCard(form: JsonObject, position: String,
                     modifier = Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleSmall,
                 )
-                if (position.isNotEmpty()) {
+                if (!position.isNullOrEmpty()) {
                     Text(position, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
             }

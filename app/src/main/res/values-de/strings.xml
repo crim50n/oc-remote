@@ -69,7 +69,7 @@
     <string name="server_name">Servername</string>
     <string name="server_name_hint">Mein OpenCode Server</string>
     <string name="server_name_required">Name ist erforderlich</string>
-    <string name="server_url_example">z.B. http://192.168.0.10:4096 oder https://my-server:443</string>
+    <string name="server_url_example">Zum Beispiel: %1$s</string>
     <string name="server_add">Server hinzufügen</string>
     <string name="session_rename">Sitzung umbenennen</string>
     <string name="session_rename_title">Titel</string>
@@ -540,7 +540,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="diagnostics_clear_confirm_title">Diagnosedaten löschen?</string>
     <string name="diagnostics_clear_confirm_message">Alle gesammelten Diagnoseereignisse werden dauerhaft gelöscht.</string>
     <string name="settings_background_wake_lock">Hintergrundverbindung aktiv halten</string>
-    <string name="settings_background_wake_lock_desc">Zuverlässigere Benachrichtigungen, wenn der Bildschirm ausgeschaltet ist, bei höherem Akkuverbrauch. Wenn deaktiviert, werden Verbindungen nach dem Aufwecken oder bei Netzwerkänderungen wiederhergestellt.</string>
+    <string name="settings_background_wake_lock_desc">Zuverlässigere Benachrichtigungen bei ausgeschaltetem Bildschirm, mit höherem Akkuverbrauch.</string>
     <string name="notification_exit">Beenden</string>
     <string name="menu_reload_session">Sitzung neu laden</string>
     <string name="session_pin">Sitzung anpinnen</string>
@@ -605,7 +605,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_retry_waiting">Neuer Versuch in %1$d s · Versuch #%2$d</string>
     <string name="chat_retry_now">Neuer Versuch jetzt · Versuch #%1$d</string>
     <string name="server_settings_mcp">MCP-Server</string>
-    <string name="server_settings_mcp_desc">Status anzeigen, verbinden, trennen und MCP-Server authentifizieren</string>
+    <string name="server_settings_mcp_desc">MCP-Verbindungen und Autorisierung</string>
     <string name="server_mcp_title">MCP-Server</string>
     <string name="server_mcp_refresh">MCP-Server aktualisieren</string>
     <string name="server_mcp_empty">Keine MCP-Server konfiguriert</string>
@@ -698,7 +698,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_document_access_persisted">Die App behält den Zugriff für manuelle und automatische Synchronisierung bei</string>
     <string name="sync_document_permission_error">Dauerhafter Lese- und Schreibzugriff ist erforderlich. Wählen Sie einen Anbieter, der den dauerhaften Zugriff auf Dokumente unterstützt.</string>
     <string name="sync_settings_desc_v2">Synchronisiere Einstellungen und Server über Gist, WebDAV oder einen System-Dateianbieter</string>
-    <string name="sync_single_storage_desc_v2">Wähle einen Speicherort für die Synchronisierung. Verbindungseinstellungen bleiben beim Wechsel separat erhalten.</string>
+    <string name="sync_single_storage_desc_v2">Verbindungseinstellungen bleiben beim Wechsel erhalten.</string>
     <string name="settings_history_response_limit">Speicherlimit für Verlauf-Antworten</string>
     <string name="settings_history_response_limit_value">%1$d MB</string>
     <string name="menu_workspace_files">Arbeitsbereich-Dateien</string>
@@ -1592,7 +1592,7 @@ Workspace: %2$s</string>
     <string name="session_link_unavailable">Sitzungslink nicht verfügbar. Laden Sie diese Sitzung und bestätigen Sie das Serverprotokoll mit der aktuellen Serverkonfiguration.</string>
     <string name="session_copy_failed">Konnte nicht in die Zwischenablage kopieren. Bitte erneut versuchen.</string>
     <string name="settings_additional_api_features">Zusätzliche API-Funktionen</string>
-    <string name="settings_additional_api_features_desc">Zeigt zusätzliche API-Workflows außerhalb der offiziellen OpenCode V1/V2-Schnittstelle für alle Server in dieser App an. Standardmäßig deaktiviert. Wenn diese Option deaktiviert ist, werden neue Einstiegspunkte ausgeblendet; bereits geöffnete Workflows, Entwürfe, Ergebnisse und laufende Arbeiten bleiben weiterhin verfügbar.</string>
+    <string name="settings_additional_api_features_desc">Zusätzliche Serverfunktionen anzeigen. Das Deaktivieren unterbricht laufende Vorgänge nicht.</string>
     <string name="session_move_active_work_to_background">Aktive Arbeit in den Hintergrund verschieben</string>
     <string name="session_menu_data">Sitzungsdaten</string>
     <string name="settings_web_opening">Weboberfläche öffnen</string>
@@ -2026,11 +2026,11 @@ Workspace: %2$s</string>
     <string name="settings_show_voice_backend_answers_desc">Erweiterbare Endantworten des Textmodells in Sprachunterhaltungen anzeigen.</string>
     <string name="voice_backend_answer">Textmodell-Antwort</string>
     <string name="voice_backend_answer_request">Anfrage: %1$s</string>
-    <string name="voice_output_voice_label">Stimme</string>
+    <string name="voice_output_voice_label">Stimme für neue Anrufe</string>
     <string name="voice_output_voice_title">Stimme auswählen</string>
     <string name="voice_output_voice_hint">Die ausgewählte Stimme wird für neue Anrufe verwendet.</string>
     <string name="voice_auto_standby_label">Automatischer Standby</string>
-    <string name="voice_auto_standby_description">Die Spracherkennung pausiert nach %1$d Sekunden Inaktivität. Der Anruf bleibt verbunden und wird fortgesetzt, sobald Sie sprechen.</string>
+    <string name="voice_auto_standby_description">Nach %1$d Sekunden Inaktivität wird die Verarbeitung pausiert, ohne den Anruf zu beenden. Sprechen Sie, um fortzufahren.</string>
     <string name="voice_standby_short">Standby</string>
     <string name="voice_standby_waiting_for_speech">Sprechen Sie, um zu starten. Sie können tippen, sobald das Gespräch beginnt.</string>
     <string name="voice_standby_ready">Sprechen Sie, um das Gespräch fortzusetzen. Text bleibt weiterhin verfügbar.</string>
@@ -2092,4 +2092,16 @@ Workspace: %2$s</string>
     <string name="chat_attach_location_draft">Ungefährer Standort: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Bei Verwendung von Gist oder einem System-Dateianbieter synchronisieren Sie immer nur von einem Gerät gleichzeitig und deaktivieren Sie die automatische Synchronisierung. Gleichzeitige Schreibvorgänge können Änderungen überschreiben, einschließlich dem Löschen von API-Schlüsseln.</string>
     <string name="saved_servers_read_unavailable">Gespeicherte Server konnten nicht gelesen werden. Bitte erneut versuchen.</string>
+    <string name="workspace_search_scope">Suchbereich</string>
+    <string name="workspace_search_scope_names">Dateinamen</string>
+    <string name="workspace_search_scope_contents">Dateiinhalte</string>
+    <string name="server_url_required">Geben Sie eine Server-URL ein.</string>
+    <string name="server_url_https_required">HTTPS für einen Remote-Server verwenden.</string>
+    <string name="settings_accent_color">Akzentfarbe</string>
+    <string name="settings_accent_default">Standard</string>
+    <string name="settings_accent_blue">Blau</string>
+    <string name="settings_accent_teal">Türkis</string>
+    <string name="settings_accent_rose">Rosé</string>
+    <string name="settings_accent_amber">Bernstein</string>
+    <string name="sync_merge_help">Wie die Synchronisierung Änderungen zusammenführt</string>
 </resources>

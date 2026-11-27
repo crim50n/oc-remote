@@ -1,12 +1,15 @@
 package dev.minios.ocremote.ui.screens.server
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -16,6 +19,7 @@ import dev.minios.ocremote.R
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.data.voice.VoiceProxyConfiguration
 import dev.minios.ocremote.data.voice.VoiceProxyStatus
+import dev.minios.ocremote.ui.components.AppSwitch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -75,9 +79,15 @@ private fun VoiceProxyDialog(load: suspend () -> VoiceProxyConfiguration,
             }
         },
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val editable = !loading && !saving
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("voiceProxySwitch")
+                .toggleable(value = enabled, enabled = editable, role = Role.Switch, onValueChange = { enabled = it }),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(stringResource(R.string.voice_proxy_enable), Modifier.weight(1f))
-            Switch(enabled, { enabled = it }, enabled = !loading && !saving)
+            AppSwitch(checked = enabled, onCheckedChange = null, enabled = editable)
         }
         if (loading) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
         if (enabled) {

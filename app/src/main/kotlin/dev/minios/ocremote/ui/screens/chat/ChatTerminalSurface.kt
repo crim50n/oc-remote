@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -70,8 +71,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import dev.minios.ocremote.BuildConfig
 import dev.minios.ocremote.R
 import dev.minios.ocremote.logging.AppLogger as Log
-import dev.minios.ocremote.ui.components.AppDropdownMenu as DropdownMenu
-import dev.minios.ocremote.ui.components.AppDropdownMenuItem as DropdownMenuItem
+import dev.minios.ocremote.ui.components.AppDropdownMenu
+import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.theme.CodeTypography
 import kotlin.math.abs
@@ -615,17 +616,23 @@ internal fun SessionTerminalInline(
                     }
                 }
 
-                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(desktopInputState.menuPosition.x.toInt(), desktopInputState.menuPosition.y.toInt()) }) {
-                    DropdownMenu(desktopInputState.menu, { desktopInputState.menu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.chat_copy)) },
+                // The mouse reports physical coordinates even when the surrounding UI is RTL.
+                Box(Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset {
+                    androidx.compose.ui.unit.IntOffset(
+                        desktopInputState.menuPosition.x.toInt(),
+                        desktopInputState.menuPosition.y.toInt(),
+                    )
+                }) {
+                    AppDropdownMenu(desktopInputState.menu, { desktopInputState.menu = false }) {
+                        AppDropdownMenuItem(text = { Text(stringResource(R.string.chat_copy)) },
                             enabled = desktopInputState.selectedText().isNotEmpty() || nativeSelectionCopy != null,
                             onClick = ::copyTerminalSelection)
-                        DropdownMenuItem(text = { Text(stringResource(R.string.terminal_paste)) }, enabled = connected,
+                        AppDropdownMenuItem(text = { Text(stringResource(R.string.terminal_paste)) }, enabled = connected,
                             onClick = {
-                                desktopInputState.menu = false
                                 onPaste()
                                 focusRequester.requestFocus()
                             })
+                        // Bypass close-then-dispatch so selection and repeated zoom stay in the menu.
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_select_all)) },
                             onClick = { desktopInputState.selectAll(emulator.renderSelectionText(0, totalRows).lines()) })
                         HorizontalDivider()
@@ -633,7 +640,8 @@ internal fun SessionTerminalInline(
                             onClick = { onFontSizeChange(terminalZoomFontSize(fontSizeSp, 1.1f)) })
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_zoom_out)) },
                             onClick = { onFontSizeChange(terminalZoomFontSize(fontSizeSp, 1f / 1.1f)) })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.terminal_zoom_reset)) }, onClick = { onFontSizeChange(DEFAULT_TERMINAL_FONT_SIZE_SP) })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.terminal_zoom_reset)) },
+                            onClick = { onFontSizeChange(DEFAULT_TERMINAL_FONT_SIZE_SP) })
                     }
                 }
 

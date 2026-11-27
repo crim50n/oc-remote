@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dev.minios.ocremote.data.sync.SyncSettings
+import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.domain.model.FavoriteSessionSnapshot
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.domain.model.SessionReadMarker
@@ -43,6 +44,7 @@ class SettingsRepository @Inject constructor(
         const val DEFAULT_DYNAMIC_COLOR = false
         internal val ADDITIONAL_API_FEATURES_KEY = booleanPreferencesKey("additional_api_features")
         internal val WEB_OPENING_PREFERENCE_KEY = stringPreferencesKey("web_opening_preference")
+        internal val ACCENT_COLOR_KEY = stringPreferencesKey("app_accent_color")
 
         internal fun additionalApiFeaturesEnabled(preferences: Preferences): Boolean =
             preferences[ADDITIONAL_API_FEATURES_KEY] ?: false
@@ -350,6 +352,15 @@ class SettingsRepository @Inject constructor(
      */
     val appTheme: Flow<String> = dataStore.data.map { preferences ->
         preferences[THEME_KEY] ?: "system"
+    }
+
+    /** Local appearance override, intentionally excluded from settings sync. */
+    val accentColor: Flow<AppAccentColor> = dataStore.data.map { preferences ->
+        AppAccentColor.fromStoredId(preferences[ACCENT_COLOR_KEY])
+    }
+
+    suspend fun setAccentColor(accentColor: AppAccentColor) {
+        dataStore.edit { it[ACCENT_COLOR_KEY] = accentColor.id }
     }
 
     /** Local, app-global choice; old installs do not inherit a browser default. */

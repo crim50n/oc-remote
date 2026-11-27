@@ -65,6 +65,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -657,6 +658,14 @@ class NativeChatPathRegressionTest {
             composer().performTouchInput { click() }
             compose.onNodeWithText("Controlled fixture").performClick()
             compose.onNodeWithText("Reasoner fixture").assertIsDisplayed()
+            val controlledInPicker = hasText("Controlled fixture") and hasAnyAncestor(isDialog())
+            val search = compose.onNodeWithContentDescription(label(R.string.server_settings_search_placeholder))
+            search.performTextReplacement("REASONER")
+            search.performImeAction()
+            compose.onNode(controlledInPicker).assertDoesNotExist()
+            compose.onNodeWithText("Reasoner fixture").assertIsDisplayed()
+            compose.onNodeWithContentDescription(label(R.string.chat_clear)).performClick()
+            compose.onNode(controlledInPicker).assertIsDisplayed()
             compose.onNodeWithTag("chat-model-variant:fixture/plain").assertDoesNotExist()
             captureUi("reasoning-model-picker-light.png", "captureReasoningUi")
             compose.runOnIdle { amoled.value = true }

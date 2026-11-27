@@ -58,6 +58,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -65,6 +68,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.BackendSyncState
 import dev.minios.ocremote.data.repository.BackendSyncStatus
 import dev.minios.ocremote.data.repository.SyncBackend
+import dev.minios.ocremote.data.repository.SyncState
 import dev.minios.ocremote.data.repository.SyncStatus
 import dev.minios.ocremote.data.sync.SyncConflictArea
 import dev.minios.ocremote.data.sync.SyncConflictSummary
@@ -104,7 +108,6 @@ fun SyncSettingsScreen(
     var passphrase by remember { mutableStateOf("") }
     var passphraseFocused by remember { mutableStateOf(false) }
     val autoSync = state.config.autoSync
-    var showVersionDialog by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     fun acceptDocument(uri: Uri, flags: Int) {
@@ -259,12 +262,6 @@ fun SyncSettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.sync_settings_desc_v2),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
             Text(stringResource(R.string.sync_common_settings), style = MaterialTheme.typography.titleSmall)
             ListItem(
                 headlineContent = { Text(stringResource(R.string.sync_automatic)) },
@@ -474,112 +471,168 @@ fun SyncSettingsScreen(
                 SyncBackend.NONE -> Unit
             }
 
-            HorizontalDivider()
-            val statusText = when (state.status) {
-                SyncStatus.DISCONNECTED -> stringResource(R.string.sync_status_disconnected)
-                SyncStatus.IDLE -> stringResource(R.string.sync_status_ready)
-                SyncStatus.SYNCING -> stringResource(R.string.sync_status_syncing)
-                SyncStatus.CONFLICT -> stringResource(R.string.sync_status_conflict)
-                SyncStatus.PARTIAL -> stringResource(R.string.sync_status_partial)
-                SyncStatus.ERROR -> stringResource(R.string.sync_status_error)
-            }
-            Text(stringResource(R.string.sync_status, statusText), style = MaterialTheme.typography.bodyMedium)
-            state.lastSyncTimestamp?.let {
-                Text(
-                    text = stringResource(
-                        R.string.sync_last_sync,
-                        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            (operationError ?: state.error?.takeUnless { state.status == SyncStatus.CONFLICT })?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-
-            if (state.status == SyncStatus.CONFLICT) {
-                Text(
-                    stringResource(R.string.sync_conflict_desc),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                state.conflictSummary?.let { summary ->
-                    SyncConflictDetails(summary)
-                }
-                AppSecondaryButton(
-                    onClick = { showVersionDialog = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !working,
-                    outlined = true,
+            if (operation == SyncUiOperation.SAVING) {
+                Row(
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.sync_choose_version))
-                }
-                AppPrimaryButton(
-                    onClick = viewModel::forceUpload,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !working,
-                ) {
-                    Text(stringResource(R.string.sync_keep_local))
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (operation == SyncUiOperation.SAVING) {
                     dev.minios.ocremote.ui.components.LoadingIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.padding(horizontal = 4.dp))
                     Text(stringResource(R.string.sync_status_saving))
-                } else {
-                    Text(stringResource(R.string.sync_autosave_hint), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-            if (configured) {
+            } else if (savedDraft != null && draft != savedDraft && operationError == null) {
                 Text(
-                    text = stringResource(R.string.sync_direction_desc),
+                    stringResource(R.string.sync_autosave_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                AppPrimaryButton(
-                    onClick = viewModel::synchronize,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !working && !connectionChanged,
-                ) {
-                    if (operation == SyncUiOperation.SYNCING) {
-                        dev.minios.ocremote.ui.components.LoadingIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.padding(horizontal = 4.dp))
-                        Text(stringResource(R.string.sync_status_syncing))
-                    } else {
-                        Icon(Lucide.RefreshCw, contentDescription = null)
-                        Spacer(Modifier.padding(horizontal = 4.dp))
-                        Text(stringResource(R.string.sync_synchronize_changes))
-                    }
-                }
-                if (state.status != SyncStatus.CONFLICT) {
-                    AppSecondaryButton(
-                        onClick = { showVersionDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !working,
-                        outlined = true,
-                    ) {
-                        Text(stringResource(R.string.sync_choose_version))
-                    }
-                }
-                AppSecondaryButton(
-                    onClick = viewModel::disconnect,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !working,
-                    outlined = true,
-                ) {
-                    Text(stringResource(R.string.sync_disconnect))
-                }
             }
+
+            HorizontalDivider()
+            SyncStatusControls(
+                state = state,
+                operation = operation,
+                operationError = operationError,
+                connectionChanged = connectionChanged,
+                onSynchronize = viewModel::synchronize,
+                onKeepLocal = viewModel::forceUpload,
+                onUseRemote = { viewModel.forceDownload(state.config.primaryBackend) },
+                onDisconnect = viewModel::disconnect,
+            )
             Text(
                 text = stringResource(R.string.sync_privacy_notice),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 16.dp),
             )
+        }
+    }
+}
+
+@Composable
+internal fun SyncStatusControls(
+    state: SyncState,
+    operation: SyncUiOperation,
+    operationError: String? = null,
+    connectionChanged: Boolean = false,
+    onSynchronize: () -> Unit,
+    onKeepLocal: () -> Unit,
+    onUseRemote: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val working = operation != SyncUiOperation.NONE
+    val configured = state.config.primaryBackend != SyncBackend.NONE
+    val activeSync = operation == SyncUiOperation.SYNCING || state.isSyncRunning
+    val canSync = configured && !working && !activeSync && !connectionChanged
+    var showVersionDialog by remember { mutableStateOf(false) }
+    var showSyncHelp by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val statusText = when (if (activeSync) SyncStatus.SYNCING else state.status) {
+            SyncStatus.DISCONNECTED -> stringResource(R.string.sync_status_disconnected)
+            SyncStatus.IDLE -> stringResource(R.string.sync_status_ready)
+            SyncStatus.SYNCING -> stringResource(R.string.sync_status_syncing)
+            SyncStatus.CONFLICT -> stringResource(R.string.sync_status_conflict)
+            SyncStatus.PARTIAL -> stringResource(R.string.sync_status_partial)
+            SyncStatus.ERROR -> stringResource(R.string.sync_status_error)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (activeSync) {
+                dev.minios.ocremote.ui.components.LoadingIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+            Text(
+                stringResource(R.string.sync_status, statusText),
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (configured) {
+                IconButton(onClick = { showSyncHelp = true }) {
+                    Icon(Lucide.Info, contentDescription = stringResource(R.string.sync_merge_help))
+                }
+            }
+        }
+        state.lastSyncTimestamp?.let {
+            Text(
+                text = stringResource(
+                    R.string.sync_last_sync,
+                    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        (operationError ?: state.error?.takeUnless { state.status == SyncStatus.CONFLICT })?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+
+        if (state.status == SyncStatus.CONFLICT) {
+            Text(
+                stringResource(R.string.sync_conflict_desc),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            state.conflictSummary?.let { SyncConflictDetails(it) }
+            AppPrimaryButton(
+                onClick = { showVersionDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = canSync,
+            ) {
+                Text(stringResource(R.string.sync_choose_version))
+            }
+        }
+        if (configured) {
+            if (state.status == SyncStatus.CONFLICT) {
+                // A fresh merge can resolve the conflict without either force operation.
+                AppSecondaryButton(
+                    onClick = onSynchronize,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = canSync,
+                    outlined = true,
+                ) {
+                    Text(stringResource(R.string.sync_synchronize_changes))
+                }
+            } else {
+                AppPrimaryButton(
+                    onClick = onSynchronize,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = canSync,
+                ) {
+                    Icon(Lucide.RefreshCw, contentDescription = null)
+                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    Text(stringResource(R.string.sync_synchronize_changes))
+                }
+                AppSecondaryButton(
+                    onClick = { showVersionDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = canSync,
+                    outlined = true,
+                ) {
+                    Text(stringResource(R.string.sync_choose_version))
+                }
+            }
+            AppSecondaryButton(
+                onClick = onDisconnect,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !working && !activeSync,
+                outlined = true,
+            ) {
+                Text(stringResource(R.string.sync_disconnect))
+            }
+        }
+    }
+
+    if (showSyncHelp) {
+        AppSettingsDialog(
+            title = stringResource(R.string.sync_merge_help),
+            onDismissRequest = { showSyncHelp = false },
+            actions = {
+                AppSecondaryButton(onClick = { showSyncHelp = false }) { Text(stringResource(R.string.close)) }
+            },
+        ) {
+            Text(stringResource(R.string.sync_direction_desc), style = MaterialTheme.typography.bodyMedium)
         }
     }
 
@@ -593,30 +646,33 @@ fun SyncSettingsScreen(
                 }
             },
         ) {
-                Text(
-                    stringResource(R.string.sync_choose_version_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                AppSecondaryButton(
-                    onClick = {
-                        showVersionDialog = false
-                        viewModel.forceDownload(state.config.primaryBackend)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    outlined = true,
-                ) {
-                    Text(stringResource(R.string.sync_use_remote))
-                }
-                AppPrimaryButton(
-                    onClick = {
-                        showVersionDialog = false
-                        viewModel.forceUpload()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(R.string.sync_keep_local))
-                }
+            Text(
+                stringResource(R.string.sync_choose_version_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            AppSecondaryButton(
+                onClick = {
+                    showVersionDialog = false
+                    onUseRemote()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = canSync,
+                outlined = true,
+            ) {
+                Text(stringResource(R.string.sync_use_remote))
+            }
+            AppSecondaryButton(
+                onClick = {
+                    showVersionDialog = false
+                    onKeepLocal()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = canSync,
+                outlined = true,
+            ) {
+                Text(stringResource(R.string.sync_keep_local))
+            }
         }
     }
 }
@@ -764,25 +820,27 @@ private fun SyncBackendChip(
 }
 
 @Composable
-private fun BackendStatusText(state: BackendSyncState) {
+internal fun BackendStatusText(state: BackendSyncState) {
     val status = when (state.status) {
         BackendSyncStatus.DISABLED -> stringResource(R.string.sync_backend_status_disabled)
         BackendSyncStatus.IDLE -> stringResource(R.string.sync_status_ready)
-        BackendSyncStatus.SYNCING -> stringResource(R.string.sync_status_syncing)
+        BackendSyncStatus.SYNCING -> null // Report in-flight work once, in the overall status.
         BackendSyncStatus.CONFLICT -> stringResource(R.string.sync_status_conflict)
         BackendSyncStatus.DIVERGED -> stringResource(R.string.sync_backend_status_diverged)
         BackendSyncStatus.ERROR -> stringResource(R.string.sync_status_error)
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = stringResource(R.string.sync_backend_status, status),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (state.status in setOf(BackendSyncStatus.ERROR, BackendSyncStatus.DIVERGED)) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
+        status?.let {
+            Text(
+                text = stringResource(R.string.sync_backend_status, it),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.status in setOf(BackendSyncStatus.ERROR, BackendSyncStatus.DIVERGED)) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
         state.error?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }

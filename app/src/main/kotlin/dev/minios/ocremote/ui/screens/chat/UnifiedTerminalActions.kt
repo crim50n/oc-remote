@@ -15,6 +15,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
+import dev.minios.ocremote.ui.screens.sessions.RenameTitleDialog
 import dev.minios.ocremote.ui.screens.terminal.PersistentPanel
 import dev.minios.ocremote.ui.screens.terminal.PersistentTerminalUiState
 
@@ -116,19 +117,22 @@ internal data class TerminalRenameRequest(val title: String, val rename: (String
 internal fun TerminalRenameDialog(request: TerminalRenameRequest, state: PersistentTerminalUiState,
     connected: Boolean, onDismiss: () -> Unit,
 ) {
-    var title by remember(request) { mutableStateOf(request.title) }
     val enabled = connected && !state.working && !state.loading
-    AppDialog(onDismissRequest = { if (!state.working) onDismiss() }) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.session_rename_button), style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), enabled = enabled,
-                label = { Text(stringResource(R.string.persistent_name)) }, singleLine = true)
-            if (state.error) Text(stringResource(if (state.renameUnavailable) R.string.persistent_rename_unavailable else R.string.persistent_error),
-                color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { request.rename(null, onDismiss) }, enabled = enabled) { Text(stringResource(R.string.persistent_title_reset)) }
-            AppDialogActions(stringResource(R.string.cancel), stringResource(R.string.server_save),
-                onDismiss = onDismiss, onConfirm = { request.rename(title, onDismiss) }, confirmEnabled = enabled && title.isNotBlank())
-        }
+    key(request) {
+        RenameTitleDialog(
+            initialTitle = request.title,
+            title = stringResource(R.string.session_rename_button),
+            fieldLabel = stringResource(R.string.persistent_name),
+            confirmLabel = stringResource(R.string.server_save),
+            onDismiss = onDismiss,
+            onRename = { request.rename(it, onDismiss) },
+            enabled = enabled,
+            onDismissRequest = { if (!state.working) onDismiss() },
+            error = if (state.error) stringResource(
+                if (state.renameUnavailable) R.string.persistent_rename_unavailable else R.string.persistent_error,
+            ) else null,
+            onReset = { request.rename(null, onDismiss) },
+        )
     }
 }
 

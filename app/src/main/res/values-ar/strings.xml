@@ -69,7 +69,7 @@
     <string name="server_name">اسم الخادم</string>
     <string name="server_name_hint">خادم OpenCode الخاص بي</string>
     <string name="server_name_required">الاسم مطلوب</string>
-    <string name="server_url_example">مثال: http://192.168.0.10:4096 أو https://my-server:443</string>
+    <string name="server_url_example">على سبيل المثال: %1$s</string>
     <string name="server_add">إضافة خادم</string>
     <string name="session_rename">إعادة تسمية الجلسة</string>
     <string name="session_rename_title">العنوان</string>
@@ -540,7 +540,7 @@
     <string name="diagnostics_clear_confirm_title">مسح بيانات التشخيص؟</string>
     <string name="diagnostics_clear_confirm_message">سيتم حذف جميع أحداث التشخيص المجمعة نهائيًا.</string>
     <string name="settings_background_wake_lock">ابقِ الاتصال في الخلفية نشطًا</string>
-    <string name="settings_background_wake_lock_desc">إشعارات أكثر موثوقية أثناء إيقاف الشاشة، مع استهلاك أعلى للبطارية. عند التعطيل، يتم استعادة الاتصال بعد تشغيل الشاشة أو تغير الشبكة.</string>
+    <string name="settings_background_wake_lock_desc">إشعارات أكثر موثوقية أثناء إيقاف الشاشة، مع استهلاك بطارية أعلى.</string>
     <string name="notification_exit">خروج</string>
     <string name="menu_reload_session">إعادة تحميل الجلسة</string>
     <string name="session_pin">تثبيت الجلسة</string>
@@ -605,7 +605,7 @@
     <string name="chat_retry_waiting">إعادة المحاولة خلال %1$d ثانية · المحاولة رقم %2$d</string>
     <string name="chat_retry_now">إعادة المحاولة الآن · المحاولة رقم %1$d</string>
     <string name="server_settings_mcp">خوادم MCP</string>
-    <string name="server_settings_mcp_desc">عرض الحالة، الاتصال، قطع الاتصال، والمصادقة مع خوادم MCP</string>
+    <string name="server_settings_mcp_desc">اتصالات MCP والتفويض</string>
     <string name="server_mcp_title">خوادم MCP</string>
     <string name="server_mcp_refresh">تحديث خوادم MCP</string>
     <string name="server_mcp_empty">لم يتم تكوين أي خوادم MCP</string>
@@ -698,7 +698,7 @@
     <string name="sync_document_access_persisted">يحتفظ التطبيق بإمكانية الوصول للمزامنة اليدوية والتلقائية</string>
     <string name="sync_document_permission_error">يتطلب الوصول الدائم للقراءة والكتابة. اختر مزودًا يدعم الوصول المستمر إلى المستندات.</string>
     <string name="sync_settings_desc_v2">قم بمزامنة الإعدادات والخوادم عبر Gist أو WebDAV أو موفر ملفات النظام</string>
-    <string name="sync_single_storage_desc_v2">اختر مساحة تخزين واحدة للمزامنة. يتم الاحتفاظ بإعدادات الاتصال بشكل منفصل عند التبديل.</string>
+    <string name="sync_single_storage_desc_v2">يتم الاحتفاظ بإعدادات الاتصال عند التبديل.</string>
     <string name="settings_history_response_limit">حد ذاكرة استجابة السجل</string>
     <string name="settings_history_response_limit_value">%1$d ميغابايت</string>
     <string name="menu_workspace_files">ملفات مساحة العمل</string>
@@ -1592,7 +1592,7 @@
     <string name="session_link_unavailable">رابط الجلسة غير متوفر. يرجى تحميل هذه الجلسة والتأكد من بروتوكول الخادم مع إعدادات الخادم الحالية أولاً.</string>
     <string name="session_copy_failed">تعذر النسخ إلى الحافظة. حاول مرة أخرى.</string>
     <string name="settings_additional_api_features">ميزات واجهة برمجة التطبيقات الإضافية</string>
-    <string name="settings_additional_api_features_desc">عرض سير العمل الإضافي لواجهة برمجة التطبيقات خارج واجهة OpenCode V1/V2 الرسمية لجميع الخوادم في هذا التطبيق. الإعداد الافتراضي هو الإيقاف. عند إيقاف هذا الخيار، سيتم إخفاء نقاط الدخول الجديدة؛ بينما تظل سير العمل المفتوحة والمسودات والنتائج والأعمال الجارية متاحة.</string>
+    <string name="settings_additional_api_features_desc">عرض ميزات الخادم الإضافية. إيقاف هذا الخيار لن يؤثر على الأعمال الجارية حالياً.</string>
     <string name="session_move_active_work_to_background">نقل العمل النشط إلى الخلفية</string>
     <string name="session_menu_data">بيانات الجلسة</string>
     <string name="settings_web_opening">فتح واجهة الويب</string>
@@ -2028,11 +2028,11 @@
     <string name="settings_show_voice_backend_answers_desc">عرض الإجابات النهائية القابلة للتوسيع من نموذج النص في المحادثات الصوتية.</string>
     <string name="voice_backend_answer">إجابة نموذج النص</string>
     <string name="voice_backend_answer_request">طلب: %1$s</string>
-    <string name="voice_output_voice_label">الصوت</string>
+    <string name="voice_output_voice_label">الصوت للمكالمات الجديدة</string>
     <string name="voice_output_voice_title">اختر صوتًا</string>
     <string name="voice_output_voice_hint">سيتم استخدام الصوت المحدد للمكالمات الجديدة.</string>
     <string name="voice_auto_standby_label">وضع الاستعداد التلقائي</string>
-    <string name="voice_auto_standby_description">تتوقف معالجة الصوت بعد %1$d ثانية من عدم النشاط. ستبقى المكالمة متصلة وتستأنف عند التحدث.</string>
+    <string name="voice_auto_standby_description">بعد %1$d ثانية من عدم النشاط، يتوقف المعالجة مؤقتاً دون إنهاء المكالمة. تحدث لاستئناف العملية.</string>
     <string name="voice_standby_short">وضع الاستعداد</string>
     <string name="voice_standby_waiting_for_speech">تحدث للبدء. يمكنك الكتابة عند بدء المحادثة.</string>
     <string name="voice_standby_ready">تحدث لاستئناف المحادثة. النص سيبقى متاحًا.</string>
@@ -2094,4 +2094,16 @@
     <string name="chat_attach_location_draft">الموقع التقريبي: %1$s</string>
     <string name="sync_credentials_single_writer_warning">عند استخدام Gist أو موفر ملفات النظام، قم بالمزامنة من جهاز واحد فقط في كل مرة وأوقف المزامنة التلقائية. قد تؤدي الكتابة المتزامنة إلى استبدال التغييرات، بما في ذلك حذف مفاتيح API.</string>
     <string name="saved_servers_read_unavailable">تعذّر قراءة الخوادم المحفوظة. يرجى المحاولة مرة أخرى.</string>
+    <string name="workspace_search_scope">نطاق البحث</string>
+    <string name="workspace_search_scope_names">أسماء الملفات</string>
+    <string name="workspace_search_scope_contents">محتوى الملفات</string>
+    <string name="server_url_required">أدخل عنوان URL للخادم.</string>
+    <string name="server_url_https_required">استخدم HTTPS للخادم البعيد.</string>
+    <string name="settings_accent_color">لون التمييز</string>
+    <string name="settings_accent_default">افتراضي</string>
+    <string name="settings_accent_blue">أزرق</string>
+    <string name="settings_accent_teal">تركواز</string>
+    <string name="settings_accent_rose">وردي</string>
+    <string name="settings_accent_amber">كهرماني</string>
+    <string name="sync_merge_help">كيفية دمج التغييرات أثناء المزامنة</string>
 </resources>

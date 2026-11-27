@@ -69,7 +69,7 @@
     <string name="server_name">서버 이름</string>
     <string name="server_name_hint">My OpenCode Server</string>
     <string name="server_name_required">이름은 필수입니다</string>
-    <string name="server_url_example">예: http://192.168.0.10:4096 또는 https://my-server:443</string>
+    <string name="server_url_example">예시: %1$s</string>
     <string name="server_add">서버 추가</string>
     <string name="session_rename">세션 이름 변경</string>
     <string name="session_rename_title">제목</string>
@@ -540,7 +540,7 @@
     <string name="diagnostics_clear_confirm_title">진단 정보 삭제하시겠습니까?</string>
     <string name="diagnostics_clear_confirm_message">수집된 모든 진단 이벤트가 영구적으로 삭제됩니다.</string>
     <string name="settings_background_wake_lock">백그라운드 연결 유지</string>
-    <string name="settings_background_wake_lock_desc">화면이 꺼진 상태에서도 알림이 더 안정적으로 도착하지만 배터리 소모가 증가할 수 있습니다. 비활성화하면 기기 깨우기나 네트워크 변경 시 연결이 복구됩니다.</string>
+    <string name="settings_background_wake_lock_desc">화면이 꺼져 있을 때 더 안정적으로 알림을 받을 수 있지만, 배터리 사용량이 증가합니다.</string>
     <string name="notification_exit">종료</string>
     <string name="menu_reload_session">세션 다시 불러오기</string>
     <string name="session_pin">세션 고정</string>
@@ -605,7 +605,7 @@
     <string name="chat_retry_waiting">%1$d초 후 다시 시도합니다 · %2$d번째 시도</string>
     <string name="chat_retry_now">지금 다시 시도합니다 · %1$d번째 시도</string>
     <string name="server_settings_mcp">MCP 서버</string>
-    <string name="server_settings_mcp_desc">MCP 서버 상태 확인, 연결, 연결 해제 및 인증</string>
+    <string name="server_settings_mcp_desc">MCP 연결 및 인증</string>
     <string name="server_mcp_title">MCP 서버</string>
     <string name="server_mcp_refresh">MCP 서버 새로고침</string>
     <string name="server_mcp_empty">구성된 MCP 서버가 없습니다</string>
@@ -698,7 +698,7 @@
     <string name="sync_document_access_persisted">앱은 수동 및 자동 동기화를 위해 접근 권한을 유지합니다</string>
     <string name="sync_document_permission_error">영구적인 읽기 및 쓰기 권한이 필요합니다. 지속적인 문서 접근을 지원하는 공급자를 선택하세요.</string>
     <string name="sync_settings_desc_v2">Gist, WebDAV 또는 시스템 파일 제공자를 통해 설정과 서버를 동기화하세요</string>
-    <string name="sync_single_storage_desc_v2">동기화할 저장소를 하나 선택하세요. 연결 설정은 전환 시 별도로 유지됩니다.</string>
+    <string name="sync_single_storage_desc_v2">전환 시 연결 설정이 유지됩니다.</string>
     <string name="settings_history_response_limit">히스토리 응답 메모리 제한</string>
     <string name="settings_history_response_limit_value">%1$dMB</string>
     <string name="menu_workspace_files">워크스페이스 파일</string>
@@ -1592,7 +1592,7 @@
     <string name="session_link_unavailable">세션 링크를 사용할 수 없습니다. 먼저 이 세션을 불러오고 현재 서버 설정과 서버 프로토콜을 확인하세요.</string>
     <string name="session_copy_failed">클립보드에 복사할 수 없습니다. 다시 시도해 주세요.</string>
     <string name="settings_additional_api_features">추가 API 기능</string>
-    <string name="settings_additional_api_features_desc">이 앱의 모든 서버에서 공식 OpenCode V1/V2 인터페이스 외의 추가 API 워크플로를 표시합니다. 기본값은 꺼짐입니다. 이 옵션을 끄면 새로운 진입점이 숨겨지며, 이미 열려 있는 워크플로, 임시 저장, 결과 및 실행 중인 작업은 계속 이용할 수 있습니다.</string>
+    <string name="settings_additional_api_features_desc">추가 서버 기능을 표시합니다. 이 옵션을 꺼도 진행 중인 작업에는 영향을 주지 않습니다.</string>
     <string name="session_move_active_work_to_background">활성 작업을 백그라운드로 이동</string>
     <string name="session_menu_data">세션 데이터</string>
     <string name="settings_web_opening">웹 인터페이스 열기</string>
@@ -2026,11 +2026,11 @@
     <string name="settings_show_voice_backend_answers_desc">음성 대화에서 텍스트 모델의 확장 가능한 최종 답변을 표시합니다.</string>
     <string name="voice_backend_answer">텍스트 모델 답변</string>
     <string name="voice_backend_answer_request">요청: %1$s</string>
-    <string name="voice_output_voice_label">음성</string>
+    <string name="voice_output_voice_label">새 통화 음성</string>
     <string name="voice_output_voice_title">음성 선택</string>
     <string name="voice_output_voice_hint">선택한 음성이 새 통화에 사용됩니다.</string>
     <string name="voice_auto_standby_label">자동 대기</string>
-    <string name="voice_auto_standby_description">음성 처리는 %1$d초 동안 활동이 없으면 일시 중지됩니다. 통화는 연결된 상태로 유지되며, 말을 하면 다시 시작됩니다.</string>
+    <string name="voice_auto_standby_description">%1$d초 동안 활동이 없으면 통화가 종료되지 않고 처리가 일시 중지됩니다. 말을 하면 다시 시작됩니다.</string>
     <string name="voice_standby_short">대기</string>
     <string name="voice_standby_waiting_for_speech">말씀하시면 시작됩니다. 대화가 시작되면 입력도 가능합니다.</string>
     <string name="voice_standby_ready">대화를 다시 이어가려면 말씀해 주세요. 텍스트 입력도 계속 가능합니다.</string>
@@ -2092,4 +2092,16 @@
     <string name="chat_attach_location_draft">대략적인 위치: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Gist 또는 시스템 파일 공급자를 사용할 때는 한 번에 한 기기에서만 동기화하고 자동 동기화를 꺼주세요. 동시에 여러 기기에서 수정하면 변경 사항이 덮어써질 수 있으며, API 키 삭제도 포함됩니다.</string>
     <string name="saved_servers_read_unavailable">저장된 서버를 불러올 수 없습니다. 다시 시도해 주세요.</string>
+    <string name="workspace_search_scope">검색 범위</string>
+    <string name="workspace_search_scope_names">파일 이름</string>
+    <string name="workspace_search_scope_contents">파일 내용</string>
+    <string name="server_url_required">서버 URL을 입력하세요.</string>
+    <string name="server_url_https_required">원격 서버에 HTTPS를 사용합니다.</string>
+    <string name="settings_accent_color">강조 색상</string>
+    <string name="settings_accent_default">기본값</string>
+    <string name="settings_accent_blue">파랑</string>
+    <string name="settings_accent_teal">청록</string>
+    <string name="settings_accent_rose">로즈</string>
+    <string name="settings_accent_amber">앰버</string>
+    <string name="sync_merge_help">동기화 시 변경 사항 병합 방식</string>
 </resources>

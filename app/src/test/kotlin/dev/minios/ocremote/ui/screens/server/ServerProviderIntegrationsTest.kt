@@ -229,6 +229,39 @@ class ServerProviderIntegrationsTest {
         }
     }
 
+    @Test fun pendingAndFailedCredentialsKeepTheLoadedModelsWithoutAuthorizingAccountChanges() = runBlocking {
+        val credentialsRequested = CompletableDeferred<Unit>()
+        val failCredentials = CompletableDeferred<Unit>()
+        fixture({ request -> when (request.url.encodedPath) {
+            "/api/integration" -> FixtureResponse("""{"data":[]}""")
+            "/api/credential" -> {
+                credentialsRequested.complete(Unit)
+                failCredentials.await()
+                FixtureResponse("""{"kind":"credential_read_failed"}""", 503)
+            }
+            else -> v2Response(request)
+        } }) {
+            val vm = vm()
+            try {
+                withContext(Dispatchers.Main) { connection.updateConnectedServerIds(setOf("server")) }
+                withTimeout(5_000) { credentialsRequested.await() }
+                val loading = vm.uiState.value
+                assertTrue(loading.isLoading)
+                assertEquals(listOf("m"), loading.groups.single().models.map { it.modelId })
+                assertNull(loading.accountScope)
+                failCredentials.complete(Unit)
+
+                val failed = vm.loaded()
+                assertNotNull(failed.error)
+                assertTrue(failed.providerCatalogFresh)
+                assertEquals(loading.groups, failed.groups)
+                assertNull(failed.accountScope)
+            } finally {
+                failCredentials.complete(Unit)
+            }
+        }
+    }
+
     @Test fun repeatedInvalidationFinishesOwnReadThenPerformsOneReconciliation() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

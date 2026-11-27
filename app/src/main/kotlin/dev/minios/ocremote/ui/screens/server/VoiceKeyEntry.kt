@@ -22,6 +22,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.components.AppPrimaryButton
 import java.lang.ref.WeakReference
 
 /**
@@ -130,7 +131,7 @@ internal fun VoiceKeyEntry(
                 }
             }
         }
-        Button(
+        AppPrimaryButton(
             onClick = { submit(editor.take()) },
             enabled = enabled && hasInput,
             modifier = Modifier.fillMaxWidth().testTag("voice_key_save"),

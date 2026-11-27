@@ -114,11 +114,13 @@ import dev.minios.ocremote.ui.components.AppHapticConfig
 import dev.minios.ocremote.ui.components.AppLoadingEdge
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.appPopupContainerColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
+import dev.minios.ocremote.ui.screens.sessions.SessionRenameDialog
 
 
 /**
@@ -1929,11 +1931,6 @@ internal fun ChatScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )
-                        Text(
-                            text = stringResource(R.string.chat_type_message),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                        )
                         if (uiState.hasOlderMessages) {
                             AppPrimaryButton(
                                 onClick = history.loadOlder,
@@ -2110,7 +2107,9 @@ internal fun ChatScreen(
 
                         pendingInteractions.firstOrNull()?.takeIf { isServerConnected }?.let { interaction ->
                             item(key = "pending_${interaction::class.simpleName}_${interaction.sessionId}_${interaction.id}") {
-                                val position = stringResource(R.string.pending_request_position, 1, pendingInteractions.size)
+                                val position = if (pendingInteractions.size > 1) {
+                                    stringResource(R.string.pending_request_position, 1, pendingInteractions.size)
+                                } else null
                                 when (interaction) {
                                     is PendingInteraction.Permission -> PermissionCard(
                                         permission = interaction.request,
@@ -2154,7 +2153,9 @@ internal fun ChatScreen(
                                                         stringResource(R.string.chat_question_label),
                                                         style = MaterialTheme.typography.titleSmall,
                                                     )
-                                                    Text(position, style = MaterialTheme.typography.labelSmall)
+                                                    if (position != null) {
+                                                        Text(position, style = MaterialTheme.typography.labelSmall)
+                                                    }
                                                 }
                                                 Text(
                                                     stringResource(R.string.question_unsupported_form),
@@ -2334,7 +2335,6 @@ internal fun ChatScreen(
                         AttachmentSourceCard(
                             icon = Lucide.Camera,
                             title = stringResource(R.string.chat_attach_camera),
-                            description = stringResource(R.string.chat_attach_camera_hint),
                             onClick = {
                                 showAttachmentOptions = false
                                 attachments.takePhoto()
@@ -2396,40 +2396,15 @@ internal fun ChatScreen(
     }
 
     if (showRenameDialog) {
-        var renameText by remember { mutableStateOf(uiState.sessionTitle) }
-        val submitRename = {
-            if (showRenameDialog && renameText.isNotBlank()) {
+        SessionRenameDialog(uiState.sessionTitle, enabled = isServerConnected, onDismiss = { showRenameDialog = false }) { title ->
+            if (isServerConnected && showRenameDialog) {
                 showRenameDialog = false
-                session.rename(renameText) { ok ->
+                session.rename(title) { ok ->
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar(
                             if (ok) context.getString(R.string.chat_session_renamed) else context.getString(R.string.chat_session_rename_failed)
                         )
                     }
-                }
-            }
-        }
-        ChatDialog(onDismiss = { showRenameDialog = false }) {
-            Text(stringResource(R.string.session_rename), style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(16.dp))
-            dev.minios.ocremote.ui.components.HardwareSubmitTextField(
-                value = renameText,
-                onValueChange = { renameText = it },
-                label = { Text(stringResource(R.string.session_rename_title)) },
-                submitEnabled = renameText.isNotBlank(),
-                onSubmit = submitRename,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(20.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                AppSecondaryButton(onClick = { showRenameDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-                AppPrimaryButton(
-                    onClick = submitRename,
-                    enabled = renameText.isNotBlank()
-                ) {
-                    Text(stringResource(R.string.session_rename_button))
                 }
             }
         }
@@ -2470,7 +2445,7 @@ private fun AttachmentSourceCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     mirrorIconForRtl: Boolean = false,
     title: String,
-    description: String,
+    description: String? = null,
     onClick: () -> Unit,
 ) {
     val isAmoled = isAmoledTheme()
@@ -2518,13 +2493,15 @@ private fun AttachmentSourceCard(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (description != null) {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Icon(
                 imageVector = forwardIcon(),
@@ -2916,10 +2893,11 @@ private fun FileCardFallback(file: Part.File) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PermissionCard(
+internal fun PermissionCard(
     permission: SseEvent.PermissionAsked,
-    position: String,
+    position: String?,
     onReply: (reply: String, onResult: (Boolean) -> Unit) -> Unit,
 ) {
     val isAmoled = isAmoledTheme()
@@ -2931,28 +2909,28 @@ private fun PermissionCard(
     var confirmAlways by remember(permission.sessionId, permission.id) { mutableStateOf(false) }
 
     if (confirmAlways) {
-        ChatDialog(onDismiss = { confirmAlways = false }) {
-            Text(stringResource(R.string.permission_always_confirm_title), style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(16.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.permission_always_confirm_message))
-                if (permission.always.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.permission_always_scope, permission.always.joinToString(", ")),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        AppSettingsDialog(
+            title = stringResource(R.string.permission_always_confirm_title),
+            onDismissRequest = { confirmAlways = false },
+            actions = {
                 AppSecondaryButton(onClick = { confirmAlways = false }) { Text(stringResource(R.string.cancel)) }
                 AppPrimaryButton(onClick = {
-                    confirmAlways = false
-                    submitting = true
-                    onReply("always") { success -> submitting = false }
+                    if (confirmAlways && !submitting) {
+                        confirmAlways = false
+                        submitting = true
+                        onReply("always") { submitting = false }
+                    }
                 }) {
                     Text(stringResource(R.string.permission_allow_always))
                 }
+            },
+        ) {
+            Text(stringResource(R.string.permission_always_confirm_message))
+            if (permission.always.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.permission_always_scope, permission.always.joinToString(", ")),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }
@@ -2979,11 +2957,13 @@ private fun PermissionCard(
                 )
                 Text(
                     text = stringResource(R.string.permission_title),
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall,
                     color = contentColor
                 )
-                Spacer(Modifier.weight(1f))
-                Text(position, style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = 0.7f))
+                if (position != null) {
+                    Text(position, style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = 0.7f))
+                }
             }
             Text(
                 text = permission.permission,
@@ -3001,9 +2981,10 @@ private fun PermissionCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 AppSecondaryButton(
                     onClick = {
@@ -3012,10 +2993,9 @@ private fun PermissionCard(
                         onReply("reject") { submitting = false }
                     },
                     enabled = !submitting,
-                    modifier = Modifier.weight(1f),
                     destructive = true,
                 ) {
-                    Text(stringResource(R.string.permission_deny), maxLines = 1)
+                    Text(stringResource(R.string.permission_deny))
                 }
                 AppSecondaryButton(
                     onClick = {
@@ -3024,16 +3004,14 @@ private fun PermissionCard(
                         onReply("once") { submitting = false }
                     },
                     enabled = !submitting,
-                    modifier = Modifier.weight(1f),
                 ) {
-                    Text(stringResource(R.string.permission_allow_once), maxLines = 1)
+                    Text(stringResource(R.string.permission_allow_once))
                 }
                 AppPrimaryButton(
                     onClick = { performHaptic(hapticView, hapticOn); confirmAlways = true },
                     enabled = !submitting,
-                    modifier = Modifier.weight(1f),
                 ) {
-                    Text(stringResource(R.string.permission_allow_always), maxLines = 1)
+                    Text(stringResource(R.string.permission_allow_always))
                 }
             }
         }
@@ -3151,7 +3129,7 @@ internal fun SessionActivityRow(messages: List<ChatMessage>, backgroundCount: In
 @Composable
 internal fun QuestionCard(
     question: SseEvent.QuestionAsked,
-    position: String,
+    position: String?,
     onSubmit: (answers: List<List<String>>, onResult: (Boolean) -> Unit) -> Unit,
     onReject: (onResult: (Boolean) -> Unit) -> Unit,
 ) {
@@ -3206,7 +3184,9 @@ internal fun QuestionCard(
                     modifier = Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleSmall,
                 )
-                Text(position, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                if (position != null) {
+                    Text(position, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
             }
 
             // Question sections

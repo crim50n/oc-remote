@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.BorderStroke
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppPickerItemShape
+import dev.minios.ocremote.ui.components.backIcon
 import dev.minios.ocremote.R
 import com.composables.icons.lucide.*
 
@@ -82,7 +83,7 @@ internal fun BackgroundCommandsDialog(state: BackgroundCommandsState, strings: B
         ) {
             if (selected != null) {
                 IconButton(onClick = { controller.select(null) }) {
-                    Icon(Lucide.ArrowLeft, contentDescription = strings.back)
+                    Icon(backIcon(), contentDescription = strings.back)
                 }
             }
             Text(strings.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,

@@ -298,13 +298,6 @@ internal fun FilePreviewUnavailable(node: FileNode, modifier: Modifier = Modifie
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(40.dp), tint = workspaceFileIconColor(kind))
-            Text(
-                node.name,
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
             node.size?.let {
                 Text(Formatter.formatShortFileSize(context, it), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -18,7 +18,9 @@ import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.FeatureAvailability
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
-import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.AppPrimaryButton
+import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -40,63 +42,65 @@ fun WorkspacePatchDialog(viewModel: WorkspaceFilesViewModel, connected: Boolean)
     if (!state.visible) return
     val clipboard = LocalClipboardManager.current
     val enabled = connected && !state.busy && state.availability != FeatureAvailability.UNSUPPORTED
-    AppDialog(onDismissRequest = controller::close, modifier = Modifier.fillMaxWidth().heightIn(max = 720.dp)) {
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.workspace_patch_title), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.workspace_patch_target, viewModel.patchDirectory, viewModel.patchWorkspace.orEmpty()),
-                style = MaterialTheme.typography.bodySmall)
-            Text(stringResource(R.string.workspace_patch_instructions), style = MaterialTheme.typography.bodySmall)
-            if (!connected) Text(stringResource(R.string.workspace_patch_offline), color = MaterialTheme.colorScheme.error)
-            state.availability?.takeIf { !it.allowsActions }?.let { ApiFeatureMessage(it) }
-            state.error?.let { Text(stringResource(it.messageResource()), color = MaterialTheme.colorScheme.error) }
-            if (state.applied) Text(stringResource(R.string.workspace_patch_applied))
-            if (state.exported) Text(stringResource(R.string.workspace_file_saved))
-            if (state.busy) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = controller::loadRaw, enabled = enabled) { Text(stringResource(R.string.workspace_patch_load)) }
-                TextButton(onClick = {
-                    controller.copyRaw()?.let { text ->
-                        try { clipboard.setText(AnnotatedString(text)) } catch (_: Exception) { controller.copyFailed() }
-                    }
-                }, enabled = state.preview != null && !state.busy) { Text(stringResource(R.string.chat_copy)) }
-                TextButton(onClick = {
-                    controller.prepareExport()?.let { exportTicket = it; export.launch("workspace.patch") }
-                }, enabled = enabled && state.preview != null) { Text(stringResource(R.string.workspace_patch_export)) }
+    AppSettingsDialog(
+        title = stringResource(R.string.workspace_patch_title),
+        onDismissRequest = controller::close,
+        maxHeight = 720.dp,
+        horizontalContentPadding = 16.dp,
+        bodySpacing = 8.dp,
+        actions = {
+            if (state.busy) AppSecondaryButton(onClick = controller::cancel) { Text(stringResource(R.string.cancel)) }
+            AppSecondaryButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
+            AppPrimaryButton(onClick = controller::applyDraft,
+                enabled = enabled && state.draftHasContent && !state.applied) {
+                Text(stringResource(R.string.workspace_patch_apply))
             }
-            state.preview?.let { preview ->
-                if (preview.isEmpty()) Text(stringResource(R.string.workspace_patch_empty))
-                else SelectionContainer {
-                    Text(preview, Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-                }
-                if (state.previewTruncated) Text(stringResource(R.string.workspace_patch_truncated), style = MaterialTheme.typography.bodySmall)
-            }
+        },
+    ) {
+        Text(stringResource(R.string.workspace_patch_target, viewModel.patchDirectory, viewModel.patchWorkspace.orEmpty()),
+            style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.workspace_patch_instructions), style = MaterialTheme.typography.bodySmall)
+        if (!connected) Text(stringResource(R.string.workspace_patch_offline), color = MaterialTheme.colorScheme.error)
+        state.availability?.takeIf { !it.allowsActions }?.let { ApiFeatureMessage(it) }
+        state.error?.let { Text(stringResource(it.messageResource()), color = MaterialTheme.colorScheme.error) }
+        if (state.applied) Text(stringResource(R.string.workspace_patch_applied))
+        if (state.exported) Text(stringResource(R.string.workspace_file_saved))
+        if (state.busy) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = controller::loadRaw, enabled = enabled) { Text(stringResource(R.string.workspace_patch_load)) }
             TextButton(onClick = {
-                controller.prepareImport()?.let { importTicket = it; import.launch(arrayOf("*/*")) }
-            }, enabled = enabled) { Text(stringResource(R.string.workspace_patch_import)) }
-            OutlinedTextField(state.draftPage, controller::editPage, enabled = !state.busy,
-                label = { Text(stringResource(R.string.workspace_patch_draft)) },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 10)
-            if (state.draftLength > PATCH_PAGE_CHARS || state.draftOffset > 0) {
-                Text(stringResource(R.string.workspace_patch_page, state.draftOffset, state.draftLength),
-                    style = MaterialTheme.typography.bodySmall)
-                FlowRow {
-                    TextButton(onClick = controller::previousPage, enabled = !state.busy && state.draftOffset > 0) {
-                        Text(stringResource(R.string.workspace_patch_previous))
-                    }
-                    TextButton(onClick = controller::nextPage, enabled = !state.busy && state.hasNextPage) {
-                        Text(stringResource(R.string.workspace_patch_next))
-                    }
+                controller.copyRaw()?.let { text ->
+                    try { clipboard.setText(AnnotatedString(text)) } catch (_: Exception) { controller.copyFailed() }
                 }
+            }, enabled = state.preview != null && !state.busy) { Text(stringResource(R.string.chat_copy)) }
+            TextButton(onClick = {
+                controller.prepareExport()?.let { exportTicket = it; export.launch("workspace.patch") }
+            }, enabled = enabled && state.preview != null) { Text(stringResource(R.string.workspace_patch_export)) }
+        }
+        state.preview?.let { preview ->
+            if (preview.isEmpty()) Text(stringResource(R.string.workspace_patch_empty))
+            else SelectionContainer {
+                Text(preview, Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
             }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (state.busy) TextButton(onClick = controller::cancel) { Text(stringResource(R.string.cancel)) }
-                TextButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
-                TextButton(onClick = controller::applyDraft,
-                    enabled = enabled && state.draftLength > 0 && !state.applied) {
-                    Text(stringResource(R.string.workspace_patch_apply))
+            if (state.previewTruncated) Text(stringResource(R.string.workspace_patch_truncated), style = MaterialTheme.typography.bodySmall)
+        }
+        TextButton(onClick = {
+            controller.prepareImport()?.let { importTicket = it; import.launch(arrayOf("*/*")) }
+        }, enabled = enabled) { Text(stringResource(R.string.workspace_patch_import)) }
+        OutlinedTextField(state.draftPage, controller::editPage, enabled = !state.busy,
+            label = { Text(stringResource(R.string.workspace_patch_draft)) },
+            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 10)
+        if (state.draftLength > PATCH_PAGE_CHARS || state.draftOffset > 0) {
+            Text(stringResource(R.string.workspace_patch_page, state.draftOffset, state.draftLength),
+                style = MaterialTheme.typography.bodySmall)
+            FlowRow {
+                TextButton(onClick = controller::previousPage, enabled = !state.busy && state.draftOffset > 0) {
+                    Text(stringResource(R.string.workspace_patch_previous))
+                }
+                TextButton(onClick = controller::nextPage, enabled = !state.busy && state.hasNextPage) {
+                    Text(stringResource(R.string.workspace_patch_next))
                 }
             }
         }

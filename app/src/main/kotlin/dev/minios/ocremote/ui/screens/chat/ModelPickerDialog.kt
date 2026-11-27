@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -35,10 +33,9 @@ import dev.minios.ocremote.ui.components.AppDropdownMenu as DropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem as DropdownMenuItem
 import dev.minios.ocremote.ui.components.AppPickerItemShape
 import dev.minios.ocremote.ui.components.ProviderIcon
-import dev.minios.ocremote.ui.components.appPopupBorder
-import dev.minios.ocremote.ui.components.appPopupContainerColor
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
+import dev.minios.ocremote.ui.screens.server.ServerSettingSearch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,62 +103,12 @@ internal fun ModelPickerDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .height(44.dp),
-            shape = AppPickerItemShape,
-            color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Row(
-                modifier = Modifier.padding(start = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-            ) {
-                Icon(
-                    Lucide.Search,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                BasicTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (search.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.server_settings_search_placeholder),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                )
-                            }
-                            innerTextField()
-                        }
-                    },
-                )
-                if (search.isNotEmpty()) {
-                    IconButton(
-                        onClick = { search = "" },
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(
-                            Lucide.X,
-                            contentDescription = stringResource(R.string.close),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
+        ServerSettingSearch(
+            query = search,
+            onQueryChange = { search = it },
+            label = stringResource(R.string.server_settings_search_placeholder),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp),
@@ -362,8 +309,7 @@ private fun ModelVariantMenu(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.widthIn(min = 150.dp).appPopupBorder(),
-            containerColor = appPopupContainerColor(),
+            modifier = Modifier.widthIn(min = 150.dp),
         ) {
             // Keep the server's variant order after Default.
             (listOf(defaultVariant) + variants.filter { it != defaultVariant }).forEach { variant ->
@@ -372,10 +318,7 @@ private fun ModelVariantMenu(
                     ?: defaultLabel
                 DropdownMenuItem(
                     text = { Text(label) },
-                    onClick = {
-                        expanded = false
-                        onSelect(variant)
-                    },
+                    onClick = { onSelect(variant) },
                     modifier = Modifier
                         .testTag("chat-model-variant-option:$modelKey/${variant ?: "default"}")
                         .semantics { selected = checked },

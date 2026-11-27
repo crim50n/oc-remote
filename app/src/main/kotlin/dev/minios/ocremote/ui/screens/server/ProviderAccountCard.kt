@@ -29,6 +29,7 @@ import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.getProviderIconRes
+import dev.minios.ocremote.ui.theme.baseThemeColors
 
 @Composable
 internal fun ProviderAccountCard(
@@ -196,7 +197,7 @@ private fun AccountRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = when {
                         warning -> MaterialTheme.colorScheme.error
-                        active -> MaterialTheme.colorScheme.primary
+                        active -> baseThemeColors().primary
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )

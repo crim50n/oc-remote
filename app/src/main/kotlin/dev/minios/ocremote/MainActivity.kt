@@ -34,6 +34,7 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoicePreferences
+import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.ui.navigation.NavGraph
 import dev.minios.ocremote.ui.navigation.SessionNotificationDelivery
@@ -204,6 +205,7 @@ class MainActivity : ComponentActivity() {
                 initial = SettingsRepository.DEFAULT_DYNAMIC_COLOR,
             )
             val amoledDark by settingsRepository.amoledDark.collectAsState(initial = false)
+            val accentColor by settingsRepository.accentColor.collectAsState(initial = AppAccentColor.DEFAULT)
             val sessionFeatures by settingsRepository.sessionFeatures.collectAsState(
                 initial = null,
             )
@@ -218,7 +220,12 @@ class MainActivity : ComponentActivity() {
                 else -> systemDarkTheme
             }
             
-            OpenCodeTheme(darkTheme = darkTheme, dynamicColor = dynamicColor, amoledDark = amoledDark) {
+            OpenCodeTheme(
+                darkTheme = darkTheme,
+                dynamicColor = dynamicColor,
+                amoledDark = amoledDark,
+                accentColor = accentColor,
+            ) {
                 
                 // Set status bar color based on theme
                 SideEffect {

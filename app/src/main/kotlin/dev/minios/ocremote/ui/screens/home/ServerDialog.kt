@@ -17,53 +17,54 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import dev.minios.ocremote.BuildConfig
 import dev.minios.ocremote.R
+import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.hardwareSubmit
 import dev.minios.ocremote.ui.components.isAmoledTheme
+import java.net.MalformedURLException
+import java.net.URL
+
+internal sealed interface ServerUrlValidation {
+    data class Valid(val normalizedUrl: String) : ServerUrlValidation
+
+    enum class Error(val messageRes: Int) : ServerUrlValidation {
+        REQUIRED(R.string.server_url_required),
+        INVALID(R.string.server_invalid_url),
+        HTTPS_REQUIRED(R.string.server_url_https_required),
+    }
+}
 
 /**
- * Parse and validate a server URL string.
- * Accepts formats like:
- *   http://192.168.0.10:4096
- *   https://192.168.0.10
- *   https://my-server.example.com:4848
- *   192.168.0.10:4096           -> defaults to http://
- *   192.168.0.10                -> defaults to http://
- *
- * Returns the normalized URL (with scheme) or null if invalid.
+ * A missing scheme keeps the existing HTTP default; distribution policy still
+ * decides whether that transport is allowed for the parsed host.
  */
-private fun validateAndNormalizeUrl(input: String): String? {
+internal fun validateServerUrl(input: String, play: Boolean = BuildConfig.IS_PLAY): ServerUrlValidation {
     val trimmed = input.trim()
-    if (trimmed.isBlank()) return null
-
-    // Add scheme if missing
-    val withScheme = if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-        "http://$trimmed"
-    } else {
-        trimmed
+    if (trimmed.isEmpty()) return ServerUrlValidation.Error.REQUIRED
+    val withScheme = if ("://" in trimmed) trimmed else "http://$trimmed"
+    val url = try {
+        URL(withScheme)
+    } catch (_: MalformedURLException) {
+        return ServerUrlValidation.Error.INVALID
     }
-
-    return try {
-        val url = java.net.URL(withScheme)
-        if (!dev.minios.ocremote.distribution.DistributionPolicy.allowsTransport(withScheme)) return null
-        // Must have a host
-        if (url.host.isNullOrBlank()) return null
-        // Port must be valid if specified
-        if (url.port != -1 && url.port !in 1..65535) return null
-        // Rebuild a clean URL (scheme + host + optional port)
-        val port = url.port
-        if (port != -1) {
-            "${url.protocol}://${url.host}:$port"
-        } else {
-            "${url.protocol}://${url.host}"
+    if (url.protocol !in setOf("http", "https") ||
+        url.host.isNullOrBlank() || url.host.any(Char::isWhitespace) ||
+        (url.port != -1 && url.port !in 1..65535)
+    ) return ServerUrlValidation.Error.INVALID
+    if (!DistributionPolicy.allowsTransport(withScheme, play)) {
+        val uri = runCatching { url.toURI() }.getOrNull()
+        if (url.protocol == "http" && !uri?.host.isNullOrBlank() && uri?.rawUserInfo == null) {
+            return ServerUrlValidation.Error.HTTPS_REQUIRED
         }
-    } catch (e: Exception) {
-        null
+        return ServerUrlValidation.Error.INVALID
     }
+    val portSuffix = if (url.port != -1) ":${url.port}" else ""
+    return ServerUrlValidation.Valid("${url.protocol}://${url.host}$portSuffix")
 }
 
 private fun deriveServerNameFromUrl(normalizedUrl: String): String {
@@ -89,34 +90,29 @@ fun ServerDialog(
     saveFailed: Boolean = false,
 ) {
     var name by remember { mutableStateOf(TextFieldValue(server?.name ?: "")) }
-    var url by remember { mutableStateOf(TextFieldValue(server?.url ?: "http://")) }
+    var url by remember { mutableStateOf(TextFieldValue(server?.url.orEmpty())) }
     var username by remember { mutableStateOf(TextFieldValue(server?.username ?: "opencode")) }
     var password by remember { mutableStateOf(TextFieldValue(server?.password ?: "")) }
     var autoConnect by remember { mutableStateOf(server?.autoConnect ?: false) }
 
-    var urlError by remember { mutableStateOf<String?>(null) }
+    var urlError by remember { mutableStateOf<ServerUrlValidation.Error?>(null) }
     var pairingInput by remember { mutableStateOf(TextFieldValue("")) }
     var pairingBusy by remember { mutableStateOf(false) }
     var pairingError by remember { mutableStateOf<dev.minios.ocremote.data.api.PairingFailure?>(null) }
     var paired by remember { mutableStateOf(false) }
     val pairingScope = rememberCoroutineScope()
 
-    val urlRequiredText = stringResource(R.string.server_url)
-    val urlInvalidText = stringResource(R.string.server_invalid_url)
-
     val canSave = !pairingBusy && !saving
     val submitServer: () -> Unit = submit@{
         // The owner synchronously reserves the attempt and reports its asynchronous outcome.
         if (pairingBusy || saving) return@submit
-        val normalizedUrl = validateAndNormalizeUrl(url.text)
-        urlError = when {
-            url.text.isBlank() -> urlRequiredText
-            normalizedUrl == null -> urlInvalidText
-            else -> null
-        }
-        if (urlError == null && normalizedUrl != null) {
-            val finalName = name.text.trim().ifBlank { deriveServerNameFromUrl(normalizedUrl) }
-            onSave(finalName, normalizedUrl, username.text.ifBlank { "opencode" }, password.text, autoConnect)
+        when (val result = validateServerUrl(url.text)) {
+            is ServerUrlValidation.Error -> urlError = result
+            is ServerUrlValidation.Valid -> {
+                urlError = null
+                val finalName = name.text.trim().ifBlank { deriveServerNameFromUrl(result.normalizedUrl) }
+                onSave(finalName, result.normalizedUrl, username.text.ifBlank { "opencode" }, password.text, autoConnect)
+            }
         }
     }
     val canPair = !pairingBusy && !saving && !paired && pairingInput.text.isNotBlank()
@@ -213,13 +209,12 @@ fun ServerDialog(
                 urlError = null
             },
             label = { Text(stringResource(R.string.server_url)) },
-            placeholder = { Text(stringResource(R.string.server_url_hint)) },
             isError = urlError != null,
             enabled = canSave,
-            supportingText = if (urlError != null) {
-                { Text(urlError!!) }
-            } else {
-                { Text(stringResource(R.string.server_url_example)) }
+            supportingText = {
+                val error = urlError
+                val example = if (BuildConfig.IS_PLAY) "https://my-server.example" else "http://192.168.0.10:4096"
+                Text(if (error != null) stringResource(error.messageRes) else stringResource(R.string.server_url_example, example))
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             singleLine = true,

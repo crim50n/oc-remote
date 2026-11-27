@@ -1,5 +1,7 @@
 package dev.minios.ocremote.ui.screens.files
 
+import dev.minios.ocremote.ui.theme.baseThemeColors
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -157,7 +159,7 @@ internal fun WorkspaceChangesPane(
                                 color = when {
                                     line.startsWith("+") -> MaterialTheme.colorScheme.tertiary
                                     line.startsWith("-") -> MaterialTheme.colorScheme.error
-                                    line.startsWith("@@") -> MaterialTheme.colorScheme.primary
+                                    line.startsWith("@@") -> baseThemeColors().primary
                                     else -> MaterialTheme.colorScheme.onSurface
                                 })
                         }

@@ -69,7 +69,7 @@
     <string name="server_name">Sunucu Adı</string>
     <string name="server_name_hint">Benim OpenCode Sunucum</string>
     <string name="server_name_required">Ad gerekli</string>
-    <string name="server_url_example">örn. http://192.168.0.10:4096 veya https://my-server:443</string>
+    <string name="server_url_example">Örneğin: %1$s</string>
     <string name="server_add">Sunucu Ekle</string>
     <string name="session_rename">Oturumu Yeniden Adlandır</string>
     <string name="session_rename_title">Başlık</string>
@@ -540,7 +540,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="diagnostics_clear_confirm_title">Tanılama verilerini temizle?</string>
     <string name="diagnostics_clear_confirm_message">Toplanan tüm tanılama olayları kalıcı olarak silinecek.</string>
     <string name="settings_background_wake_lock">Arka plan bağlantısını açık tut</string>
-    <string name="settings_background_wake_lock_desc">Ekran kapalıyken daha güvenilir bildirimler, ancak daha fazla pil kullanımı. Devre dışı bırakıldığında, bağlantılar ekran açıldığında veya ağ değiştiğinde yeniden kurulur.</string>
+    <string name="settings_background_wake_lock_desc">Ekran kapalıyken daha güvenilir bildirimler, ancak daha fazla pil kullanımı.</string>
     <string name="notification_exit">Çıkış</string>
     <string name="menu_reload_session">Oturumu yeniden yükle</string>
     <string name="session_pin">Oturumu sabitle</string>
@@ -605,7 +605,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="chat_retry_waiting">%1$d sn sonra tekrar deneniyor · %2$d. deneme</string>
     <string name="chat_retry_now">Şimdi tekrar deneniyor · %1$d. deneme</string>
     <string name="server_settings_mcp">MCP sunucuları</string>
-    <string name="server_settings_mcp_desc">Durumu görüntüle, bağlan, bağlantıyı kes ve MCP sunucularını doğrula</string>
+    <string name="server_settings_mcp_desc">MCP bağlantıları ve yetkilendirme</string>
     <string name="server_mcp_title">MCP sunucuları</string>
     <string name="server_mcp_refresh">MCP sunucularını yenile</string>
     <string name="server_mcp_empty">Yapılandırılmış MCP sunucusu yok</string>
@@ -698,7 +698,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="sync_document_access_persisted">Uygulama, manuel ve otomatik senkronizasyon için erişimi korur</string>
     <string name="sync_document_permission_error">Kalıcı okuma ve yazma erişimi gereklidir. Kalıcı belge erişimini destekleyen bir sağlayıcı seçin.</string>
     <string name="sync_settings_desc_v2">Ayarları ve sunucuları Gist, WebDAV veya bir sistem dosya sağlayıcısı üzerinden senkronize edin</string>
-    <string name="sync_single_storage_desc_v2">Senkronizasyon için bir depolama alanı seçin. Bağlantı ayarları, geçiş yaptığınızda ayrı olarak saklanır.</string>
+    <string name="sync_single_storage_desc_v2">Bağlantı ayarları geçiş yaptığınızda korunur.</string>
     <string name="settings_history_response_limit">Geçmiş yanıtı bellek sınırı</string>
     <string name="settings_history_response_limit_value">%1$d MB</string>
     <string name="menu_workspace_files">Çalışma alanı dosyaları</string>
@@ -1592,7 +1592,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="session_link_unavailable">Oturum bağlantısı kullanılamıyor. Önce bu oturumu yükleyin ve sunucu protokolünü mevcut sunucu yapılandırmasıyla doğrulayın.</string>
     <string name="session_copy_failed">Panoya kopyalanamadı. Lütfen tekrar deneyin.</string>
     <string name="settings_additional_api_features">Ek API özellikleri</string>
-    <string name="settings_additional_api_features_desc">Bu uygulamadaki tüm sunucular için resmi OpenCode V1/V2 arayüzünün dışında ek API iş akışlarını gösterir. Varsayılan olarak kapalıdır. Bunu kapattığınızda yeni giriş noktaları gizlenir; açılmış iş akışları, taslaklar, sonuçlar ve çalışan işler kullanılmaya devam eder.</string>
+    <string name="settings_additional_api_features_desc">Ek sunucu özelliklerini göster. Bunu kapatmak, devam eden işleri etkilemez.</string>
     <string name="session_move_active_work_to_background">Aktif işi arka plana al</string>
     <string name="session_menu_data">Oturum verileri</string>
     <string name="settings_web_opening">Web arayüzünü aç</string>
@@ -2028,11 +2028,11 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="settings_show_voice_backend_answers_desc">Sesli görüşmelerde metin modelinden genişletilebilir son yanıtları göster.</string>
     <string name="voice_backend_answer">Metin modeli yanıtı</string>
     <string name="voice_backend_answer_request">İstek: %1$s</string>
-    <string name="voice_output_voice_label">Ses</string>
+    <string name="voice_output_voice_label">Yeni aramalar için ses</string>
     <string name="voice_output_voice_title">Bir ses seçin</string>
     <string name="voice_output_voice_hint">Seçilen ses, yeni aramalarda kullanılır.</string>
     <string name="voice_auto_standby_label">Otomatik bekleme</string>
-    <string name="voice_auto_standby_description">Ses işleme, %1$d saniye boyunca hiçbir etkinlik olmazsa duraklatılır. Arama bağlantısı devam eder ve konuştuğunuzda yeniden başlar.</string>
+    <string name="voice_auto_standby_description">%1$d saniye boyunca işlem yapılmazsa, çağrı sonlanmadan işleme duraklatılır. Devam etmek için konuşun.</string>
     <string name="voice_standby_short">Bekleme</string>
     <string name="voice_standby_waiting_for_speech">Başlamak için konuşun. Sohbet başladığında yazabilirsiniz.</string>
     <string name="voice_standby_ready">Sohbete devam etmek için konuşun. Metin kullanılabilir durumda kalır.</string>
@@ -2094,4 +2094,16 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="chat_attach_location_draft">Yaklaşık konum: %1$s</string>
     <string name="sync_credentials_single_writer_warning">Gist veya bir sistem dosya sağlayıcısı ile, aynı anda yalnızca bir cihazdan senkronize edin ve otomatik senkronizasyonu kapatın. Eşzamanlı yazmalar, API anahtarı silmeleri dahil olmak üzere değişikliklerin üzerine yazabilir.</string>
     <string name="saved_servers_read_unavailable">Kayıtlı sunucular okunamadı. Lütfen tekrar deneyin.</string>
+    <string name="workspace_search_scope">Arama kapsamı</string>
+    <string name="workspace_search_scope_names">Dosya adları</string>
+    <string name="workspace_search_scope_contents">Dosya içerikleri</string>
+    <string name="server_url_required">Bir sunucu URL’si girin.</string>
+    <string name="server_url_https_required">Uzak sunucu için HTTPS kullan.</string>
+    <string name="settings_accent_color">Vurgu rengi</string>
+    <string name="settings_accent_default">Varsayılan</string>
+    <string name="settings_accent_blue">Mavi</string>
+    <string name="settings_accent_teal">Turkuaz</string>
+    <string name="settings_accent_rose">Gül</string>
+    <string name="settings_accent_amber">Kehribar</string>
+    <string name="sync_merge_help">Eşitleme değişiklikleri nasıl birleştirir</string>
 </resources>

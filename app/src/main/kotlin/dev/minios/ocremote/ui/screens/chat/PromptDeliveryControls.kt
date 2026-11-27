@@ -17,6 +17,8 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
+import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 
 /** Local recovery is important, but it must not reserve a scrolling panel above the composer. */
 @Composable
@@ -47,13 +49,20 @@ internal fun UncertainPromptBar(
             Icon(Lucide.ChevronRight, null, Modifier.size(20.dp))
         }
     }
-    if (reviewing) AlertDialog(
-        onDismissRequest = { reviewing = false },
-        title = { Text(title) },
-        text = {
+    if (reviewing) {
+        AppSettingsDialogLayout(
+            title = title,
+            onDismissRequest = { reviewing = false },
+            actions = {
+                AppSecondaryButton(onClick = { reviewing = false }) { Text(stringResource(R.string.close)) }
+            },
+        ) {
             // The warning and long messages scroll together on a small/landscape screen.
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f, fill = false),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 item { Text(stringResource(R.string.chat_delivery_uncertain),
                     style = MaterialTheme.typography.bodyMedium) }
                 items(records, key = { it.messageId }) { record ->
@@ -85,11 +94,8 @@ internal fun UncertainPromptBar(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { reviewing = false }) { Text(stringResource(R.string.close)) }
-        },
-    )
+        }
+    }
 }
 
 @Composable

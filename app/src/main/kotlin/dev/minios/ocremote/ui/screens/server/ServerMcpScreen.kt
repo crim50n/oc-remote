@@ -19,12 +19,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.ClientMcpState
+import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.ConnectionIndicator
 import dev.minios.ocremote.ui.components.LoadingIndicator
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
+import dev.minios.ocremote.ui.theme.baseThemeColors
 
 @Composable
 fun ServerMcpScreen(
@@ -130,7 +132,7 @@ internal fun McpSettingsContent(
                     IconButton(onClick = { overflow = true }, enabled = idle) {
                         Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options))
                     }
-                    DropdownMenu(expanded = overflow && idle, onDismissRequest = { overflow = false }) {
+                    AppDropdownMenu(expanded = overflow && idle, onDismissRequest = { overflow = false }) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.mcp_resources_title)) },
                             leadingIcon = { Icon(Lucide.Library, null) },
@@ -203,7 +205,7 @@ private fun ClientBridgeCard(state: ClientMcpState, connected: Boolean, onEnable
         ServerSettingRow(stringResource(R.string.client_mcp_title), icon = Lucide.Smartphone, heading = true,
             subtitle = stringResource(status), subtitleColor = when {
                 state.error -> MaterialTheme.colorScheme.error
-                state.connected -> MaterialTheme.colorScheme.primary
+                state.connected -> baseThemeColors().primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }, trailing = {
                 IconButton(onClick = { expanded = !expanded }) {
@@ -259,7 +261,7 @@ private fun McpServerCard(
         else -> R.string.server_mcp_status_unknown
     }
     val statusColor = when (server.status) {
-        "connected" -> MaterialTheme.colorScheme.primary
+        "connected" -> baseThemeColors().primary
         "failed", "needs_client_registration" -> MaterialTheme.colorScheme.error
         "needs_auth", "pending" -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -272,7 +274,8 @@ private fun McpServerCard(
                     IconButton(onClick = { overflow = true }, enabled = hasDetails || enabled) {
                         Icon(Lucide.EllipsisVertical, stringResource(R.string.provider_accounts_actions, title), Modifier.size(20.dp))
                     }
-                    DropdownMenu(expanded = overflow && (hasDetails || enabled), onDismissRequest = { overflow = false }) {
+                    AppDropdownMenu(expanded = overflow && (hasDetails || enabled), onDismissRequest = { overflow = false }) {
+                        // Keep enabled commands synchronous with the MCP scope shown in this menu.
                         if (connected) DropdownMenuItem(
                             text = { Text(stringResource(R.string.server_mcp_disconnect)) },
                             leadingIcon = { Icon(Lucide.Unplug, null) },

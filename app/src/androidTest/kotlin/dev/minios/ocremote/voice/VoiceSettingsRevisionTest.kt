@@ -103,6 +103,24 @@ class VoiceSettingsRevisionTest {
         compose.waitForIdle()
         compose.runOnIdle { assertEquals("http://proxy.example:3128", saved?.url); assertTrue(saved?.enabled == true) }
     }
+
+    @Test fun proxySwitchRowIsClickableAndDoesNotSaveUntilConfirmed() {
+        var saves = 0
+        compose.setContent { MaterialTheme { Column {
+            VoiceProxySettings(VoiceProxyStatus(loaded = true), true,
+                { VoiceProxyConfiguration() }, { saves++; true })
+        } } }
+        compose.onNodeWithText(text(R.string.voice_proxy_system)).performClick()
+        val row = compose.onNodeWithTag("voiceProxySwitch")
+        row.assertIsEnabled().assertIsOff().assert(hasText(text(R.string.voice_proxy_enable)))
+        row.performClick().assertIsOn()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        row.performClick().assertIsOff()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.cancel)).performClick()
+        compose.runOnIdle { assertEquals(0, saves) }
+    }
+
     @Test fun liveSetupShowsAudioKeyAnswerDisplayAndNetworkSettings() {
         val launch = VoiceSessionLaunch("server", "ses_session", "/repo", null, 1, 1)
         val setup = VoiceSetupState(launch = launch, sessionTitle = "OC Remote", preferredModel = voiceModel.model,

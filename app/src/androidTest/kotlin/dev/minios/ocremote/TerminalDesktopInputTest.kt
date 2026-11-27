@@ -3,7 +3,7 @@ package dev.minios.ocremote
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
@@ -19,6 +19,33 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class TerminalDesktopInputTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun rightClickSelectionAndRepeatedZoomKeepTheContextMenuOpen() {
+        var size by mutableFloatStateOf(13f)
+        val emulator = TerminalEmulator().apply { process("Ready") }
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.size(320.dp, 240.dp)) {
+                    SessionTerminalInline(emulator, emulator.version, true, remember { FocusRequester() },
+                        onSendInput = {}, onPaste = {}, onResize = { _, _ -> },
+                        fontSizeSp = size, onFontSizeChange = { size = it }, desktopInput = true)
+                }
+            }
+        }
+        val labels = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val zoom = compose.onNodeWithText(labels.getString(R.string.terminal_zoom_in))
+        val copy = compose.onNodeWithText(labels.getString(R.string.chat_copy))
+        compose.onNodeWithTag("terminalViewport").performMouseInput { click(center, MouseButton.Secondary) }
+        copy.assertIsNotEnabled()
+        compose.onNodeWithText(labels.getString(R.string.terminal_select_all)).performClick()
+        copy.assertIsEnabled()
+        zoom.performClick()
+        compose.runOnIdle { assertEquals(14.3f, size, 0.001f) }
+        zoom.assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(15.73f, size, 0.001f) }
+        copy.performClick()
+        zoom.assertDoesNotExist()
+    }
 
     @Test fun rightClickOffersPasteAndDismissesAfterPasting() {
         var pastes = 0

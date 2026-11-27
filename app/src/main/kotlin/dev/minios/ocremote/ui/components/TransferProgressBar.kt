@@ -16,6 +16,7 @@ import dev.minios.ocremote.data.update.UpdateState
 import dev.minios.ocremote.domain.model.FileTransfer
 import dev.minios.ocremote.domain.model.TransferKind
 import dev.minios.ocremote.domain.model.TransferPhase
+import dev.minios.ocremote.ui.theme.baseThemeColors
 
 @Composable
 fun TransferProgressBar(
@@ -29,8 +30,9 @@ fun TransferProgressBar(
     val label = labelOverride ?: stringResource(if (uploading) R.string.transfer_uploading else R.string.transfer_downloading)
     val progress = percent?.coerceIn(0, 100)
     val amoled = isAmoledTheme()
-    Surface(color = if (amoled) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.primaryContainer,
-        contentColor = if (amoled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer) {
+    val statusColors = baseThemeColors()
+    Surface(color = if (amoled) androidx.compose.ui.graphics.Color.Black else statusColors.primaryContainer,
+        contentColor = if (amoled) MaterialTheme.colorScheme.onSurface else statusColors.onPrimaryContainer) {
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding()) {
             if (amoled) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).heightIn(min = 52.dp),
@@ -48,7 +50,8 @@ fun TransferProgressBar(
                 }
             }
             if (progress == null) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth().height(3.dp))
-            else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp))
+            else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp),
+                color = statusColors.primary)
         }
     }
 }
@@ -85,7 +88,7 @@ fun FileTransferBar(
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(if (failed) Lucide.CircleAlert else Lucide.Check, null,
-                    tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                    tint = if (failed) MaterialTheme.colorScheme.error else baseThemeColors().primary)
                 Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                     Text(stringResource(if (failed) R.string.transfer_failed else R.string.transfer_complete),
                         style = MaterialTheme.typography.labelLarge)

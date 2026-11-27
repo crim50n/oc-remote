@@ -22,7 +22,21 @@ class LocalRuntimeErrorDialogTest {
         compose.onNodeWithText("generic failure").assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.local_issue_process_exited)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.local_issue_exit_code, 7)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.local_runtime_check)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.local_runtime_check)).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, checks) }
+    }
+
+    @Test fun longErrorBodyDoesNotPushTitleOrActionsOffScreen() {
+        var dismissals = 0
+        compose.setContent {
+            MaterialTheme {
+                LocalRuntimeErrorDialog(null, "Fixture diagnostic line\n".repeat(120), {}, {}, { dismissals++ })
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.local_runtime_error_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.local_runtime_open_termux)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.local_runtime_check)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.close)).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, dismissals) }
     }
 }
