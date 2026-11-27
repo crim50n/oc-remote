@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -44,30 +43,20 @@ internal data class VoiceActivityPalette(
     val bodyEnd: Color,
 )
 
-/** A consistent iris-to-aqua accent, with luminance tuned separately for each background. */
+/** The live accent colors the dial and input; aqua distinguishes assistant playback. */
 @Composable
 internal fun voiceActivityPalette(): VoiceActivityPalette {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.5f
     val amoled = isAmoledTheme()
-    return remember(dark, amoled, scheme.onSurfaceVariant) {
-        VoiceActivityPalette(
-            iris = if (dark) Color(0xFFB9AEFF) else Color(0xFF4F37C5),
-            aqua = if (dark) Color(0xFF68E7E7) else Color(0xFF006D7A),
-            standby = if (dark) Color(0xFFB8BDF7) else Color(0xFF555BA2),
-            muted = scheme.onSurfaceVariant,
-            bodyStart = when {
-                amoled -> Color(0xFF17132D)
-                dark -> Color(0xFF282047)
-                else -> Color(0xFFECE5FF)
-            },
-            bodyEnd = when {
-                amoled -> Color.Black
-                dark -> Color(0xFF0D1929)
-                else -> Color(0xFFE8F7FA)
-            },
-        )
-    }
+    return VoiceActivityPalette(
+        iris = scheme.primary,
+        aqua = if (dark) Color(0xFF68E7E7) else Color(0xFF006D7A),
+        standby = lerp(scheme.primary, scheme.onSurfaceVariant, 0.35f),
+        muted = scheme.onSurfaceVariant,
+        bodyStart = if (amoled) Color.Black else scheme.primaryContainer,
+        bodyEnd = if (amoled) Color.Black else scheme.surfaceContainer,
+    )
 }
 
 private const val MAX_DIAL_SCALE = 1.06f

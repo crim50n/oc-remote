@@ -2566,9 +2566,10 @@ private fun RevertBanner(onRedo: () -> Unit) {
     val hapticView = LocalView.current
     val hapticOn = LocalHapticFeedbackEnabled.current
     val isAmoled = isAmoledTheme()
+    val colors = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+        color = if (isAmoled) Color.Black else colors.primaryContainer.copy(alpha = 0.6f),
         border = if (isAmoled) appAmoledBorder() else null,
         modifier = Modifier
             .fillMaxWidth()
@@ -2585,25 +2586,25 @@ private fun RevertBanner(onRedo: () -> Unit) {
                 undoIcon(),
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
-                tint = if (isAmoled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onTertiaryContainer
+                tint = if (isAmoled) colors.primary else colors.onPrimaryContainer
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.chat_messages_reverted),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isAmoled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onTertiaryContainer
+                    color = if (isAmoled) colors.onSurface else colors.onPrimaryContainer
                 )
                 Text(
                     text = stringResource(R.string.chat_tap_restore),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isAmoled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.7f)
+                    color = if (isAmoled) colors.onSurfaceVariant else colors.onPrimaryContainer.copy(alpha = 0.7f)
                 )
             }
             Icon(
                 Lucide.History,
                 contentDescription = stringResource(R.string.chat_restore),
                 modifier = Modifier.size(20.dp),
-                tint = if (isAmoled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onTertiaryContainer
+                tint = if (isAmoled) colors.primary else colors.onPrimaryContainer
             )
         }
     }

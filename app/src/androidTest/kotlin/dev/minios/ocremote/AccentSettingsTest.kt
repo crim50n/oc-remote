@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -129,6 +130,43 @@ class AccentSettingsTest {
     }
 
     private fun label(id: Int): String = compose.activity.getString(id)
+
+    @Test
+    fun darkTealSettingsPickersPresentTheirCurrentChoiceAndDismissWithoutChangingIt() {
+        val visible = mutableStateOf(true)
+        val fixture = Fixture(compose.activity.applicationContext)
+        try {
+            runBlocking {
+                fixture.settings.setAppTheme("dark")
+                fixture.settings.setAccentColor(AppAccentColor.TEAL)
+            }
+            compose.setContent {
+                val theme by fixture.settings.appTheme.collectAsState("dark")
+                val accent by fixture.settings.accentColor.collectAsState(AppAccentColor.TEAL)
+                if (visible.value) OpenCodeTheme(darkTheme = theme == "dark", accentColor = accent) {
+                    SettingsScreen(onNavigateBack = {}, viewModel = fixture.viewModel)
+                }
+            }
+            for ((id, capture) in listOf(
+                R.string.settings_language to "language",
+                R.string.settings_recent_directories to "recent-directories",
+                R.string.settings_web_opening to "web-opening",
+            )) {
+                compose.onNode(hasText(label(id)) and hasClickAction()).performScrollTo().activate()
+                val dialog = hasAnyAncestor(isDialog())
+                compose.onNode(dialog and SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                    .assertIsSelected()
+                captureIfRequested("accent-dark-teal-$capture")
+                val cancel = label(R.string.cancel)
+                compose.onNode(dialog and (hasText(cancel) or hasContentDescription(cancel)) and hasClickAction()).activate()
+                compose.onNode(isDialog()).assertDoesNotExist()
+            }
+        } finally {
+            compose.runOnIdle { visible.value = false }
+            compose.waitForIdle()
+            fixture.close()
+        }
+    }
 
     private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 

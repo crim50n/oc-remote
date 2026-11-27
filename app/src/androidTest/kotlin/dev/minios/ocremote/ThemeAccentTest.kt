@@ -41,11 +41,11 @@ class ThemeAccentTest {
         var expected = Color.Unspecified
         compose.setContent {
             OpenCodeTheme(darkTheme = true, accentColor = AppAccentColor.TEAL) {
-                val scheme = MaterialTheme.colorScheme
+                val base = baseThemeColors()
                 val color = when (used.value) {
-                    46 -> scheme.primary
-                    75 -> scheme.tertiary
-                    else -> scheme.error
+                    46 -> MaterialTheme.colorScheme.primary
+                    75 -> base.tertiary
+                    else -> base.error
                 }
                 SideEffect { expected = color }
                 ContextUsageDialog(ContextUsageDetails(input = used.value), 100, {})
@@ -55,18 +55,20 @@ class ThemeAccentTest {
             compose.runOnIdle { used.value = percent }
             val bar = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
                 .captureToImage().toPixelMap()
-            assertEquals(expected.toArgb(), bar[bar.width / 5, bar.height / 2].toArgb())
+            val rtl = compose.activity.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+            val x = if (rtl) bar.width - 1 - bar.width / 5 else bar.width / 5
+            assertEquals(expected.toArgb(), bar[x, bar.height / 2].toArgb())
         }
     }
 
     @Test
-    fun everyAccentPreservesNeutralAndSemanticRolesAndHasReadableCompanions() {
+    fun manualAccentsHarmonizeSurfacesAndPreserveContrastAndSemanticRoles() {
         verifySchemes(dynamic = false)
     }
 
     @Test
     @SdkSuppress(minSdkVersion = 31)
-    fun wallpaperOwnsAllAccentRolesRegardlessOfSavedManualChoice() {
+    fun wallpaperOwnsTheSchemeRegardlessOfSavedManualChoice() {
         verifySchemes(dynamic = true)
     }
 
@@ -84,8 +86,7 @@ class ThemeAccentTest {
                 val values = ThemeValues(
                     base = baseThemeColors(),
                     active = MaterialTheme.colorScheme,
-                    defaultSwatch = accentSwatchColor(AppAccentColor.DEFAULT),
-                    currentSwatch = accentSwatchColor(accent.value),
+                    swatches = AppAccentColor.entries.associateWith { accentSwatchColor(it) },
                     textSelectionHandle = LocalTextSelectionColors.current.handleColor,
                     dialog = appDialogContainerColor(),
                     selected = appSelectedItemColor(),
@@ -101,37 +102,47 @@ class ThemeAccentTest {
                 accent.value = AppAccentColor.DEFAULT
             }
             val original = compose.runOnIdle { observed }
+            assertEquals(schemeRoles(original.base), schemeRoles(original.active))
+            assertEquals(original.active.primary, original.swatches[AppAccentColor.DEFAULT])
             if (dynamic) {
                 val system = if (variant.dark) dynamicDarkColorScheme(compose.activity)
                 else dynamicLightColorScheme(compose.activity)
-                assertEquals(system.primary, original.active.primary)
-                assertEquals(system.onSurface, original.active.onSurface)
-                if (!variant.amoled) assertEquals(neutralAndSemantic(system), neutralAndSemantic(original.active))
+                val expected = if (variant.amoled) system.copy(
+                    background = Color.Black,
+                    surface = Color.Black,
+                    surfaceVariant = Color(0xFF1A1A22),
+                    surfaceContainer = Color(0xFF0D0D12),
+                    surfaceContainerLow = Color(0xFF080810),
+                    surfaceContainerLowest = Color.Black,
+                    surfaceContainerHigh = Color(0xFF141419),
+                    surfaceContainerHighest = Color(0xFF1C1C24),
+                ) else system
+                assertEquals(schemeRoles(expected), schemeRoles(original.active))
+            } else {
+                assertEquals(variant.defaultPrimary, original.active.primary)
+                assertEquals(variant.defaultSurface, original.active.surface)
             }
-            if (variant.amoled) {
-                assertEquals(Color.Black, original.active.background)
-                assertEquals(Color.Black, original.active.surface)
-                assertEquals(Color.Black, original.dialog)
-            }
+            if (variant.amoled) assertBlackCanvas(original)
 
-            val primaryColors = mutableSetOf<Color>()
-            for (custom in AppAccentColor.entries.filter { it != AppAccentColor.DEFAULT }) {
+            for (custom in AppAccentColor.entries - AppAccentColor.DEFAULT) {
                 compose.runOnIdle { accent.value = custom }
                 val themed = compose.runOnIdle { observed }
                 val current = themed.active
-                assertEquals(neutralAndSemantic(original.active), neutralAndSemantic(current))
-                assertEquals(original.active.primary, themed.base.primary)
-                assertEquals(original.active.primary, themed.defaultSwatch)
-                assertEquals(original.dialog, themed.dialog)
+                assertEquals(schemeRoles(original.active), schemeRoles(themed.base))
+                assertEquals(original.swatches, themed.swatches)
+                assertEquals(protectedRoles(original.active), protectedRoles(current))
                 assertEquals(variant.amoled, themed.amoled)
                 assertEquals(current.primary, themed.textSelectionHandle)
                 if (dynamic) {
-                    assertEquals(accentRoles(original.active), accentRoles(current))
+                    assertEquals(schemeRoles(original.active), schemeRoles(current))
+                    assertEquals(original.dialog, themed.dialog)
                 } else {
-                    assertEquals(current.primary, themed.currentSwatch)
+                    assertEquals(current.primary, themed.swatches[custom])
                     assertNotEquals(original.active.primary, current.primary)
-                    assertTrue(primaryColors.add(current.primary))
+                    assertManualPalette(custom, variant, original, themed)
                 }
+                if (variant.amoled) assertBlackCanvas(themed)
+
                 assertContrast(current.primary, current.onPrimary)
                 assertContrast(current.primaryContainer, current.onPrimaryContainer)
                 assertContrast(current.primary, current.surface)
@@ -142,42 +153,124 @@ class ThemeAccentTest {
 
             compose.runOnIdle { accent.value = AppAccentColor.DEFAULT }
             val restored = compose.runOnIdle { observed }
-            assertEquals(accentRoles(original.active), accentRoles(restored.active))
+            assertEquals(schemeRoles(original.active), schemeRoles(restored.active))
+            assertEquals(original.dialog, restored.dialog)
         }
     }
 
-    private fun neutralAndSemantic(scheme: ColorScheme): List<Color> = with(scheme) {
+    private fun assertManualPalette(
+        accent: AppAccentColor,
+        mode: Mode,
+        original: ThemeValues,
+        themed: ThemeValues,
+    ) = with(themed.active) {
+        assertEquals(primary, surfaceTint)
+        if (mode.amoled) {
+            assertEquals(Color.Black, surfaceDim)
+        } else {
+            assertNotEquals(original.active.background, background)
+            assertNotEquals(original.dialog, themed.dialog)
+            assertAccentHue(accent, background)
+            assertAccentHue(accent, surface)
+            assertAccentHue(accent, themed.dialog)
+        }
+        assertNotEquals(original.active.surfaceContainer, surfaceContainer)
         listOf(
+            primary, secondary, secondaryContainer, onSecondaryContainer, onSurface, onSurfaceVariant,
+            surfaceVariant, surfaceBright, surfaceContainerLow, surfaceContainer, surfaceContainerHigh,
+            surfaceContainerHighest, outline, outlineVariant, inverseSurface, inverseOnSurface, inversePrimary,
+        ).forEach { assertAccentHue(accent, it) }
+
+        val containerTiers = listOf(
+            surfaceContainerLowest, surfaceContainerLow, surfaceContainer, surfaceContainerHigh, surfaceContainerHighest,
+        )
+        assertLuminanceIncreases(if (mode.dark) containerTiers else containerTiers.reversed())
+        when (mode) {
+            Mode.LIGHT -> assertLuminanceIncreases(listOf(
+                surfaceDim, surfaceContainerHighest, surfaceContainerLow, surface, surfaceBright, surfaceContainerLowest,
+            ))
+            Mode.DARK -> assertLuminanceIncreases(listOf(
+                surfaceContainerLowest, surfaceDim, surface, surfaceContainerLow, surfaceContainerHighest, surfaceBright,
+            ))
+            Mode.AMOLED -> assertLuminanceIncreases(listOf(surface, surfaceContainerLow, surfaceContainerHighest, surfaceBright))
+        }
+
+        assertContrast(onBackground, background)
+        assertContrast(onSecondary, secondary)
+        assertContrast(onSecondaryContainer, secondaryContainer)
+        assertContrast(inverseOnSurface, inverseSurface)
+        assertContrast(onSurfaceVariant, surfaceVariant)
+        for (panel in containerTiers + listOf(surface, surfaceDim, surfaceBright)) {
+            assertContrast(onSurface, panel)
+            assertContrast(onSurfaceVariant, panel)
+            assertContrast(secondary, panel)
+            assertContrast(tertiary, panel)
+            assertContrast(error, panel)
+            assertContrast(outline, panel, minimum = 3f)
+        }
+    }
+
+    private fun assertBlackCanvas(themed: ThemeValues) {
+        assertEquals(Color.Black, themed.active.background)
+        assertEquals(Color.Black, themed.active.surface)
+        assertEquals(Color.Black, themed.active.surfaceContainerLowest)
+        assertEquals(Color.Black, themed.dialog)
+    }
+
+    private fun assertAccentHue(accent: AppAccentColor, color: Color) {
+        val matches = with(color) {
+            when (accent) {
+                AppAccentColor.BLUE -> blue > green && green > red
+                AppAccentColor.TEAL -> green >= blue && blue > red
+                AppAccentColor.ROSE -> red > blue && blue > green
+                AppAccentColor.AMBER -> red > green && green > blue
+                AppAccentColor.DEFAULT -> false
+            }
+        }
+        assertTrue("$color should visibly lean toward $accent", matches)
+    }
+
+    private fun assertLuminanceIncreases(colors: List<Color>) {
+        for ((darker, lighter) in colors.zipWithNext()) {
+            assertTrue("$lighter should be lighter than $darker", darker.luminance() < lighter.luminance())
+        }
+    }
+
+    private fun schemeRoles(scheme: ColorScheme): List<Color> = with(scheme) {
+        listOf(
+            primary, onPrimary, primaryContainer, onPrimaryContainer, inversePrimary,
+            secondary, onSecondary, secondaryContainer, onSecondaryContainer,
             background, onBackground, surface, onSurface, surfaceVariant, onSurfaceVariant,
-            surfaceTint, inverseSurface, inverseOnSurface, outline, outlineVariant, scrim,
+            surfaceTint, inverseSurface, inverseOnSurface, outline, outlineVariant,
             surfaceBright, surfaceDim, surfaceContainer, surfaceContainerHigh, surfaceContainerHighest,
             surfaceContainerLow, surfaceContainerLowest,
-            secondary, onSecondary, secondaryContainer, onSecondaryContainer,
+        ) + protectedRoles(this)
+    }
+
+    private fun protectedRoles(scheme: ColorScheme): List<Color> = with(scheme) {
+        listOf(
             tertiary, onTertiary, tertiaryContainer, onTertiaryContainer,
-            error, onError, errorContainer, onErrorContainer,
+            error, onError, errorContainer, onErrorContainer, scrim,
         )
     }
 
-    private fun accentRoles(scheme: ColorScheme): List<Color> = with(scheme) {
-        listOf(primary, onPrimary, primaryContainer, onPrimaryContainer, inversePrimary)
-    }
-
-    private fun assertContrast(foreground: Color, background: Color) {
+    private fun assertContrast(foreground: Color, background: Color, minimum: Float = 4.5f) {
         val lighter = maxOf(foreground.luminance(), background.luminance())
         val darker = minOf(foreground.luminance(), background.luminance())
         val ratio = (lighter + 0.05f) / (darker + 0.05f)
-        assertTrue("Contrast $ratio: $foreground on $background", ratio >= 4.5f)
+        assertTrue("Contrast $ratio: $foreground on $background (minimum $minimum)", ratio >= minimum)
     }
 
-    private enum class Mode(val dark: Boolean, val amoled: Boolean) {
-        LIGHT(false, false), DARK(true, false), AMOLED(true, true),
+    private enum class Mode(val dark: Boolean, val amoled: Boolean, val defaultPrimary: Color, val defaultSurface: Color) {
+        LIGHT(false, false, Color(0xFF4F52B8), Color(0xFFFCF8FF)),
+        DARK(true, false, Color(0xFF9DA3FF), Color(0xFF121218)),
+        AMOLED(true, true, Color(0xFF9DA3FF), Color.Black),
     }
 
     private data class ThemeValues(
         val base: ColorScheme,
         val active: ColorScheme,
-        val defaultSwatch: Color,
-        val currentSwatch: Color,
+        val swatches: Map<AppAccentColor, Color>,
         val textSelectionHandle: Color,
         val dialog: Color,
         val selected: Color,

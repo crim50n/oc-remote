@@ -41,8 +41,8 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.domain.model.SessionStatus
-import java.text.SimpleDateFormat
 import dev.minios.ocremote.ui.theme.baseThemeColors
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
@@ -63,7 +63,7 @@ fun SessionCardContent(
     val activityPhase = rememberActivityPhase(isBusy, 2400)
     val pulse = if (isBusy) (1f - kotlin.math.cos(activityPhase.value)) / 2f else 1f
     val accent = category?.let { sessionCategoryColor(it.color) }
-        ?: baseThemeColors().primary
+        ?: MaterialTheme.colorScheme.primary
     Column(
         modifier = Modifier
             .fillMaxWidth(),
@@ -178,7 +178,7 @@ fun SessionCardContent(
                 if (isBusy) {
                     SessionWorkingDots(
                         color = category?.let { sessionCategoryColor(it.color) }
-                            ?: MaterialTheme.colorScheme.tertiary,
+                            ?: baseThemeColors().tertiary,
                     )
                 }
             }

@@ -1,7 +1,5 @@
 package dev.minios.ocremote.ui.screens.server
 
-import dev.minios.ocremote.ui.theme.baseThemeColors
-
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -166,7 +164,9 @@ private fun SkillDetails(state: ServerExtensionsUiState, skill: ServerSkill, ena
             TextButton(onClick = onActivate, enabled = enabled && !state.activationRequested) {
                 Text(stringResource(R.string.skills_activate))
             }
-            if (state.activationRequested) ServerSettingNote(stringResource(R.string.skills_requested), color = baseThemeColors().primary)
+            if (state.activationRequested) ServerSettingNote(
+                stringResource(R.string.skills_requested), color = MaterialTheme.colorScheme.primary,
+            )
         }
         if (skill.sourcePath.isNotBlank()) ServerSettingCard(inDialog = true) {
             ServerSettingDisclosure(stringResource(R.string.local_runtime_error_details), showPath, { showPath = !showPath }, Lucide.Info)
@@ -205,7 +205,7 @@ private fun PluginCard(plugin: ServerPlugin, enabled: Boolean, onUpdate: () -> U
             subtitle = listOfNotNull(status.takeIf(String::isNotBlank), plugin.source.version).joinToString(" · "),
             subtitleColor = when {
                 failed -> MaterialTheme.colorScheme.error
-                active -> baseThemeColors().primary
+                active -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
             trailing = {

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -14,14 +15,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.minios.ocremote.ui.theme.baseThemeColors
 import kotlin.math.cos
 import kotlin.math.pow
 
 /** A flowing light crest. Indeterminate activity, never audio or fabricated task progress. */
 @Composable
 internal fun ActivityIndicator(modifier: Modifier = Modifier, width: Dp = 28.dp, height: Dp = 16.dp,
-    color: Color = baseThemeColors().primary, active: Boolean = true) {
+    color: Color = MaterialTheme.colorScheme.primary, active: Boolean = true) {
     var visible by remember { mutableStateOf(false) }
     val phase = rememberActivityPhase(active && visible)
     Canvas(modifier.size(width, height).clearAndSetSemantics { }

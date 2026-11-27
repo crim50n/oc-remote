@@ -52,7 +52,6 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.screens.settings.LocalServerLaunchOptionsDialog
 import dev.minios.ocremote.ui.theme.StatusConnected
-import dev.minios.ocremote.ui.theme.baseThemeColors
 import dev.minios.ocremote.data.update.UpdateState
 import dev.minios.ocremote.data.update.UpdatePolicy
 import dev.minios.ocremote.ui.components.AppCardShape
@@ -100,7 +99,7 @@ private fun PulsingDotsIndicator(
     modifier: Modifier = Modifier,
     dotSize: androidx.compose.ui.unit.Dp = 10.dp,
     dotSpacing: androidx.compose.ui.unit.Dp = 8.dp,
-    color: Color = baseThemeColors().primary
+    color: Color = MaterialTheme.colorScheme.primary
 ) {
     Box(modifier.size(dotSize * 3 + dotSpacing * 2, dotSize * 2), contentAlignment = Alignment.Center) {
         dev.minios.ocremote.ui.components.LoadingIndicator(Modifier.size(dotSize * 2), color = color)
@@ -582,7 +581,7 @@ private fun UpdateAvailableCard(
         else -> return
     }
     val isAmoled = isAmoledTheme()
-    val statusColors = baseThemeColors()
+    val statusColors = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = AppCardShape,
@@ -935,7 +934,7 @@ internal fun ServerCard(
                         Text(
                             text = stringResource(R.string.home_connecting),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }

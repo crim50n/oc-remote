@@ -13,13 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -42,7 +37,7 @@ import dev.minios.ocremote.data.repository.LocalServerManager
 import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.ui.components.AppSettingsDialog
-import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
+import dev.minios.ocremote.ui.components.AppSettingsPickerDialog
 import dev.minios.ocremote.ui.components.WebOpeningPreferenceDialog
 import dev.minios.ocremote.ui.components.label
 import dev.minios.ocremote.ui.components.AppHaptics
@@ -51,10 +46,8 @@ import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.isAmoledTheme
-import dev.minios.ocremote.ui.components.AppPickerItemShape
 import dev.minios.ocremote.ui.components.appPopupBorder
 import dev.minios.ocremote.ui.components.appPopupContainerColor
-import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.SessionCategoryColorKeys
 import dev.minios.ocremote.ui.components.SessionCategoryIconKeys
 import dev.minios.ocremote.ui.components.sessionCategoryColor
@@ -1427,83 +1420,15 @@ internal fun <K> SettingsPickerDialog(
     maxHeight: Int = 480,
     leadingContent: (@Composable (K) -> Unit)? = null,
 ) {
-    val isAmoled = isAmoledTheme()
-
-    val listState = rememberLazyListState()
-
-    // Scroll to selected item on first composition
-    val selectedIndex = remember(options, selectedKey) {
-        options.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
-    }
-    LaunchedEffect(selectedIndex) {
-        listState.scrollToItem(selectedIndex)
-    }
-
-    AppSettingsDialogLayout(
+    AppSettingsPickerDialog(
         title = title,
-        onDismissRequest = onDismiss,
-        maxHeight = maxHeight.dp,
-        actions = {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                AppSecondaryButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        },
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .padding(horizontal = 12.dp)
-                .selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            items(options, key = { it.first.toString() }) { (key, label) ->
-                val isSelected = key == selectedKey
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(AppPickerItemShape)
-                        .background(if (isSelected) appSelectedItemColor() else Color.Transparent)
-                        .then(
-                            if (isSelected && isAmoled) {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                                    shape = AppPickerItemShape,
-                                )
-                            } else Modifier
-                        )
-                        .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(key) })
-                        .heightIn(min = 48.dp)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    leadingContent?.invoke(key)
-                    Text(
-                        text = label,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (isSelected) {
-                        Icon(
-                            Lucide.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        Spacer(Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
-    }
+        options = options,
+        selectedKey = selectedKey,
+        onSelect = onSelect,
+        onDismiss = onDismiss,
+        maxHeight = maxHeight,
+        leadingContent = leadingContent,
+    )
 }
 
 private fun AppAccentColor.labelResource(): Int = when (this) {

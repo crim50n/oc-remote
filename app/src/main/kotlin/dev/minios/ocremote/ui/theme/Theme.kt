@@ -110,7 +110,7 @@ internal fun accentSwatchColor(accentColor: AppAccentColor): Color {
  * - Light/Dark theme based on system settings
  * - Dynamic color on Android 12+ (Material You)
  * - AMOLED dark mode with pure black surfaces
- * - Optional local accent
+ * - Optional manual accent palette when wallpaper colors are off or unavailable
  * - Edge-to-edge display
  */
 @Composable
@@ -122,11 +122,12 @@ fun OpenCodeTheme(
     content: @Composable () -> Unit
 ) {
     val usesWallpaper = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val usesAmoled = darkTheme && amoledDark
     val baseColorScheme = when {
         usesWallpaper -> {
             val context = LocalContext.current
             val scheme = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            if (darkTheme && amoledDark) {
+            if (usesAmoled) {
                 scheme.copy(
                     background = Color.Black,
                     surface = Color.Black,
@@ -141,12 +142,16 @@ fun OpenCodeTheme(
                 scheme
             }
         }
-        darkTheme && amoledDark -> AmoledDarkColorScheme
+        usesAmoled -> AmoledDarkColorScheme
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
-    val colorScheme = if (usesWallpaper) baseColorScheme else remember(baseColorScheme, accentColor, darkTheme) {
-        baseColorScheme.withAccentColor(accentColor, darkTheme)
+    val colorScheme = if (usesWallpaper) {
+        baseColorScheme
+    } else {
+        remember(baseColorScheme, accentColor, darkTheme, usesAmoled) {
+            baseColorScheme.withAccentColor(accentColor, darkTheme, usesAmoled)
+        }
     }
 
     val view = LocalView.current
@@ -162,7 +167,7 @@ fun OpenCodeTheme(
     }
 
     CompositionLocalProvider(
-        LocalAmoledTheme provides (darkTheme && amoledDark),
+        LocalAmoledTheme provides usesAmoled,
         LocalThemeBase provides ThemeBase(baseColorScheme, darkTheme),
     ) {
         MaterialTheme(

@@ -143,6 +143,11 @@ internal fun SessionTerminalInline(
     modifier: Modifier = Modifier,
 ) {
     val isAmoled = isAmoledTheme()
+    val selectionAccent = terminalChromeAccent(Color.Black)
+    val selectionColors = TextSelectionColors(
+        handleColor = selectionAccent,
+        backgroundColor = selectionAccent.copy(alpha = 0.4f),
+    )
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val baseTextToolbar = LocalTextToolbar.current
@@ -609,7 +614,7 @@ internal fun SessionTerminalInline(
                         for (row in firstRow..lastRow) {
                             val from = if (row == start.row) start.column else 0
                             val to = if (row == end.row) end.column else termCols
-                            drawRect(Color(0x664FC3F7),
+                            drawRect(selectionColors.backgroundColor,
                                 topLeft = Offset(from * charWidthPx, ((row - firstVisibleRow) * rowHeightPx).toFloat()),
                                 size = androidx.compose.ui.geometry.Size((to - from).coerceAtLeast(0) * charWidthPx, rowHeightPx.toFloat()))
                         }
@@ -667,10 +672,6 @@ internal fun SessionTerminalInline(
                         lineHeight = selectionLineHeight,
                     )
                 }
-                val selectionColors = TextSelectionColors(
-                    handleColor = Color(0xFF4FC3F7),
-                    backgroundColor = Color(0xFF4FC3F7).copy(alpha = 0.4f)
-                )
                 CompositionLocalProvider(
                     LocalTextToolbar provides terminalTextToolbar,
                     LocalTextSelectionColors provides selectionColors

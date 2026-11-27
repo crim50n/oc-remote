@@ -283,7 +283,6 @@ internal fun ChatMessageBubble(
                                 PulsingDotsIndicator(
                                     dotSize = 5.dp,
                                     dotSpacing = 3.dp,
-                                    color = MaterialTheme.colorScheme.tertiary
                                 )
                             } else {
                                 Icon(
@@ -502,7 +501,7 @@ private fun MessageMetadataRow(
         if (delivery != null) {
             Surface(
                 shape = RoundedCornerShape(5.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
+                color = MaterialTheme.colorScheme.primaryContainer,
             ) {
                 Text(
                     text = stringResource(
@@ -511,7 +510,7 @@ private fun MessageMetadataRow(
                     ),
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
         }
@@ -802,7 +801,7 @@ private fun ReasoningBlock(part: Part.Reasoning) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
-                    .background(baseThemeColors().primary, CircleShape),
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
             )
             Text(
                 text = reasoningTitle,
@@ -838,7 +837,7 @@ private fun ToolCallCard(
     val isAmoled = isAmoledTheme()
     val stateColor = when (tool.state) {
         is ToolState.Pending -> MaterialTheme.colorScheme.outline
-        is ToolState.Running -> MaterialTheme.colorScheme.tertiary
+        is ToolState.Running -> MaterialTheme.colorScheme.primary
         is ToolState.Completed -> MaterialTheme.colorScheme.primary
         is ToolState.Error -> MaterialTheme.colorScheme.error
     }
@@ -1226,7 +1225,6 @@ private fun ApplyPatchToolCard(tool: Part.Tool) {
                         modifier = Modifier.padding(end = 2.dp),
                         dotSize = 5.dp,
                         dotSpacing = 3.dp,
-                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 } else if (hasContent) {
                     IconButton(
@@ -1436,7 +1434,6 @@ private fun EditToolCard(tool: Part.Tool) {
                             modifier = Modifier.padding(end = 2.dp),
                             dotSize = 5.dp,
                             dotSpacing = 3.dp,
-                            color = MaterialTheme.colorScheme.tertiary
                         )
                     } else if (hasContent) {
                         IconButton(
@@ -1710,7 +1707,6 @@ private fun WriteToolCard(tool: Part.Tool) {
                         modifier = Modifier.padding(end = 2.dp),
                         dotSize = 5.dp,
                         dotSpacing = 3.dp,
-                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 } else if (hasContent) {
                     Icon(
@@ -1832,7 +1828,6 @@ private fun BashToolCard(tool: Part.Tool) {
                         modifier = Modifier.padding(end = 2.dp),
                         dotSize = 5.dp,
                         dotSpacing = 3.dp,
-                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 } else if (hasContent) {
                     Row(
@@ -1993,7 +1988,6 @@ private fun ReadToolCard(tool: Part.Tool) {
                         modifier = Modifier.padding(end = 2.dp),
                         dotSize = 5.dp,
                         dotSpacing = 3.dp,
-                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 } else if (hasContent) {
                     Icon(
@@ -2113,7 +2107,6 @@ private fun SearchToolCard(tool: Part.Tool) {
                         modifier = Modifier.padding(end = 2.dp),
                         dotSize = 5.dp,
                         dotSpacing = 3.dp,
-                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 } else if (hasContent) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2303,7 +2296,6 @@ internal fun TaskToolCard(
                         },
                         dotSize = 5.dp,
                         dotSpacing = 3.dp,
-                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 } else if (childSessionId != null) {
                     Icon(
@@ -2413,7 +2405,7 @@ private fun TodoListCard(tool: Part.Tool) {
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                         tint = if (completedCount == totalCount) {
-                            baseThemeColors().primary
+                            MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
@@ -2481,7 +2473,7 @@ private fun TodoItemRow(todo: TodoItem) {
             colors = CheckboxDefaults.colors(
                 checkedColor = MaterialTheme.colorScheme.primary,
                 uncheckedColor = if (isInProgress) {
-                    MaterialTheme.colorScheme.tertiary
+                    MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.outline
                 }

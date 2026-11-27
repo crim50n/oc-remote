@@ -53,7 +53,9 @@ class VoiceOptionsSetupUiTest {
         val preferences = VoicePreferences(store)
         val current = mutableStateOf(setup())
         val visible = mutableStateOf(true)
-        compose.setContent { MaterialTheme {
+        compose.setContent { dev.minios.ocremote.ui.theme.OpenCodeTheme(
+            darkTheme = true, accentColor = dev.minios.ocremote.domain.model.AppAccentColor.TEAL,
+        ) {
             val scope = rememberCoroutineScope()
             if (visible.value) VoiceSetupSurface(idle, current.value, phone,
                 onClose = {}, onModel = {}, onRefresh = {}, onKey = { it.fill('\u0000') },

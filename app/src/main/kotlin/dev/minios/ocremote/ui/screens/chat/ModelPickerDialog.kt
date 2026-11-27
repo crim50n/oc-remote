@@ -292,7 +292,7 @@ private fun ModelVariantMenu(
             Text(
                 text = levelLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (shownVariant != null) MaterialTheme.colorScheme.tertiary
+                color = if (shownVariant != null) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f, fill = false),
                 maxLines = 1,

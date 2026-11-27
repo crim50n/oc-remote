@@ -1,5 +1,7 @@
 package dev.minios.ocremote.ui.screens.server
 
+import android.graphics.drawable.Drawable
+import android.os.Build
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.View
@@ -7,6 +9,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -65,6 +68,10 @@ internal fun VoiceKeyEntry(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
     val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val cursorColor = MaterialTheme.colorScheme.primary.toArgb()
+    val selectionColors = LocalTextSelectionColors.current
+    val selectionHandleColor = selectionColors.handleColor.toArgb()
+    val highlightColor = selectionColors.backgroundColor.toArgb()
     val hint = stringResource(R.string.voice_phone_key)
     DisposableEffect(editor, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -102,6 +109,13 @@ internal fun VoiceKeyEntry(
                         it.hint = hint
                         it.contentDescription = hint
                         it.setTextColor(textColor); it.setHintTextColor(hintColor)
+                        it.highlightColor = highlightColor
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            it.textCursorDrawable = it.textCursorDrawable.tinted(cursorColor)
+                            it.textSelectHandle = it.textSelectHandle.tinted(selectionHandleColor)
+                            it.textSelectHandleLeft = it.textSelectHandleLeft.tinted(selectionHandleColor)
+                            it.textSelectHandleRight = it.textSelectHandleRight.tinted(selectionHandleColor)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 )
@@ -140,3 +154,5 @@ internal fun VoiceKeyEntry(
         }
     }
 }
+
+private fun Drawable?.tinted(color: Int): Drawable? = this?.mutate()?.apply { setTint(color) }

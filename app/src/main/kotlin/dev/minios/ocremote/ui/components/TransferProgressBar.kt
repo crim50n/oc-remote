@@ -30,9 +30,9 @@ fun TransferProgressBar(
     val label = labelOverride ?: stringResource(if (uploading) R.string.transfer_uploading else R.string.transfer_downloading)
     val progress = percent?.coerceIn(0, 100)
     val amoled = isAmoledTheme()
-    val statusColors = baseThemeColors()
-    Surface(color = if (amoled) androidx.compose.ui.graphics.Color.Black else statusColors.primaryContainer,
-        contentColor = if (amoled) MaterialTheme.colorScheme.onSurface else statusColors.onPrimaryContainer) {
+    val colors = MaterialTheme.colorScheme
+    Surface(color = if (amoled) androidx.compose.ui.graphics.Color.Black else colors.primaryContainer,
+        contentColor = if (amoled) colors.onSurface else colors.onPrimaryContainer) {
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding()) {
             if (amoled) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).heightIn(min = 52.dp),
@@ -51,7 +51,7 @@ fun TransferProgressBar(
             }
             if (progress == null) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth().height(3.dp))
             else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp),
-                color = statusColors.primary)
+                 color = colors.primary)
         }
     }
 }

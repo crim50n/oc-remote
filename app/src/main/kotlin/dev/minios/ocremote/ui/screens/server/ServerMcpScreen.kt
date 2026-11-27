@@ -30,7 +30,6 @@ import dev.minios.ocremote.ui.components.ConnectionIndicator
 import dev.minios.ocremote.ui.components.LoadingIndicator
 import dev.minios.ocremote.ui.components.LoadingLine
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
-import dev.minios.ocremote.ui.theme.baseThemeColors
 
 @Composable
 fun ServerMcpScreen(
@@ -236,7 +235,7 @@ private fun ClientBridgeCard(state: ClientMcpState, connected: Boolean, onEnable
         ServerSettingRow(stringResource(R.string.client_mcp_title), icon = Lucide.Smartphone, heading = true,
             subtitle = stringResource(status), subtitleColor = when {
                 state.error -> MaterialTheme.colorScheme.error
-                state.connected -> baseThemeColors().primary
+                state.connected -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }, trailing = {
                 IconButton(onClick = { expanded = !expanded }) {
@@ -305,8 +304,8 @@ private fun McpServerCard(
         "needs_client_registration" -> R.string.server_mcp_status_needs_registration
         else -> R.string.server_mcp_status_unknown
     }
-    val statusColor = if (pending) MaterialTheme.colorScheme.tertiary else when (server.status) {
-        "connected" -> baseThemeColors().primary
+    val statusColor = if (pending) MaterialTheme.colorScheme.primary else when (server.status) {
+        "connected" -> MaterialTheme.colorScheme.primary
         "failed", "needs_client_registration" -> MaterialTheme.colorScheme.error
         "needs_auth" -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.onSurfaceVariant

@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,6 +106,8 @@ private enum class TerminalArrowDirection { UP, DOWN, LEFT, RIGHT }
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TerminalKeyRow(keys: List<TerminalKey>, isAmoled: Boolean) {
+    val activeBackground = if (isAmoled) Color.Black else Color(0xFF333333)
+    val activeColor = terminalChromeAccent(activeBackground)
     Row(
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -118,9 +122,8 @@ private fun TerminalKeyRow(keys: List<TerminalKey>, isAmoled: Boolean) {
                 )
             }
             val keyColor = when {
-                isAmoled && key.active -> MaterialTheme.colorScheme.primary
+                key.active -> activeColor
                 isAmoled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                key.active -> Color(0xFF80CBC4)
                 else -> Color(0xFFCCCCCC)
             }
             val interactionModifier = if (key.repeatable) {
@@ -161,12 +164,12 @@ private fun TerminalKeyRow(keys: List<TerminalKey>, isAmoled: Boolean) {
                             isAmoled -> Modifier.border(
                                 width = 0.5.dp,
                                 color = if (key.active) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                    activeColor.copy(alpha = 0.75f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                 },
                             )
-                            key.active -> Modifier.background(Color(0xFF333333))
+                            key.active -> Modifier.background(activeBackground)
                             else -> Modifier
                         }
                     )
@@ -187,6 +190,18 @@ private fun TerminalKeyRow(keys: List<TerminalKey>, isAmoled: Boolean) {
                 }
             }
         }
+    }
+}
+
+/** Terminal content remains on a dark canvas even in the app's light theme. */
+@Composable
+internal fun terminalChromeAccent(background: Color): Color {
+    val colors = MaterialTheme.colorScheme
+    val minimumLuminance = (background.luminance() + 0.05f) * 4.5f - 0.05f
+    return when {
+        colors.primary.luminance() >= minimumLuminance -> colors.primary
+        colors.inversePrimary.luminance() >= minimumLuminance -> colors.inversePrimary
+        else -> lerp(colors.primary, Color.White, 0.75f)
     }
 }
 
