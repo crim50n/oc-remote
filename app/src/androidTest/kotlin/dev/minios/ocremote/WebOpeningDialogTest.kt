@@ -62,7 +62,7 @@ class WebOpeningDialogTest {
     @get:Rule val compose = createComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun text(key: Int) = compose.onNodeWithText(context.getString(key))
-    private fun close() = compose.onNodeWithContentDescription(context.getString(R.string.cancel))
+    private fun close() = text(R.string.cancel)
     private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
     private fun action(key: Int) = compose.onNode(hasText(context.getString(key)) and hasRole(Role.Button))
     private fun option(key: Int) = compose.onNode(
@@ -100,7 +100,7 @@ class WebOpeningDialogTest {
         }
         compose.onNodeWithText("Preference fixture").performClick()
         close().assertHasClickAction()
-        text(R.string.cancel).assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.cancel)).assertDoesNotExist()
         compose.onNode(isToggleable()).assertDoesNotExist()
         text(R.string.web_opening_browser_auth).assertDoesNotExist()
         compose.onAllNodes(hasRole(Role.RadioButton)).assertCountEquals(3)

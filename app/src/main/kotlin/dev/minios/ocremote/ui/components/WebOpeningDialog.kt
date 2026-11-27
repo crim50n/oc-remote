@@ -17,7 +17,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,7 +32,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -43,7 +41,6 @@ import com.composables.icons.lucide.CircleHelp
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Smartphone
-import com.composables.icons.lucide.X
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.WebOpeningPreference
 
@@ -137,29 +134,25 @@ private fun WebOpeningDialog(
         if (errorMessage != null) scroll.scrollTo(0)
     }
     val dismiss = { if (!busy) onDismiss() }
-    AppDialog(onDismissRequest = dismiss, modifier = modifier) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    AppSettingsDialogLayout(
+        title = stringResource(R.string.settings_web_opening),
+        onDismissRequest = dismiss,
+        modifier = modifier,
+        actions = {
+            AppSecondaryButton(onClick = dismiss, enabled = !busy) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    ) {
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).padding(horizontal = 12.dp).verticalScroll(scroll)) {
+            if (errorMessage != null) {
                 Text(
-                    stringResource(R.string.settings_web_opening),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f).semantics { heading() },
+                    errorMessage,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                IconButton(onClick = dismiss, enabled = !busy) {
-                    Icon(Lucide.X, stringResource(R.string.cancel), Modifier.size(20.dp))
-                }
             }
-            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll)) {
-                if (errorMessage != null) {
-                    Text(
-                        errorMessage,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
-                content()
-            }
+            content()
         }
     }
 }
