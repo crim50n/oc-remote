@@ -180,13 +180,9 @@ fun WebViewScreen(
         }
     }
 
-    // Handle system back button: go back in WebView history, or exit if at root
+    // Handle system Back using real web navigation, or exit at the app-owned web root.
     BackHandler {
-        if (webView?.canGoBack() == true) {
-            webView?.goBack()
-        } else {
-            onNavigateBack()
-        }
+        if (webView?.let(client::goBack) != true) onNavigateBack()
     }
 
     Column(

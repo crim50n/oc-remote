@@ -2,6 +2,7 @@ package dev.minios.ocremote.data.repository
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.ApplicationInfo
 import android.app.PendingIntent
@@ -40,10 +41,22 @@ import javax.inject.Singleton
 private const val TAG = "LocalServerManager"
 
 @Singleton
-class LocalServerManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+class LocalServerManager internal constructor(
+    private val context: Context,
     private val json: Json,
+    private val termuxPackageInfo: () -> PackageInfo,
 ) {
+    @Inject
+    constructor(@ApplicationContext context: Context, json: Json) : this(context, json, {
+        val packageManager = context.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageInfo(TERMUX_PACKAGE, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(TERMUX_PACKAGE, 0)
+        }
+    })
+
     private val installationHint = AtomicFile(File(context.filesDir, "local-runtime-installation.json"))
     internal val observations = LocalRuntimeObservationCache(readInstallationHint())
     private val legacyOperationMutex = Mutex()
@@ -228,8 +241,7 @@ class LocalServerManager @Inject constructor(
     internal suspend fun installationObservation(configurationKey: String, force: Boolean): Result<LocalRuntimeSnapshot> {
         // Package replacement/removal and permission changes are cheap invalidation signals.
         val stamp = try {
-            @Suppress("DEPRECATION")
-            val info = context.packageManager.getPackageInfo(TERMUX_PACKAGE, 0)
+            val info = termuxPackageInfo()
             "${info.lastUpdateTime}:${info.applicationInfo?.uid}:${context.checkSelfPermission("com.termux.permission.RUN_COMMAND")}"
         } catch (_: PackageManager.NameNotFoundException) { "missing" }
         var probed = false
@@ -242,9 +254,8 @@ class LocalServerManager @Inject constructor(
         return result
     }
 
-    @Suppress("DEPRECATION")
     private fun termuxInstallationIdentity(): String {
-        val info = context.packageManager.getPackageInfo(TERMUX_PACKAGE, 0)
+        val info = termuxPackageInfo()
         return "${info.applicationInfo?.uid}:${info.firstInstallTime}"
     }
 
@@ -372,16 +383,7 @@ class LocalServerManager @Inject constructor(
 
     fun isTermuxInstalled(): Boolean {
         return try {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(
-                    TERMUX_PACKAGE,
-                    PackageManager.PackageInfoFlags.of(0),
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(TERMUX_PACKAGE, 0)
-            }
-            info.applicationInfo?.let { it.flags and ApplicationInfo.FLAG_INSTALLED != 0 } == true
+            termuxPackageInfo().applicationInfo?.let { it.flags and ApplicationInfo.FLAG_INSTALLED != 0 } == true
         } catch (_: Exception) {
             false
         }

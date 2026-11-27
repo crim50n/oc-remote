@@ -147,6 +147,22 @@ class ScopedWebViewRegressionTest {
             awaitTitle("cache-fixture")
             assertTrue(server.requests.any { it.path == "/global/health" && it.authorization == auth })
             assertTrue(server.requests.any { it.path == "/page" && it.authorization == auth })
+            compose.runOnIdle {
+                assertFalse("Neither the offline miss nor the auth attempts may be in browser history",
+                    view.get().canGoBack())
+                assertFalse(current.goBack(view.get()))
+            }
+
+            load(current, "${server.base}/redirect", true)
+            awaitTitle("next-fixture")
+            assertEquals("${server.base}/next", script("document.URL").trim('"'))
+            compose.runOnIdle {
+                assertTrue("A genuine same-origin navigation must remain in browser history", current.goBack(view.get()))
+            }
+            awaitTitle("cache-fixture")
+            assertEquals("${server.base}/page", script("document.URL").trim('"'))
+            compose.runOnIdle { assertFalse("Back at the session root belongs to the app", current.goBack(view.get())) }
+            assertTrue(server.requests.any { it.path == "/next" && it.authorization == auth })
         }
     }
 

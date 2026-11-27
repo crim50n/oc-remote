@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.ResultReceiver
 import androidx.activity.ComponentActivity
@@ -16,7 +19,6 @@ import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -46,6 +48,7 @@ import dev.minios.ocremote.ui.screens.home.HOME_TOOLBAR_OVERFLOW_TAG
 import dev.minios.ocremote.ui.screens.home.HomeScreen
 import dev.minios.ocremote.ui.screens.home.HomeViewModel
 import dev.minios.ocremote.ui.screens.home.LOCAL_RUNTIME_OVERFLOW_TAG
+import dev.minios.ocremote.ui.screens.home.LOCAL_RUNTIME_RUN_COMMAND_PERMISSION
 import io.ktor.client.request.HttpRequestPipeline
 import io.ktor.http.URLProtocol
 import io.ktor.http.encodedPath
@@ -61,14 +64,16 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/** API34-only fixture: real Home/VM/manager/cache/parser/PendingIntent receiver, simulated Termux output.
- * Requires the inert com.termux manifest fixture, never the user's real Termux device.
+/**
+ * Emulator fixture with production Home, navigation, runtime manager and callback receiver.
+ * Termux package identity, permission and command output are simulated in-process.
  */
 class LocalRuntimeHomeNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -97,6 +102,7 @@ class LocalRuntimeHomeNavigationTest {
         val fixture = Fixture(compose.activity, allowLegacyActions = true, holdConnectionAdmission = true)
         val store = ViewModelStore()
         val profile = fixture.saveSecondProfile(LocalServerManager.LOCAL_SERVER_URL)
+        val snackbar = SnackbarHostState()
         lateinit var home: HomeViewModel
         try {
             compose.runOnIdle { home = fixture.createHome(); store.put("home", home) }
@@ -105,7 +111,6 @@ class LocalRuntimeHomeNavigationTest {
                     val registry = checkNotNull(LocalActivityResultRegistryOwner.current)
                     CompositionLocalProvider(LocalContext provides fixture, LocalActivityResultRegistryOwner provides registry) {
                         val nav = rememberNavController()
-                        val snackbar = remember { SnackbarHostState() }
                         val connect = savedServerConnect(nav, home, fixture.connectionCommands, snackbar)
                         NavHost(nav, startDestination = "saved-offline-tab") {
                             composable("saved-offline-tab") { entry ->
@@ -121,11 +126,15 @@ class LocalRuntimeHomeNavigationTest {
             assertEquals(0, fixture.legacyStarts.get())
             assertTrue(fixture.connectionIntents.isEmpty())
             compose.onNodeWithText(text(R.string.connect)).performClick()
-            compose.waitUntil(20_000) { fixture.connectionIntents.isNotEmpty() }
+            compose.waitUntil(20_000) { fixture.connectionIntents.isNotEmpty() || snackbar.currentSnackbarData != null }
+            assertNull("Explicit Connect failed", snackbar.currentSnackbarData?.visuals?.message)
             val command = fixture.connectionIntents.single()
             assertEquals(OpenCodeConnectionService.ACTION_CONNECT, command.action)
             assertEquals(profile.id, command.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID))
-            assertNotNull(command.getStringExtra(OpenCodeConnectionService.EXTRA_CONNECTION_REVISION))
+            assertEquals(
+                checkNotNull(fixture.savedProfile(profile.id).localConnectionRevision),
+                command.getStringExtra(OpenCodeConnectionService.EXTRA_CONNECTION_REVISION),
+            )
             assertEquals("Readiness must precede attachment", "1.18.4", home.uiState.value.localControl.runningVersion)
             assertEquals(1, fixture.legacyStarts.get())
             fixture.acknowledgeConnection(command)
@@ -657,7 +666,7 @@ class LocalRuntimeHomeNavigationTest {
         @Volatile var holdHealth = false
         val healthEntered = CountDownLatch(1)
         val healthRelease = CountDownLatch(1)
-        private val healthServer = ServerSocket(4096)
+        private val healthServer = ServerSocket(4096, 0, InetAddress.getByName("127.0.0.1"))
         private val healthThread = Thread {
             while (!healthServer.isClosed) {
                 try {
@@ -686,12 +695,34 @@ class LocalRuntimeHomeNavigationTest {
         private val root = File(cacheDir, "runtime-home-${System.nanoTime()}").apply { mkdirs() }
         override fun getFilesDir() = root
         override fun getDatabasePath(name: String) = File(root, name)
+
+        // ContextCompat checks the caller through checkPermission; installation caching uses
+        // checkSelfPermission. Only the simulated Termux permission is granted by this wrapper.
+        override fun checkPermission(permission: String, pid: Int, uid: Int): Int =
+            if (permission == LOCAL_RUNTIME_RUN_COMMAND_PERMISSION &&
+                pid == android.os.Process.myPid() && uid == android.os.Process.myUid()
+            ) PackageManager.PERMISSION_GRANTED else super.checkPermission(permission, pid, uid)
+
+        override fun checkSelfPermission(permission: String): Int =
+            if (permission == LOCAL_RUNTIME_RUN_COMMAND_PERMISSION) PackageManager.PERMISSION_GRANTED
+            else super.checkSelfPermission(permission)
+
+        private val installedTermux = PackageInfo().apply {
+            packageName = "com.termux"
+            firstInstallTime = 1L
+            lastUpdateTime = firstInstallTime
+            applicationInfo = ApplicationInfo().apply {
+                uid = 10_000
+                flags = ApplicationInfo.FLAG_INSTALLED
+            }
+        }
         private val json = NetworkModule.provideJson()
         private val preferences = MemoryPreferences()
         val settings = SettingsRepository(preferences, json, this)
-        var manager = LocalServerManager(this, json)
+        var manager = createManager()
             private set
-        fun recreateManager() { manager = LocalServerManager(this, json) }
+        private fun createManager() = LocalServerManager(this, json) { installedTermux }
+        fun recreateManager() { manager = createManager() }
         private val client = NetworkModule.provideHttpClient(json).also {
             it.requestPipeline.intercept(HttpRequestPipeline.Before) {
                 if (context.url.protocol == URLProtocol.HTTP && context.url.host == "127.0.0.1" &&
@@ -716,6 +747,7 @@ class LocalRuntimeHomeNavigationTest {
         fun createHome() = HomeViewModel(app, servers, api, manager, settings, logs, updates, events, connectionCommands)
 
         fun saveSecondProfile(url: String) = runBlocking { servers.addServer(url, username = "second", name = "Second") }
+        fun savedProfile(id: String) = runBlocking { servers.servers.first().single { it.id == id } }
 
         @Suppress("DEPRECATION")
         fun acknowledgeConnection(intent: Intent) =

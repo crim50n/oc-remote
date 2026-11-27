@@ -39,6 +39,7 @@ internal class ScopedWebViewClient(
     private val probe = base.trimEnd('/') + "/global/health"
     private var needsAuthentication = authHeader != null
     private var authAnswered = false
+    private var bootstrapHistoryPending = false
     private var target = base
     private var failed = false
     private var userNavigation = false
@@ -57,7 +58,11 @@ internal class ScopedWebViewClient(
         view.settings.cacheMode = if (online) WebSettings.LOAD_DEFAULT else WebSettings.LOAD_CACHE_ONLY
         view.settings.blockNetworkLoads = !online
         when (mode) {
-            Mode.AUTH_PROBE -> { authAnswered = false; view.loadUrl(probe) }
+            Mode.AUTH_PROBE -> {
+                authAnswered = false
+                bootstrapHistoryPending = true
+                view.loadUrl(probe)
+            }
             Mode.OFFLINE_CACHE -> view.loadUrl(url) // No Authorization header or auth challenge response offline.
             Mode.ONLINE -> view.loadUrl(url, authHeader?.let { mapOf("Authorization" to it) }.orEmpty())
         }
@@ -70,6 +75,37 @@ internal class ScopedWebViewClient(
         view.settings.cacheMode = WebSettings.LOAD_CACHE_ONLY
         view.settings.blockNetworkLoads = true
     }
+
+    fun goBack(view: WebView): Boolean {
+        if (mode == Mode.AUTH_PROBE || !view.canGoBack()) return false
+        // The browser may have committed the real page before its history callback reaches us.
+        if (bootstrapHistoryPending) {
+            val history = view.copyBackForwardList()
+            if (history.currentItem.isBootstrap() ||
+                history.getItemAtIndex(history.currentIndex - 1).isBootstrap()
+            ) return false
+        }
+        view.goBack()
+        return true
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+        if (!bootstrapHistoryPending || mode != Mode.ONLINE || url == null || url == probe ||
+            !WebOriginPolicy.allows(base, url)
+        ) return
+        val history = view.copyBackForwardList()
+        if (history.currentItem?.url != url || history.currentItem.isBootstrap()) return
+        if (history.currentIndex == 0) {
+            bootstrapHistoryPending = false
+        } else if (history.getItemAtIndex(history.currentIndex - 1).isBootstrap()) {
+            // Only at the first real document, not on later browser navigation or reconnect.
+            // Prune the internal probe (including retries) and any pre-bootstrap cache miss.
+            view.clearHistory()
+            bootstrapHistoryPending = view.copyBackForwardList().currentIndex > 0
+        }
+    }
+
+    private fun WebHistoryItem?.isBootstrap() = this != null && (url == probe || originalUrl == probe)
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         if (url == null || !WebOriginPolicy.allows(base, url) || mode == Mode.AUTH_PROBE && url != probe) {
