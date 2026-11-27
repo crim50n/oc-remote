@@ -176,6 +176,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -528,6 +529,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -535,6 +537,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -574,6 +577,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -886,6 +890,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -2078,17 +2083,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/de:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -2266,6 +2300,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -2618,6 +2653,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -2625,6 +2661,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -2664,6 +2701,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -2976,6 +3014,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -4168,17 +4207,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/es:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -4356,6 +4424,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -4708,6 +4777,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -4715,6 +4785,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -4754,6 +4825,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -5066,6 +5138,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -6258,17 +6331,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/fr:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -6446,6 +6548,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -6798,6 +6901,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -6805,6 +6909,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -6844,6 +6949,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -7156,6 +7262,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -8348,17 +8455,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/id:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -8536,6 +8672,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -8888,6 +9025,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -8895,6 +9033,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -8934,6 +9073,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -9246,6 +9386,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -10438,17 +10579,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/it:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -10626,6 +10796,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -10978,6 +11149,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -10985,6 +11157,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -11024,6 +11197,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -11336,6 +11510,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -12528,17 +12703,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/ja:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -12716,6 +12920,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -13068,6 +13273,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -13075,6 +13281,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -13114,6 +13321,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -13426,6 +13634,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -14618,17 +14827,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/ko:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -14806,6 +15044,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -15158,6 +15397,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -15165,6 +15405,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -15204,6 +15445,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -15516,6 +15758,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -16708,17 +16951,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/pl:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -16896,6 +17168,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -17248,6 +17521,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -17255,6 +17529,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -17294,6 +17569,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -17606,6 +17882,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -18798,17 +19075,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/pt-BR:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -18986,6 +19292,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -19338,6 +19645,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -19345,6 +19653,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -19384,6 +19693,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -19696,6 +20006,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -20888,17 +21199,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/ru:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -21076,6 +21416,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -21428,6 +21769,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -21435,6 +21777,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -21474,6 +21817,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -21786,6 +22130,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -22978,17 +23323,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/tr:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -23166,6 +23540,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -23518,6 +23893,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -23525,6 +23901,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -23564,6 +23941,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -23876,6 +24254,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -25068,17 +25447,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/uk:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -25256,6 +25664,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -25608,6 +26017,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -25615,6 +26025,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -25654,6 +26065,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -25966,6 +26378,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -27158,17 +27571,46 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372
     OC Remote Android/zh-CN:
         about_check_updates: e0f4e37a8bf1ce2f620e1de4dbbeed71
@@ -27346,6 +27788,7 @@ checksums:
         chat_hint_help: 94022a3c3a5487cd90fb1dfd32bdcbde
         chat_hint_refactor: a1aa772cb0139fbe6d35f9aeba7e2ed7
         chat_hint_tests: 5851ac91bb39fceb32400a482b9fe98a
+        chat_history_loading: f7af2688c044830f035ce0676b069558
         chat_image: f8741e2648db95a64af84430b251de54
         chat_image_save_failed: 02ec31a620ab5f2538ee4cec7ff31da5
         chat_image_saved: 31f4926f8381e889a84a021ec54f990c
@@ -27698,6 +28141,7 @@ checksums:
         generation_attach_file: 62aad6b2f090d0e07d85f0325fad85c3
         generation_attachment_limits: f2c29d6812a2097f71aab530f25fceed
         generation_boolean: ee359fdd93b21836e91bdd76f7b2efdb
+        generation_cancelled: ffbcb06cc7fdc43102124e5144608848
         generation_catalog_empty: fa72ab0f705fdb5c297af87eb96d1611
         generation_catalog_scope: 6269445a353cd128f6e6ed01d8fbcb25
         generation_catalog_suggestions: 62b8bf25bafd1fb384a79a21b7d477aa
@@ -27705,6 +28149,7 @@ checksums:
         generation_choice_value: a29d5842a066a7fdd15ee775d64b3a7b
         generation_chosen: 59685f82be388ad2146d89c156eff47b
         generation_clear_result: 37a10bc2abdc0d0ac3d93e0a22f52c92
+        generation_completed: b166057ed68b94f2c43f6af3d746bc1d
         generation_confidence: 85a3c06ee85b23f774eeaab4e2734e08
         generation_context: 22753c2ba5b0b9e97bac1387008002fc
         generation_context_hint: 0c119e254bef01d716175de07425be1e
@@ -27744,6 +28189,7 @@ checksums:
         generation_resolution: 2c8b9ae71048ac8b946720929e0279c9
         generation_result: d9b089c5502fb0031ba3104f39c995c6
         generation_run: 5d379e4cf541119a3ef3f94a0100cdcf
+        generation_running: cbe5dc4e800599c215203fb962da4dc0
         generation_save: 5dacba205a73c6b96c943d579c80b428
         generation_saved: e807996f5d3ec40a6485f96e72b51eb0
         generation_scope_hint: 2ca46887f28b03bcdabec6d6b7f446a2
@@ -28056,6 +28502,7 @@ checksums:
         local_runtime_wait_hint: 532bab459526b67ac15b925d788e81fc
         local_runtime_working: 516550829a2248de43be4fec07982fb0
         mcp_auth_web_required: 196dafe57cd1488089de165bab98bd0b
+        mcp_command_running: 39848c828df3e1cf2819432c889761fa
         mcp_oauth_code: d6fd8304a3a4a4e93731122447adc03e
         mcp_oauth_complete: cd0b3ce7cf3acf71c7eb9b18de81e6b7
         mcp_oauth_error: fbe2aef14ff776aaaecd53a2aaad5f9f
@@ -29248,15 +29695,44 @@ checksums:
         workspace_upload_overwrite: 8dd5a3e22eb300fe896785d6fd2008fa
         workspace_view_mode: 3c049abbddb0f43d9cf398a1150723a2
         workspace_word_wrap: 7124421b6bf36a9ac36307edb2c06b03
+        worktree_action_failed: 66620cd41a3f08998e538d179ed5ab16
         worktree_branch: fbe69d3d2c59d6c6a3e0ab8758fe3612
         worktree_choose_project: 9f53a794175f3dd5cb7bbdc6a1123014
         worktree_create: 45476141b14bf8f9f3b6d6d33e6493d9
+        worktree_created: 4f75b0a308b91bee85ec6395fe364551
+        worktree_creating: a3678a980229d1c7e6b33f1836fc842f
+        worktree_current: d225b5ea2a50bde80deb9f5f8aa8ad64
         worktree_from: 14cc0cf21dab7bf736682b9006d50a2b
+        worktree_initialize_repository: 48d739d48fcfc2f2c09ef57e5ffd09c2
+        worktree_initializing: 1658249941fe508974542aad5914b615
+        worktree_load_failed: 9e91e400d31b788bb502e5f8d723f597
+        worktree_loading: c0198be13057e5e17e8c3999bb29c4f0
+        worktree_move_source: cb23f5583e8a5726a9391d2e8caab67a
+        worktree_move_source_unknown: 8e3c4f39f37d42c70ab22ae43fc9bc23
+        worktree_move_title: 20f8bf1ea1354d864f8b559d25dc4aa8
+        worktree_move_unavailable: 59f926644c1d6ba5147484242d171d30
+        worktree_move_verification_failed: 1d4781ad7be7b20ca6d5235fb5d82ede
+        worktree_moving: a99d58e572c15e418360b2ba55f92174
         worktree_name: dbe484977d0aa72d8093c3d53583a283
+        worktree_no_move_destination: 9e6b34f832f74f31b7b4d4a16ed8d6a5
         worktree_no_projects: ba2c1df5955895b3e48752099a498c7a
         worktree_parent: b1fa18d2ff4a7254b23adccc26ccfd8e
+        worktree_project_actions: 4d1b91d18483602fbbc075bfc3a6ae23
+        worktree_project_saved: b095bb1a8503762b24aad33a6b4d0f9f
+        worktree_refreshing: a279e9861b6547c0c0f601ed9f64bb5c
+        worktree_remove_confirm_v1: 9d1ee13fb831884075195eb233eaa00a
+        worktree_remove_confirm_v2: 49956e883b1b4011863fd9ea0f612650
         worktree_remove_description: 80576f9e76b9da3873f6036769eae371
+        worktree_removed: c04cfb1f4b3f6c95235f2659bb579199
+        worktree_removing: ac0b1ee8837b34ca2d7c4cac5b0aeaa3
+        worktree_repository_initialized: b79c1c3a680e0fd07ee04f9339711943
         worktree_reset: d875f19f311fc29210c00f18ba02d63c
         worktree_reset_confirm: 5714cc44e7017bd4c14479731a0d94eb
+        worktree_reset_done: c253fe008265a7c6d7b36dff0a47453e
+        worktree_resetting: ed1b8ebc556277b3cfd88f218d4fc4d5
+        worktree_resolving_project: 762d78bddbe9565fd2eba7712c5060c5
         worktree_root: fa2567884b58df69ed6b3dcc9afeba23
+        worktree_row_actions: 552b2b6066ab87412e6b08910b8550d0
+        worktree_saving_project: a7ce372790f98e92de21ebaef9384f65
+        worktree_verifying_move: aa745c6461ef1dc3ef971e50574bf7c5
         worktrees_title: 090d90af086c00a5173a29ee7f143372

@@ -50,10 +50,11 @@ internal fun LoadingIndicator(modifier: Modifier = Modifier,
 /** Connection negotiation: two endpoints and a travelling signal, shared by server/MCP/PTY. */
 @Composable
 internal fun ConnectionIndicator(modifier: Modifier = Modifier,
-    color: Color = baseThemeColors().primary, strokeWidth: Dp = 2.dp) {
+    color: Color = baseThemeColors().primary, strokeWidth: Dp = 2.dp, announceProgress: Boolean = true) {
     var visible by remember { mutableStateOf(false) }
     val phase = rememberActivityPhase(visible, 2200)
-    Canvas(modifier.size(20.dp).progressSemantics().testTag("connectionIndicator")
+    val progress = if (announceProgress) Modifier.progressSemantics().testTag("connectionIndicator") else Modifier
+    Canvas(modifier.size(20.dp).then(progress)
         .onGloballyPositioned { visible = it.isAttached && !it.boundsInWindow().isEmpty }) {
         val unit = size.minDimension
         val stroke = strokeWidth.toPx().coerceAtMost(unit * 0.10f)
@@ -75,10 +76,11 @@ internal fun ConnectionIndicator(modifier: Modifier = Modifier,
 /** Indeterminate reading/saving: a restrained light sweep. Measured progress uses its real value. */
 @Composable
 internal fun LoadingLine(modifier: Modifier = Modifier, color: Color = baseThemeColors().primary,
-    trackColor: Color = color.copy(alpha = 0.10f)) {
+    trackColor: Color = color.copy(alpha = 0.10f), announceProgress: Boolean = true) {
     var visible by remember { mutableStateOf(false) }
     val phase = rememberActivityPhase(visible, 2400)
-    Canvas(modifier.fillMaxWidth().height(3.dp).clipToBounds().progressSemantics().testTag("loadingLine")
+    val progress = if (announceProgress) Modifier.progressSemantics().testTag("loadingLine") else Modifier
+    Canvas(modifier.fillMaxWidth().height(3.dp).clipToBounds().then(progress)
         .onGloballyPositioned { visible = it.isAttached && !it.boundsInWindow().isEmpty }) {
         val h = size.height
         val end = ((phase.value / (2f * PI.toFloat())) * 1.6f - 0.3f) * size.width

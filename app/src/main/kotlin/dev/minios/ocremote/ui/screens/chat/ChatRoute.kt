@@ -83,6 +83,7 @@ internal fun ChatRoute(
     key(viewModel.serverId, viewModel.sessionId) {
         val conversation by viewModel.uiState.collectAsState()
         val historyLoaded by viewModel.historyLoaded.collectAsState()
+        val historyError by viewModel.historyError.collectAsState()
         val draftUris by viewModel.draftAttachmentUris.collectAsState()
         val optimization = ChatImageOptimization(
             viewModel.compressImageAttachments.collectAsState().value,
@@ -116,8 +117,8 @@ internal fun ChatRoute(
                 SessionNotificationCoordinator.deactivate(viewModel.serverId, viewModel.sessionId)
             }
         }
-        LaunchedEffect(conversation.error) {
-            val error = conversation.error
+        LaunchedEffect(conversation.error, historyError) {
+            val error = historyError ?: conversation.error
             if (error != null && conversation.messages.isNotEmpty()) snackbar.showSnackbar(error, duration = SnackbarDuration.Short)
         }
         LaunchedEffect(conversation.sessionTitle) {
@@ -126,12 +127,12 @@ internal fun ChatRoute(
         if (readTracking != null) {
             LaunchedEffect(
                 readTracking.isForeground(), readTracking.currentEntryId(), historyLoaded,
-                conversation.sessionLoaded, conversation.isLoading, conversation.error, readTracking.session.time,
+                conversation.sessionLoaded, conversation.isLoading, conversation.error, historyError, readTracking.session.time,
                 isServerConnected,
             ) {
                 if (readTracking.isForeground() && readTracking.isCurrentEntry() &&
                     isServerConnected && historyLoaded && conversation.sessionLoaded &&
-                    !conversation.isLoading && conversation.error == null
+                    !conversation.isLoading && conversation.error == null && historyError == null
                 ) {
                     withFrameNanos { }
                     if (readTracking.isForeground() && readTracking.isCurrentEntry()) readTracking.markRead(readTracking.session)
@@ -182,6 +183,7 @@ internal fun ChatRoute(
         val state = ChatPresentationState(
             conversation = conversation,
             historyLoaded = historyLoaded,
+            historyError = historyError,
             sessionId = viewModel.sessionId,
             workspaceKey = viewModel.workspaceKey,
             serverName = viewModel.serverName,

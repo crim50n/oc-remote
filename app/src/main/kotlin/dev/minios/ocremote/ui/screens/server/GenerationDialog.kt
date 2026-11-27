@@ -15,6 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -27,10 +30,12 @@ import dev.minios.ocremote.data.api.GenerationExport
 import dev.minios.ocremote.data.api.GenerationUsage
 import dev.minios.ocremote.domain.model.FeatureAvailability
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
+import dev.minios.ocremote.ui.components.ActivityIndicatorLine
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 import dev.minios.ocremote.ui.components.isAmoledTheme
+import dev.minios.ocremote.ui.components.LoadingLine
 import kotlinx.serialization.json.JsonObject
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -200,7 +205,7 @@ internal fun GenerationDialog(state: GenerationUiState, controller: GenerationCo
                 }
                 item { AppSecondaryButton(controller::addQuestion, enabled = !state.busy && state.questions.size < 32) { Text(stringResource(R.string.generation_add_question)) } }
             }
-            item {
+            item(key = "generation-actions") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppPrimaryButton(controller::generate, enabled = connected && !state.busy &&
                         (state.mode == GenerationMode.CONTEXT || state.modelSource != GenerationModelSource.CATALOG ||
@@ -209,16 +214,24 @@ internal fun GenerationDialog(state: GenerationUiState, controller: GenerationCo
                     }
                     if (state.busy || state.exporting) AppSecondaryButton(controller::cancel) { Text(stringResource(R.string.cancel)) }
                 }
-                if (state.busy) dev.minios.ocremote.ui.components.ActivityIndicatorLine()
-                else if (state.exporting) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                if (state.invalidInput) Text(stringResource(R.string.generation_invalid), color = MaterialTheme.colorScheme.error)
-                if (state.error) {
-                    if (state.availability == FeatureAvailability.UNKNOWN) Text(stringResource(R.string.generation_error), color = MaterialTheme.colorScheme.error)
-                    else ApiFeatureMessage(state.availability)
-                    state.errorKind?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (state.runStatus == GenerationRunStatus.RUNNING) ActivityIndicatorLine()
+                else if (state.busy || state.exporting) LoadingLine()
+                Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                    when (state.runStatus) {
+                        GenerationRunStatus.RUNNING -> Text(stringResource(R.string.generation_running))
+                        GenerationRunStatus.COMPLETED -> Text(stringResource(R.string.generation_completed))
+                        GenerationRunStatus.STOPPED -> Text(stringResource(R.string.generation_cancelled))
+                        null -> Unit
+                    }
+                    if (state.invalidInput) Text(stringResource(R.string.generation_invalid), color = MaterialTheme.colorScheme.error)
+                    if (state.error) {
+                        if (state.availability == FeatureAvailability.UNKNOWN) Text(stringResource(R.string.generation_error), color = MaterialTheme.colorScheme.error)
+                        else ApiFeatureMessage(state.availability)
+                        state.errorKind?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (localError) Text(stringResource(R.string.generation_error), color = MaterialTheme.colorScheme.error)
+                    if (state.saved) Text(stringResource(R.string.generation_saved))
                 }
-                if (localError) Text(stringResource(R.string.generation_error), color = MaterialTheme.colorScheme.error)
-                if (state.saved) Text(stringResource(R.string.generation_saved))
             }
             if (state.mode in setOf(GenerationMode.TEXT, GenerationMode.CONTEXT)) state.text?.let { result ->
                 item {

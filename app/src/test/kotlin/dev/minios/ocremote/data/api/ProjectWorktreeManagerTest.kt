@@ -8,9 +8,14 @@ import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.domain.model.Project
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.WorkspaceWorktree
+import dev.minios.ocremote.domain.model.sameWorktreeDirectory
 import dev.minios.ocremote.ui.screens.sessions.WorktreeManager
 import dev.minios.ocremote.ui.screens.sessions.WorktreeUiState
 import dev.minios.ocremote.ui.screens.sessions.WorktreeFormDraft
+import dev.minios.ocremote.ui.screens.sessions.WorktreeAction
+import dev.minios.ocremote.ui.screens.sessions.WorktreeMoveOutcome
+import dev.minios.ocremote.ui.screens.sessions.WorktreeOperation
+import dev.minios.ocremote.ui.screens.sessions.WorktreeRead
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.*
@@ -30,6 +35,7 @@ class ProjectWorktreeManagerTest {
 
     private suspend fun withManager(
         v2: Boolean = true,
+        onMoved: (Session) -> Unit = {},
         handler: suspend (HttpRequestData) -> FixtureResponse,
         block: suspend (WorktreeManager, FixtureEngine, List<Pair<Project, Project>>) -> Unit,
     ) {
@@ -51,7 +57,9 @@ class ProjectWorktreeManagerTest {
         fixtureClient(engine, json).use { client ->
             val api = OpenCodeApi(client, json, SettingsRepository(store, json, context), MessageImageCache(context))
             val updates = mutableListOf<Pair<Project, Project>>()
-            val manager = WorktreeManager(scope, api, conn, { true }, onProjectUpdated = { previous, next -> updates += previous to next }, canEditCanonical = { true })
+            val manager = WorktreeManager(scope, api, conn, { true },
+                onProjectUpdated = { previous, next -> updates += previous to next },
+                canEditCanonical = { true }, onMoved = onMoved)
             try { block(manager, engine, updates) }
             finally { scope.cancel(); ServerProtocolRegistry.clear() }
         }
@@ -644,6 +652,231 @@ class ProjectWorktreeManagerTest {
             manager.idle()
             assertEquals(beforeSave, engine.requests.size)
             assertEquals(opened.projectEditRevision, manager.state.value.projectEditRevision)
+        }
+    }
+
+    @Test fun failedFirstCatalogIsNotEmptyAndRetryFinishesWithRealEmptyResult() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        var failCatalog = true
+        withManager(handler = { request ->
+            assertEquals("/api/project", request.url.encodedPath)
+            if (failCatalog) {
+                started.complete(Unit)
+                finish.await()
+                FixtureResponse("{}", 500)
+            } else {
+                FixtureResponse("[]")
+            }
+        }) { manager, engine, _ ->
+            manager.open()
+            withTimeout(5_000) { started.await() }
+            assertEquals(WorktreeRead.LOAD, manager.state.value.read)
+            assertFalse(manager.state.value.entriesLoaded)
+            finish.complete(Unit)
+            val failed = manager.idle()
+            assertNotNull(failed.readError)
+            assertFalse(failed.catalogLoaded)
+            assertFalse(failed.entriesLoaded)
+            failCatalog = false
+
+            manager.refresh()
+            val empty = manager.idle()
+            assertTrue(empty.v2)
+            assertTrue(empty.catalogLoaded)
+            assertTrue(empty.entriesLoaded)
+            assertTrue(empty.projects.isEmpty())
+            assertNull(empty.readError)
+            assertTrue(engine.requests.all { it.method == HttpMethod.Get })
+        }
+    }
+
+    @Test fun listFailureAfterSuccessfulDiscoveryRetriesOnlyTheRead() = runBlocking {
+        var discovered = false
+        var failList = true
+        withManager(handler = { request ->
+            when (request.url.encodedPath) {
+                "/api/project" -> FixtureResponse("[$original]")
+                "/api/worktree/refresh" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertEquals(buildJsonObject { put("projectID", "p") }, request.jsonBody(json))
+                    discovered = true
+                    FixtureResponse("", 204)
+                }
+                "/api/worktree" -> if (discovered && failList) FixtureResponse("{}", 500)
+                    else FixtureResponse("""[{"directory":"/sandbox"}]""")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }) { manager, engine, _ ->
+            manager.open()
+            val before = manager.idle()
+            manager.refresh(discover = true)
+            val failed = manager.idle()
+            assertNotNull(failed.readError)
+            assertTrue(failed.entriesLoaded)
+            assertEquals(before.worktrees, failed.worktrees)
+            failList = false
+            manager.retryRead()
+            assertNull(manager.idle().readError)
+            assertEquals(1, engine.requests.count { it.method == HttpMethod.Post })
+        }
+    }
+
+    @Test fun retryRepeatsFailedDiscoveryAndPreservesProjectSelectionForUnknownSourceProject() = runBlocking {
+        var attempts = 0
+        withManager(handler = { request ->
+            when (request.url.encodedPath) {
+                "/api/project" -> FixtureResponse("[$original]")
+                "/api/worktree" -> FixtureResponse("""[{"directory":"/target"}]""")
+                "/api/worktree/refresh" -> if (++attempts == 1) FixtureResponse("{}", 500) else FixtureResponse("", 204)
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }) { manager, _, _ ->
+            manager.open()
+            manager.idle()
+            manager.refresh(discover = true)
+            assertEquals(WorktreeRead.DISCOVER, manager.idle().failedRead)
+            manager.retryRead()
+            assertNull(manager.idle().readError)
+            assertEquals(2, attempts)
+            manager.open(Session(id = "s", projectId = "", directory = "/old", time = Session.Time(1, 1)))
+            val initial = manager.idle()
+            manager.select(checkNotNull(initial.project))
+            assertEquals(initial.projects, manager.idle().projects)
+        }
+    }
+
+    @Test fun directoryComparisonKeepsLiteralPosixBackslashesAndWindowsAliases() {
+        assertFalse(sameWorktreeDirectory("/repo/a\\b", "/repo/a/b"))
+        assertTrue(sameWorktreeDirectory("C:\\Repo\\Work", "c:/repo/work/"))
+        assertTrue(sameWorktreeDirectory("\\\\server\\Share\\Work", "//SERVER/share/work"))
+    }
+
+    @Test fun createStatusKeepsTheTargetAndOnlyAcknowledgementHighlightsTheReturnedDirectory() = runBlocking {
+        var rejectCreate = true
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        withManager(handler = { request ->
+            when {
+                request.url.encodedPath == "/api/project" -> FixtureResponse("[$original]")
+                request.url.encodedPath == "/api/worktree" && request.method == HttpMethod.Get ->
+                    FixtureResponse("""[{"directory":"/existing"}]""")
+                request.url.encodedPath == "/api/worktree" && request.method == HttpMethod.Post -> {
+                    assertEquals(buildJsonObject { put("projectID", "p") }, request.jsonBody(json))
+                    if (rejectCreate) {
+                        started.complete(Unit)
+                        finish.await()
+                        FixtureResponse("""{"message":"Fixture creation rejected"}""", 400)
+                    } else {
+                        FixtureResponse("""{"directory":"/created","name":"Generated"}""")
+                    }
+                }
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }) { manager, engine, _ ->
+            manager.open(); manager.idle()
+            manager.create("")
+            withTimeout(5_000) { started.await() }
+            val create = WorktreeOperation(WorktreeAction.CREATE, "/old")
+            assertEquals(create, manager.state.value.operation)
+            assertNull(manager.state.value.createdDirectory)
+            manager.create("") // Coalesced while the first request is in flight.
+            finish.complete(Unit)
+            val failed = manager.idle()
+            assertEquals(create, failed.operationFailure?.operation)
+            assertNull(failed.completedOperation)
+            assertNull(failed.createdDirectory)
+            assertEquals(0, failed.creationRevision)
+            rejectCreate = false
+            manager.create("")
+            val created = manager.idle()
+            assertNull(created.operationFailure)
+            assertEquals("/created", created.createdDirectory)
+            assertEquals(create.copy(directory = "/created"), created.completedOperation)
+            assertEquals(1, created.creationRevision)
+            assertEquals(listOf("/old", "/created", "/existing"), created.entries.map { it.directory })
+            assertEquals(2, engine.requests.count { it.method == HttpMethod.Post })
+            assertTrue(engine.requests.none { it.url.encodedPath.contains("session") })
+        }
+    }
+
+    @Test fun v2ShowsRequestedDestinationAndDoesNotVerifyOrResubmitIt() = runBlocking {
+        val moved = mutableListOf<Session>()
+        val session = Session(id = "s", projectId = "p", directory = "/old", time = Session.Time(1, 1))
+        withManager(onMoved = { moved += it }, handler = { request ->
+            when (request.url.encodedPath) {
+                "/api/project" -> FixtureResponse("[$original]")
+                "/api/worktree" -> FixtureResponse("""[{"directory":"/target"}]""")
+                "/api/session/s/move" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertEquals(buildJsonObject { put("directory", "/target"); put("delivery", "queue") },
+                        request.jsonBody(json))
+                    FixtureResponse("", 204)
+                }
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }) { manager, engine, _ ->
+            manager.open(session); manager.idle()
+            manager.move("/target")
+            val requested = manager.idle()
+            assertEquals(WorktreeMoveOutcome.REQUESTED, requested.moveOutcome)
+            assertEquals("/old", requested.currentDirectory)
+            assertEquals("/target", requested.completedOperation?.directory)
+            assertTrue(moved.isEmpty())
+            manager.move("/target")
+            manager.close(); manager.open(); manager.idle()
+            manager.close(); manager.open(session); manager.idle()
+            manager.move("/target"); manager.idle()
+            assertEquals(WorktreeMoveOutcome.REQUESTED, manager.state.value.moveOutcome)
+            assertEquals(1, engine.requests.count { it.url.encodedPath.contains("session") })
+        }
+    }
+
+    @Test fun v1AcknowledgementWithoutVerifiedLocationRetriesTheGetNotTheMove() = runBlocking {
+        val moved = mutableListOf<Session>()
+        var confirmed = false
+        val session = Session(id = "s", projectId = "p", directory = "/old", time = Session.Time(1, 1))
+        withManager(false, onMoved = { moved += it }, handler = { request ->
+            when (request.url.encodedPath) {
+                "/project" -> FixtureResponse("""[{"id":"p","worktree":"/old"}]""")
+                "/experimental/worktree" -> FixtureResponse("""["/target"]""")
+                "/experimental/control-plane/move-session" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertEquals(buildJsonObject {
+                        put("sessionID", "s")
+                        putJsonObject("destination") { put("directory", "/target") }
+                        put("moveChanges", true)
+                    }, request.jsonBody(json))
+                    FixtureResponse("", 204)
+                }
+                "/session/s" -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    assertEquals("/target", request.headers["x-opencode-directory"])
+                    FixtureResponse(json.encodeToString(Session.serializer(),
+                        session.copy(directory = if (confirmed) "/target" else "/old")))
+                }
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }) { manager, engine, _ ->
+            manager.open(session); manager.idle()
+            manager.move("/old/"); manager.idle()
+            manager.move("/target", moveChanges = true)
+            val waiting = manager.idle()
+            assertNotNull(waiting.readError)
+            assertNull(waiting.moveOutcome)
+            assertEquals("/target", waiting.moveVerificationDirectory)
+            assertTrue(moved.isEmpty())
+            manager.move("/target"); manager.idle()
+            confirmed = true
+            manager.close(); manager.open(); manager.idle()
+            manager.close(); manager.open(session)
+            val verified = manager.idle()
+            assertEquals(WorktreeMoveOutcome.CONFIRMED, verified.moveOutcome)
+            assertFalse(verified.moveQueued)
+            assertEquals("/target", verified.currentDirectory)
+            assertEquals("/target", moved.single().directory)
+            assertEquals(1, engine.requests.count { it.method == HttpMethod.Post })
+            assertEquals(2, engine.requests.count { it.url.encodedPath == "/session/s" })
         }
     }
 }

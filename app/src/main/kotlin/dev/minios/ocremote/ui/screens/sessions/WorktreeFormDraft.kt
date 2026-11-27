@@ -45,6 +45,11 @@ internal data class WorktreeFormDraft(
     val from: String = "",
     val parent: String = "",
 ) {
+    fun clearCreation() = copy(name = "", branch = "", from = "", parent = "")
+
+    fun savedValues(): List<Any> = listOf(selectionRevision, editRevision) + baseline.savedValues() +
+        metadata.savedValues() + listOf(name, branch, from, parent)
+
     fun reconcile(state: WorktreeUiState): WorktreeFormDraft {
         if (selectionRevision != state.projectSelectionRevision) return from(state)
         val project = state.project ?: return this
@@ -57,10 +62,77 @@ internal data class WorktreeFormDraft(
     }
 
     companion object {
+        const val SAVED_SIZE = 16
+
         fun from(state: WorktreeUiState) = WorktreeFormDraft(
             selectionRevision = state.projectSelectionRevision,
             editRevision = state.projectEditRevision,
             baseline = ProjectMetadataFields.from(state.project),
+        )
+
+        fun restore(values: List<Any>): WorktreeFormDraft {
+            val strings = values.drop(2).map { it as String }
+            return WorktreeFormDraft(
+                values[0] as Int, values[1] as Int,
+                ProjectMetadataFields.restore(strings.take(5)), ProjectMetadataFields.restore(strings.drop(5).take(5)),
+                strings[10], strings[11], strings[12], strings[13],
+            )
+        }
+    }
+}
+
+/** Retains drafts by project, not by display name, and follows authoritative identity migration. */
+internal data class WorktreeDraftBook(
+    val drafts: Map<String, WorktreeFormDraft> = emptyMap(),
+    val projectId: String? = null,
+    val openRevision: Int = -1,
+    val selectionRevision: Int = -1,
+    val creationRevision: Int = 0,
+    val draftId: String? = projectId,
+) {
+    val active: WorktreeFormDraft? get() = drafts[draftId]
+
+    fun edit(draft: WorktreeFormDraft): WorktreeDraftBook =
+        draftId?.let { copy(drafts = drafts + (it to draft)) } ?: this
+
+    fun reconcile(state: WorktreeUiState): WorktreeDraftBook {
+        if (state.movingSession != null) return this
+        val id = state.project?.id ?: return this
+        val sameSelection = openRevision == state.openRevision && selectionRevision == state.projectSelectionRevision
+        val migrated = sameSelection && projectId != null && projectId != id && state.previousProjectIdentity == projectId
+        val continued = sameSelection && (projectId == id || migrated)
+        // A markerless directory can resolve to an already-known project; don't replace its
+        // separately saved draft while the current directory's draft follows the migration.
+        val activeId = when {
+            migrated && id in drafts -> draftId ?: id
+            continued && !migrated -> draftId ?: id
+            else -> id
+        }
+        var draft = if (continued) active else drafts[id]?.copy(
+            selectionRevision = state.projectSelectionRevision,
+            editRevision = state.projectEditRevision,
+        )
+        draft = draft?.reconcile(state) ?: WorktreeFormDraft.from(state)
+        if (continued && creationRevision != state.creationRevision) draft = draft.clearCreation()
+        val retained = if (migrated && activeId != draftId) drafts - requireNotNull(draftId) else drafts
+        return WorktreeDraftBook(
+            retained + (activeId to draft), id, state.openRevision, state.projectSelectionRevision,
+            state.creationRevision, activeId,
+        )
+    }
+
+    fun savedValues(): List<Any> =
+        listOf(projectId != null, projectId.orEmpty(), openRevision, selectionRevision, creationRevision,
+            draftId != null, draftId.orEmpty()) +
+            drafts.flatMap { (id, draft) -> listOf(id) + draft.savedValues() }
+
+    companion object {
+        fun restore(values: List<Any>): WorktreeDraftBook = WorktreeDraftBook(
+            values.drop(7).chunked(1 + WorktreeFormDraft.SAVED_SIZE)
+                .associate { (it.first() as String) to WorktreeFormDraft.restore(it.drop(1)) },
+            (values[1] as String).takeIf { values[0] as Boolean },
+            values[2] as Int, values[3] as Int, values[4] as Int,
+            (values[6] as String).takeIf { values[5] as Boolean },
         )
     }
 }

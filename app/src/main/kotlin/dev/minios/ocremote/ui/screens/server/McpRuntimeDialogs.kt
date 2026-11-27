@@ -41,7 +41,7 @@ internal fun McpRuntimeDialog(state: ServerMcpUiState, connected: Boolean, onDis
         },
     ) {
         ServerSettingNote(stringResource(R.string.mcp_runtime_description))
-        if (state.loadingName != null) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
+        if (connected) state.loadingName?.let { McpCommandStatus(it) }
         if (state.runtimeInvalid) Text(stringResource(R.string.mcp_runtime_invalid), color = MaterialTheme.colorScheme.error)
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         dev.minios.ocremote.ui.components.HardwareSubmitTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = enabled,

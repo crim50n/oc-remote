@@ -672,7 +672,7 @@ fun SessionListScreen(
         }
     }
 
-    if (worktreeState.visible) WorktreeDialog(worktreeState, isServerConnected,
+    WorktreeDialog(worktreeState, isServerConnected,
         onDismiss = viewModel.worktrees::close, onProject = viewModel.worktrees::select,
         onRefresh = { viewModel.worktrees.refresh(discover = worktreeState.v2) },
         onCreate = viewModel.worktrees::create, onRemove = viewModel.worktrees::remove, onReset = viewModel.worktrees::reset,
@@ -684,7 +684,11 @@ fun SessionListScreen(
         onUpdateCanonicalProject = viewModel.worktrees::updateProject,
         onInitializeVcs = viewModel.worktrees::initializeVcs,
         additionalFeatures = additionalApiFeatures,
-        onBeginProjectEdit = viewModel.worktrees::beginProjectEdit)
+        onBeginProjectEdit = viewModel.worktrees::beginProjectEdit,
+        onRetryRead = viewModel.worktrees::retryRead,
+        connecting = isServerConnecting,
+        onConnect = onConnectServer,
+    )
 
 
     archiveCandidate?.let { session ->

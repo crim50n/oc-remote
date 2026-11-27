@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -105,6 +106,7 @@ import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.SseClient
 import dev.minios.ocremote.data.api.V2Protocol
 import dev.minios.ocremote.data.repository.Draft
+import dev.minios.ocremote.data.repository.ChatViewSnapshot
 import dev.minios.ocremote.data.repository.DraftRepository
 import dev.minios.ocremote.data.repository.PendingPromptRepository
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
@@ -1057,6 +1059,208 @@ class NativeChatPathRegressionTest {
     }
 
     @Test
+    fun coldChatSwitchRestoreAndReconnectKeepsAnchorAndUsesOnlyCurrentWebCallback() {
+        val anchor = ChatViewSnapshot(itemKey = "u_msg_timeline_4", offset = 13, following = false)
+        val primary = Fixture(initialDraft = "", seedCachedSession = false, initialView = anchor)
+        val other = Fixture(initialDraft = "Draft in other profile")
+        val selected = mutableStateOf<Fixture?>(primary)
+        val callbackRevision = mutableStateOf(0)
+        val callbacks = CopyOnWriteArrayList<Triple<String, Int, String>>()
+        val skeleton = compose.onNodeWithTag("chat-history-skeleton")
+        val refresh = compose.onNodeWithTag("chat-history-refresh")
+        val offline = compose.onNodeWithText(label(R.string.chat_server_disconnected))
+        val connect = compose.onNodeWithText(label(R.string.connect))
+        val loading = compose.onNodeWithText(label(R.string.chat_history_loading))
+        val anchorText = compose.onNodeWithText("Timeline checkpoint 4")
+
+        fun scrollPosition(): Float = compose.onNodeWithTag("chat-history-list")
+            .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+        fun verifyWebCallback(fixture: Fixture, revision: Int) {
+            val count = callbacks.size
+            val path = checkNotNull(fixture.vm.currentSessionCopyState().webLink).path
+            compose.onNodeWithContentDescription(label(R.string.more_options)).performClick()
+            compose.onNodeWithText(label(R.string.menu_open_in_web)).performScrollTo().performClick()
+            val inApp = compose.onNodeWithText(label(R.string.web_opening_in_app)).assertIsDisplayed()
+            assertEquals("Opening the chooser must not navigate", count, callbacks.size)
+            // Change the captured callback after the controller and chooser have both been created.
+            compose.runOnIdle { callbackRevision.value = revision }
+            inApp.performClick()
+            compose.waitUntil(TIMEOUT_MS) { callbacks.size >= count + 1 }
+            assertEquals(listOf(Triple(fixture.server.id, revision, path)), callbacks.drop(count))
+        }
+
+        try {
+            primary.peer.seedTimeline(24)
+            primary.start()
+            other.start()
+            configureComposerActivity()
+            compose.setContent {
+                OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                    selected.value?.let { fixture ->
+                        val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                        val connecting by fixture.connections.connectingServerIds.collectAsState()
+                        val revision = callbackRevision.value
+                        ChatRoute(
+                            onNavigateBack = {},
+                            isServerConnected = fixture.server.id in connected,
+                            isServerConnecting = fixture.server.id in connecting,
+                            onConnectServer = fixture::connectSse,
+                            onOpenInWebView = { path -> callbacks += Triple(fixture.server.id, revision, path) },
+                            viewModel = fixture.vm,
+                        )
+                    }
+                }
+            }
+
+            offline.assertIsDisplayed()
+            skeleton.assertDoesNotExist()
+            compose.onNodeWithText(label(R.string.chat_empty)).assertDoesNotExist()
+            assertTrue(primary.peer.requests.isEmpty())
+            primary.peer.holdNextSseOpen().use { sse ->
+                primary.peer.holdNextSession().use { metadata ->
+                    primary.peer.holdNextHistory().use { history ->
+                        connect.performClick()
+                        assertTrue("Expected SSE handshake before headers", sse.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                        compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1)
+                        skeleton.assertIsDisplayed()
+                        loading.assertDoesNotExist()
+                        refresh.assertDoesNotExist()
+                        connect.assertDoesNotExist()
+                        sse.close()
+                        assertTrue("Expected held metadata read", metadata.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                        loading.assertIsDisplayed()
+                        skeleton.assertIsDisplayed()
+                        offline.assertDoesNotExist()
+                        refresh.assertDoesNotExist()
+                        assertEquals("Metadata must precede history", 0, primary.historyReads())
+                        captureUi("followup-chat-cold-skeleton.png", "captureFollowupUi")
+                        metadata.close()
+                        assertTrue("Expected held first history page", history.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                        loading.assertIsDisplayed()
+                        compose.onNodeWithText(label(R.string.chat_empty)).assertDoesNotExist()
+                    }
+                }
+            }
+            primary.awaitReady()
+            awaitDisplayedText("Timeline checkpoint 4")
+            skeleton.assertDoesNotExist()
+            compose.waitUntil(TIMEOUT_MS) { scrollPosition().toInt() == 5 }
+            val position = scrollPosition()
+            verifyWebCallback(primary, revision = 1)
+
+            compose.runOnIdle { selected.value = other }
+            offline.assertIsDisplayed()
+            composer().assertTextEquals("Draft in other profile")
+            connect.performClick()
+            other.awaitReady()
+            verifyWebCallback(other, revision = 2)
+            assertTrue("The second saved profile must have a different WebView route", callbacks[0].third != callbacks[1].third)
+            compose.runOnIdle {
+                assertEquals(anchor, primary.viewSnapshot())
+                primary.recreateViewModel()
+                assertEquals(anchor, primary.vm.restoredView)
+            }
+            primary.peer.holdNextSession().use { metadata ->
+                compose.runOnIdle { selected.value = primary }
+                assertTrue("Restored route must request metadata", metadata.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                awaitDisplayedText("Timeline checkpoint 4")
+                refresh.assertIsDisplayed()
+                skeleton.assertDoesNotExist()
+                compose.waitUntil(TIMEOUT_MS) { scrollPosition().toInt() == 5 }
+                assertEquals(position, scrollPosition(), 0.00001f)
+                verifyWebCallback(primary, revision = 3)
+            }
+            primary.awaitReady()
+
+            val historyReads = primary.historyReads()
+            primary.peer.dropSse()
+            primary.awaitTransportClosed()
+            offline.assertIsDisplayed()
+            connect.assertIsDisplayed()
+            anchorText.assertIsDisplayed()
+            skeleton.assertDoesNotExist()
+            captureUi("followup-chat-offline-banner.png", "captureFollowupUi")
+            primary.peer.holdNextSseOpen().use { sse ->
+                primary.peer.holdNextSession().use { metadata ->
+                    connect.performClick()
+                    assertTrue("Expected reconnect handshake", sse.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                    compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1)
+                    anchorText.assertIsDisplayed()
+                    skeleton.assertDoesNotExist()
+                    refresh.assertDoesNotExist()
+                    assertEquals(position, scrollPosition(), 0.00001f)
+                    captureUi("followup-chat-cached-reconnect.png", "captureFollowupUi")
+                    sse.close()
+                    assertTrue("Expected delayed reconnect metadata", metadata.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                    offline.assertDoesNotExist()
+                    anchorText.assertIsDisplayed()
+                    refresh.assertIsDisplayed()
+                    skeleton.assertDoesNotExist()
+                    assertEquals(position, scrollPosition(), 0.00001f)
+                }
+            }
+            primary.awaitReady()
+            assertTrue(primary.historyReads() > historyReads)
+            assertEquals(2, primary.peer.streamOpens.get())
+            verifyWebCallback(primary, revision = 4)
+            assertEquals(listOf(1, 2, 3, 4), callbacks.map { it.second })
+            assertTrue((primary.peer.requests + other.peer.requests).none { it.method != "GET" })
+        } finally {
+            try {
+                compose.runOnIdle { selected.value = null }
+                compose.waitForIdle()
+            } finally {
+                try { primary.close() } finally { other.close() }
+            }
+        }
+    }
+
+    @Test
+    fun coldChatHistoryErrorOffersRetryAndSuccessfulEmptyIsNotASkeleton() {
+        val fixture = Fixture(initialDraft = "", seedCachedSession = false)
+        val visible = mutableStateOf(true)
+        val skeleton = compose.onNodeWithTag("chat-history-skeleton")
+        val retry = compose.onNodeWithText(label(R.string.retry))
+        val empty = compose.onNodeWithText(label(R.string.chat_empty))
+        try {
+            fixture.peer.serveEmptyHistory()
+            fixture.peer.failNextHistory()
+            fixture.start()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                val connecting by fixture.connections.connectingServerIds.collectAsState()
+                MaterialTheme {
+                    if (visible.value) ChatRoute(
+                        onNavigateBack = {},
+                        isServerConnected = fixture.server.id in connected,
+                        isServerConnecting = fixture.server.id in connecting,
+                        onConnectServer = fixture::connectSse,
+                        viewModel = fixture.vm,
+                    )
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            fixture.awaitState { !it.isLoading && it.error != null }
+            retry.assertIsDisplayed()
+            skeleton.assertDoesNotExist()
+            empty.assertDoesNotExist()
+            fixture.peer.holdNextHistory().use { history ->
+                retry.performClick()
+                assertTrue(history.captured.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+                skeleton.assertIsDisplayed()
+                retry.assertDoesNotExist()
+            }
+            fixture.awaitReady { it.messages.isEmpty() }
+            empty.assertIsDisplayed()
+            skeleton.assertDoesNotExist()
+            retry.assertDoesNotExist()
+        } finally {
+            try { compose.runOnIdle { visible.value = false } } finally { fixture.close() }
+        }
+    }
+
+    @Test
     fun preferenceTogglesKeepRealChatDraftAndCoreMenuAcrossLightDarkAndAmoled() {
         val fixture = Fixture()
         val visible = mutableStateOf(true)
@@ -1292,6 +1496,8 @@ class NativeChatPathRegressionTest {
         modelPickerChecks: Boolean = false,
         private val initialDraft: String = SAVED_DRAFT,
         private val initialAttachmentUris: List<String> = emptyList(),
+        private val seedCachedSession: Boolean = true,
+        private val initialView: ChatViewSnapshot? = null,
     ) {
         private val context = IsolatedContext(InstrumentationRegistry.getInstrumentation().targetContext)
         val json = NetworkModule.provideJson()
@@ -1307,6 +1513,7 @@ class NativeChatPathRegressionTest {
         val reducer = events.forServer(server.id)
         private val settings = SettingsRepository(MemoryPreferences(), json, context)
         private val drafts = DraftRepository(context)
+        private val workspace = SessionWorkspaceRepository(context, json)
         private val client = NetworkModule.provideHttpClient(json).also { http ->
             http.requestPipeline.intercept(HttpRequestPipeline.Before) {
                 if (this.context.url.host != "127.0.0.1" || this.context.url.port != peer.port) {
@@ -1328,31 +1535,40 @@ class NativeChatPathRegressionTest {
             settings.setReadingHideStatus(false)
             val key = "${server.id}:$SESSION_ID"
             drafts.saveDraft(key, Draft(text = initialDraft, imageUris = initialAttachmentUris))
+            initialView?.let { workspace.saveSnapshot(key, it) }
             connections.updateConfigurations(listOf(server))
-            events.setSessions(server.id, listOf(V2Protocol.session(json, json.parseToJsonElement(SESSION_JSON).jsonObject)))
-            reducer.mergeMessages(SESSION_ID, listOf(requireNotNull(
-                V2Protocol.message(json, json.parseToJsonElement(CACHED_MESSAGE).jsonObject, SESSION_ID),
-            )), serverId = server.id)
-            withContext(Dispatchers.Main.immediate) {
-                vm = ChatViewModel(
-                    appContext = context,
-                    savedStateHandle = SavedStateHandle(mapOf(
-                        "serverId" to server.id, "sessionId" to SESSION_ID,
-                    )),
-                    eventStores = events,
-                    api = api,
-                    draftRepository = drafts,
-                    settingsRepository = settings,
-                    pendingPromptRepository = PendingPromptRepository(context, json),
-                    connectionStateRepository = connections,
-                    sessionWorkspace = SessionWorkspaceRepository(context, json),
-                    json = json,
-                    globalTransfers = dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, scope),
-                    server = server,
-                )
-                models.put("native-chat", vm)
+            if (seedCachedSession) {
+                events.setSessions(server.id, listOf(V2Protocol.session(json, json.parseToJsonElement(SESSION_JSON).jsonObject)))
+                reducer.mergeMessages(SESSION_ID, listOf(requireNotNull(
+                    V2Protocol.message(json, json.parseToJsonElement(CACHED_MESSAGE).jsonObject, SESSION_ID),
+                )), serverId = server.id)
             }
+            withContext(Dispatchers.Main.immediate) { recreateViewModel() }
         }
+
+        /** Recreate on the main thread with the same persisted workspace, not the old screen's Compose state. */
+        fun recreateViewModel() {
+            models.clear()
+            vm = ChatViewModel(
+                appContext = context,
+                savedStateHandle = SavedStateHandle(mapOf(
+                    "serverId" to server.id, "sessionId" to SESSION_ID,
+                )),
+                eventStores = events,
+                api = api,
+                draftRepository = drafts,
+                settingsRepository = settings,
+                pendingPromptRepository = PendingPromptRepository(context, json),
+                connectionStateRepository = connections,
+                sessionWorkspace = workspace,
+                json = json,
+                globalTransfers = dev.minios.ocremote.files.fixtureFileTransfers(context, api, connections, scope),
+                server = server,
+            )
+            models.put("native-chat", vm)
+        }
+
+        fun viewSnapshot() = workspace.snapshot("${server.id}:$SESSION_ID")
 
         fun confirmProtocol() = runBlocking { withTimeout(TIMEOUT_MS) { api.serverProtocol(conn) } }
         fun additionalFeatures(value: Boolean) = runBlocking { settings.setAdditionalApiFeatures(value) }

@@ -143,7 +143,7 @@ class DictationComposerLayoutTest {
         compose.runOnIdle { assertEquals(1, fieldCreations) }
     }
 
-    @Test fun idleFrameKeepsStatusHeightWithCenteredControlsAndNoStatusText() {
+    @Test fun idleFrameReservesStatusAboveControlsWithoutStatusText() {
         var active by mutableStateOf(false)
         val thinking = compose.activity.getString(R.string.chat_tool_thinking)
         compose.setContent {
@@ -159,13 +159,14 @@ class DictationComposerLayoutTest {
         val idleFrame = bounds("composerFrame")
         val idleControls = bounds("frameControls")
         assertTrue(idleFrame.height > idleControls.height)
-        assertEquals(idleFrame.center.y, idleControls.center.y, 1f)
+        assertTrue(idleControls.top > idleFrame.top)
+        assertEquals(idleFrame.bottom, idleControls.bottom, 1f)
         compose.onNodeWithText(thinking).assertDoesNotExist()
 
         compose.runOnIdle { active = true }
         val activeFrame = bounds("composerFrame")
         assertEquals(idleFrame.height, activeFrame.height, 1f)
-        assertEquals(activeFrame.bottom, bounds("frameControls").bottom, 1f)
+        sameBounds(idleControls, bounds("frameControls"))
         compose.onNodeWithText(thinking).assertIsDisplayed()
     }
 

@@ -1,5 +1,7 @@
 package dev.minios.ocremote.ui.screens.chat
 
+import dev.minios.ocremote.ui.theme.baseThemeColors
+
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.animation.AnimatedVisibility
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -1019,20 +1022,34 @@ private fun ChatComposerSettings(
     val showContext = contextWindow > 0 && lastContextTokens > 0
     if (agents.size <= 1 && modelLabel.isEmpty() && !showContext) return
 
-    // Let long labels and large fonts scroll without moving the attachment or action targets.
-    Row(
-        modifier = Modifier
-            .testTag("chat-composer-settings")
-            .horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    val modelStyle = MaterialTheme.typography.labelSmall
+    val modelPadding = 4.dp
+    val modelGap = 3.dp
+    val providerSize = 13.dp
+    val modelChevronSize = 14.dp
+    val modelMinWidth = if (modelLabel.isNotEmpty()) {
+        with(LocalDensity.current) {
+            // Include space for an ellipsis at the current font scale, not just the icons.
+            val providerWidth = if (selectedProviderId != null) providerSize.roundToPx() + modelGap.roundToPx() else 0
+            val chromeWidth = 2 * modelPadding.roundToPx() + modelGap.roundToPx() +
+                modelChevronSize.roundToPx() + providerWidth
+            maxOf(ComposerSettingTouchSize, (chromeWidth + modelStyle.fontSize.toDp().roundToPx()).toDp())
+        }
+    } else {
+        null
+    }
+    ComposerSettingsLayout(
+        hasAgent = agents.size > 1,
+        modelMinWidth = modelMinWidth,
+        hasContext = showContext,
+        modifier = Modifier.testTag("chat-composer-settings"),
     ) {
         if (agents.size > 1) {
             val color = agentColor(selectedAgent, agents)
             Box(
                 modifier = Modifier
-                    .widthIn(min = 48.dp, max = 112.dp)
-                    .heightIn(min = 48.dp)
+                    .widthIn(min = ComposerSettingTouchSize, max = 112.dp)
+                    .heightIn(min = ComposerSettingTouchSize)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(role = Role.Button) {
                         val currentIndex = agents.indexOfFirst { it.name == selectedAgent }
@@ -1068,29 +1085,29 @@ private fun ChatComposerSettings(
             }
         }
 
-        if (modelLabel.isNotEmpty()) {
+        if (modelMinWidth != null) {
             Row(
                 modifier = Modifier
                     .testTag("chat-composer-model")
-                    .widthIn(min = 48.dp, max = 160.dp)
-                    .heightIn(min = 48.dp)
+                    .widthIn(min = modelMinWidth, max = maxOf(modelMinWidth, 160.dp))
+                    .heightIn(min = ComposerSettingTouchSize)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(role = Role.Button, onClick = onModelClick)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = modelPadding),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(modelGap),
             ) {
                 if (selectedProviderId != null) {
                     ProviderIcon(
                         providerId = selectedProviderId,
-                        size = 13.dp,
+                        size = providerSize,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     )
                 }
                 Text(
                     text = modelLabel,
                     modifier = Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = modelStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1098,7 +1115,7 @@ private fun ChatComposerSettings(
                 Icon(
                     Lucide.ChevronsUpDown,
                     contentDescription = null,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(modelChevronSize),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                 )
             }
@@ -1109,27 +1126,33 @@ private fun ChatComposerSettings(
             val color = when {
                 percentage >= 90 -> MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
                 percentage >= 70 -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)
-                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                else -> baseThemeColors().primary.copy(alpha = 0.75f)
             }
             val label = stringResource(R.string.chat_context_details)
+            // The percentage is inside a fixed-size glyph; the dialog uses normal scaled text.
+            val percentageSize = with(LocalDensity.current) { minOf(8.sp.toDp(), 10.dp).toSp() }
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
+                    .size(ComposerSettingTouchSize)
                     .semantics { contentDescription = label }
-                    .clickable(role = Role.Button, onClick = onContextClick),
+                    .clickable(
+                        interactionSource = null,
+                        indication = ripple(bounded = false, radius = ComposerSettingTouchSize / 2),
+                        role = Role.Button,
+                        onClick = onContextClick,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
                     progress = { (lastContextTokens.toFloat() / contextWindow).coerceIn(0f, 1f) },
-                    modifier = Modifier.size(27.dp).clearAndSetSemantics {},
+                    modifier = Modifier.size(27.dp).testTag("chat-composer-context-ring").clearAndSetSemantics {},
                     color = color,
                     trackColor = color.copy(alpha = 0.16f),
                     strokeWidth = 2.dp,
                 )
                 Text(
                     text = "$percentage%",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = percentageSize),
                     color = color,
                     maxLines = 1,
                 )
@@ -1152,7 +1175,7 @@ internal fun ContextUsageDialog(
     val progressColor = when {
         percentage >= 90 -> MaterialTheme.colorScheme.error
         percentage >= 70 -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.primary
+        else -> baseThemeColors().primary
     }
     AppDialog(
         onDismissRequest = onDismiss,

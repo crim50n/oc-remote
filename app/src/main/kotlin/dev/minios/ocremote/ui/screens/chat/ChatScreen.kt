@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.progressSemantics
 
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -333,6 +334,12 @@ internal fun ChatScreen(
     val menuCapabilities = state.dialogs.menu
     val additionalApiFeatures = state.additionalApiFeatures
     val historyLoaded = state.historyLoaded
+    val chatTurns = remember(uiState.messages) { groupChatTurns(uiState.messages) }
+    val coldHistory = state.sessionId.isNotBlank() && uiState.messages.isEmpty() && !historyLoaded
+    val loadingHistory = isServerConnected && uiState.isLoading && state.historyError == null
+    val connecting = !isServerConnected && isServerConnecting
+    val showHistorySkeleton = coldHistory && (connecting || loadingHistory)
+    val refreshingHistory = loadingHistory && (uiState.messages.isNotEmpty() || historyLoaded)
     var inputText by remember {
         mutableStateOf(TextFieldValue(state.composer.savedText, TextRange(state.composer.savedText.length)))
     }
@@ -808,7 +815,8 @@ internal fun ChatScreen(
     val latestViewRestored by rememberUpdatedState(viewRestored)
     LaunchedEffect(state.workspaceKey) {
         snapshotFlow {
-            ChatViewSnapshot(listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String,
+            ChatViewSnapshot(
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }?.key as? String,
                  listState.firstVisibleItemScrollOffset, latestFollowing, latestTerminalMode, latestTerminalDocked, latestTerminalFraction,
                  terminalExtraKeys = latestTerminalExtraKeys)
         }.collectLatest { snapshot ->
@@ -818,22 +826,29 @@ internal fun ChatScreen(
     }
     DisposableEffect(state.workspaceKey) {
         onDispose {
-            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }
             if (latestViewRestored) history.saveView(ChatViewSnapshot(item?.key as? String,
                  listState.firstVisibleItemScrollOffset, latestFollowing, latestTerminalMode, latestTerminalDocked, latestTerminalFraction,
                  terminalExtraKeys = latestTerminalExtraKeys))
         }
     }
-    LaunchedEffect(historyLoaded, isServerConnected, uiState.isLoading, uiState.isLoadingOlder, uiState.messages.size) {
-        if (viewRestored || (!historyLoaded && isServerConnected) || uiState.isLoading || uiState.isLoadingOlder) return@LaunchedEffect
+    val restoredTurnIndex = remember(chatTurns, state.restoredView) {
+        chatTurns.indexOfFirst { it.key == state.restoredView?.itemKey }
+    }
+    LaunchedEffect(
+        restoredTurnIndex, historyLoaded, isServerConnected, uiState.isLoading,
+        uiState.isLoadingOlder, uiState.hasOlderMessages, isTerminalMode,
+    ) {
+        if (viewRestored || isTerminalMode) return@LaunchedEffect
         val snapshot = state.restoredView ?: return@LaunchedEffect
-        val turns = groupChatTurns(uiState.messages)
-        val index = turns.indexOfFirst { it.key == snapshot.itemKey }
-        if (index >= 0) {
+        if (restoredTurnIndex >= 0) {
             withFrameNanos { }
-            listState.scrollToItem(index + if (uiState.hasOlderMessages) 1 else 0, snapshot.offset)
+            listState.scrollToItem(restoredTurnIndex + if (uiState.hasOlderMessages) 1 else 0, snapshot.offset)
             viewRestored = true
-        } else if (isServerConnected && uiState.hasOlderMessages && restorationPages < 10) {
+        } else if (!isServerConnected || !historyLoaded || uiState.isLoading || uiState.isLoadingOlder) {
+            // Keep the saved anchor until history is available; reconnect may provide it.
+            return@LaunchedEffect
+        } else if (uiState.hasOlderMessages && restorationPages < 10) {
             restorationPages++
             history.loadOlder()
         } else {
@@ -889,8 +904,8 @@ internal fun ChatScreen(
     }
 
     // Also auto-scroll when first loading
-    LaunchedEffect(uiState.isLoading) {
-        if (!initialScrollDone && !uiState.isLoading && messageCount > 0 && state.restoredView?.following != false) {
+    LaunchedEffect(messageCount, isTerminalMode) {
+        if (!initialScrollDone && !isTerminalMode && messageCount > 0 && state.restoredView?.following != false) {
             val lastIndex = listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1
             listState.scrollToItem(lastIndex)
             autoScrollEnabled = true
@@ -1051,17 +1066,14 @@ internal fun ChatScreen(
             if (!isTerminalMode || !isServerConnected) {
             Column(modifier = if (isTerminalMode) Modifier.statusBarsPadding() else Modifier) {
             if (!isTerminalMode) {
-            Box {
             TopAppBar(
                 title = {
                     Column {
-                        if (!uiState.sessionLoaded) {
-                            dev.minios.ocremote.ui.components.SessionTitlePlaceholder(
-                                loading = isServerConnecting || (isServerConnected && uiState.error == null),
-                            )
+                        if (!uiState.sessionLoaded && (connecting || loadingHistory)) {
+                            dev.minios.ocremote.ui.components.SessionTitlePlaceholder()
                         } else Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = uiState.sessionTitle,
+                                text = uiState.sessionTitle.ifBlank { stringResource(R.string.session_untitled) },
                                 modifier = Modifier.weight(1f, fill = false),
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
@@ -1164,11 +1176,6 @@ internal fun ChatScreen(
                     scrolledContainerColor = Color.Transparent,
                 )
             )
-                AppLoadingEdge(
-                    active = (uiState.isLoading || isServerConnecting) && uiState.messages.isEmpty(),
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
             }
                 if (!isServerConnected) {
                     ServerConnectionBanner(
@@ -1879,10 +1886,8 @@ internal fun ChatScreen(
                         }
                     }
                 }
-                uiState.isLoading && uiState.messages.isEmpty() -> {
-                    // Loading is shown consistently on the lower edge of the top app bar.
-                }
-                uiState.error != null && uiState.messages.isEmpty() -> {
+                (state.historyError != null || uiState.error != null) &&
+                    uiState.messages.isEmpty() && isServerConnected -> {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -1897,28 +1902,22 @@ internal fun ChatScreen(
                             tint = MaterialTheme.colorScheme.error
                         )
                         ErrorPayloadContent(
-                            text = uiState.error ?: stringResource(R.string.session_unknown_error),
+                            text = state.historyError ?: uiState.error ?: stringResource(R.string.session_unknown_error),
                             textStyle = MaterialTheme.typography.bodyLarge,
                             textColor = MaterialTheme.colorScheme.error,
                         )
-                        AppPrimaryButton(onClick = history.retry) {
+                        if (state.historyError != null) AppPrimaryButton(onClick = history.retry) {
                             Text(stringResource(R.string.retry))
                         }
                     }
                 }
-                !uiState.sessionLoaded && uiState.messages.isEmpty() -> {
-                    if (isServerConnected && !isServerConnecting) Text(
-                        text = stringResource(when {
-                            isServerConnecting -> R.string.home_connecting
-                            isServerConnected -> R.string.loading
-                            else -> R.string.session_tabs_offline
-                        }),
-                        modifier = Modifier.align(Alignment.Center).padding(32.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                showHistorySkeleton -> {
+                    ChatHistorySkeleton(
+                        loadingConversation = loadingHistory,
+                        modifier = Modifier.align(Alignment.TopCenter).then(chatWidthModifier),
                     )
                 }
-                uiState.messages.isEmpty() && !uiState.isLoading && historyLoaded && isServerConnected -> {
+                uiState.messages.isEmpty() && (historyLoaded || state.sessionId.isBlank()) -> {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -1934,23 +1933,22 @@ internal fun ChatScreen(
                         if (uiState.hasOlderMessages) {
                             AppPrimaryButton(
                                 onClick = history.loadOlder,
-                                enabled = !uiState.isLoadingOlder,
+                                enabled = isServerConnected && !uiState.isLoadingOlder,
                             ) {
                                 Text(stringResource(R.string.chat_load_earlier))
                             }
                         }
                     }
                 }
-                else -> {
+                uiState.messages.isNotEmpty() || pendingInteractions.isNotEmpty() -> {
                     val messageSpacing = if (LocalCompactMessages.current) 4.dp else 12.dp
-                    val chatTurns = remember(uiState.messages) { groupChatTurns(uiState.messages) }
                     if (BuildConfig.DEBUG) DisposableEffect(Unit) {
                         ChatTouchTraceWindow.attach()
                         onDispose { ChatTouchTraceWindow.detach() }
                     }
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().then(chatWidthModifier).haze(chatHaze)
+                        modifier = Modifier.fillMaxSize().then(chatWidthModifier).haze(chatHaze).testTag("chat-history-list")
                             .nestedScroll(readingScroll).chatTouchTrace("timeline"),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp,
                             top = padding.calculateTopPadding() + 8.dp,
@@ -2232,6 +2230,16 @@ internal fun ChatScreen(
                         }
                     }
                 }
+            }
+            if (!isTerminalMode && refreshingHistory) {
+                val top = if (uiState.messages.isNotEmpty()) padding.calculateTopPadding() else 0.dp
+                val label = stringResource(R.string.chat_history_loading)
+                AppLoadingEdge(
+                    active = true,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = top).then(chatWidthModifier)
+                        .testTag("chat-history-refresh").progressSemantics()
+                        .semantics { contentDescription = label },
+                )
             }
         }
         if (showDockedTerminal) {
@@ -2981,11 +2989,7 @@ internal fun PermissionCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            val actions: @Composable () -> Unit = {
                 AppSecondaryButton(
                     onClick = {
                         performHaptic(hapticView, hapticOn)
@@ -3012,6 +3016,18 @@ internal fun PermissionCard(
                     enabled = !submitting,
                 ) {
                     Text(stringResource(R.string.permission_allow_always))
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth < 300.dp * LocalDensity.current.fontScale) {
+                    // FlowRow's intrinsic widths can under-measure enlarged localized labels.
+                    // Keep the same action order and allow each label the entire row when narrow.
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { actions() }
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) { actions() }
                 }
             }
         }

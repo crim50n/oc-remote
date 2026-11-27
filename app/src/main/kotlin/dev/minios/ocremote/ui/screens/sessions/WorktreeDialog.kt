@@ -1,18 +1,28 @@
 package dev.minios.ocremote.ui.screens.sessions
 
+import android.view.View
+import android.view.WindowManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.Project
@@ -23,28 +33,33 @@ import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppPrimaryButton
+import dev.minios.ocremote.ui.components.HardwareSubmitTextField
+import dev.minios.ocremote.ui.components.LoadingIndicator
+import dev.minios.ocremote.ui.components.LoadingLine
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 
-private val WorktreeFormDraftSaver = listSaver<WorktreeFormDraft, Any>(
-    save = { listOf(it.selectionRevision, it.editRevision) + it.baseline.savedValues() +
-        it.metadata.savedValues() + listOf(it.name, it.branch, it.from, it.parent) },
-    restore = { values ->
-        val strings = values.drop(2).map { it as String }
-        WorktreeFormDraft(values[0] as Int, values[1] as Int,
-            ProjectMetadataFields.restore(strings.take(5)), ProjectMetadataFields.restore(strings.drop(5).take(5)),
-            strings[10], strings[11], strings[12], strings[13])
-    },
+private enum class WorktreePage { LIST, CREATE, PROJECT, INITIALIZE, REMOVE, RESET }
+
+private val WorktreeDraftBookSaver = listSaver<WorktreeDraftBook, Any>(
+    save = { it.savedValues() },
+    restore = { WorktreeDraftBook.restore(it) },
 )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WorktreeDialog(
-    state: WorktreeUiState, connected: Boolean,
-    onDismiss: () -> Unit, onProject: (Project) -> Unit, onRefresh: () -> Unit,
-    onCreate: (String, String, String, String) -> Unit, onRemove: (WorkspaceWorktree) -> Unit,
+    state: WorktreeUiState,
+    connected: Boolean,
+    onDismiss: () -> Unit,
+    onProject: (Project) -> Unit,
+    onRefresh: () -> Unit,
+    onCreate: (String, String, String, String) -> Unit,
+    onRemove: (WorkspaceWorktree) -> Unit,
     onReset: (WorkspaceWorktree) -> Unit,
-    onNewSession: (String) -> Unit, onMove: (String, Boolean) -> Unit,
-    onUpdateProject: (String, String, String, String) -> Unit, onInitializeGit: () -> Unit,
+    onNewSession: (String) -> Unit,
+    onMove: (String, Boolean) -> Unit,
+    onUpdateProject: (String, String, String, String) -> Unit,
+    onInitializeGit: () -> Unit,
     onIncludeArchived: (Boolean) -> Unit = {},
     onUpdateCanonicalProject: (String, String, String, String, String) -> Unit = { name, icon, color, start, _ ->
         onUpdateProject(name, icon, color, start)
@@ -52,192 +67,516 @@ internal fun WorktreeDialog(
     onInitializeVcs: (String) -> Unit = { if (it == "git") onInitializeGit() },
     additionalFeatures: Boolean = false,
     onBeginProjectEdit: () -> Unit = {},
+    onRetryRead: () -> Unit = onRefresh,
+    connecting: Boolean = false,
+    onConnect: () -> Unit = {},
+) {
+    // This stays composed when the window is closed, so edits are scoped to the project rather than
+    // to a particular visit to the dialog.
+    var savedDrafts by rememberSaveable(stateSaver = WorktreeDraftBookSaver) { mutableStateOf(WorktreeDraftBook()) }
+    val drafts = savedDrafts.reconcile(state)
+    if (drafts != savedDrafts) SideEffect { savedDrafts = drafts }
+    if (!state.visible) return
+
+    val form = drafts.active ?: WorktreeFormDraft.from(state)
+    var page by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf(WorktreePage.LIST) }
+    var advancedCreate by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf(false) }
+    var advancedProjectEdit by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf(false) }
+    var provider by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf("git") }
+    var confirmationDirectory by rememberSaveable(state.openRevision, state.projectSelectionRevision) {
+        mutableStateOf<String?>(null)
+    }
+    val movingSession = state.movingSession
+    var moveChanges by rememberSaveable(state.openRevision, movingSession?.id) { mutableStateOf(false) }
+    val enabled = connected && !state.loading && !state.working
+    val mutationsEnabled = enabled && !state.identityResolutionPending && state.project != null
+    val navigateBack = { page = WorktreePage.LIST }
+    val closeOrBack = { if (page == WorktreePage.LIST) onDismiss() else navigateBack() }
+    val edit = { draft: WorktreeFormDraft -> savedDrafts = drafts.edit(draft) }
+    val metadata = form.metadata
+    val selectedProvider = if (state.v2) provider else "git"
+    val providerName = if (selectedProvider == "hg") "Mercurial (hg)" else "Git"
+    val initializeLabel = if (state.v2) stringResource(R.string.project_vcs_init, providerName)
+        else stringResource(R.string.project_git_init)
+    val pageAction = when (page) {
+        WorktreePage.LIST -> null
+        WorktreePage.CREATE -> WorktreeAction.CREATE
+        WorktreePage.PROJECT -> WorktreeAction.SAVE_PROJECT
+        WorktreePage.INITIALIZE -> WorktreeAction.INITIALIZE
+        WorktreePage.REMOVE -> WorktreeAction.REMOVE
+        WorktreePage.RESET -> WorktreeAction.RESET
+    }
+    val pageFailure = state.operationFailure?.takeIf { failure ->
+        when (page) {
+            WorktreePage.LIST -> true
+            WorktreePage.REMOVE, WorktreePage.RESET -> failure.operation.action == pageAction &&
+                confirmationDirectory?.let { sameWorktreeDirectory(failure.operation.directory, it) } == true
+            else -> failure.operation.action == pageAction
+        }
+    }
+    LaunchedEffect(state.completedOperation, state.working, state.creationRevision, state.identityResolutionPending) {
+        val completed = state.completedOperation?.action
+        if (!state.working && pageAction != null && (completed == pageAction ||
+                pageAction == WorktreeAction.INITIALIZE && state.identityResolutionPending)
+        ) {
+            if (completed == WorktreeAction.CREATE) advancedCreate = false
+            page = WorktreePage.LIST
+        }
+    }
+    val title = when (page) {
+        WorktreePage.LIST -> movingSession?.let { session ->
+            stringResource(R.string.worktree_move_title, session.title?.takeIf(String::isNotBlank)
+                ?: stringResource(R.string.session_untitled))
+        } ?: stringResource(R.string.worktrees_title)
+        WorktreePage.CREATE -> stringResource(R.string.worktree_create)
+        WorktreePage.PROJECT -> stringResource(R.string.project_metadata_title)
+        WorktreePage.INITIALIZE -> if (state.v2) stringResource(R.string.worktree_initialize_repository) else initializeLabel
+        WorktreePage.REMOVE -> stringResource(R.string.delete)
+        WorktreePage.RESET -> stringResource(R.string.worktree_reset)
+    }
+    AppDialog(onDismissRequest = closeOrBack) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            generateSequence(view) { it.parent as? View }.filterIsInstance<DialogWindowProvider>()
+                .firstOrNull()?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            onDispose {}
+        }
+        val focus = LocalFocusManager.current
+        val create = {
+            if (mutationsEnabled) {
+                focus.clearFocus()
+                onCreate(form.name, form.branch, form.from, form.parent)
+            }
+        }
+        val saveMetadata = {
+            if (mutationsEnabled) {
+                focus.clearFocus()
+                if (state.v2 && advancedProjectEdit) {
+                    onUpdateCanonicalProject(metadata.name, metadata.icon, metadata.color, metadata.start, metadata.canonical)
+                } else {
+                    onUpdateProject(metadata.name, metadata.icon, metadata.color, metadata.start)
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, Modifier.weight(1f).testTag("worktreeHeading"), style = MaterialTheme.typography.titleLarge)
+            IconButton(onClick = closeOrBack) {
+                if (page == WorktreePage.LIST) Icon(Lucide.X, stringResource(R.string.close))
+                else Icon(Lucide.ChevronLeft, stringResource(R.string.back))
+            }
+        }
+        key(page, state.projectSelectionRevision) {
+            Column(
+                Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (movingSession != null) {
+                    val directory = state.currentDirectory?.takeIf(String::isNotBlank)
+                    WorktreePath(if (directory != null) stringResource(R.string.worktree_move_source, directory)
+                        else stringResource(R.string.worktree_move_source_unknown))
+                }
+                WorktreeStatus(state, page == WorktreePage.LIST, pageFailure, connected, connecting, enabled,
+                    onConnect, onRetryRead)
+                when (page) {
+                    WorktreePage.LIST -> WorktreeList(
+                        state, connected, enabled, mutationsEnabled, moveChanges, { moveChanges = it },
+                        onProject, onRefresh, onIncludeArchived, onMove, onNewSession,
+                        onEditProject = {
+                            advancedProjectEdit = additionalFeatures
+                            onBeginProjectEdit()
+                            page = WorktreePage.PROJECT
+                        },
+                        onInitialize = { page = WorktreePage.INITIALIZE },
+                        onConfirmAction = { action, entry ->
+                            confirmationDirectory = entry.directory
+                            page = if (action == WorktreeAction.RESET) WorktreePage.RESET else WorktreePage.REMOVE
+                        },
+                    )
+                    WorktreePage.CREATE -> {
+                        WorktreePath(state.project?.worktree.orEmpty().ifBlank { state.project?.path.orEmpty() })
+                        WorktreeCreateForm(
+                            form, edit, state.v2, advancedCreate, { advancedCreate = !advancedCreate },
+                            enabled, mutationsEnabled, create,
+                        )
+                    }
+                    WorktreePage.PROJECT -> WorktreeProjectForm(
+                        metadata, { edit(form.copy(metadata = it)) }, state.v2 && advancedProjectEdit,
+                        enabled, mutationsEnabled, saveMetadata,
+                    )
+                    WorktreePage.INITIALIZE -> {
+                        if (state.v2) {
+                            Text(stringResource(R.string.project_vcs_init_provider), style = MaterialTheme.typography.labelLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("git" to "Git", "hg" to "Mercurial (hg)").forEach { (id, label) ->
+                                    FilterChip(
+                                        selected = provider == id, onClick = { provider = id },
+                                        enabled = mutationsEnabled, label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = appSelectedItemColor()),
+                                        leadingIcon = if (provider == id) ({ Icon(Lucide.Check, null, Modifier.size(18.dp)) }) else null,
+                                    )
+                                }
+                            }
+                            Text(stringResource(R.string.project_vcs_init_hint), style = MaterialTheme.typography.bodySmall)
+                        }
+                        val directory = state.operationDirectory ?: state.project?.let { it.worktree.ifBlank { it.path } }.orEmpty()
+                        Text(if (state.v2) stringResource(R.string.project_vcs_init_confirm, providerName, directory)
+                            else stringResource(R.string.project_git_init_confirm, directory))
+                    }
+                    WorktreePage.REMOVE, WorktreePage.RESET -> {
+                        Text(stringResource(when {
+                            page == WorktreePage.RESET -> R.string.worktree_reset_confirm
+                            state.v2 -> R.string.worktree_remove_confirm_v2
+                            else -> R.string.worktree_remove_confirm_v1
+                        }))
+                        WorktreePath(confirmationDirectory.orEmpty())
+                    }
+                }
+            }
+        }
+        if (page == WorktreePage.LIST) {
+            if (movingSession == null && state.project != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End) {
+                    AppPrimaryButton(onClick = { page = WorktreePage.CREATE }, enabled = mutationsEnabled) {
+                        Icon(Lucide.Plus, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.worktree_create))
+                    }
+                }
+            }
+        } else {
+            val label = when (page) {
+                WorktreePage.CREATE -> stringResource(R.string.worktree_create)
+                WorktreePage.PROJECT -> stringResource(R.string.server_save)
+                WorktreePage.INITIALIZE -> initializeLabel
+                WorktreePage.REMOVE -> stringResource(R.string.delete)
+                WorktreePage.RESET -> stringResource(R.string.worktree_reset)
+                WorktreePage.LIST -> error("List has no form confirmation")
+            }
+            val target = confirmationDirectory?.let { directory ->
+                state.worktrees.firstOrNull { sameWorktreeDirectory(it.directory, directory) }
+            }
+            val root = state.project?.let { it.worktree.ifBlank { it.path } }.orEmpty()
+            val canConfirm = mutationsEnabled && when (page) {
+                WorktreePage.REMOVE, WorktreePage.RESET -> target != null && root.isNotBlank() &&
+                    !sameWorktreeDirectory(target.directory, root) && (page != WorktreePage.RESET || !state.v2)
+                WorktreePage.INITIALIZE -> state.initializedProvider == null && state.project?.vcs.isNullOrBlank()
+                else -> true
+            }
+            AppDialogActions(
+                dismissText = stringResource(R.string.cancel),
+                confirmText = if (pageFailure != null) stringResource(R.string.retry) else label,
+                onDismiss = navigateBack,
+                onConfirm = {
+                    if (canConfirm) when (page) {
+                        WorktreePage.CREATE -> create()
+                        WorktreePage.PROJECT -> saveMetadata()
+                        WorktreePage.INITIALIZE -> onInitializeVcs(selectedProvider)
+                        WorktreePage.REMOVE -> target?.let(onRemove)
+                        WorktreePage.RESET -> target?.let(onReset)
+                        WorktreePage.LIST -> Unit
+                    }
+                },
+                confirmEnabled = canConfirm,
+                destructiveConfirm = page == WorktreePage.REMOVE || page == WorktreePage.RESET,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("worktreeFormActions"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorktreeStatus(
+    state: WorktreeUiState,
+    listPage: Boolean,
+    failure: WorktreeOperationFailure?,
+    connected: Boolean,
+    connecting: Boolean,
+    enabled: Boolean,
+    onConnect: () -> Unit,
+    onRetryRead: () -> Unit,
+) {
+    val announcement = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    val decorative = Modifier.clearAndSetSemantics {}
+    if (!connected) {
+        Text(stringResource(if (connecting) R.string.home_connecting else R.string.chat_server_disconnected),
+            announcement, color = if (connecting) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
+        if (!connecting) TextButton(onClick = onConnect) { Text(stringResource(R.string.connect)) }
+    }
+    val read = state.read
+    val operation = state.operation
+    if (operation != null || (connected && read != null)) {
+        val label = when {
+            state.identityResolutionPending -> stringResource(R.string.worktree_resolving_project)
+            (operation?.action == WorktreeAction.SAVE_PROJECT || operation?.action == WorktreeAction.INITIALIZE) &&
+                state.completedOperation != null -> stringResource(R.string.worktree_refreshing)
+            operation != null -> stringResource(when (operation.action) {
+                WorktreeAction.CREATE -> R.string.worktree_creating
+                WorktreeAction.REMOVE -> R.string.worktree_removing
+                WorktreeAction.RESET -> R.string.worktree_resetting
+                WorktreeAction.MOVE -> if (state.moveVerificationDirectory != null) R.string.worktree_verifying_move
+                    else R.string.worktree_moving
+                WorktreeAction.SAVE_PROJECT -> R.string.worktree_saving_project
+                WorktreeAction.INITIALIZE -> R.string.worktree_initializing
+            })
+            read == WorktreeRead.VERIFY_MOVE -> stringResource(R.string.worktree_verifying_move)
+            read == WorktreeRead.LOAD -> stringResource(R.string.worktree_loading)
+            else -> stringResource(R.string.worktree_refreshing)
+        }
+        val directory = operation?.directory ?: if (read == WorktreeRead.VERIFY_MOVE) state.moveVerificationDirectory
+            else state.operationDirectory
+        if (operation == null && read == WorktreeRead.LOAD && !state.identityResolutionPending) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LoadingIndicator(modifier = decorative)
+                Text(label, announcement)
+            }
+        } else {
+            LoadingLine(Modifier.fillMaxWidth().then(decorative))
+            Text(label, announcement)
+        }
+        directory?.let { WorktreePath(it) }
+    }
+    state.completedOperation?.takeIf { listPage && !state.working && it.action != WorktreeAction.CREATE }?.let { completed ->
+        val label = when (completed.action) {
+            WorktreeAction.MOVE -> if (state.moveOutcome == WorktreeMoveOutcome.REQUESTED) R.string.session_move_queued
+                else R.string.session_move_complete
+            WorktreeAction.REMOVE -> R.string.worktree_removed
+            WorktreeAction.RESET -> R.string.worktree_reset_done
+            WorktreeAction.SAVE_PROJECT -> R.string.worktree_project_saved
+            WorktreeAction.INITIALIZE -> R.string.worktree_repository_initialized
+            WorktreeAction.CREATE -> R.string.worktree_created
+        }
+        Text(stringResource(label), announcement, color = MaterialTheme.colorScheme.primary)
+        WorktreePath(completed.directory)
+    }
+    if (state.identityResolutionPending && !state.working && !state.loading) {
+        Text(stringResource(R.string.project_vcs_init_refresh), announcement, style = MaterialTheme.typography.bodySmall)
+    }
+    if (state.initializedProvider != null && !state.identityResolutionPending && state.project?.vcs.isNullOrBlank() &&
+        !state.loading && !state.working && state.readError == null
+    ) {
+        Text(stringResource(R.string.project_vcs_init_refresh), style = MaterialTheme.typography.bodySmall)
+    }
+    state.readError?.takeIf { connected && listPage }?.let { detail ->
+        Text(stringResource(if (state.moveVerificationDirectory != null) R.string.worktree_move_verification_failed
+            else R.string.worktree_load_failed), announcement, color = MaterialTheme.colorScheme.error)
+        WorktreePath(detail)
+        TextButton(onClick = onRetryRead, enabled = enabled) { Text(stringResource(R.string.retry)) }
+    }
+    if (failure != null) {
+        val action = stringResource(when (failure.operation.action) {
+            WorktreeAction.CREATE -> R.string.worktree_create
+            WorktreeAction.REMOVE -> R.string.delete
+            WorktreeAction.RESET -> R.string.worktree_reset
+            WorktreeAction.MOVE -> R.string.session_move_here
+            WorktreeAction.SAVE_PROJECT -> R.string.project_metadata_title
+            WorktreeAction.INITIALIZE -> R.string.worktree_initialize_repository
+        })
+        Text(stringResource(R.string.worktree_action_failed, action), announcement, color = MaterialTheme.colorScheme.error)
+        WorktreePath(failure.operation.directory)
+        WorktreePath(failure.detail)
+    }
+}
+
+@Composable
+private fun WorktreeList(
+    state: WorktreeUiState,
+    connected: Boolean,
+    enabled: Boolean,
+    mutationsEnabled: Boolean,
+    moveChanges: Boolean,
+    onMoveChanges: (Boolean) -> Unit,
+    onProject: (Project) -> Unit,
+    onRefresh: () -> Unit,
+    onIncludeArchived: (Boolean) -> Unit,
+    onMove: (String, Boolean) -> Unit,
+    onNewSession: (String) -> Unit,
+    onEditProject: () -> Unit,
+    onInitialize: () -> Unit,
+    onConfirmAction: (WorktreeAction, WorkspaceWorktree) -> Unit,
+) {
+    val project = state.project
+    val moving = state.movingSession != null
+    if (project != null) {
+        WorktreeProjectPicker(
+            project, state.projects,
+            pickerEnabled = mutationsEnabled && state.moveOutcome == null && state.moveVerificationDirectory == null,
+            refreshEnabled = enabled && state.moveVerificationDirectory == null && !state.identityResolutionPending &&
+                state.readError == null,
+            onProject, onRefresh,
+            onEditProject = onEditProject.takeUnless { moving },
+            onInitialize = onInitialize.takeIf {
+                !moving && state.initializedProvider == null && project.vcs.isNullOrBlank()
+            },
+            v2 = state.v2,
+        )
+    }
+    if (state.v2 && !moving && state.catalogLoaded) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(state.includeArchived, onIncludeArchived, enabled = enabled)
+            Text(stringResource(R.string.project_include_archived), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    val ready = connected && !state.loading && !state.working && state.entriesLoaded &&
+        state.readError == null && !state.identityResolutionPending
+    if (ready && state.projects.isEmpty()) Text(stringResource(when {
+        !moving -> R.string.worktree_no_projects
+        !state.canMove -> R.string.worktree_move_unavailable
+        else -> R.string.worktree_no_move_destination
+    }))
+    if (project == null || (!state.entriesLoaded && state.readError == null)) return
+
+    val canOfferMove = state.canMove && state.moveOutcome == null && state.moveVerificationDirectory == null
+    if (moving && !state.v2 && canOfferMove && state.entries.any { !state.isCurrentDirectory(it.directory) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(moveChanges, onMoveChanges, enabled = mutationsEnabled)
+            Text(stringResource(R.string.session_move_changes), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    val root = project.worktree.ifBlank { project.path }
+    state.entries.forEach { entry ->
+        key(entry.directory) {
+            WorktreeRow(
+                entry = entry,
+                isRoot = sameWorktreeDirectory(entry.directory, root),
+                highlighted = entry.directory == state.createdDirectory,
+                moving = moving,
+                current = state.isCurrentDirectory(entry.directory),
+                canOfferMove = canOfferMove,
+                enabled = mutationsEnabled,
+                v2 = state.v2,
+                retryMove = state.operationFailure?.operation == WorktreeOperation(WorktreeAction.MOVE, entry.directory),
+                onMove = { onMove(entry.directory, moveChanges) },
+                onNewSession = { onNewSession(entry.directory) },
+                onConfirmAction = { action -> onConfirmAction(action, entry) },
+            )
+        }
+    }
+    if (moving && ready && state.moveOutcome == null) {
+        when {
+            !state.canMove -> Text(stringResource(R.string.worktree_move_unavailable))
+            canOfferMove && state.entries.none { !state.isCurrentDirectory(it.directory) } ->
+                Text(stringResource(R.string.worktree_no_move_destination))
+        }
+    }
+}
+
+@Composable
+private fun WorktreeProjectPicker(
+    project: Project,
+    projects: List<Project>,
+    pickerEnabled: Boolean,
+    refreshEnabled: Boolean,
+    onProject: (Project) -> Unit,
+    onRefresh: () -> Unit,
+    onEditProject: (() -> Unit)?,
+    onInitialize: (() -> Unit)?,
+    v2: Boolean,
 ) {
     var projectMenu by remember { mutableStateOf(false) }
-    var savedForm by rememberSaveable(stateSaver = WorktreeFormDraftSaver) { mutableStateOf(WorktreeFormDraft.from(state)) }
-    val form = savedForm.reconcile(state)
-    SideEffect { savedForm = form }
-    val metadata = form.metadata
-    var reset by remember(state.projectSelectionRevision) { mutableStateOf(false) }
-    var removing by remember(state.projectSelectionRevision) { mutableStateOf<WorkspaceWorktree?>(null) }
-    var moveChanges by remember(state.movingSession?.id) { mutableStateOf(false) }
-    var editingProject by remember(state.projectSelectionRevision) { mutableStateOf(false) }
-    var advancedProjectEdit by remember(state.projectSelectionRevision) { mutableStateOf(false) }
-    var confirmInit by remember(state.projectSelectionRevision) { mutableStateOf(false) }
-    var provider by rememberSaveable(state.projectSelectionRevision) { mutableStateOf("git") }
-    val enabled = connected && !state.loading && !state.working
-    val mutationsEnabled = enabled && !state.identityResolutionPending
-    val saveMetadata = {
-        if (mutationsEnabled) {
-            if (state.v2 && advancedProjectEdit) onUpdateCanonicalProject(metadata.name, metadata.icon, metadata.color, metadata.start, metadata.canonical)
-            else onUpdateProject(metadata.name, metadata.icon, metadata.color, metadata.start)
+    var actionsMenu by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (projects.size == 1) {
+            Text(project.displayName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        } else {
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick = { projectMenu = true }, enabled = pickerEnabled) {
+                    Text(project.displayName, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Icon(Lucide.ChevronDown, null)
+                }
+                AppDropdownMenu(projectMenu, { projectMenu = false }) {
+                    projects.forEach { item ->
+                        AppDropdownMenuItem(text = {
+                            Column {
+                                Text(item.displayName)
+                                WorktreePath(item.worktree.ifBlank { item.path })
+                                if (item.isArchived) Text(stringResource(R.string.project_archived),
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                        }, onClick = {
+                            projectMenu = false
+                            if (pickerEnabled && item.id != project.id) onProject(item)
+                        }, enabled = pickerEnabled)
+                    }
+                }
+            }
+        }
+        IconButton(onClick = onRefresh, enabled = refreshEnabled) {
+            Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh))
+        }
+        if (onEditProject != null || onInitialize != null) {
+            Box {
+                IconButton(onClick = { actionsMenu = true }, enabled = pickerEnabled) {
+                    Icon(Lucide.EllipsisVertical, stringResource(R.string.worktree_project_actions))
+                }
+                AppDropdownMenu(actionsMenu, { actionsMenu = false }) {
+                    onEditProject?.let {
+                        AppDropdownMenuItem(text = { Text(stringResource(R.string.project_metadata_title)) },
+                            onClick = { actionsMenu = false; it() }, enabled = pickerEnabled)
+                    }
+                    onInitialize?.let {
+                        AppDropdownMenuItem(text = { Text(stringResource(if (v2) R.string.worktree_initialize_repository
+                            else R.string.project_git_init)) }, onClick = { actionsMenu = false; it() }, enabled = pickerEnabled)
+                    }
+                }
+            }
         }
     }
-    val createWorktree = { if (mutationsEnabled) onCreate(form.name, form.branch, form.from, form.parent) }
-    AppDialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(if (state.movingSession != null) R.string.session_move else R.string.worktrees_title),
-                    Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = onDismiss) { Icon(Lucide.X, stringResource(R.string.close)) }
-            }
-            if (removing != null) {
-                Text(stringResource(if (reset) R.string.worktree_reset_confirm else R.string.worktree_remove_description))
-                Text(removing!!.directory, style = MaterialTheme.typography.bodySmall)
-                AppDialogActions(stringResource(R.string.cancel), stringResource(if (reset) R.string.worktree_reset else R.string.delete),
-                    onDismiss = { removing = null }, onConfirm = { removing?.let { if (reset) onReset(it) else onRemove(it) }; removing = null },
-                    confirmEnabled = mutationsEnabled, destructiveConfirm = true)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        TextButton(onClick = { projectMenu = true }, enabled = mutationsEnabled && state.projects.isNotEmpty()) {
-                            Text(state.project?.displayName ?: stringResource(R.string.worktree_choose_project),
-                                Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Lucide.ChevronDown, null)
+    if (project.isArchived) Text(stringResource(R.string.project_archived), style = MaterialTheme.typography.labelMedium)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WorktreeRow(
+    entry: WorkspaceWorktree,
+    isRoot: Boolean,
+    highlighted: Boolean,
+    moving: Boolean,
+    current: Boolean,
+    canOfferMove: Boolean,
+    enabled: Boolean,
+    v2: Boolean,
+    retryMove: Boolean,
+    onMove: () -> Unit,
+    onNewSession: () -> Unit,
+    onConfirmAction: (WorktreeAction) -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    HorizontalDivider()
+    Surface(color = if (highlighted) appSelectedItemColor() else androidx.compose.ui.graphics.Color.Transparent,
+        shape = MaterialTheme.shapes.small) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = if (highlighted) 8.dp else 0.dp, vertical = 4.dp)) {
+            val fallbackName = entry.directory.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+            Text(if (isRoot) stringResource(R.string.worktree_root) else entry.name?.takeIf(String::isNotBlank) ?: fallbackName,
+                style = MaterialTheme.typography.titleSmall)
+            WorktreePath(entry.directory)
+            entry.branch?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+            if (highlighted) Text(stringResource(R.string.worktree_created), Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            if (current) Text(stringResource(R.string.worktree_current), style = MaterialTheme.typography.labelMedium)
+            if (moving && !current && canOfferMove || !moving) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (moving) {
+                        TextButton(onClick = onMove, enabled = enabled) {
+                            Text(stringResource(if (retryMove) R.string.retry else R.string.session_move_here))
                         }
-                        AppDropdownMenu(projectMenu, { projectMenu = false }) {
-                            state.projects.forEach { project ->
-                                AppDropdownMenuItem(text = {
-                                    Column {
-                                        Text(project.displayName)
-                                        if (project.isArchived) Text(stringResource(R.string.project_archived), style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }, onClick = { projectMenu = false; onProject(project) })
+                    } else {
+                        TextButton(onClick = onNewSession, enabled = enabled) { Text(stringResource(R.string.sessions_new)) }
+                        if (!isRoot) Box {
+                            IconButton(onClick = { menu = true }, enabled = enabled) {
+                                Icon(Lucide.EllipsisVertical, stringResource(R.string.worktree_row_actions,
+                                    entry.name?.takeIf(String::isNotBlank) ?: fallbackName))
                             }
-                        }
-                    }
-                    IconButton(onClick = onRefresh, enabled = enabled) { Icon(Lucide.RefreshCw, stringResource(R.string.retry)) }
-                }
-                if (state.v2 && state.movingSession == null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(state.includeArchived, onIncludeArchived, enabled = enabled)
-                    Text(stringResource(R.string.project_include_archived), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                }
-                if (state.project?.isArchived == true) Text(stringResource(R.string.project_archived), style = MaterialTheme.typography.labelMedium)
-                if (state.loading || state.working) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                if (state.identityResolutionPending) {
-                    Text(stringResource(R.string.project_vcs_init_refresh), style = MaterialTheme.typography.bodySmall)
-                }
-                if (state.moveQueued) Text(stringResource(if (state.v2) R.string.session_move_queued else R.string.session_move_complete), color = MaterialTheme.colorScheme.primary)
-                if (state.movingSession != null && !state.v2) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(moveChanges, { moveChanges = it }, enabled = enabled && !state.moveQueued)
-                    Text(stringResource(R.string.session_move_changes), style = MaterialTheme.typography.bodySmall)
-                }
-                if (!state.loading && state.projects.isEmpty()) Text(stringResource(R.string.worktree_no_projects))
-                state.project?.let { project ->
-                    if (state.movingSession == null) {
-                        TextButton(onClick = {
-                            if (!editingProject) {
-                                advancedProjectEdit = additionalFeatures
-                                onBeginProjectEdit()
-                            }
-                            editingProject = !editingProject
-                        }, enabled = enabled) {
-                            Text(stringResource(R.string.project_metadata_title))
-                        }
-                        if (editingProject) {
-                            if (state.v2 && advancedProjectEdit) {
-                                dev.minios.ocremote.ui.components.HardwareSubmitTextField(metadata.canonical, { savedForm = form.copy(metadata = metadata.copy(canonical = it)) }, Modifier.fillMaxWidth(), enabled = enabled,
-                                    submitEnabled = mutationsEnabled, onSubmit = saveMetadata,
-                                    label = { Text(stringResource(R.string.project_canonical)) },
-                                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
-                                Text(stringResource(R.string.project_canonical_hint), style = MaterialTheme.typography.bodySmall)
-                            }
-                            dev.minios.ocremote.ui.components.HardwareSubmitTextField(metadata.name, { savedForm = form.copy(metadata = metadata.copy(name = it)) }, Modifier.fillMaxWidth(), enabled = enabled,
-                                submitEnabled = mutationsEnabled, onSubmit = saveMetadata,
-                                label = { Text(stringResource(R.string.project_metadata_name)) })
-                            dev.minios.ocremote.ui.components.HardwareSubmitTextField(metadata.icon, { savedForm = form.copy(metadata = metadata.copy(icon = it)) }, Modifier.fillMaxWidth(), enabled = enabled,
-                                submitEnabled = mutationsEnabled, onSubmit = saveMetadata,
-                                label = { Text(stringResource(R.string.project_metadata_icon)) })
-                            dev.minios.ocremote.ui.components.HardwareSubmitTextField(metadata.color, { savedForm = form.copy(metadata = metadata.copy(color = it)) }, Modifier.fillMaxWidth(), enabled = enabled,
-                                submitEnabled = mutationsEnabled, onSubmit = saveMetadata,
-                                label = { Text(stringResource(R.string.project_metadata_color)) })
-                            OutlinedTextField(metadata.start, { savedForm = form.copy(metadata = metadata.copy(start = it)) }, Modifier.fillMaxWidth(), enabled = enabled,
-                                label = { Text(stringResource(R.string.project_metadata_start)) })
-                            Text(stringResource(R.string.project_metadata_start_hint), style = MaterialTheme.typography.bodySmall)
-                            AppPrimaryButton(onClick = saveMetadata, enabled = mutationsEnabled) {
-                                Text(stringResource(R.string.server_save))
-                            }
-                        }
-                        if (state.initializedProvider != null && project.vcs.isNullOrBlank()) {
-                            if (!state.identityResolutionPending) {
-                                Text(stringResource(R.string.project_vcs_init_refresh), style = MaterialTheme.typography.bodySmall)
-                            }
-                        } else if (project.vcs.isNullOrBlank()) {
-                            if (state.v2) {
-                                Text(stringResource(R.string.project_vcs_init_provider), style = MaterialTheme.typography.labelLarge)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("git" to "Git", "hg" to "Mercurial (hg)").forEach { (id, label) ->
-                                        FilterChip(selected = provider == id, onClick = { provider = id; confirmInit = false },
-                                            enabled = enabled, label = { Text(label) },
-                                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = appSelectedItemColor()),
-                                            leadingIcon = if (provider == id) ({ Icon(Lucide.Check, null, Modifier.size(18.dp)) }) else null)
-                                    }
-                                }
-                                Text(stringResource(R.string.project_vcs_init_hint), style = MaterialTheme.typography.bodySmall)
-                            }
-                            val selectedProvider = if (state.v2) provider else "git"
-                            val providerName = if (selectedProvider == "hg") "Mercurial (hg)" else "Git"
-                            val initLabel = if (state.v2) stringResource(R.string.project_vcs_init, providerName)
-                                else stringResource(R.string.project_git_init)
-                            if (confirmInit) {
-                                val directory = state.operationDirectory ?: project.worktree.ifBlank { project.path }
-                                Text(if (state.v2) stringResource(R.string.project_vcs_init_confirm, providerName, directory)
-                                    else stringResource(R.string.project_git_init_confirm, directory))
-                                AppDialogActions(stringResource(R.string.cancel), initLabel,
-                                    onDismiss = { confirmInit = false }, onConfirm = {
-                                        confirmInit = false
-                                        onInitializeVcs(selectedProvider)
-                                    }, confirmEnabled = mutationsEnabled)
-                            } else TextButton(onClick = { confirmInit = true }, enabled = mutationsEnabled) {
-                                Text(initLabel)
-                            }
-                        }
-                        dev.minios.ocremote.ui.components.HardwareSubmitTextField(form.name, { savedForm = form.copy(name = it) }, Modifier.fillMaxWidth(),
-                            submitEnabled = mutationsEnabled, onSubmit = createWorktree,
-                            enabled = enabled, label = { Text(stringResource(R.string.worktree_name)) })
-                        if (state.v2) {
-                            dev.minios.ocremote.ui.components.HardwareSubmitTextField(form.branch, { savedForm = form.copy(branch = it) }, Modifier.fillMaxWidth(), enabled = enabled,
-                                submitEnabled = mutationsEnabled, onSubmit = createWorktree,
-                                label = { Text(stringResource(R.string.worktree_branch)) })
-                            dev.minios.ocremote.ui.components.HardwareSubmitTextField(form.from, { savedForm = form.copy(from = it) }, Modifier.fillMaxWidth(), enabled = enabled,
-                                submitEnabled = mutationsEnabled, onSubmit = createWorktree,
-                                label = { Text(stringResource(R.string.worktree_from)) })
-                            dev.minios.ocremote.ui.components.HardwareSubmitTextField(form.parent, { savedForm = form.copy(parent = it) }, Modifier.fillMaxWidth(), enabled = enabled,
-                                submitEnabled = mutationsEnabled, onSubmit = createWorktree,
-                                label = { Text(stringResource(R.string.worktree_parent)) })
-                        }
-                        AppPrimaryButton(onClick = createWorktree, enabled = mutationsEnabled) {
-                            Icon(Lucide.Plus, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.worktree_create))
-                        }
-                    }
-                    val root = project.worktree.ifBlank { project.path }
-                    val entries = (if (root.isNotBlank()) listOf(WorkspaceWorktree(root)) else emptyList()) +
-                        state.worktrees.filterNot { sameWorktreeDirectory(it.directory, root) }
-                    entries.forEach { entry ->
-                        val isRoot = sameWorktreeDirectory(entry.directory, root)
-                        HorizontalDivider()
-                        Text(if (isRoot) stringResource(R.string.worktree_root) else entry.name ?: entry.directory.substringAfterLast('/'),
-                            style = MaterialTheme.typography.titleSmall)
-                        Text(entry.directory, style = MaterialTheme.typography.bodySmall)
-                        entry.branch?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            if (state.movingSession != null) {
-                                TextButton(onClick = { onMove(entry.directory, moveChanges) }, enabled = mutationsEnabled && state.canMove && !state.moveQueued &&
-                                    !sameWorktreeDirectory(entry.directory, state.movingSession.directory)) {
-                                    Text(stringResource(R.string.session_move_here))
-                                }
-                            } else {
-                                TextButton(onClick = { onNewSession(entry.directory) }, enabled = mutationsEnabled) { Text(stringResource(R.string.sessions_new)) }
-                                if (!isRoot && !state.v2) TextButton(onClick = { reset = true; removing = entry }, enabled = mutationsEnabled) {
-                                    Text(stringResource(R.string.worktree_reset))
-                                }
-                                if (!isRoot) IconButton(onClick = { reset = false; removing = entry }, enabled = mutationsEnabled) {
-                                    Icon(Lucide.Trash2, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
-                                }
+                            AppDropdownMenu(menu, { menu = false }) {
+                                if (!v2) AppDropdownMenuItem(text = { Text(stringResource(R.string.worktree_reset)) },
+                                    onClick = { menu = false; onConfirmAction(WorktreeAction.RESET) }, enabled = enabled)
+                                AppDropdownMenuItem(text = { Text(stringResource(R.string.delete)) },
+                                    onClick = { menu = false; onConfirmAction(WorktreeAction.REMOVE) }, enabled = enabled)
                             }
                         }
                     }
@@ -245,4 +584,73 @@ internal fun WorktreeDialog(
             }
         }
     }
+}
+
+@Composable
+private fun WorktreeCreateForm(
+    form: WorktreeFormDraft,
+    onEdit: (WorktreeFormDraft) -> Unit,
+    v2: Boolean,
+    advanced: Boolean,
+    onToggleAdvanced: () -> Unit,
+    enabled: Boolean,
+    submitEnabled: Boolean,
+    onSubmit: () -> Unit,
+) {
+    HardwareSubmitTextField(
+        form.name, { onEdit(form.copy(name = it)) }, Modifier.fillMaxWidth().testTag("worktreeCreateName"),
+        enabled = enabled, submitEnabled = submitEnabled, onSubmit = onSubmit,
+        label = { Text(stringResource(R.string.worktree_name)) },
+    )
+    if (v2) {
+        TextButton(onClick = onToggleAdvanced) {
+            Text(stringResource(if (advanced) R.string.schedule_advanced_hide else R.string.schedule_advanced_show))
+        }
+        if (advanced) {
+            HardwareSubmitTextField(form.branch, { onEdit(form.copy(branch = it)) }, Modifier.fillMaxWidth(),
+                enabled = enabled, submitEnabled = submitEnabled, onSubmit = onSubmit,
+                label = { Text(stringResource(R.string.worktree_branch)) })
+            HardwareSubmitTextField(form.from, { onEdit(form.copy(from = it)) }, Modifier.fillMaxWidth(),
+                enabled = enabled, submitEnabled = submitEnabled, onSubmit = onSubmit,
+                label = { Text(stringResource(R.string.worktree_from)) })
+            HardwareSubmitTextField(form.parent, { onEdit(form.copy(parent = it)) }, Modifier.fillMaxWidth(),
+                enabled = enabled, submitEnabled = submitEnabled, onSubmit = onSubmit,
+                label = { Text(stringResource(R.string.worktree_parent)) })
+        }
+    }
+}
+
+@Composable
+private fun WorktreeProjectForm(
+    metadata: ProjectMetadataFields,
+    onEdit: (ProjectMetadataFields) -> Unit,
+    editCanonical: Boolean,
+    enabled: Boolean,
+    submitEnabled: Boolean,
+    onSubmit: () -> Unit,
+) {
+    if (editCanonical) {
+        HardwareSubmitTextField(metadata.canonical, { onEdit(metadata.copy(canonical = it)) }, Modifier.fillMaxWidth(),
+            enabled = enabled, submitEnabled = submitEnabled, onSubmit = onSubmit,
+            label = { Text(stringResource(R.string.project_canonical)) },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+        Text(stringResource(R.string.project_canonical_hint), style = MaterialTheme.typography.bodySmall)
+    }
+    HardwareSubmitTextField(metadata.name, { onEdit(metadata.copy(name = it)) }, Modifier.fillMaxWidth(),
+        enabled = enabled, submitEnabled = submitEnabled, onSubmit = onSubmit,
+        label = { Text(stringResource(R.string.project_metadata_name)) })
+    HardwareSubmitTextField(metadata.icon, { onEdit(metadata.copy(icon = it)) }, Modifier.fillMaxWidth(),
+        enabled = enabled, submitEnabled = submitEnabled, onSubmit = onSubmit,
+        label = { Text(stringResource(R.string.project_metadata_icon)) })
+    HardwareSubmitTextField(metadata.color, { onEdit(metadata.copy(color = it)) }, Modifier.fillMaxWidth(),
+        enabled = enabled, submitEnabled = submitEnabled, onSubmit = onSubmit,
+        label = { Text(stringResource(R.string.project_metadata_color)) })
+    OutlinedTextField(metadata.start, { onEdit(metadata.copy(start = it)) }, Modifier.fillMaxWidth(), enabled = enabled,
+        label = { Text(stringResource(R.string.project_metadata_start)) })
+    Text(stringResource(R.string.project_metadata_start_hint), style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun WorktreePath(value: String) {
+    if (value.isNotBlank()) Text(value, style = MaterialTheme.typography.bodySmall)
 }

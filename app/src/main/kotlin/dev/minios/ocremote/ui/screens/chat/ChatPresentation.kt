@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 internal data class ChatPresentationState(
     val conversation: ChatUiState,
     val historyLoaded: Boolean,
+    val historyError: String? = null,
     val sessionId: String,
     val workspaceKey: String,
     val serverName: String,

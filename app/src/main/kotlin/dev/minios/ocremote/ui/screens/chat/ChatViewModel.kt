@@ -105,7 +105,7 @@ data class ChatUiState(
     val pendingInteractions: List<PendingInteraction> = emptyList(),
     val subagentActivities: Map<String, SubagentActivity> = emptyMap(),
     val activeBackgroundSubagents: List<SubagentJob> = emptyList(),
-    val isLoading: Boolean = true,
+    val isLoading: Boolean = false,
     val error: String? = null,
     val isSending: Boolean = false,
     val providers: List<ProviderInfo> = emptyList(),
@@ -522,7 +522,7 @@ class ChatViewModel @AssistedInject constructor(
         })
     }
 
-    private val _isLoading = MutableStateFlow(true)
+    private val _isLoading = MutableStateFlow(false)
     private val _screenActive = MutableStateFlow(false)
     private val backgroundCommandScreenState = MutableStateFlow(false to 0L)
     fun setScreenActive(active: Boolean) {
@@ -598,6 +598,8 @@ class ChatViewModel @AssistedInject constructor(
     private val _historyComplete = MutableStateFlow(false)
     private val _historyLoaded = MutableStateFlow(false)
     val historyLoaded: StateFlow<Boolean> = _historyLoaded
+    private val _historyError = MutableStateFlow<String?>(null)
+    val historyError = _historyError.asStateFlow()
     /** The directory of this session's project — sent as x-opencode-directory so the server resolves the correct project context. */
     private var sessionDirectory: String? = eventReducer.subagentEvidence.value[serverId]?.sessions?.get(sessionId)
         ?.directory
@@ -1060,6 +1062,8 @@ class ChatViewModel @AssistedInject constructor(
                     fileSearchJob?.cancel()
                     _fileSearchResults.value = emptyList()
                     if (active && connected) {
+                        _isLoading.value = true
+                        _historyError.value = null
                         currentMessageLimit = settingsRepository.initialMessageCount.first()
                         _modelDefaultsReady.value = false
                         configLoaded = false
@@ -1067,13 +1071,13 @@ class ChatViewModel @AssistedInject constructor(
                         providersLoaded = false
                         if (!loadSession()) { _isLoading.value = false; return@collectLatest }
                         reconcileV2Inbox()
-                        loadMessages()
+                        if (getSessionDirectory() != null) loadMessages() else _isLoading.value = false
                         loadPendingRequests()
                     } else {
                         messageLoadJob?.cancel()
                         _isLoading.value = false
                         _isLoadingOlder.value = false
-                        _error.value = null
+                        _historyError.value = null
                     }
                 }
         }
@@ -1383,7 +1387,7 @@ class ChatViewModel @AssistedInject constructor(
             e.rethrowCancellation()
             resolved = false
             sessionPromptable = false
-            _error.value = appContext.getString(R.string.workspace_context_unavailable)
+            _historyError.value = appContext.getString(R.string.workspace_context_unavailable)
             Log.e(TAG, "Failed to load session info", e)
         } finally {
             if (currentSessionContext() == resolvedContext) {
@@ -1419,7 +1423,7 @@ class ChatViewModel @AssistedInject constructor(
         _historyComplete.value = false
         messageLoadJob = viewModelScope.launch {
             _isLoading.value = true
-            _error.value = null
+            _historyError.value = null
             try {
                 val initialLimit = fastInitialMessageLimit(currentMessageLimit)
                 val firstPage = api.listMessagesPage(
@@ -1527,10 +1531,10 @@ class ChatViewModel @AssistedInject constructor(
                         retryEx.rethrowCancellation()
                         requireCurrent()
                         Log.e(TAG, "Retry also failed", retryEx)
-                        _error.value = retryEx.message ?: "Failed to load messages"
+                        _historyError.value = retryEx.message ?: "Failed to load messages"
                     }
                 } else {
-                    _error.value = e.message ?: "Failed to load messages"
+                    _historyError.value = e.message ?: "Failed to load messages"
                 }
             } finally {
                 if (generation == historyGeneration) {
@@ -1545,10 +1549,7 @@ class ChatViewModel @AssistedInject constructor(
         if (!isServerConnected()) return
         invalidateHistoryLoad()
         _isLoading.value = true
-        _error.value = null
-        olderMessagesCursor = null
-        _hasOlderMessages.value = false
-        eventReducer.clearSessionHistory(sessionId, serverId = serverId)
+        _historyError.value = null
 
         contextReadiness.value = ChatContextReadiness(currentSessionContext())
         reloadRevision.update { it + 1 }
@@ -1938,6 +1939,7 @@ class ChatViewModel @AssistedInject constructor(
         }
         if (!sessionPromptable || getSessionDirectory() == null) return false
         if (_isSending.value) return false
+        _error.value = null
         _isSending.value = true
 
         val agent = currentAgentSelection()

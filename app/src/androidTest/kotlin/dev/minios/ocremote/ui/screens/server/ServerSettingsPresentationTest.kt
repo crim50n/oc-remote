@@ -165,6 +165,42 @@ class ServerSettingsPresentationTest {
         compose.runOnIdle { assertEquals("remove:mcp_fixture_github", calls.last()) }
     }
 
+    @Test fun mcpConnectionAndCommandUseDifferentStatusesForTheSameEntry() {
+        val name = "Fixture MCP"
+        val state = mutableStateOf(ServerMcpUiState(
+            servers = listOf(McpServerItem(name, "disabled")),
+            isLoading = false,
+        ))
+        val connected = mutableStateOf(true)
+        val connecting = mutableStateOf(false)
+        render {
+            McpSettingsContent(
+                state.value, ClientMcpState(), false, connected.value, connecting.value,
+                onBack = {}, onReconnect = {}, onRefresh = {}, onDirectory = {}, onAdd = null, onResources = {},
+                onConnect = {}, onDisconnect = {}, onAuthenticate = {}, onPrepareRemoval = { false },
+                onCancelRemoval = {}, onRemove = {}, onEnableBridge = {}, onDisableBridge = {},
+            )
+        }
+        val command = text(label(R.string.mcp_command_running, name))
+        node(R.string.server_mcp_status_disabled).assertIsDisplayed()
+        compose.runOnIdle {
+            state.value = state.value.copy(loadingName = name, connectingName = name)
+        }
+        compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1)
+        command.assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(connectingName = null) }
+        command.assertIsDisplayed()
+        node(R.string.home_connecting).assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(loadingName = null, servers = listOf(McpServerItem(name, "pending")))
+        }
+        command.assertDoesNotExist()
+        compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1)
+        compose.runOnIdle { connected.value = false; connecting.value = true }
+        compose.onAllNodesWithText(label(R.string.home_connecting)).assertCountEquals(1) // Global banner only.
+        command.assertDoesNotExist()
+    }
+
     @Test fun environmentKeepsCurrentShellAndRequiresGuardedConfirmation() {
         val personal = ConsoleOrganization("acct_fixture_1", "demo@example.invalid", "", "org_fixture_1", "Личная", true)
         val working = ConsoleOrganization("acct_fixture_2", "demo@example.invalid", "", "org_fixture_2", "Команда", false)

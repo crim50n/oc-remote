@@ -36,13 +36,13 @@ internal class NativeChatLoopbackServer(
         val released = CountDownLatch(1)
     }
 
-    class HeldRunningStatus : Closeable {
+    class HeldRequest(private val operation: String) : Closeable {
         val captured = CountDownLatch(1)
         private val released = CountDownLatch(1)
 
         fun awaitRelease() {
             captured.countDown()
-            check(released.await(30, TimeUnit.SECONDS)) { "Running status snapshot was not released" }
+            check(released.await(30, TimeUnit.SECONDS)) { "$operation was not released" }
         }
 
         override fun close() = released.countDown()
@@ -57,7 +57,11 @@ internal class NativeChatLoopbackServer(
     val streamDrops = AtomicInteger()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val failure = AtomicReference<Throwable?>()
-    private val nextRunningStatusHold = AtomicReference<HeldRunningStatus?>()
+    private val nextRunningStatusHold = AtomicReference<HeldRequest?>()
+    private val nextSseOpenHold = AtomicReference<HeldRequest?>()
+    private val nextSessionHold = AtomicReference<HeldRequest?>()
+    private val nextHistoryHold = AtomicReference<HeldRequest?>()
+    private val nextHistoryStatus = AtomicReference<String?>()
     private val workers = Executors.newCachedThreadPool { task ->
         Thread(task, "native-chat-loopback").apply { isDaemon = true }
     }
@@ -142,6 +146,7 @@ internal class NativeChatLoopbackServer(
         requests += request
 
         if (request.method == "GET" && request.uri.path == "/api/event") {
+            nextSseOpenHold.getAndSet(null)?.awaitRelease()
             val opened = Stream(socket)
             synchronized(monitor) {
                 check(stream == null) { "Only one SSE subscriber is expected" }
@@ -162,10 +167,16 @@ internal class NativeChatLoopbackServer(
             externalQueueMutation.countDown()
             check(releaseExternalQueueMutation.await(30, TimeUnit.SECONDS))
         }
-        val status = if (request.method == "GET" && request.uri.path == "$SESSION_PATH/message/$SSE_QUEUE_ID") {
-            "404 Not Found"
-        } else "200 OK"
+        val status = when (request.method to request.uri.path) {
+            "GET" to "$SESSION_PATH/message/$SSE_QUEUE_ID" -> "404 Not Found"
+            "GET" to "$SESSION_PATH/message" -> nextHistoryStatus.getAndSet(null) ?: "200 OK"
+            else -> "200 OK"
+        }
         val response = synchronized(monitor) { route(request) }
+        if (request.method == "GET") when (request.uri.path) {
+            SESSION_PATH -> nextSessionHold.getAndSet(null)?.awaitRelease()
+            "$SESSION_PATH/message" -> nextHistoryHold.getAndSet(null)?.awaitRelease()
+        }
         if (request.method == "GET" && request.uri.path == "/api/session/active" && response == RUNNING_STATUS) {
             // Capture just before interrupt, but release after it without blocking SSE or other HTTP.
             nextRunningStatusHold.getAndSet(null)?.awaitRelease()
@@ -254,12 +265,21 @@ internal class NativeChatLoopbackServer(
     }
 
     private var footerTestText: String? = null
+    private var timelineSize = 0
+    private var emptyHistory = false
 
     fun seedFooterTestInput(text: String) = synchronized(monitor) { footerTestText = text }
+    fun seedTimeline(size: Int) = synchronized(monitor) { timelineSize = size }
+    fun serveEmptyHistory() = synchronized(monitor) { emptyHistory = true }
+    fun failNextHistory() { check(nextHistoryStatus.compareAndSet(null, "500 Internal Server Error")) }
 
     /** Until interrupt, no REST response contains the answer: displaying it proves SSE delivery. */
     private fun history(): String {
+        if (emptyHistory) return """{"data":[]}"""
         val messages = mutableListOf(CACHED_MESSAGE)
+        repeat(timelineSize) { index ->
+            messages += """{"id":"msg_timeline_$index","type":"user","text":"Timeline checkpoint $index","time":{"created":${1100 + index}}}"""
+        }
         footerTestText?.let {
             messages += """{"id":"$FOOTER_TEST_ID","type":"user","text":${JsonPrimitive(it)},"time":{"created":1500}}"""
         }
@@ -302,9 +322,13 @@ internal class NativeChatLoopbackServer(
 
     fun releaseQueueMutation() = releaseExternalQueueMutation.countDown()
 
-    fun holdNextRunningStatus() = HeldRunningStatus().also {
-        check(nextRunningStatusHold.compareAndSet(null, it))
-    }
+    fun holdNextRunningStatus() = hold(nextRunningStatusHold, "Running status")
+    fun holdNextSseOpen() = hold(nextSseOpenHold, "SSE open")
+    fun holdNextSession() = hold(nextSessionHold, "Session metadata")
+    fun holdNextHistory() = hold(nextHistoryHold, "First history page")
+
+    private fun hold(slot: AtomicReference<HeldRequest?>, operation: String) =
+        HeldRequest(operation).also { check(slot.compareAndSet(null, it)) }
 
     private fun emit(type: String, data: String, timestamp: Long? = null) {
         val envelope = buildJsonObject {

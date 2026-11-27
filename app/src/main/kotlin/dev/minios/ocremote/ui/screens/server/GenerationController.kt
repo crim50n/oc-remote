@@ -45,6 +45,9 @@ internal data class QuestionDraft(
     val name: String, val instructions: String = "", val kind: QuestionKind = QuestionKind.PREDICATE,
     val choices: List<ChoiceDraft> = listOf(ChoiceDraft()), val levels: List<LevelDraft> = listOf(LevelDraft()),
 )
+
+internal enum class GenerationRunStatus { RUNNING, COMPLETED, STOPPED }
+
 internal data class GenerationUiState(
     val visible: Boolean = false, val mode: GenerationMode = GenerationMode.TEXT,
     val prompt: String = "", val inputKind: DecisionInputKind = DecisionInputKind.TEXT,
@@ -54,6 +57,7 @@ internal data class GenerationUiState(
     val modelSource: GenerationModelSource = if (mode == GenerationMode.TEXT) GenerationModelSource.DEFAULT else GenerationModelSource.EXPLICIT,
     val explicitProvider: String = "", val explicitModel: String = "", val explicitVariant: String = "",
     val catalogLoaded: Boolean = false, val catalogBusy: Boolean = false, val busy: Boolean = false,
+    val runStatus: GenerationRunStatus? = null,
     val availability: FeatureAvailability = FeatureAvailability.UNKNOWN, val error: Boolean = false,
     val invalidInput: Boolean = false, val errorKind: String? = null,
     val attachments: List<GenerationAsset> = emptyList(),
@@ -104,11 +108,17 @@ internal class GenerationController(
         _state.update { it.copy(visible = true) }
         if (sessionId == null) refreshModels()
     }
-    fun close() { cancel(); cancelCatalog(); cancelExport(); _state.update { it.copy(visible = false) } }
+    fun close() { cancel(); cancelCatalog(); cancelExport(); _state.update { it.copy(visible = false, runStatus = null) } }
     fun cancel() {
         generation++; job?.cancel(); job = null
         exportGeneration++; exportJob?.cancel(); exportJob = null
-        _state.update { it.copy(busy = false, exporting = false) }
+        _state.update {
+            it.copy(
+                busy = false,
+                exporting = false,
+                runStatus = if (it.runStatus == GenerationRunStatus.RUNNING) GenerationRunStatus.STOPPED else it.runStatus,
+            )
+        }
     }
     private fun cancelCatalog() { catalogGeneration++; catalogJob?.cancel(); _state.update { it.copy(catalogBusy = false) } }
     fun connectionChanged(available: Boolean) {
@@ -124,7 +134,7 @@ internal class GenerationController(
         cancel(); cancelCatalog()
         drafts[_state.value.mode] = _state.value
         _state.value = (drafts.remove(mode) ?: GenerationUiState(mode = mode)).copy(visible = true,
-            models = emptyList(), catalogLoaded = false, error = false, availability = FeatureAvailability.UNKNOWN)
+            models = emptyList(), catalogLoaded = false, error = false, availability = FeatureAvailability.UNKNOWN, runStatus = null)
         refreshModels()
     }
 
@@ -258,7 +268,7 @@ internal class GenerationController(
         val contextRequest = if (snapshot.mode == GenerationMode.CONTEXT) {
             GenerationContextRequest(snapshot.prompt, contextIdentity())
         } else null
-        operation(contextRequest = contextRequest) { current ->
+        operation(isGeneration = true, contextRequest = contextRequest) { current ->
             try {
                 val model = if (snapshot.mode == GenerationMode.CONTEXT) null else generationModelReference(snapshot)
                 when (snapshot.mode) {
@@ -313,8 +323,12 @@ internal class GenerationController(
         }
     }
 
-    private fun operation(requireConnection: Boolean = true, contextRequest: GenerationContextRequest? = null,
-        block: suspend CoroutineScope.(current: () -> Boolean) -> Unit): Job? {
+    private fun operation(
+        requireConnection: Boolean = true,
+        isGeneration: Boolean = false,
+        contextRequest: GenerationContextRequest? = null,
+        block: suspend CoroutineScope.(current: () -> Boolean) -> Unit,
+    ): Job? {
         if (_state.value.busy || !_state.value.visible || (requireConnection && !connected())) return null
         val token = ++generation
         val revision = configurationRevision()
@@ -322,13 +336,31 @@ internal class GenerationController(
         fun current() = token == generation && revision == configurationRevision() && identity == contextIdentity() &&
             (!requireConnection || connected()) && _state.value.visible
         _state.update { it.copy(busy = true, error = false, invalidInput = false, saved = false, errorKind = null,
+            runStatus = if (isGeneration) GenerationRunStatus.RUNNING else null,
             contextRequest = contextRequest ?: it.contextRequest,
             contextRequestFailed = if (contextRequest != null) false else it.contextRequestFailed) }
         job = scope.launch {
-            try { if (current()) block(::current) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (current()) failure(e, contextRequestFailed = contextRequest != null) }
-            finally { if (token == generation) _state.update { it.copy(busy = false) } }
+            var completed = false
+            var failed = false
+            try {
+                if (current()) {
+                    block(::current)
+                    completed = current() && !_state.value.invalidInput
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+                if (current()) failure(e, contextRequestFailed = contextRequest != null)
+            } finally {
+                if (token == generation) _state.update {
+                    it.copy(busy = false, runStatus = when {
+                        !isGeneration || failed || it.invalidInput -> null
+                        completed -> GenerationRunStatus.COMPLETED
+                        else -> GenerationRunStatus.STOPPED
+                    })
+                }
+            }
         }
         return job
     }

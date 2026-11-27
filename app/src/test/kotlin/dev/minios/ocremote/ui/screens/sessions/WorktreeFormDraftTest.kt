@@ -56,7 +56,7 @@ class WorktreeFormDraftTest {
             metadata = it.metadata.copy(name = "Local", start = "local start"),
             name = "checkout", branch = "feature", from = "main", parent = "/worktrees",
         ) }
-        assertEquals(draft, draft.reconcile(before.copy(projects = emptyList(), error = "Read failed")))
+        assertEquals(draft, draft.reconcile(before.copy(projects = emptyList(), readError = "Read failed")))
         val migratedState = state(project(id = "global", canonical = "/first", start = "global start"))
         val migrated = draft.reconcile(migratedState)
         assertEquals("Local", migrated.metadata.name)
@@ -73,12 +73,62 @@ class WorktreeFormDraftTest {
     @Test fun acknowledgedSaveReplacesMetadataWithServerNormalizationButRetainsCreationDraft() {
         val before = state(project())
         val draft = WorktreeFormDraft.from(before).let { it.copy(metadata = it.metadata.copy(name = " local "), name = "checkout") }
-        assertEquals(draft, draft.reconcile(before.copy(error = "Save failed")))
-        val acknowledged = draft.reconcile(state(project(name = "local")).copy(projectEditRevision = 1, error = "Worktree read failed"))
+        assertEquals(draft, draft.reconcile(before.copy(readError = "Save failed")))
+        val acknowledged = draft.reconcile(state(project(name = "local")).copy(projectEditRevision = 1, readError = "Worktree read failed"))
         assertEquals("local", acknowledged.metadata.name)
         assertEquals(acknowledged.baseline, acknowledged.metadata)
         assertEquals("checkout", acknowledged.name)
         assertEquals("Next remote", acknowledged.reconcile(state(project(name = "Next remote"))
             .copy(projectEditRevision = 1)).metadata.name)
+    }
+
+    @Test fun sameNamedProjectsKeepIndependentDraftsAcrossSwitchesAndRestoration() {
+        val first = project(id = "first", name = "Shared", canonical = "/source/one")
+        val second = project(id = "second", name = "Shared", canonical = "/source/two")
+        val initial = state(first)
+        var book = WorktreeDraftBook().reconcile(initial)
+        book = book.edit(requireNotNull(book.active).let {
+            it.copy(name = "one", branch = "feature/one", metadata = it.metadata.copy(start = "local start"))
+        })
+
+        book = book.reconcile(state(second).copy(projectSelectionRevision = 1))
+        assertEquals("", book.active?.name)
+        book = book.edit(requireNotNull(book.active).copy(name = "two", parent = "/parent"))
+        assertEquals(book, WorktreeDraftBook.restore(book.savedValues()))
+
+        val remote = first.copy(name = "Remote")
+        book = WorktreeDraftBook.restore(book.savedValues())
+            .reconcile(state(remote).copy(projectSelectionRevision = 2, projectEditRevision = 1))
+        assertEquals("one", book.active?.name)
+        assertEquals("feature/one", book.active?.branch)
+        assertEquals("Remote", book.active?.metadata?.name)
+        assertEquals("local start", book.active?.metadata?.start)
+
+        book = book.reconcile(state(second).copy(openRevision = 1))
+        assertEquals("two", book.active?.name)
+        assertEquals("/parent", book.active?.parent)
+    }
+
+    @Test fun authoritativeMigrationRetainsDraftAndOnlyAcknowledgedCreateClearsItsCreationFields() {
+        val before = state(project())
+        var book = WorktreeDraftBook().reconcile(before)
+        book = book.edit(requireNotNull(book.active).let {
+            it.copy(name = "checkout", from = "/source", metadata = it.metadata.copy(name = "Local"))
+        })
+        val failed = before.copy(operationFailure = WorktreeOperationFailure(
+            WorktreeOperation(WorktreeAction.CREATE, "/before"), "Fixture failure",
+        ))
+        assertEquals(book, book.reconcile(failed))
+
+        val migrated = state(project(id = "repository", canonical = "/remote")).copy(previousProjectIdentity = "p")
+        book = book.reconcile(migrated)
+        assertEquals("checkout", book.active?.name)
+        assertEquals("/source", book.active?.from)
+        assertEquals("/remote", book.active?.metadata?.canonical)
+
+        book = book.reconcile(migrated.copy(creationRevision = 1, createdDirectory = "/created"))
+        assertEquals("", book.active?.name)
+        assertEquals("", book.active?.from)
+        assertEquals("Local", book.active?.metadata?.name)
     }
 }

@@ -11,9 +11,10 @@ data class WorkspaceWorktree(
 )
 
 internal fun sameWorktreeDirectory(first: String, second: String): Boolean {
-    fun key(value: String): String {
-        val normalized = value.replace('\\', '/').trimEnd('/')
-        return if (normalized.startsWith("//") || normalized.getOrNull(1) == ':') normalized.lowercase() else normalized
-    }
+    fun windowsPath(value: String): Boolean = value.startsWith("\\\\") ||
+        (value.getOrNull(1) == ':' && value.firstOrNull()?.let { it in 'A'..'Z' || it in 'a'..'z' } == true)
+    val windows = windowsPath(first) || windowsPath(second)
+    fun key(value: String): String = if (windows) value.replace('\\', '/').trimEnd('/').lowercase()
+        else value.trimEnd('/')
     return key(first) == key(second)
 }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -21,9 +22,9 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.ViewModelStore
 import androidx.test.platform.app.InstrumentationRegistry
@@ -49,8 +50,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -78,13 +80,13 @@ class AccentSettingsTest {
             val row = compose.onNode(accentRow)
             row.performScrollTo().assertIsDisplayed().assertHasClickAction()
             compose.onNode(accentRow and hasText(label(R.string.settings_accent_default))).assertIsDisplayed()
-            row.performClick()
+            row.activate()
             option(R.string.settings_accent_default).assertIsSelected().assertHasClickAction()
-            option(R.string.settings_accent_teal).assertIsNotSelected().performClick()
-            verifyChoice(fixture, accentRow, AppAccentColor.TEAL, R.string.settings_accent_teal)
+            option(R.string.settings_accent_teal).assertIsNotSelected().activate()
+            verifyChoice(fixture, accentRow, null, AppAccentColor.TEAL, R.string.settings_accent_teal)
             captureIfRequested(if (amoled) "accent-settings-amoled" else "accent-settings-light")
 
-            row.performClick()
+            row.activate()
             val options = listOf(
                 R.string.settings_accent_default,
                 R.string.settings_accent_blue,
@@ -99,8 +101,8 @@ class AccentSettingsTest {
             option(R.string.settings_accent_teal).assertIsSelected()
             captureIfRequested(if (amoled) "accent-dialog-amoled" else "accent-dialog-light")
 
-            option(R.string.settings_accent_default).performClick()
-            verifyChoice(fixture, accentRow, AppAccentColor.DEFAULT, R.string.settings_accent_default)
+            option(R.string.settings_accent_default).activate()
+            verifyChoice(fixture, accentRow, AppAccentColor.TEAL.id, AppAccentColor.DEFAULT, R.string.settings_accent_default)
         } finally {
             compose.runOnIdle { visible.value = false }
             compose.waitForIdle()
@@ -119,10 +121,26 @@ class AccentSettingsTest {
         return compose.onNode(matcher).assertIsDisplayed()
     }
 
-    private fun verifyChoice(fixture: Fixture, row: SemanticsMatcher, accent: AppAccentColor, id: Int) {
-        fixture.awaitAccent(accent)
-        val matcher = row and hasText(label(id))
-        compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1 }
+    // Exercise the screen-reader action rather than injecting a touch into a newly scrolled dialog.
+    private fun SemanticsNodeInteraction.activate() {
+        performSemanticsAction(SemanticsActions.OnClick) { onClick ->
+            assertTrue("The control did not handle its accessibility click", onClick())
+        }
+    }
+
+    private fun verifyChoice(
+        fixture: Fixture,
+        row: SemanticsMatcher,
+        previousId: String?,
+        accent: AppAccentColor,
+        labelId: Int,
+    ) {
+        compose.onNode(isDialog()).assertDoesNotExist()
+        fixture.assertAccentSaved(previousId, accent)
+        val matcher = row and hasText(label(labelId))
+        compose.waitUntil("Settings row displays accent ${accent.id}", 5_000) {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1
+        }
         compose.onNode(matcher).assertIsDisplayed()
     }
 
@@ -170,8 +188,13 @@ class AccentSettingsTest {
             SettingsViewModel(settings, sync).also { viewModels.put("settings", it) }
         }
 
-        fun awaitAccent(expected: AppAccentColor) = runBlocking {
-            withTimeout(5_000) { assertEquals(expected, settings.accentColor.first { it == expected }) }
+        fun assertAccentSaved(previousId: String?, expected: AppAccentColor): Unit = runBlocking {
+            val key = SettingsRepository.ACCENT_COLOR_KEY
+            val preferences = checkNotNull(withTimeoutOrNull(5_000) {
+                store.data.first { it[key] != previousId }
+            }) { "DataStore accent did not change from $previousId after selecting ${expected.id}" }
+            assertEquals("Unexpected accent ID written to DataStore", expected.id, preferences[key])
+            assertEquals(expected, settings.accentColor.first())
         }
 
         fun close() = runBlocking {

@@ -58,6 +58,7 @@ class SessionUiDensityTest {
         }
         val field = compose.onNode(hasSetTextAction() and hasText(label(R.string.session_rename_title)))
         val action = compose.onNodeWithText(label(R.string.session_rename_button))
+        field.performClick().assertIsFocused()
         field.performTextReplacement("   ")
         action.assertIsNotEnabled()
         field.performImeAction()
@@ -70,7 +71,9 @@ class SessionUiDensityTest {
         action.assertIsNotEnabled()
         compose.onNodeWithText(label(R.string.cancel)).assertIsEnabled()
         compose.runOnIdle { assertTrue(renamed.isEmpty()); connected.value = true }
-        field.assertTextContains("Draft rename").performImeAction()
+        field.assertTextContains("Draft rename").performClick().assertIsFocused()
+        action.assertIsEnabled()
+        field.performImeAction()
         compose.runOnIdle { assertEquals(listOf("Draft rename"), renamed) }
     }
 

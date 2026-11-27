@@ -10,6 +10,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.ui.navigation.serverViewModel
@@ -25,6 +28,7 @@ import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.ConnectionIndicator
 import dev.minios.ocremote.ui.components.LoadingIndicator
+import dev.minios.ocremote.ui.components.LoadingLine
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.theme.baseThemeColors
 
@@ -102,6 +106,8 @@ internal fun McpSettingsContent(
     val servers = remember(state.servers, query) {
         state.servers.filter { it.name.contains(query, true) || it.title?.contains(query, true) == true }
     }
+    val commandName = state.loadingName?.takeIf { connected && it != state.connectingName && !state.runtimeVisible }
+    val connectingName = state.connectingName?.takeIf { connected }
     removing?.let { server ->
         val cancel = { removing = null; onCancelRemoval() }
         AppSettingsDialog(
@@ -150,8 +156,26 @@ internal fun McpSettingsContent(
                 ServerSettingSearch(search, { search = it })
                 ServerSettingDirectory(state.directory, onDirectory, enabled = idle, inDialog = false,
                     onRefresh = onRefresh, refreshEnabled = mutable)
+                when {
+                    connectingName != null && servers.none { it.name == connectingName } -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ConnectionIndicator(announceProgress = false)
+                            Column {
+                                Text(connectingName, style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    stringResource(R.string.home_connecting),
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                    commandName != null && servers.none { it.name == commandName } -> McpCommandStatus(commandName)
+                    connected && state.isLoading && state.servers.isNotEmpty() -> LoadingLine()
+                    else -> Unit
+                }
             }
-            if (state.isLoading && state.servers.isEmpty()) {
+            if (connected && state.isLoading && state.servers.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
             } else LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -168,7 +192,12 @@ internal fun McpSettingsContent(
                     ClientBridgeCard(clientBridge, connected, onEnableBridge, onDisableBridge)
                 }
                 items(servers, key = { "mcp:${it.name}" }) { server ->
-                    McpServerCard(server, loading = state.loadingName == server.name, enabled = mutable,
+                    McpServerCard(
+                        server,
+                        online = connected,
+                        connecting = connectingName == server.name,
+                        commandRunning = commandName == server.name,
+                        enabled = mutable,
                         canAuthenticate = state.canAuthenticate || server.integrationId != null,
                         onConnect = { onConnect(server.name) }, onDisconnect = { onDisconnect(server.name) },
                         onAuthenticate = { onAuthenticate(server.name) },
@@ -177,7 +206,9 @@ internal fun McpSettingsContent(
                         } else null,
                     )
                 }
-                if (servers.isEmpty() && state.error == null && (query.isEmpty() || !showBridge)) item("empty") {
+                if (servers.isEmpty() && (state.statusLoaded || state.servers.isNotEmpty()) &&
+                    !state.isLoading && state.error == null && state.loadingName == null &&
+                    (connected || state.servers.isNotEmpty()) && (query.isEmpty() || !showBridge)) item("empty") {
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(if (query.isEmpty()) R.string.server_mcp_empty else R.string.websearch_results_empty),
@@ -230,9 +261,24 @@ private fun ClientBridgeCard(state: ClientMcpState, connected: Boolean, onEnable
 }
 
 @Composable
+internal fun McpCommandStatus(name: String, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            stringResource(R.string.mcp_command_running, name),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LoadingLine(announceProgress = false)
+    }
+}
+
+@Composable
 private fun McpServerCard(
     server: McpServerItem,
-    loading: Boolean,
+    online: Boolean,
+    connecting: Boolean,
+    commandRunning: Boolean,
     enabled: Boolean,
     canAuthenticate: Boolean,
     onConnect: () -> Unit,
@@ -244,32 +290,31 @@ private fun McpServerCard(
     var details by remember { mutableStateOf(false) }
     val title = server.title?.takeIf(String::isNotBlank) ?: server.name
     val authNeeded = server.status in setOf("needs_auth", "needs_client_registration")
-    val pending = server.status == "pending"
+    val pending = online && (connecting || server.status == "pending") && !commandRunning
     val connected = server.status == "connected"
     val hasDetails = title != server.name || server.integrationId != null
     val hasMenu = hasDetails || connected || onRemove != null
     LaunchedEffect(hasMenu, hasDetails, enabled) {
         if (!hasMenu || (!hasDetails && !enabled)) overflow = false
     }
-    val status = when (server.status) {
+    val status = if (pending) R.string.home_connecting else when (server.status) {
         "connected" -> R.string.server_mcp_status_connected
-        "pending" -> R.string.home_connecting
         "disabled" -> R.string.server_mcp_status_disabled
         "failed" -> R.string.server_mcp_status_failed
         "needs_auth" -> R.string.server_mcp_status_needs_auth
         "needs_client_registration" -> R.string.server_mcp_status_needs_registration
         else -> R.string.server_mcp_status_unknown
     }
-    val statusColor = when (server.status) {
+    val statusColor = if (pending) MaterialTheme.colorScheme.tertiary else when (server.status) {
         "connected" -> baseThemeColors().primary
         "failed", "needs_client_registration" -> MaterialTheme.colorScheme.error
-        "needs_auth", "pending" -> MaterialTheme.colorScheme.tertiary
+        "needs_auth" -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     ServerSettingCard {
         ServerSettingRow(title, icon = Lucide.Plug, heading = true,
-            subtitle = stringResource(status), subtitleColor = statusColor, trailing = {
-                if (loading || pending) ConnectionIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            subtitle = if (commandRunning) null else stringResource(status), subtitleColor = statusColor, trailing = {
+                if (pending) ConnectionIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, announceProgress = false)
                 if (hasMenu) Box {
                     IconButton(onClick = { overflow = true }, enabled = hasDetails || enabled) {
                         Icon(Lucide.EllipsisVertical, stringResource(R.string.provider_accounts_actions, title), Modifier.size(20.dp))
@@ -296,6 +341,7 @@ private fun McpServerCard(
                     }
                 }
             })
+        if (commandRunning) McpCommandStatus(title, Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
         server.error?.takeIf(String::isNotBlank)?.let { error ->
             SelectionContainer {
                 ServerSettingNote(error, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp), MaterialTheme.colorScheme.error)
@@ -303,7 +349,7 @@ private fun McpServerCard(
         }
         if (authNeeded && !canAuthenticate) ServerSettingNote(stringResource(R.string.mcp_auth_web_required),
             Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
-        if (!loading && !pending && !connected) {
+        if (!commandRunning && !pending && !connected) {
             TextButton(onClick = if (authNeeded) onAuthenticate else onConnect,
                 modifier = Modifier.padding(start = 8.dp, bottom = 2.dp), enabled = enabled && (!authNeeded || canAuthenticate)) {
                 Icon(if (authNeeded) Lucide.LogIn else Lucide.Plug, null, Modifier.size(16.dp))

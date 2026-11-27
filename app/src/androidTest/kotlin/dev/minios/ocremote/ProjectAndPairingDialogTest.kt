@@ -13,6 +13,9 @@ import dev.minios.ocremote.domain.model.Project
 import dev.minios.ocremote.ui.components.LocalAmoledTheme
 import dev.minios.ocremote.ui.screens.home.ServerDialog
 import dev.minios.ocremote.ui.screens.sessions.WorktreeDialog
+import dev.minios.ocremote.ui.screens.sessions.WorktreeAction
+import dev.minios.ocremote.ui.screens.sessions.WorktreeOperation
+import dev.minios.ocremote.ui.screens.sessions.WorktreeOperationFailure
 import dev.minios.ocremote.ui.screens.sessions.WorktreeUiState
 import dev.minios.ocremote.ui.screens.files.WorkspaceChangesPane
 import org.junit.Assert.assertEquals
@@ -48,27 +51,34 @@ class ProjectAndPairingDialogTest {
         var saved: List<String>? = null
         var initializations = 0
         val state = mutableStateOf(WorktreeUiState(visible = true,
-            projects = listOf(Project(id = "p", worktree = "/fixture", name = "Before")), projectId = "p"))
+            projects = listOf(Project(id = "p", worktree = "/fixture", name = "Before")), projectId = "p",
+            catalogLoaded = true, entriesLoaded = true))
         compose.setContent {
             CompositionLocalProvider(LocalAmoledTheme provides true) {
                 MaterialTheme(colorScheme = darkColorScheme()) {
                     WorktreeDialog(state.value, true, {}, {}, {}, { _, _, _, _ -> }, {}, {}, {}, { _, _ -> },
                         onUpdateProject = { name, icon, color, start ->
                             saved = listOf(name, icon, color, start)
-                            state.value = state.value.copy(error = "Fixture conflict")
+                            state.value = state.value.copy(operationFailure = WorktreeOperationFailure(
+                                WorktreeOperation(WorktreeAction.SAVE_PROJECT, "/fixture"), "Fixture conflict",
+                            ))
                         }, onInitializeGit = { initializations++ })
                 }
             }
         }
-        compose.onNodeWithText(label(R.string.project_metadata_title)).performScrollTo().performClick()
+        fun projectActions() = compose.onNodeWithContentDescription(label(R.string.worktree_project_actions)).performClick()
+        projectActions()
+        compose.onNodeWithText(label(R.string.project_metadata_title)).performClick()
         compose.onNodeWithText(label(R.string.project_metadata_name)).performScrollTo().performTextReplacement("After")
         compose.onNodeWithText(label(R.string.project_metadata_start)).performScrollTo().performTextReplacement("printf fixture")
-        compose.onNodeWithText(label(R.string.server_save)).performScrollTo().performClick()
+        compose.onNodeWithText(label(R.string.server_save)).performClick()
         compose.runOnIdle { assertEquals(listOf("After", "", "", "printf fixture"), saved); assertEquals(0, initializations) }
         compose.onNodeWithText(label(R.string.project_metadata_name)).performScrollTo().assertTextContains("After")
-        compose.onNodeWithText(label(R.string.project_git_init)).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(label(R.string.back)).performClick()
+        projectActions()
+        compose.onNodeWithText(label(R.string.project_git_init)).performClick()
         compose.runOnIdle { assertEquals(0, initializations) }
-        compose.onNodeWithText(label(R.string.project_git_init)).performScrollTo().performClick()
+        compose.onNode(hasText(label(R.string.project_git_init)) and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals(1, initializations) }
     }
 

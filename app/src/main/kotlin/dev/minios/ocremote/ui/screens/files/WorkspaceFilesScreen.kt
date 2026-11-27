@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -448,10 +449,10 @@ fun WorkspaceFilesScreen(
                 }
             }
 
-            if (state.isLoading && preview == null) {
+            if (isServerConnected && state.isLoading && preview == null && state.error == null) {
                 AppLoadingEdge(
                     active = true,
-                    modifier = Modifier.align(Alignment.TopCenter),
+                    modifier = Modifier.align(Alignment.TopCenter).progressSemantics(),
                 )
             }
         }

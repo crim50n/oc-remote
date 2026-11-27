@@ -46,7 +46,9 @@ internal fun supportsMcpAuthentication(protocol: ServerProtocol?): Boolean = pro
 data class ServerMcpUiState(
     val servers: List<McpServerItem> = emptyList(),
     val loadingName: String? = null,
+    val connectingName: String? = null,
     val isLoading: Boolean = true,
+    val statusLoaded: Boolean = false,
     val error: String? = null,
     val canAuthenticate: Boolean = false,
     val v2: Boolean = false,
@@ -122,7 +124,8 @@ class ServerMcpViewModel @AssistedInject constructor(
                         refreshGeneration++; resourcesGeneration++; operationGeneration++
                         refreshJob?.cancel()
                         resourcesJob?.cancel(); operationJob?.cancel()
-                        _uiState.update { it.copy(isLoading = false, loadingName = null, error = null, resourcesLoading = false) }
+                        _uiState.update { it.copy(isLoading = false, loadingName = null, connectingName = null,
+                            error = null, resourcesLoading = false) }
                     }
                 }
         }
@@ -146,6 +149,7 @@ class ServerMcpViewModel @AssistedInject constructor(
                         canAuthenticate = supportsMcpAuthentication(ServerProtocolRegistry.knownProtocol(conn)),
                         v2 = ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2,
                         isLoading = false,
+                        statusLoaded = true,
                     )
                 }
             } catch (e: Exception) {
@@ -165,7 +169,7 @@ class ServerMcpViewModel @AssistedInject constructor(
             if (connect) enableClientBridge() else disableClientBridge()
             return
         }
-        mutate(name) { directory ->
+        mutate(name, connecting = connect) { directory ->
             if (connect) api.connectMcp(conn, name, directory) else api.disconnectMcp(conn, name, directory)
         }
     }
@@ -180,7 +184,8 @@ class ServerMcpViewModel @AssistedInject constructor(
         if (_uiState.value.loadingName != null) return
         refreshGeneration++; resourcesGeneration++
         refreshJob?.cancel(); resourcesJob?.cancel()
-        _uiState.update { it.copy(directory = value, servers = emptyList(), resources = null, isLoading = false, resourcesLoading = false, error = null) }
+        _uiState.update { it.copy(directory = value, servers = emptyList(), resources = null,
+            isLoading = false, statusLoaded = false, resourcesLoading = false, error = null) }
     }
 
     fun showRuntimeEditor(show: Boolean) {
@@ -236,24 +241,30 @@ class ServerMcpViewModel @AssistedInject constructor(
         }
     }
 
-    private fun mutate(name: String, block: suspend (String?) -> Unit) {
+    private fun mutate(name: String, connecting: Boolean = false, block: suspend (String?) -> Unit) {
         if (!isServerConnected() || _uiState.value.loadingName != null) return
         refreshGeneration++; refreshJob?.cancel()
         val generation = ++operationGeneration
         val directory = directory()
-        _uiState.update { it.copy(loadingName = name, isLoading = false, error = null, runtimeInvalid = false) }
+        _uiState.update { it.copy(loadingName = name, connectingName = name.takeIf { connecting },
+            isLoading = false, error = null, runtimeInvalid = false) }
         operationJob = viewModelScope.launch {
             try {
                 block(directory)
+                if (generation != operationGeneration) return@launch
+                _uiState.update { it.copy(connectingName = null) }
                 val servers = mcpItems(api.getMcpStatus(conn, directory))
                 if (generation == operationGeneration) _uiState.update { it.copy(servers = servers,
+                    statusLoaded = true,
                     v2 = ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2,
                     canAuthenticate = supportsMcpAuthentication(ServerProtocolRegistry.knownProtocol(conn))) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 Log.e(TAG, "MCP operation failed", e)
                 if (generation == operationGeneration) _uiState.update { it.copy(error = e.message ?: "MCP action failed") }
-            } finally { if (generation == operationGeneration) _uiState.update { it.copy(loadingName = null) } }
+            } finally {
+                if (generation == operationGeneration) _uiState.update { it.copy(loadingName = null, connectingName = null) }
+            }
         }
     }
 }

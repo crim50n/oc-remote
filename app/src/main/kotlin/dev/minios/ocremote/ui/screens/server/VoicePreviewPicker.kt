@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -25,6 +27,7 @@ import com.composables.icons.lucide.Square
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.*
 import dev.minios.ocremote.ui.components.AppPickerItemShape
+import dev.minios.ocremote.ui.components.LoadingIndicator
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
 
@@ -110,9 +113,10 @@ private fun VoicePreviewChoiceRow(
         val active = status.voiceId == voice.id && !status.error
         IconButton(onClick = onPreview, enabled = preview,
             modifier = Modifier.size(48.dp).testTag("voicePreview_" + voice.id)) {
-            if (active && status.loading) CircularProgressIndicator(Modifier.size(20.dp),
-                strokeWidth = 2.dp)
-            else Icon(if (active) Lucide.Square else Lucide.Play,
+            if (active && status.loading) {
+                val stopLabel = stringResource(R.string.voice_sample_stop, voice.label)
+                LoadingIndicator(Modifier.size(20.dp).semantics { contentDescription = stopLabel }, strokeWidth = 2.dp)
+            } else Icon(if (active) Lucide.Square else Lucide.Play,
                 if (!preview) stringResource(R.string.voice_sample_unavailable)
                 else stringResource(if (active) R.string.voice_sample_stop else R.string.voice_sample_play,
                     voice.label),
