@@ -17,7 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -34,6 +33,7 @@ import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.unit.toSize
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
 @Composable
@@ -43,22 +43,18 @@ internal fun rememberChatHistoryHandoff(workspaceKey: String): ChatHistoryHandof
 @Composable
 internal fun PrepareChatHistoryHandoff(
     handoff: ChatHistoryHandoff,
-    workspaceKey: String,
     showGeneric: Boolean,
     hasMessages: Boolean,
-    historyLoaded: Boolean,
     abandon: Boolean,
 ) {
-    var historyPresented by rememberSaveable(workspaceKey) { mutableStateOf(false) }
     val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
     val motionEnabled = historyMotionEnabled(scale)
     SideEffect {
         when {
             abandon || (!motionEnabled && handoff.armed) ||
                 (hasMessages && handoff.sourceGeometry == null) -> handoff.finish()
-            motionEnabled && showGeneric && !historyPresented -> handoff.armed = true
+            motionEnabled && showGeneric && !handoff.armed -> handoff.arm()
         }
-        if (hasMessages || historyLoaded) historyPresented = true
     }
 }
 
@@ -79,16 +75,19 @@ internal fun RunChatHistoryHandoff(
     contentPadding: PaddingValues,
 ) {
     val latestConversation by rememberUpdatedState(conversation)
-    val latestReady by rememberUpdatedState(historyLoaded && !conversation.isLoading && anchorReady)
+    val latestReady by rememberUpdatedState(
+        historyLoaded && !conversation.isLoading && !conversation.isLoadingOlder && anchorReady,
+    )
     val latestFollowing by rememberUpdatedState(following)
+    val latestPadding by rememberUpdatedState(contentPadding)
     val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    LaunchedEffect(handoff, active, contentPadding) {
+    LaunchedEffect(handoff, active) {
         if (!active) return@LaunchedEffect
         fun read(): HistoryPlacement? = if (latestReady &&
             (!latestFollowing || !listState.canScrollForward) && !listState.isScrollInProgress) {
             handoff.placement(
                 listState,
-                PaddingValues(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding()),
+                PaddingValues(top = latestPadding.calculateTopPadding(), bottom = latestPadding.calculateBottomPadding()),
             )
         } else null
 
@@ -113,7 +112,9 @@ internal fun RunChatHistoryHandoff(
             withFrameNanos { }
             handoff.reveal.animateTo(1f, tween(260, easing = LinearEasing))
         } finally {
-            handoff.finish()
+            // Cancellation is not a completed reveal. Explicit abandonment is handled
+            // by PrepareChatHistoryHandoff; a re-entered attempt keeps its painted slots.
+            if (isActive) handoff.finish()
         }
     }
 }
@@ -123,8 +124,16 @@ private fun historyMotionEnabled(scale: MotionDurationScale?): Boolean =
 
 internal class ChatHistoryHandoff {
     var armed by mutableStateOf(false)
-    val morph = Animatable(0f)
-    val reveal = Animatable(0f)
+    var morph = Animatable(0f)
+        private set
+    var reveal = Animatable(0f)
+        private set
+
+    fun arm() {
+        morph = Animatable(0f)
+        reveal = Animatable(0f)
+        armed = true
+    }
 
     var sourceGeometry by mutableStateOf<HistorySources?>(null)
         private set

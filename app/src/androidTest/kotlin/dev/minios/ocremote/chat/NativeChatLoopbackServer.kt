@@ -71,6 +71,7 @@ internal class NativeChatLoopbackServer(
     private val nextRootCatalogHold = AtomicReference<HeldRequest?>()
     private val sessionMetadataHold = AtomicReference<HeldRequest?>()
     private val nextHistoryHold = AtomicReference<HeldRequest?>()
+    private val olderHistoryHold = AtomicReference<HeldRequest?>()
     private val nextHistoryStatus = AtomicReference<String?>()
     private val workers = Executors.newCachedThreadPool { task ->
         Thread(task, "native-chat-loopback").apply { isDaemon = true }
@@ -204,7 +205,10 @@ internal class NativeChatLoopbackServer(
         val response = synchronized(monitor) { route(request) }
         if (request.method == "GET") when (request.uri.path) {
             SESSION_PATH -> sessionMetadataHold.get()?.awaitRelease()
-            "$SESSION_PATH/message" -> nextHistoryHold.getAndSet(null)?.awaitRelease()
+            "$SESSION_PATH/message" -> {
+                val hold = if (historyCursor(request) == SHELL_HISTORY_CURSOR) olderHistoryHold else nextHistoryHold
+                hold.getAndSet(null)?.awaitRelease()
+            }
             "/api/session" -> if (isRootCatalog(request)) nextRootCatalogHold.getAndSet(null)?.awaitRelease()
         }
         if (request.method == "GET" && request.uri.path == "/api/session/active" && response == RUNNING_STATUS) {
@@ -238,7 +242,7 @@ internal class NativeChatLoopbackServer(
                 """{"data":[]}"""
             }
         }
-        "GET" to "$SESSION_PATH/message" -> history().also { historyResponses += it }
+        "GET" to "$SESSION_PATH/message" -> history(request).also { historyResponses += it }
         "GET" to "$SESSION_PATH/inbox" -> {
             val item = prompt?.takeUnless { delivered }?.let {
                 """{"id":${it["id"]},"sessionID":"$SESSION_ID","type":"user","delivery":"steer","payload":{"text":${it["text"]}},"time":{"created":2000}}"""
@@ -308,14 +312,17 @@ internal class NativeChatLoopbackServer(
     private var footerTestText: String? = null
     private var timelineSize = 0
     private var emptyHistory = false
+    private var pagedShellHistory = false
 
     fun seedFooterTestInput(text: String) = synchronized(monitor) { footerTestText = text }
     fun seedTimeline(size: Int) = synchronized(monitor) { timelineSize = size }
+    fun seedPagedShellHistory() = synchronized(monitor) { pagedShellHistory = true }
     fun serveEmptyHistory() = synchronized(monitor) { emptyHistory = true }
     fun failNextHistory() { check(nextHistoryStatus.compareAndSet(null, "500 Internal Server Error")) }
 
     /** Until interrupt, no REST response contains the answer: displaying it proves SSE delivery. */
-    private fun history(): String {
+    private fun history(request: Request): String {
+        if (pagedShellHistory) return shellHistoryPage(request)
         if (emptyHistory) return """{"data":[]}"""
         val messages = mutableListOf(CACHED_MESSAGE)
         repeat(timelineSize) { index ->
@@ -328,6 +335,38 @@ internal class NativeChatLoopbackServer(
         if (interrupted) messages += """{"id":"$ANSWER_ID","type":"assistant","agent":"build","model":{"providerID":"fixture","id":"controlled"},"time":{"created":3000,"completed":4000},"finish":"stop","content":[{"type":"text","text":"$STREAMED_TEXT"}]}"""
         if (recovered) messages += """{"id":"msg_recovered","type":"user","text":"$RECOVERED_TEXT","time":{"created":5000}}"""
         return """{"data":[${messages.joinToString(",")}]}"""
+    }
+
+    private fun historyCursor(request: Request): String? = request.uri.rawQuery.orEmpty().split('&')
+        .singleOrNull { it.startsWith("cursor=") }?.substringAfter('=')
+
+    private fun shellHistoryPage(request: Request): String = when (val cursor = historyCursor(request)) {
+        null -> {
+            check("order=desc" in request.uri.rawQuery.orEmpty().split('&'))
+            val tools = SHELL_CARD_TITLES.mapIndexed { index, title ->
+                """{"type":"tool","id":"tool_fixture_shell_$index","name":"bash",
+                    "time":{"created":2000,"completed":2001},
+                    "state":{"status":"completed","input":{"command":"printf fixture_$index"},
+                    "metadata":{"title":${JsonPrimitive(title)}},
+                    "content":[{"type":"text","text":"Fixture output $index"}]}}"""
+            }
+            val assistant = """{"id":"$SHELL_HISTORY_ASSISTANT_ID","type":"assistant","agent":"build",
+                "model":{"providerID":"fixture","id":"controlled"},"time":{"created":2000,"completed":2001},
+                "finish":"stop","content":[${tools.joinToString(",")}]}"""
+            // The cards are the first turn shown before restoration; enough newer turns keep
+            // the saved anchor away from the bottom after prepending the older page.
+            val newer = (9 downTo 1).map { index ->
+                """{"id":"msg_shell_history_$index","type":"user","text":"Newer checkpoint $index",
+                    "time":{"created":${2100 + index}}}"""
+            }
+            """{"data":[${(newer + assistant).joinToString(",")}],"cursor":{"next":"$SHELL_HISTORY_CURSOR"}}"""
+        }
+        SHELL_HISTORY_CURSOR -> """{"data":[
+            {"id":"$SHELL_HISTORY_ANCHOR_ID","type":"user","text":${JsonPrimitive(SHELL_HISTORY_ANCHOR_TEXT)},
+             "time":{"created":1100}},
+            $CACHED_MESSAGE
+        ]}"""
+        else -> error("Unexpected shell history cursor: $cursor")
     }
 
     fun startAnswer() = synchronized(monitor) {
@@ -389,6 +428,7 @@ internal class NativeChatLoopbackServer(
             .also { check(sessionMetadataHold.compareAndSet(null, it)) }
 
     fun holdNextHistory() = hold(nextHistoryHold, "First history page")
+    fun holdOlderShellHistory() = hold(olderHistoryHold, "Older shell history cursor")
 
     private fun hold(slot: AtomicReference<HeldRequest?>, operation: String) =
         HeldRequest(operation).also { check(slot.compareAndSet(null, it)) }
@@ -483,6 +523,11 @@ internal class NativeChatLoopbackServer(
         const val RECOVERED_TEXT = "History refreshed after reconnect"
         const val RECONNECTED_TITLE = "Native stream reconnected"
         const val ANSWER_ID = "msg_native_answer"
+        const val SHELL_HISTORY_CURSOR = "older-shell-history"
+        const val SHELL_HISTORY_ANCHOR_ID = "msg_shell_history_anchor"
+        const val SHELL_HISTORY_ANCHOR_TEXT = "Saved older checkpoint"
+        const val SHELL_HISTORY_ASSISTANT_ID = "msg_shell_history_assistant"
+        val SHELL_CARD_TITLES = listOf("Inspect fixture files", "Check fixture state", "Read fixture summary")
         const val SESSION_JSON = """{"id":"$SESSION_ID","title":"$TITLE","location":{"directory":"$DIRECTORY"},"agent":"build","model":{"providerID":"fixture","id":"controlled"},"time":{"created":1000,"updated":1000}}"""
         const val CACHED_MESSAGE = """{"id":"msg_cached","type":"user","text":"$CACHED_TEXT","time":{"created":1000}}"""
         private const val TEXT_DATA = """{"sessionID":"$SESSION_ID","assistantMessageID":"$ANSWER_ID","ordinal":0"""

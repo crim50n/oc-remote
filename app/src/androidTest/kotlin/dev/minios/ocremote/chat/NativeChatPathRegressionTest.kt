@@ -8,6 +8,7 @@ import android.content.ClipboardManager as AndroidClipboardManager
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
@@ -38,6 +39,8 @@ import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -104,6 +107,11 @@ import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.RECOVERED_TEX
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_JSON
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_PATH
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SHELL_CARD_TITLES
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SHELL_HISTORY_ANCHOR_ID
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SHELL_HISTORY_ANCHOR_TEXT
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SHELL_HISTORY_ASSISTANT_ID
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SHELL_HISTORY_CURSOR
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.REST_QUEUE_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SSE_QUEUE_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.STREAMED_TEXT
@@ -166,6 +174,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -1484,8 +1493,167 @@ class NativeChatPathRegressionTest {
         }
     }
 
-    private fun assertColdHistoryLoadingStatus() {
-        val loading = label(R.string.chat_history_loading)
+    @Test
+    fun coldHistoryHandoffWaitsForSavedAnchorOnOlderPageWithoutShowingShellCardsOrLoadingText() {
+        val anchor = ChatViewSnapshot(itemKey = "u_$SHELL_HISTORY_ANCHOR_ID", offset = 13, following = false)
+        val fixture = Fixture(initialDraft = "", seedCachedSession = false, initialView = anchor)
+        val visible = mutableStateOf(true)
+        val config = Configuration(compose.activity.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag("ru"))
+        }
+        val russian = compose.activity.createConfigurationContext(config)
+        // Keep the real Activity in the context chain for the production route.
+        val localized = object : ContextWrapper(compose.activity) {
+            override fun getResources() = russian.resources
+        }
+        val generic = compose.onNodeWithTag("chat-history-skeleton")
+        val measured = compose.onNodeWithTag("chat-history-measured")
+        val list = compose.onNodeWithTag("chat-history-list")
+        val anchorText = compose.onNodeWithText(SHELL_HISTORY_ANCHOR_TEXT, useUnmergedTree = true)
+        val cards = SHELL_CARD_TITLES.map { compose.onNodeWithText(it, useUnmergedTree = true) }
+        val olderLoading = compose.onNodeWithText(
+            russian.getString(R.string.chat_loading_earlier), useUnmergedTree = true,
+        )
+        // Compose 1.7.6 exposes index * 500 + offset. A single older row precedes this anchor.
+        val savedScrollPosition = (500 + anchor.offset).toFloat()
+
+        fun nextFrame() {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+
+        fun assertAnchorPosition() {
+            val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertEquals("The handoff must preserve the saved item and offset", savedScrollPosition, range.value(), 0f)
+            assertTrue("The saved position must not clamp to the bottom", range.value() < range.maxValue())
+        }
+
+        fun assertHistoryRedacted() {
+            cards.forEachIndexed { index, card ->
+                assertFalse("Shell card leaked before the dissolve: ${SHELL_CARD_TITLES[index]}", card.isDisplayed())
+            }
+            assertFalse("The older-loading row leaked over the skeleton", olderLoading.isDisplayed())
+            assertFalse("The anchor text appeared before the dissolve", anchorText.isDisplayed())
+        }
+
+        try {
+            fixture.peer.seedPagedShellHistory()
+            fixture.start()
+            assertEquals(anchor, fixture.vm.restoredView)
+            configureComposerActivity()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                val connecting by fixture.connections.connectingServerIds.collectAsState()
+                CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides config) {
+                    OpenCodeTheme(darkTheme = true, dynamicColor = false, amoledDark = true) {
+                        if (visible.value) ChatRoute(
+                            onNavigateBack = {},
+                            isServerConnected = fixture.server.id in connected,
+                            isServerConnecting = fixture.server.id in connecting,
+                            onConnectServer = fixture::connectSse,
+                            viewModel = fixture.vm,
+                        )
+                    }
+                }
+            }
+
+            fixture.peer.holdOlderShellHistory().use { older ->
+                fixture.peer.holdNextHistory().use { first ->
+                    fixture.peer.holdNextSseOpen().use { sse ->
+                        compose.onNodeWithText(russian.getString(R.string.connect)).performClick()
+                        awaitRequest("SSE open before shell history", sse)
+                        compose.onNodeWithText(russian.getString(R.string.home_connecting)).assertIsDisplayed()
+                        generic.assertIsDisplayed()
+                    }
+                    awaitRequest("first history page with shell cards", first)
+                    compose.mainClock.autoAdvance = false
+                    nextFrame()
+                    generic.assertIsDisplayed()
+                    assertColdHistoryLoadingStatus(russian.getString(R.string.chat_history_loading))
+                    measured.assertDoesNotExist()
+
+                    // A tag alone does not prove that the cold frame was drawn. Sample the first
+                    // real placeholder and a blank pixel on the same scanline before releasing page 1.
+                    val source = compose.onAllNodesWithTag("chat-history-skeleton-bubble", useUnmergedTree = true)
+                        .fetchSemanticsNodes().first().boundsInRoot
+                    val viewport = generic.fetchSemanticsNode().boundsInRoot
+                    val image = generic.captureToImage().asAndroidBitmap()
+                    try {
+                        val y = (source.center.y - viewport.top).roundToInt()
+                        val x = (source.center.x - viewport.left).roundToInt()
+                        assertTrue("Expected a painted generic skeleton before page 1",
+                            image.getPixel(x, y) != image.getPixel(2, y))
+                    } finally {
+                        image.recycle()
+                    }
+                }
+                awaitRequest("older history cursor while restoring saved anchor", older)
+                val firstPage = fixture.awaitState { state ->
+                    state.isLoadingOlder && state.messages.any { it.message.id == SHELL_HISTORY_ASSISTANT_ID }
+                }
+                val assistant = firstPage.messages.single { it.message.id == SHELL_HISTORY_ASSISTANT_ID }
+                assertEquals(SHELL_CARD_TITLES.size, assistant.parts.filterIsInstance<Part.Tool>().count { it.tool == "bash" })
+                assertFalse("The saved anchor must not be part of page 1",
+                    firstPage.messages.any { it.message.id == SHELL_HISTORY_ANCHOR_ID })
+                assertEquals(2, fixture.historyReads())
+                assertTrue(fixture.peer.requests.any {
+                    it.uri.path == "$SESSION_PATH/message" &&
+                        "cursor=$SHELL_HISTORY_CURSOR" in it.uri.rawQuery.orEmpty().split('&')
+                })
+
+                // Step through the banner inset animation while the older HTTP response is still
+                // withheld. The first page is already loaded, but its cards and spinner must not draw.
+                repeat(30) {
+                    nextFrame()
+                    generic.assertIsDisplayed()
+                    measured.assertDoesNotExist()
+                    list.assertIsDisplayed()
+                    assertHistoryRedacted()
+                }
+            }
+
+            fixture.awaitReady { !it.isLoadingOlder && it.hasText(SHELL_HISTORY_ANCHOR_ID, SHELL_HISTORY_ANCHOR_TEXT) }
+            val deadline = compose.mainClock.currentTime + 3_000L
+            while (!measured.isDisplayed() && compose.mainClock.currentTime < deadline) {
+                generic.assertIsDisplayed()
+                assertHistoryRedacted()
+                nextFrame()
+            }
+            measured.assertIsDisplayed()
+            generic.assertDoesNotExist()
+            compose.onNodeWithTag("chat-history-placeholder:${anchor.itemKey}").assertIsDisplayed()
+            compose.onNodeWithTag("chat-history-placeholder:t_$SHELL_HISTORY_ASSISTANT_ID").assertIsDisplayed()
+            assertAnchorPosition()
+            assertHistoryRedacted()
+
+            var sawDissolve = false
+            while (measured.isDisplayed() && compose.mainClock.currentTime < deadline) {
+                assertAnchorPosition()
+                assertFalse(olderLoading.isDisplayed())
+                if (anchorText.isDisplayed() && cards.first().isDisplayed()) sawDissolve = true
+                nextFrame()
+            }
+            measured.assertDoesNotExist()
+            generic.assertDoesNotExist()
+            assertTrue("The anchor and its shell card should appear during the measured dissolve", sawDissolve)
+            anchorText.assertIsDisplayed()
+            cards.forEach { it.assertIsDisplayed() }
+            olderLoading.assertDoesNotExist()
+            assertAnchorPosition()
+            assertEquals(2, fixture.historyReads())
+            assertTrue("The history handoff must only read from the server", fixture.peer.requests.all { it.method == "GET" })
+        } finally {
+            compose.mainClock.autoAdvance = true
+            try {
+                compose.runOnIdle { visible.value = false }
+                compose.waitForIdle()
+            } finally {
+                fixture.close()
+            }
+        }
+    }
+
+    private fun assertColdHistoryLoadingStatus(loading: String = label(R.string.chat_history_loading)) {
         compose.onNodeWithText(loading, useUnmergedTree = true).assertDoesNotExist()
         compose.onAllNodesWithContentDescription(loading).assertCountEquals(1)
         compose.onNodeWithContentDescription(loading)

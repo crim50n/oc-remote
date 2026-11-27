@@ -390,10 +390,8 @@ internal fun ChatScreen(
     val bannerInset = with(LocalDensity.current) { (bannerHeightPx * bannerSpace).toDp() }
     PrepareChatHistoryHandoff(
         handoff = chatHistoryHandoff,
-        workspaceKey = state.workspaceKey,
         showGeneric = showColdHistory && showHistorySkeleton,
         hasMessages = uiState.messages.isNotEmpty(),
-        historyLoaded = emptyHistoryResolved,
         abandon = !showColdHistory || (!isServerConnected && !connecting),
     )
     val skeletonPhase = rememberActivityPhase((showHistoryOverlay && chatHistoryHandoff.frozen == null) || showTitleSkeleton)
