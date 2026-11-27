@@ -112,9 +112,9 @@ internal fun VoiceKeyEntry(
                         it.highlightColor = highlightColor
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             it.textCursorDrawable = it.textCursorDrawable.tinted(cursorColor)
-                            it.textSelectHandle = it.textSelectHandle.tinted(selectionHandleColor)
-                            it.textSelectHandleLeft = it.textSelectHandleLeft.tinted(selectionHandleColor)
-                            it.textSelectHandleRight = it.textSelectHandleRight.tinted(selectionHandleColor)
+                            it.textSelectHandle.tinted(selectionHandleColor)?.let(it::setTextSelectHandle)
+                            it.textSelectHandleLeft.tinted(selectionHandleColor)?.let(it::setTextSelectHandleLeft)
+                            it.textSelectHandleRight.tinted(selectionHandleColor)?.let(it::setTextSelectHandleRight)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
