@@ -275,7 +275,7 @@ class WebOpeningDialogTest {
         labelNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
         assertTrue(layout.single().lineCount > 1)
         assertFalse(layout.single().hasVisualOverflow)
-        val unusedWidth = row.getUnclippedBoundsInRoot().width - labelNode.getUnclippedBoundsInRoot().width
+        val unusedWidth = row.widthDp() - labelNode.widthDp()
         // Two insets, one leading icon, one trailing check, and their gaps.
         assertTrue(unusedWidth <= 95.dp)
         close().assertIsDisplayed()
@@ -291,9 +291,11 @@ class WebOpeningDialogTest {
         return image[image.width / 2, image.height / 8].toArgb()
     }
 
+    private fun SemanticsNodeInteraction.widthDp() = getUnclippedBoundsInRoot().let { it.right - it.left }
+
     private fun slotPixels(row: SemanticsNodeInteraction, leading: Boolean): List<Int> {
         val image = row.captureToImage().toPixelMap()
-        val widthDp = row.getUnclippedBoundsInRoot().width.value
+        val widthDp = row.widthDp().value
         val width = (image.width * (if (leading) 40 else 32) / widthDp).roundToInt()
         val columns = if (leading) 0 until width else image.width - width until image.width
         return buildList {
