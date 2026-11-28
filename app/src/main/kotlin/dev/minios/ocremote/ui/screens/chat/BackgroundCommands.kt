@@ -91,10 +91,9 @@ internal data class BackgroundCommandsState(
                 BackgroundCommandCancellationStatus.UNCONFIRMED) && verifiedRunning(key) != null
 }
 
-/** Foreground/retry presentation keeps priority, without disguising commands as subagents. */
 internal fun showBackgroundCommandActivity(sessionLoaded: Boolean, terminalMode: Boolean,
-    foreground: Boolean, state: BackgroundCommandsState): Boolean =
-    sessionLoaded && !terminalMode && !foreground && state.runningCount > 0
+    state: BackgroundCommandsState): Boolean =
+    sessionLoaded && !terminalMode && state.runningCount > 0
 
 /** Missing jobs are not a completion event. Keep a bounded recent history with unknown status. */
 internal fun mergeBackgroundCommands(previous: List<BackgroundCommandItem>, jobs: List<BackgroundCommand>) =

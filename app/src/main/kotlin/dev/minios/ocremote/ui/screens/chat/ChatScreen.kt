@@ -3125,12 +3125,9 @@ internal fun ChatSessionBottomBar(
         conversation.activeBackgroundSubagentCount)
     val foreground = activity == ComposerActivity.FOREGROUND
     val reading = collapse.coerceIn(0f, 1f)
-    // Keep the expanded foreground priority, but reveal concurrent work as the composer recedes.
-    val subagents = if (activity == ComposerActivity.BACKGROUND || (foreground && reading > 0f)) {
-        conversation.activeBackgroundSubagentCount
-    } else 0
+    val subagents = conversation.activeBackgroundSubagentCount
     val showCommands = showBackgroundCommandActivity(
-        conversation.sessionLoaded, terminalMode, foreground && reading == 0f, commands,
+        conversation.sessionLoaded, terminalMode, commands,
     )
     val showBadges = subagents > 0 || showCommands
     if (!showComposer && !foreground && !showBadges) return
@@ -3146,15 +3143,11 @@ internal fun ChatSessionBottomBar(
         if (showBadges) {
             // Measure the floating row for Scaffold's history padding, but give it no background
             // or touch handler. Only the chips intercept touches over the conversation.
-            Box(Modifier.zIndex(1f)) {
-                CollapsingChatPanel(if (foreground) 1f - reading else 0f, top = false) {
-                    Box(chatWidthModifier.windowInsetsPadding(horizontalInsets)) {
-                        androidx.compose.runtime.CompositionLocalProvider(LocalFloatingBadgeBackground provides backgroundModifier) {
-                            BackgroundWorkActivityRow(
-                                subagents, commands, commandStrings, showCommands, onOpenCommands, onOpenAgents,
-                            )
-                        }
-                    }
+            Box(Modifier.zIndex(1f).then(chatWidthModifier).windowInsetsPadding(horizontalInsets)) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalFloatingBadgeBackground provides backgroundModifier) {
+                    BackgroundWorkActivityRow(
+                        subagents, commands, commandStrings, showCommands, onOpenCommands, onOpenAgents,
+                    )
                 }
             }
         }

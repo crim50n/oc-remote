@@ -77,24 +77,23 @@ class BackgroundCommandsTest {
         assertEquals(1, mergeBackgroundCommands(emptyList(), listOf(job(), job())).size)
     }
 
-    @Test fun commandFallbackKeepsForegroundPriorityButOnlyShowsActiveTasks() {
+    @Test fun commandBadgeOnlyShowsActiveTasksInLoadedChat() {
         val running = BackgroundCommandsState(connected = true, supported = true,
             items = listOf(BackgroundCommandItem(job())))
-        assertTrue(showBackgroundCommandActivity(true, false, false, running))
-        assertFalse(showBackgroundCommandActivity(true, false, true, running))
-        assertFalse(showBackgroundCommandActivity(true, true, false, running))
-        assertFalse(showBackgroundCommandActivity(false, false, false, running))
-        assertFalse(showBackgroundCommandActivity(true, false, false, BackgroundCommandsState(supported = false)))
+        assertTrue(showBackgroundCommandActivity(true, false, running))
+        assertFalse(showBackgroundCommandActivity(true, true, running))
+        assertFalse(showBackgroundCommandActivity(false, false, running))
+        assertFalse(showBackgroundCommandActivity(true, false, BackgroundCommandsState(supported = false)))
         val completed = running.copy(items = listOf(BackgroundCommandItem(job(status = "completed"))))
         assertEquals(0, completed.runningCount)
-        assertFalse(showBackgroundCommandActivity(true, false, false, completed))
+        assertFalse(showBackgroundCommandActivity(true, false, completed))
         assertEquals(1, completed.items.size) // History remains available through the session menu.
         for (status in listOf("completed", "cancelled", "error", "future")) {
-            assertFalse(showBackgroundCommandActivity(true, false, false,
+            assertFalse(showBackgroundCommandActivity(true, false,
                 running.copy(items = listOf(BackgroundCommandItem(job(status = status))))))
         }
-        assertFalse(showBackgroundCommandActivity(true, false, false, running.copy(connected = false)))
-        assertFalse(showBackgroundCommandActivity(true, false, false, running.copy(supported = null)))
+        assertFalse(showBackgroundCommandActivity(true, false, running.copy(connected = false)))
+        assertFalse(showBackgroundCommandActivity(true, false, running.copy(supported = null)))
         // The sibling subagent activity still has its own label/count; commands never modify it.
         assertEquals(ComposerActivity.BACKGROUND, composerActivity(true, false, false, 2))
     }

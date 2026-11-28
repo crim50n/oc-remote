@@ -70,7 +70,7 @@ class ReadingChatActivityTest {
     private val canvasColor = Color(0xFF0D5163)
     private val composerColor = Color(0xFF88222F)
 
-    @Test fun rootStatusStaysVisibleThroughCollapseAndConcurrentBadgesAppearOnlyInReadingMode() {
+    @Test fun rootStatusAndConcurrentBadgesStayVisibleThroughCollapseAndExpansion() {
         var agentsOpened = 0
         var commandsOpened = 0
         show(onOpenAgents = { agentsOpened++ }, onOpenCommands = { commandsOpened++ })
@@ -80,7 +80,7 @@ class ReadingChatActivityTest {
 
         compose.runOnIdle { conversation.value = conversation.value.copy(sessionStatus = SessionStatus.Busy) }
         compose.onNodeWithText(status).assertIsDisplayed()
-        compose.onNodeWithTag("background-work-activity").assertDoesNotExist()
+        assertSingleBadges()
         val expandedHeight = bounds("fixture-bottom-bar").height
 
         compose.runOnIdle { collapse.floatValue = 0.5f }
@@ -108,7 +108,7 @@ class ReadingChatActivityTest {
         compose.runOnIdle { collapse.floatValue = 0f }
         compose.onNodeWithTag("fixture-composer").assertIsDisplayed()
         compose.onNodeWithText(status).assertIsDisplayed()
-        compose.onNodeWithTag("background-work-activity").assertDoesNotExist()
+        assertSingleBadges()
         assertEquals(expandedHeight, bounds("fixture-bottom-bar").height, 1f)
 
         compose.runOnIdle {
