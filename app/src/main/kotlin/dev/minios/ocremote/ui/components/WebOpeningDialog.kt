@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -35,7 +33,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.CircleHelp
 import com.composables.icons.lucide.Globe
@@ -57,11 +54,25 @@ internal fun WebOpeningChoiceDialog(
     busy: Boolean = false,
     failed: Boolean = false,
 ) {
-    var rememberChoice by rememberSaveable { mutableStateOf(false) }
+    WebOpeningChooser(onChoose, onDismiss, busy, initiallyRemember = false,
+        errorMessage = if (failed) stringResource(R.string.web_opening_failed) else null)
+}
+
+@Composable
+private fun WebOpeningChooser(
+    onChoose: (WebOpeningPreference, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    busy: Boolean,
+    initiallyRemember: Boolean,
+    errorMessage: String?,
+    modifier: Modifier = Modifier,
+) {
+    var rememberChoice by rememberSaveable { mutableStateOf(initiallyRemember) }
     WebOpeningDialog(
         onDismiss = onDismiss,
         busy = busy,
-        errorMessage = if (failed) stringResource(R.string.web_opening_failed) else null,
+        errorMessage = errorMessage,
+        modifier = modifier,
     ) {
         WebOpeningOptionRow(WebOpeningPreference.IN_APP, enabled = !busy) {
             onChoose(WebOpeningPreference.IN_APP, rememberChoice)
@@ -105,20 +116,14 @@ internal fun WebOpeningPreferenceDialog(
     failed: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    WebOpeningDialog(
+    WebOpeningChooser(
+        onChoose = { preference, remember -> onSelected(if (remember) preference else WebOpeningPreference.ASK) },
         onDismiss = onDismiss,
         busy = busy,
+        initiallyRemember = current != WebOpeningPreference.ASK,
         errorMessage = if (failed) stringResource(R.string.web_opening_save_failed) else null,
         modifier = modifier,
-    ) {
-        Column(Modifier.fillMaxWidth().selectableGroup()) {
-            WebOpeningPreference.entries.forEach { preference ->
-                WebOpeningOptionRow(preference, enabled = !busy, selected = current == preference) {
-                    onSelected(preference)
-                }
-            }
-        }
-    }
+    )
 }
 
 @Composable
@@ -157,20 +162,14 @@ private fun WebOpeningDialog(
     }
 }
 
-/** Navigation rows have a chevron; preference rows use a single selected radio target. */
 @Composable
 private fun WebOpeningOptionRow(
     preference: WebOpeningPreference,
     enabled: Boolean,
-    selected: Boolean? = null,
     onClick: () -> Unit,
 ) {
     val activate = { if (enabled) onClick() }
-    val interaction = if (selected == null) {
-        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = activate)
-    } else {
-        Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = activate)
-    }
+    val interaction = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = activate)
     val colors = MaterialTheme.colorScheme
     val alpha = if (enabled) 1f else 0.38f
     Row(
@@ -186,21 +185,12 @@ private fun WebOpeningOptionRow(
         Text(
             stringResource(preference.label()),
             style = MaterialTheme.typography.bodyLarge,
-            color = (if (selected == true && enabled) colors.primary else colors.onSurface).copy(alpha = alpha),
+            color = colors.onSurface.copy(alpha = alpha),
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(12.dp))
-        when (selected) {
-            null -> Icon(
-                Lucide.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp),
-                tint = colors.onSurfaceVariant.copy(alpha = alpha),
-            )
-            true -> Icon(
-                Lucide.Check, contentDescription = null, modifier = Modifier.size(18.dp),
-                tint = colors.primary.copy(alpha = alpha),
-            )
-            false -> Spacer(Modifier.size(18.dp))
-        }
+        Icon(Lucide.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp),
+            tint = colors.onSurfaceVariant.copy(alpha = alpha))
     }
 }
 
