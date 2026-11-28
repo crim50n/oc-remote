@@ -2,9 +2,12 @@ package dev.minios.ocremote.terminal
 
 import android.util.Base64
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -43,6 +46,12 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
     @Volatile var listStatus = 200
     @Volatile var occupied = false
     @Volatile var truncatedReplay = false
+    @Volatile var snapshotTail = 0L
+    @Volatile var replayOutput = ""
+    @Volatile var liveOutput = emptyList<String>()
+    @Volatile var omitReplayComplete = false
+    @Volatile var omitAttachedIds = false
+    @Volatile var replayOffsetsOverride: JsonObject? = null
     @Volatile var listGate: CountDownLatch? = null
     @Volatile var createGate: CountDownLatch? = null
     @Volatile var snapshotGate: CountDownLatch? = null
@@ -57,7 +66,7 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
     fun disconnectPersistent() { persistentSockets.toList().forEach { it.close() } }
     fun disconnectOrdinary() { ordinarySockets.toList().forEach { it.close() } }
     fun seed(id: String, session: String = "ses_a") = synchronized(persistent) { persistent.put(id, session) }
-    fun info(id: String, session: String) = """{"id":"$id","sessionID":"$session","title":"${titles[id] ?: id}","cwd":"/fixture/$session","status":"running","pid":12,"size":{"cols":80,"rows":24},"output":{"head":0,"tail":0}}"""
+    fun info(id: String, session: String, tail: Long = snapshotTail) = """{"id":"$id","sessionID":"$session","title":"${titles[id] ?: id}","cwd":"/fixture/$session","status":"running","pid":12,"size":{"cols":80,"rows":24},"output":{"head":0,"tail":$tail}}"""
     private fun envelope(value: String) = """{"data":$value}"""
     init { workers.execute {
         while (!closed) try {
@@ -203,10 +212,31 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
         if (isPersistent) {
             val session = synchronized(persistent) { persistent.getValue(id) }
             val grantedRole = if (occupied && params["takeover"] != "true") "observer" else params["role"]
+            val requested = params.getValue("cursor").toLong()
+            check(requested == snapshotTail) { "Replay must start at the checkpoint's output tail" }
+            val replay = replayOutput.toByteArray()
+            val available = if (truncatedReplay) requested + 1 else requested
+            val end = available + replay.size
             hold(attachedGate)
-            frame(1, """{"type":"attached","attachmentID":"${params["attachment_id"]}","role":"$grantedRole","inputProtocol":1,"info":${info(id, session)},"replay":{"truncated":$truncatedReplay}}""".toByteArray())
+            val attachedInfo = Json.parseToJsonElement(info(id, session, end)).jsonObject
+            val attached = buildJsonObject {
+                put("type", "attached")
+                if (!omitAttachedIds) put("attachmentID", params.getValue("attachment_id"))
+                put("role", requireNotNull(grantedRole))
+                put("inputProtocol", 1)
+                put("info", if (omitAttachedIds) JsonObject(attachedInfo - "id") else attachedInfo)
+                put("replay", replayOffsetsOverride ?: buildJsonObject {
+                    put("requestedOffset", requested)
+                    put("availableOffset", available)
+                    put("endOffset", end)
+                    put("truncated", truncatedReplay)
+                })
+            }
+            frame(1, attached.toString().toByteArray())
+            if (replay.isNotEmpty()) frame(2, replay)
             hold(replayGate)
-            frame(1, """{"type":"replay_complete"}""".toByteArray())
+            if (!omitReplayComplete) frame(1, """{"type":"replay_complete","endOffset":$end}""".toByteArray())
+            liveOutput.forEach { frame(2, it.toByteArray()) }
         } else frame(1, "ORDINARY FIXTURE READY\r\n".toByteArray())
         try {
             while (!closed) {

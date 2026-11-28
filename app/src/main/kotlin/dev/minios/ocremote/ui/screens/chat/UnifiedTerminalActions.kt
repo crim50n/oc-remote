@@ -44,12 +44,13 @@ internal fun NewTerminalDialog(sessionAvailable: Boolean, onChoose: (TerminalKin
 
 @Composable
 internal fun terminalViewerStatus(state: PersistentTerminalUiState): String? {
-    if (state.inputEnabled && !state.replayTruncated && !state.error && !state.loading && !state.connecting) return null
+    if (state.viewerConnected && state.controller && !state.replayTruncated && !state.error) return null
     val status = stringResource(when {
-        state.connectionBusy -> if (state.reconnecting) R.string.chat_terminal_reconnecting else R.string.persistent_connecting
+        !state.viewerConnected && state.connectionBusy ->
+            if (state.reconnecting) R.string.chat_terminal_reconnecting else R.string.persistent_connecting
         state.error -> R.string.persistent_error
-        state.inputEnabled -> R.string.persistent_controller
-        state.attached -> R.string.persistent_observer
+        state.viewerConnected && state.controller -> R.string.persistent_controller
+        state.viewerConnected -> R.string.persistent_observer
         else -> R.string.persistent_viewer_disconnected
     })
     return if (state.replayTruncated && !state.connecting && !state.error) {

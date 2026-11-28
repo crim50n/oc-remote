@@ -34,6 +34,7 @@ import dev.minios.ocremote.data.repository.*
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
+import dev.minios.ocremote.domain.model.SseEvent
 import dev.minios.ocremote.ui.screens.chat.ChatRoute
 import dev.minios.ocremote.ui.screens.chat.ChatViewModel
 import dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry
@@ -42,6 +43,8 @@ import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import io.ktor.client.request.HttpRequestPipeline
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -172,6 +175,108 @@ class UnifiedTerminalIntegrationTest {
                 assertEquals(listReadsBeforeLoss, peer.requests.count { it.method == "GET" && it.uri.path.endsWith("/terminal") })
                 assertFalse(peer.requests.any { it.method == "DELETE" || it.method == "POST" && it.uri.path.endsWith("/terminal") })
             } finally { observations.cancel() }
+        } finally { compose.runOnIdle { visible.value = false }; f.close() }
+    }
+
+    @Test fun verifiedLiveFramesClearRestoringWithoutReapplyingTheCheckpointOrReplay() {
+        val peer = UnifiedTerminalPeer().apply {
+            seed("existing")
+            snapshotTail = 400L
+            replayOutput = "REPLAY café\r\n"
+            replayGate = CountDownLatch(1)
+            omitReplayComplete = true
+            liveOutput = listOf("HTOP frame 1\r\n", "HTOP frame 2\r\n")
+        }
+        val f = Fixture(peer)
+        val visible = mutableStateOf(true)
+        fun screen() = f.vm.persistentTerminals.emulator.renderSelectionText()
+        try {
+            show(f, visible, foregroundBeforeOpen = true)
+            await { screen().contains("REPLAY café") }
+            assertFalse(f.vm.persistentTerminals.state.value.inputEnabled)
+            compose.onNodeWithText(label(R.string.persistent_connecting)).assertIsDisplayed()
+            compose.runOnIdle { f.vm.sendTerminalInput("not yet") }
+            assertTrue(peer.inputs.isEmpty())
+            assertEquals("400", peer.attachments.single()["cursor"])
+
+            peer.replayGate!!.countDown()
+            await { f.vm.persistentTerminals.state.value.inputEnabled && screen().contains("HTOP frame 2") }
+            compose.onNodeWithTag("terminalViewerStatus").assertDoesNotExist()
+            compose.onNodeWithTag("terminalRecovery").assertDoesNotExist()
+            assertEquals(listOf("PERSISTENT existing", "REPLAY café", "HTOP frame 1", "HTOP frame 2"),
+                screen().lineSequence().filter { it.isNotBlank() }.toList())
+            compose.runOnIdle { f.vm.sendTerminalInput("now live") }
+            await { peer.inputs.any { it.bytes.drop(5).toByteArray().toString(Charsets.UTF_8) == "now live" } }
+
+            // A metadata refresh must not present an already live terminal as restoring.
+            peer.listGate = CountDownLatch(1)
+            compose.runOnIdle { f.vm.persistentTerminals.refresh() }
+            await { f.vm.persistentTerminals.state.value.loading }
+            assertEquals(TerminalTabState.Connected, f.vm.terminalTabs.value.single().state)
+            compose.onNodeWithTag("terminalViewerStatus").assertDoesNotExist()
+            peer.listGate!!.countDown()
+            await { !f.vm.persistentTerminals.state.value.loading }
+            assertEquals(1, peer.attachments.size)
+            assertEquals(1, peer.requests.count { it.uri.path.endsWith("/snapshot") })
+
+            peer.rejectPersistentHandshake = true
+            peer.disconnectPersistent()
+            await { f.vm.terminalTabs.value.single().state == TerminalTabState.Reconnecting }
+            assertFalse(f.vm.persistentTerminals.state.value.inputEnabled)
+        } finally { compose.runOnIdle { visible.value = false }; f.close() }
+    }
+
+    @Test fun terminalListEventDuringBackoffDoesNotCancelTheRetryForTheSameSelection() {
+        val peer = UnifiedTerminalPeer().apply { seed("existing") }
+        val f = Fixture(peer)
+        val visible = mutableStateOf(true)
+        fun snapshots() = peer.requests.count { it.uri.path.endsWith("/snapshot") }
+        fun listReads() = peer.requests.count { it.method == "GET" && it.uri.path.endsWith("/terminal") }
+        try {
+            show(f, visible, foregroundBeforeOpen = true)
+            await { f.vm.persistentTerminals.state.value.inputEnabled }
+            peer.rejectPersistentHandshake = true
+            peer.disconnectPersistent()
+            // The first retry fails at upgrade. The next, longer backoff already has a scheduled retry.
+            await { snapshots() == 2 && f.vm.persistentTerminals.state.value.retryPending }
+            val before = listReads()
+            peer.rejectPersistentHandshake = false
+            compose.runOnIdle { f.terminalListChanged() }
+            await { listReads() > before && !f.vm.persistentTerminals.state.value.loading }
+            await { f.vm.persistentTerminals.state.value.inputEnabled }
+            assertEquals("existing", f.vm.persistentTerminals.state.value.selectedId)
+            assertEquals(3, snapshots())
+            assertEquals(2, peer.attachments.size)
+        } finally { compose.runOnIdle { visible.value = false }; f.close() }
+    }
+
+    @Test fun explicitCompletionAcceptsAmbiguousOffsetsAndTicketBoundControllerWithoutInitialIds() {
+        val peer = UnifiedTerminalPeer().apply {
+            seed("existing")
+            snapshotTail = 128L
+            omitAttachedIds = true
+            replayOffsetsOverride = buildJsonObject {
+                put("requestedOffset", 128)
+                put("availableOffset", 0)
+                put("endOffset", 256)
+            }
+            replayOutput = "RESTORED\r\n"
+            replayGate = CountDownLatch(1)
+        }
+        val f = Fixture(peer)
+        val visible = mutableStateOf(true)
+        try {
+            show(f, visible, foregroundBeforeOpen = true)
+            await { f.vm.persistentTerminals.emulator.renderSelectionText().contains("RESTORED") }
+            assertTrue(f.vm.persistentTerminals.state.value.attached)
+            assertFalse(f.vm.persistentTerminals.state.value.inputEnabled)
+
+            peer.replayGate!!.countDown()
+            await { f.vm.persistentTerminals.state.value.inputEnabled }
+            compose.runOnIdle { f.vm.sendTerminalInput("controller input") }
+            await { peer.inputs.any { it.bytes.drop(5).toByteArray().toString(Charsets.UTF_8) == "controller input" } }
+            assertEquals("128", peer.attachments.single()["cursor"])
+            assertFalse(f.vm.persistentTerminals.state.value.error)
         } finally { compose.runOnIdle { visible.value = false }; f.close() }
     }
 
@@ -636,6 +741,7 @@ class UnifiedTerminalIntegrationTest {
         private val models = ViewModelStore()
         lateinit var vm: ChatViewModel
         fun route(id: String) = Screen.Chat.createRoute(server.id, id, openTerminal = true)
+        fun terminalListChanged() = events.processEvent(SseEvent.PersistentTerminalsChanged("ses_a"), server.id)
         fun model(id: String): ChatViewModel {
             val model = ChatViewModel(context, SavedStateHandle(mapOf("serverId" to server.id,
                 "sessionId" to id)), events, api, DraftRepository(context), settings,

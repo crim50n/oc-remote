@@ -53,8 +53,55 @@ class PersistentTerminalApiTest {
         fun event(text: String) = json.parseToJsonElement(text).jsonObject
         assertFalse(persistentControlGranted(event("""{"type":"attached","attachmentID":"mine","role":"observer"}"""), "mine", false))
         assertTrue(persistentControlGranted(event("""{"type":"attached","attachmentID":"mine","role":"controller"}"""), "mine", false))
+        assertTrue(persistentControlGranted(event("""{"type":"controller_changed","attachmentID":"mine"}"""), "mine", false))
         assertFalse(persistentControlGranted(event("""{"type":"controller_changed","attachmentID":"other"}"""), "mine", true))
+        assertFalse(persistentControlGranted(event("""{"type":"controller_changed"}"""), "mine", true))
         assertFalse(persistentControlGranted(event("""{"type":"exited"}"""), "mine", true))
+    }
+
+    @Test fun initialRoleCanOmitIdsButExplicitMismatchesAreRejected() {
+        fun event(text: String) = json.parseToJsonElement(text).jsonObject
+        val controller = event("""{"type":"attached","role":"controller","info":{"size":{"cols":80,"rows":24}}}""")
+        assertTrue(persistentAttachmentMatches(controller, "pty_1", "mine"))
+        assertTrue(persistentControlGranted(controller, "mine", false))
+        assertFalse(persistentControlGranted(JsonObject(controller - "role"), "mine", true))
+        val wrongTerminal = JsonObject(controller + ("info" to buildJsonObject { put("id", "pty_2") }))
+        assertFalse(persistentAttachmentMatches(wrongTerminal, "pty_1", "mine"))
+        val wrongAttachment = JsonObject(controller + ("attachmentID" to JsonPrimitive("other")))
+        assertFalse(persistentAttachmentMatches(wrongAttachment, "pty_1", "mine"))
+        assertFalse(persistentControlGranted(wrongAttachment, "mine", false))
+    }
+
+    @Test fun replayUsesByteRangeAfterRetentionGapAndNeedsProofBeyondTheLastReplayByte() {
+        val replay = requireNotNull(PersistentReplay.from(buildJsonObject {
+            put("requestedOffset", 800)
+            put("availableOffset", 900)
+            put("endOffset", 905)
+        }, 800))
+
+        assertFalse(replay.acceptOutput(2))
+        assertFalse(replay.acceptOutput(3)) // All replay bytes rendered, but no evidence of live output yet.
+        assertFalse(replay.acceptOutput(0))
+        assertTrue(replay.acceptOutput(1))
+    }
+
+    @Test fun incompleteOrInconsistentOffsetsDisableByteBasedReadiness() {
+        val range = buildJsonObject {
+            put("requestedOffset", 128)
+            put("availableOffset", 128)
+            put("endOffset", 256)
+        }
+        assertNull(PersistentReplay.from(null, 128))
+        assertNull(PersistentReplay.from(range, 129))
+        assertNull(PersistentReplay.from(JsonObject(range - "endOffset"), 128))
+        assertNull(PersistentReplay.from(JsonObject(range + ("availableOffset" to JsonPrimitive(0))), 128))
+        assertNull(PersistentReplay.from(JsonObject(range + ("endOffset" to JsonArray(emptyList()))), 128))
+        assertNull(PersistentReplay.from(JsonObject(range + ("truncated" to JsonPrimitive(true))), 128))
+
+        val replay = requireNotNull(PersistentReplay.from(range, 128))
+        assertFalse(replay.acceptOutput(129))
+        assertFalse(replay.acceptOutput(128))
+        assertFalse(replay.acceptOutput(1))
     }
 
     @Test fun logUsesExclusiveDurableCursorAndStopsAtSyncedMarker() = runBlocking {

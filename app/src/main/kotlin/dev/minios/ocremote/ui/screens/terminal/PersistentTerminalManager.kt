@@ -2,8 +2,10 @@ package dev.minios.ocremote.ui.screens.terminal
 
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.OpenCodeHttpException
+import dev.minios.ocremote.data.api.PersistentReplay
 import dev.minios.ocremote.data.api.PersistentTerminalSocket
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.persistentAttachmentMatches
 import dev.minios.ocremote.data.api.persistentControlGranted
 import dev.minios.ocremote.domain.model.PersistentTerminal
 import dev.minios.ocremote.domain.model.Session
@@ -18,7 +20,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
+import java.io.IOException
 import java.util.UUID
+
+private const val ATTACH_IDLE_TIMEOUT_MS = 15_000L
 
 enum class PersistentPanel { TERMINALS, HISTORY, LOG }
 
@@ -42,8 +47,9 @@ data class PersistentTerminalUiState(
 ) {
     val selected: PersistentTerminal? get() = terminals.firstOrNull { it.id == selectedId }
     val connectionBusy: Boolean get() = loading || working || connecting || retryPending
-    val inputEnabled: Boolean get() = visible && mode == PersistentPanel.TERMINALS && attached &&
-        controller && replayReady && !connecting && !working && selected?.status == "running"
+    val viewerConnected: Boolean get() = attached && replayReady
+    val inputEnabled: Boolean get() = visible && mode == PersistentPanel.TERMINALS && viewerConnected &&
+        controller && !connecting && !working && selected?.status == "running"
 }
 
 /** Session-owned PTYs outlive this viewer. Closing it only detaches its input connection. */
@@ -65,11 +71,10 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
     private var desiredControl = false
     private var reconnectAttempts = 0
     private var loadJob: Job? = null
-    private var pollJob: Job? = null
+    private var retryJob: Job? = null
     private var controlJob: Job? = null
     private var socket: PersistentTerminalSocket? = null
     private var loadGeneration = 0
-    private var pollGeneration = 0
     @Volatile private var controlGeneration = 0
     private var foreground = false
     private val logStarts = mutableListOf<Long?>(null)
@@ -129,14 +134,14 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         stopLiveLog()
         desiredControl = false
         loadGeneration++; loadJob?.cancel()
-        stopPolling(); disconnect()
+        disconnect()
         _state.update { it.copy(visible = false, loading = false, working = false, liveLog = false) }
     }
 
     fun setForeground(value: Boolean) {
         if (foreground == value) return
         foreground = value
-        if (!value) { stopPolling(); disconnect(); stopLiveLog() }
+        if (!value) { disconnect(); stopLiveLog() }
         else if (_state.value.visible && !_state.value.loading && !_state.value.working) {
             if (_state.value.liveLog && _state.value.mode == PersistentPanel.LOG) { liveLogAttempts = 0; startLiveLog() } else refresh()
         }
@@ -147,7 +152,7 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         if (_state.value.working || _state.value.mode == mode) return
         desiredControl = false
         stopLiveLog()
-        stopPolling(); disconnect()
+        disconnect()
         _state.update { it.copy(mode = mode, error = false, unavailable = false, liveLog = false) }
         refresh()
     }
@@ -156,9 +161,9 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         val state = _state.value
         if (state.working || state.loading || state.selectedId == id || state.terminals.none { it.id == id }) return
         desiredControl = true; reconnectAttempts = 0
-        disconnect(); stopPolling()
+        disconnect()
         _state.update { it.copy(selectedId = id, snapshot = null, error = false) }
-        startPolling()
+        ensureStream()
     }
 
     /** Rebuild the selected viewer from a fresh checkpoint; never creates or removes a PTY. */
@@ -166,7 +171,6 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         val state = _state.value
         if (state.connectionBusy || state.unavailable || state.attached && state.replayReady) return
         reconnectAttempts = 0
-        stopPolling()
         connectStream(desiredControl, false)
     }
 
@@ -175,7 +179,7 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         val session = state.session ?: return
         if (!isConnected() || !state.visible || state.working) return
         if (state.mode == PersistentPanel.LOG && state.liveLog) { liveLogAttempts = 0; startLiveLog(); return }
-        reconnectAttempts = 0
+        if (!state.connecting && !state.retryPending) reconnectAttempts = 0
         loadJob?.cancel()
         val generation = ++loadGeneration
         _state.update { it.copy(loading = true, error = false, unavailable = false, unsupported = false) }
@@ -188,10 +192,14 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
                         check(terminals.all { it.sessionId == session.id }) { "Terminal session mismatch" }
                         if (generation == loadGeneration && isConnected()) {
                             val selected = state.selectedId?.takeIf { id -> terminals.any { it.id == id } } ?: terminals.firstOrNull()?.id
-                            if (selected != state.selectedId) { desiredControl = true; disconnect() }
+                            if (selected != state.selectedId) {
+                                desiredControl = true
+                                reconnectAttempts = 0
+                                disconnect()
+                            }
                             _state.update { it.copy(terminals = terminals, selectedId = selected,
                                 snapshot = it.snapshot?.takeIf { snapshot -> snapshot.info.id == selected }) }
-                            startPolling()
+                            ensureStream()
                         }
                     }
                     PersistentPanel.HISTORY -> {
@@ -280,12 +288,10 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         job.start()
     }
 
-    private fun stopPolling() { pollGeneration++; pollJob?.cancel() }
-
-    private fun startPolling() {
-        stopPolling()
+    private fun ensureStream() {
         val state = _state.value
         if (!foreground || !state.visible || state.mode != PersistentPanel.TERMINALS || !isConnected()) return
+        // A list refresh with the same selection cannot supersede its pending reconnect.
         if (socket == null && !state.connecting && !state.retryPending && state.selected != null) connectStream(desiredControl, false)
     }
 
@@ -326,32 +332,52 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
                 connection = active
                 if (generation != controlGeneration || !isConnected()) return@launch
                 socket = connection
+                var attached = false
+                var ready = false
+                var replay: PersistentReplay? = null
                 while (true) {
-                    val packet = active.readEvent() ?: break
+                    val packet = if (ready) active.readEvent() else readAttachEvent(active)
                     if (generation != controlGeneration || !isConnected()) break
+                    if (packet == null) {
+                        val phase = if (ready) "live" else if (attached) "replay" else "attachment"
+                        Log.w("PersistentTerminal", "Terminal WebSocket closed during $phase")
+                        break
+                    }
                     if (packet is PersistentTerminalSocket.Event.Output) {
+                        check(attached) { "Terminal output arrived before attachment" }
+                        val reachedLiveOutput = !ready && replay?.acceptOutput(packet.bytes.size) == true
                         withContext(Dispatchers.IO) { synchronized(emulator) {
                             if (generation == controlGeneration) emulator.process(decoder.decode(packet.bytes))
                         } }
                         if (generation != controlGeneration || !isConnected()) break
-                        _state.update { it.copy(terminalVersion = it.terminalVersion + 1) }
+                        ready = ready || reachedLiveOutput
+                        _state.update { it.afterStreamEvent(ready) }
                         continue
                     }
                     val event = (packet as PersistentTerminalSocket.Event.Control).value
                     val info = event["info"] as? JsonObject
                     val type = event["type"]?.jsonPrimitive?.contentOrNull
                     if (type == "attached") {
-                        check(info?.get("id")?.jsonPrimitive?.contentOrNull == terminal.id) { "Terminal attachment mismatch" }
+                        check(!attached && persistentAttachmentMatches(event, terminal.id, active.attachmentId)) {
+                            "Terminal attachment mismatch"
+                        }
                         check(event["inputProtocol"]?.jsonPrimitive?.intOrNull == 1) { "Unsupported terminal input protocol" }
+                        attached = true
+                        val replayInfo = event["replay"] as? JsonObject
+                        replay = PersistentReplay.from(replayInfo, snapshot.info.output.tail)
                         // Like the official GUI, continue from the checkpoint and available replay.
                         // Expose the missing interval instead of treating a retention gap as a socket failure.
                         _state.update { it.copy(replayTruncated =
-                            (event["replay"] as? JsonObject)?.get("truncated")?.jsonPrimitive?.booleanOrNull == true) }
+                            (replayInfo?.get("truncated") as? JsonPrimitive)?.booleanOrNull == true) }
+                    }
+                    if (type == "replay_complete") {
+                        check(attached) { "Terminal replay completed before attachment" }
+                        ready = true
                     }
                     val size = info?.get("size") as? JsonObject
                     val cols = (size?.get("cols") ?: event["cols"])?.jsonPrimitive?.intOrNull
                     val rows = (size?.get("rows") ?: event["rows"])?.jsonPrimitive?.intOrNull
-                    if (event["type"]?.jsonPrimitive?.contentOrNull == "resized" && cols != null && rows != null) {
+                    if (type == "resized" && cols != null && rows != null) {
                         val checkpoint = event["checkpoint"]!!.jsonPrimitive.content
                         decoder = TerminalUtf8Decoder()
                         withContext(Dispatchers.IO) { synchronized(emulator) {
@@ -359,17 +385,13 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
                         } }
                     }
                     if (generation != controlGeneration || !isConnected()) break
-                    _state.update { it.copy(
-                        connecting = if (type == "replay_complete") false else it.connecting,
-                        reconnecting = if (type == "replay_complete") false else it.reconnecting,
-                        attached = it.attached || type == "attached",
-                        replayReady = it.replayReady || type == "replay_complete",
-                        terminalVersion = it.terminalVersion + 1,
+                    _state.update { it.afterStreamEvent(ready).copy(
+                        attached = attached,
                         controller = persistentControlGranted(event, active.attachmentId, it.controller),
                         terminals = if (cols != null && rows != null && cols > 0 && rows > 0) it.terminals.map { item ->
                             if (item.id == terminal.id) item.copy(size = PersistentTerminal.Size(cols, rows)) else item
                         } else it.terminals) }
-                    if (event["type"]?.jsonPrimitive?.contentOrNull == "exited") {
+                    if (type == "exited") {
                         _state.update { it.copy(terminals = it.terminals.map { item -> if (item.id == terminal.id) item.copy(status = "exited") else item }) }
                         break
                     }
@@ -390,10 +412,10 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
                     catch (e: Exception) { report("Failed to detach persistent terminal", e) }
                 }
                 if (generation == controlGeneration && _state.value.retryPending) {
-                    pollJob = scope.launch {
+                    retryJob = scope.launch {
                         delay(1000L * reconnectAttempts)
                         if (generation == controlGeneration) {
-                            pollJob = null
+                            retryJob = null
                             connectStream(desiredControl, false)
                         }
                     }
@@ -402,15 +424,33 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         }
     }
 
+    private suspend fun readAttachEvent(socket: PersistentTerminalSocket): PersistentTerminalSocket.Event? {
+        // Bound only a stalled attach/replay. A live PTY may legitimately be idle indefinitely.
+        return try {
+            withTimeout(ATTACH_IDLE_TIMEOUT_MS) { socket.readEvent() }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw IOException("Terminal attachment stopped responding")
+        }
+    }
+
+    private fun PersistentTerminalUiState.afterStreamEvent(ready: Boolean) = copy(
+        connecting = connecting && !ready,
+        reconnecting = reconnecting && !ready,
+        replayReady = ready,
+        terminalVersion = terminalVersion + 1,
+    )
+
     private fun disconnect(connecting: Boolean = false, reconnecting: Boolean = false) {
         resizeJob?.cancel(); inputSize = null
+        retryJob?.cancel(); retryJob = null
         controlGeneration++; controlJob?.cancel(); socket = null
         _state.update { it.copy(connecting = connecting, reconnecting = reconnecting, retryPending = false,
             attached = false, controller = false, replayReady = false, sending = false,
             error = if (connecting) false else it.error, replayTruncated = if (connecting) false else it.replayTruncated) }
     }
 
-    fun detach() { desiredControl = false; disconnect(); startPolling() }
+    fun detach() { desiredControl = false; disconnect(); ensureStream() }
 
     fun resize(terminalId: String, cols: Int, rows: Int) {
         val connection = socket ?: return
@@ -510,7 +550,7 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         if (!isConnected() || !state.visible || state.unavailable || state.working || state.loading) return false
         val generation = ++mutationGeneration
         desiredControl = false
-        disconnect(); stopPolling()
+        disconnect()
         _state.update { it.copy(working = true, error = false) }
         mutationJob = scope.launch {
             try { block(session) }
@@ -519,7 +559,7 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
             finally {
                 if (generation == mutationGeneration) {
                     _state.update { it.copy(working = false) }
-                    startPolling()
+                    ensureStream()
                 }
             }
         }

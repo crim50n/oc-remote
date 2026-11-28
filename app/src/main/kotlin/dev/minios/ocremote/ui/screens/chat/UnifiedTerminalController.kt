@@ -57,8 +57,8 @@ internal class UnifiedTerminalController(
             val status = when {
                 terminal.status != "running" -> TerminalTabState.Exited
                 !selected || !showingPersistent || !state.visible -> TerminalTabState.Inactive
+                state.viewerConnected -> TerminalTabState.Connected
                 state.connectionBusy -> if (state.reconnecting) TerminalTabState.Reconnecting else TerminalTabState.Connecting
-                selected && state.attached && state.replayReady -> TerminalTabState.Connected
                 else -> TerminalTabState.Disconnected
             }
             TerminalTabUi(persistentKey(terminal.id), terminal.title.ifBlank { "[${state.terminals.indexOf(terminal) + 1}]" }, status, true,
