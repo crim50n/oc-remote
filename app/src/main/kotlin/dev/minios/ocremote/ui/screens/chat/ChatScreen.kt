@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
@@ -388,6 +389,41 @@ internal fun ChatScreen(
         label = "chat banner inset",
     )
     val bannerInset = with(LocalDensity.current) { (bannerHeightPx * bannerSpace).toDp() }
+    val bannerVisibility by animateFloatAsState(
+        targetValue = if (isServerConnected) 0f else 1f,
+        animationSpec = tween(220),
+        label = "chat banner exit",
+    )
+    var lastBannerConnecting by remember(state.workspaceKey) { mutableStateOf(isServerConnecting) }
+    SideEffect { if (!isServerConnected) lastBannerConnecting = isServerConnecting }
+    val connectionBanner: @Composable (Modifier) -> Unit = { background ->
+        if (!isServerConnected) {
+            ServerConnectionBanner(
+                connecting = isServerConnecting,
+                onConnect = onConnectServer,
+                modifier = background.onSizeChanged { bannerHeightPx = it.height },
+                containerColor = Color.Transparent,
+            )
+        } else if (bannerInset > 0.dp) {
+            // Keep layout reservation separate from drawing: exit under the toolbar,
+            // without pulling the waiting skeleton along or leaving a live Connect action.
+            Box(Modifier.fillMaxWidth().height(bannerInset).clipToBounds()) {
+                if (bannerVisibility > 0f) {
+                    ServerConnectionBanner(
+                        connecting = lastBannerConnecting,
+                        canConnect = false,
+                        onConnect = {},
+                        modifier = Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
+                            .graphicsLayer {
+                                translationY = -(1f - bannerVisibility) * bannerHeightPx
+                                alpha = bannerVisibility
+                            }.clearAndSetSemantics {}.then(background),
+                        containerColor = Color.Transparent,
+                    )
+                }
+            }
+        }
+    }
     PrepareChatHistoryHandoff(
         handoff = chatHistoryHandoff,
         showGeneric = showColdHistory && showHistorySkeleton,
@@ -1109,14 +1145,7 @@ internal fun ChatScreen(
             if (desktopTabsVisible) {
                 Column {
                     Box(Modifier.fillMaxWidth()) { Box(Modifier.align(Alignment.TopEnd)) { SessionMenu() } }
-                    if (!isServerConnected) {
-                        ServerConnectionBanner(
-                            connecting = isServerConnecting,
-                            onConnect = onConnectServer,
-                            modifier = acrylicModifier.onSizeChanged { bannerHeightPx = it.height },
-                            containerColor = Color.Transparent,
-                        )
-                    } else if (bannerInset > 0.dp) Spacer(Modifier.height(bannerInset))
+                    connectionBanner(acrylicModifier)
                 }
             } else Box {
             CollapsingChatPanel(
@@ -1217,14 +1246,7 @@ internal fun ChatScreen(
                 )
             )
             }
-                if (!isServerConnected) {
-                    ServerConnectionBanner(
-                        connecting = isServerConnecting,
-                        onConnect = onConnectServer,
-                        modifier = Modifier.onSizeChanged { bannerHeightPx = it.height },
-                        containerColor = Color.Transparent,
-                    )
-                } else if (bannerInset > 0.dp) Spacer(Modifier.height(bannerInset))
+                connectionBanner(Modifier)
             }
             }
             }

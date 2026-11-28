@@ -107,7 +107,7 @@ internal fun RunChatHistoryHandoff(
                 settled.padding,
                 settleSlots(sources.rects, settled.bubbles, handoff.lastDrawnPulse),
             )
-            handoff.morph.animateTo(1f, tween(1_150, easing = LinearEasing))
+            handoff.morph.animateTo(1f, tween(700, easing = LinearEasing))
             // Give the exact target geometry one frame before making the content apparent.
             withFrameNanos { }
             handoff.reveal.animateTo(1f, tween(260, easing = LinearEasing))
