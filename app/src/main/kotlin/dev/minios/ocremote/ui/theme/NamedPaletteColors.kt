@@ -90,20 +90,26 @@ internal class NamedPaletteColors(
         surfaceContainerHigh = Color.Black.tint(raised, 0.44f),
         surfaceContainerHighest = Color.Black.tint(raised, 0.57f),
         surfaceVariant = Color.Black.tint(raised, 0.57f),
-        outlineVariant = overlay0.readableToward(Color.White, listOf(Color.Black), minimum = 4f),
+        // AMOLED switches draw this border at 80% opacity on a black track.
+        outlineVariant = overlay0.readableToward(Color.White, listOf(Color.Black), minimum = 3f, renderedAlpha = 0.8f),
     )
 }
 
 private fun Color.tint(toward: Color, fraction: Float): Color = toward.copy(alpha = fraction).compositeOver(this)
 
-/** Keep the source color when readable; otherwise move just far enough toward the neutral anchor. */
-private fun Color.readableToward(anchor: Color, backgrounds: List<Color>, minimum: Float = 4.5f): Color {
-    val luminances = backgrounds.map { it.luminance() }
-    fun hasContrast(color: Color): Boolean {
-        val luminance = color.luminance()
-        return luminances.all {
-            (maxOf(luminance, it) + 0.05f) / (minOf(luminance, it) + 0.05f) >= minimum
-        }
+/** Keep the source color when readable at its rendered opacity; otherwise move toward the neutral anchor. */
+private fun Color.readableToward(
+    anchor: Color,
+    backgrounds: List<Color>,
+    minimum: Float = 4.5f,
+    renderedAlpha: Float = 1f,
+): Color {
+    fun hasContrast(color: Color): Boolean = backgrounds.all { background ->
+        val rendered = if (renderedAlpha == 1f) color else color.copy(alpha = renderedAlpha).compositeOver(background)
+        val foregroundLuminance = rendered.luminance()
+        val backgroundLuminance = background.luminance()
+        (maxOf(foregroundLuminance, backgroundLuminance) + 0.05f) /
+            (minOf(foregroundLuminance, backgroundLuminance) + 0.05f) >= minimum
     }
 
     if (hasContrast(this)) return this
