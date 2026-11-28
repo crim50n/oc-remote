@@ -10,17 +10,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.Plus
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.FeatureAvailability
 import dev.minios.ocremote.domain.model.ServerSchedule
@@ -28,7 +35,11 @@ import dev.minios.ocremote.ui.components.ApiFeatureMessage
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppDialogShape
+import dev.minios.ocremote.ui.components.AppDropdownMenu
+import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppPrimaryButton
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.hardwareSubmit
@@ -55,10 +66,12 @@ internal fun ScheduleDialog(state: ScheduleUiState, connected: Boolean, manager:
     }
     val window = rememberVisibleWindowSize()
     val roomy = window.width >= 840.dp
+    val desktop = LocalSettingsDesktopLayout.current
     var removing by remember(state.target) { mutableStateOf<ServerSchedule?>(null) }
     var discarding by remember(state.target) { mutableStateOf(false) }
     val enabled = connected && !state.working && !state.contextChanged &&
         state.availability == FeatureAvailability.AVAILABLE
+    val refreshEnabled = connected && !state.working && !state.loading && state.target != null
 
     Dialog(onDismissRequest = manager::close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -71,11 +84,11 @@ internal fun ScheduleDialog(state: ScheduleUiState, connected: Boolean, manager:
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.schedules_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        TextButton(onClick = manager::close) { Text(stringResource(R.string.close)) }
+                        if (desktop) TextButton(onClick = manager::close) { Text(stringResource(R.string.close)) }
                     }
                     HorizontalDivider()
                     if (state.loading || state.working) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                    Column(Modifier.weight(1f).fillMaxWidth().testTag("schedule-content").verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         state.session?.directory?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         Text(stringResource(R.string.schedules_description), style = MaterialTheme.typography.bodySmall)
@@ -111,26 +124,22 @@ internal fun ScheduleDialog(state: ScheduleUiState, connected: Boolean, manager:
                         }
                     }
                     HorizontalDivider()
-                    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        TextButton(onClick = { manager.refresh(force = true) },
-                            enabled = connected && !state.working && !state.loading && state.target != null) {
-                            Text(stringResource(R.string.usage_refresh))
+                    if (desktop) {
+                        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                            TextButton(onClick = { manager.refresh(force = true) }, enabled = refreshEnabled) {
+                                Text(stringResource(R.string.usage_refresh))
+                            }
+                            if (state.editing) {
+                                TextButton(onClick = { discarding = true }, enabled = !state.working) {
+                                    Text(stringResource(R.string.schedule_discard_draft))
+                                }
+                                TextButton(onClick = manager::keepDraft) { Text(stringResource(R.string.schedule_keep_draft)) }
+                            }
+                            SchedulePrimaryAction(state, manager, enabled, compact = false)
                         }
-                        if (state.editing) {
-                            TextButton(onClick = { discarding = true }, enabled = !state.working) {
-                                Text(stringResource(R.string.schedule_discard_draft))
-                            }
-                            TextButton(onClick = manager::keepDraft) { Text(stringResource(R.string.schedule_keep_draft)) }
-                            AppPrimaryButton(manager::submit, enabled = enabled, modifier = Modifier.testTag("schedule-submit")) {
-                                Text(stringResource(R.string.schedules_create))
-                            }
-                        } else {
-                            AppPrimaryButton(manager::edit, enabled = !state.working && state.target != null,
-                                modifier = Modifier.testTag("schedule-edit")) {
-                                Text(stringResource(if (state.draft == null) R.string.schedules_create else R.string.schedule_continue_draft))
-                            }
-                        }
+                    } else {
+                        SchedulePhoneActions(state, manager, enabled, refreshEnabled, onDiscard = { discarding = true })
                     }
                 }
             }
@@ -153,6 +162,79 @@ internal fun ScheduleDialog(state: ScheduleUiState, connected: Boolean, manager:
                     onDismiss = { removing = null }, onConfirm = { manager.remove(entry); removing = null },
                     confirmEnabled = enabled && entry in state.entries, destructiveConfirm = true)
             }
+        }
+    }
+}
+
+@Composable
+private fun SchedulePhoneActions(
+    state: ScheduleUiState,
+    manager: ScheduleManager,
+    submitEnabled: Boolean,
+    refreshEnabled: Boolean,
+    onDiscard: () -> Unit,
+) {
+    // Menu selections execute after the exit animation; recheck guards at dispatch.
+    val canRefresh by rememberUpdatedState(refreshEnabled)
+    val canDiscard by rememberUpdatedState(!state.working)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        key(state.target, state.editing) {
+            var expanded by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { expanded = true }) {
+                    Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options))
+                }
+                AppDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                    AppDropdownMenuItem(
+                        text = { Text(stringResource(R.string.usage_refresh)) },
+                        enabled = refreshEnabled,
+                        onClick = { if (canRefresh) manager.refresh(force = true) },
+                    )
+                    if (state.editing) {
+                        AppDropdownMenuItem(
+                            text = { Text(stringResource(R.string.schedule_discard_draft)) },
+                            enabled = !state.working,
+                            onClick = { if (canDiscard) onDiscard() },
+                        )
+                        AppDropdownMenuItem(
+                            text = { Text(stringResource(R.string.schedule_keep_draft)) },
+                            onClick = manager::keepDraft,
+                        )
+                    }
+                }
+            }
+        }
+        Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterEnd) {
+            SchedulePrimaryAction(state, manager, submitEnabled, compact = true)
+        }
+        SettingsModalClose(onClose = manager::close)
+    }
+}
+
+@Composable
+private fun SchedulePrimaryAction(state: ScheduleUiState, manager: ScheduleManager, submitEnabled: Boolean, compact: Boolean) {
+    val editing = state.editing
+    val label = stringResource(if (editing || state.draft == null) R.string.schedules_create else R.string.schedule_continue_draft)
+    AppPrimaryButton(
+        onClick = if (editing) manager::submit else manager::edit,
+        enabled = if (editing) submitEnabled else !state.working && state.target != null,
+        modifier = Modifier.testTag(if (editing) "schedule-submit" else "schedule-edit"),
+    ) {
+        if (compact) {
+            BoxWithConstraints {
+                val labelWidth = rememberTextMeasurer().measure(label, LocalTextStyle.current, maxLines = 1).size.width
+                if (labelWidth <= with(LocalDensity.current) { maxWidth.roundToPx() }) {
+                    Text(label, maxLines = 1)
+                } else {
+                    Icon(when {
+                        editing -> Lucide.Check
+                        state.draft != null -> Lucide.Pencil
+                        else -> Lucide.Plus
+                    }, contentDescription = label)
+                }
+            }
+        } else {
+            Text(label)
         }
     }
 }

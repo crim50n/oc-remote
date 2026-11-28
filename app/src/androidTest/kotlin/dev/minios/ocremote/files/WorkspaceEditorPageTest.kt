@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.screens.files.*
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -109,10 +110,11 @@ class WorkspaceEditorPageTest {
         compose.runOnIdle { assertEquals(2, writes); assertEquals(WorkspaceFileSaveStatus.SUCCESS, controller.state.value.draft?.saveStatus) }
     }
 
-    @Test fun shortMainWindowLongTextAndThemesKeepToolbarAndCaretInTheEditorViewport() {
+    @Test fun shortMainWindowKeepsSaveReachableAndTheCaretInTheEditorViewport() {
         val mode = mutableIntStateOf(0)
         val connected = mutableStateOf(true)
         val wrap = mutableStateOf(true)
+        val desktop = mutableStateOf(false)
         lateinit var controller: WorkspaceFileEditorController
         compose.setContent {
             val scope = rememberCoroutineScope()
@@ -121,7 +123,10 @@ class WorkspaceEditorPageTest {
             val state by controller.state.collectAsState()
             LaunchedEffect(Unit) { controller.open() }
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, 1.3f)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, 1.3f),
+                LocalSettingsDesktopLayout provides desktop.value,
+            ) {
                 OpenCodeTheme(darkTheme = mode.intValue != 0, amoledDark = mode.intValue == 2) {
                     Box(Modifier.size(320.dp, 440.dp).testTag("editorWindow")) {
                         WorkspaceFileEditorSurface(state, connected.value, wordWrap = wrap.value,
@@ -144,7 +149,8 @@ class WorkspaceEditorPageTest {
             val input = fieldNode.fetchSemanticsNode().boundsInRoot
             val save = compose.onNodeWithTag("workspaceEditorSave").fetchSemanticsNode().boundsInRoot
             screenshot("editor-theme-$theme.png")
-            assertTrue("Toolbar must stay above the viewport: $save / $input", save.bottom <= input.top)
+            assertTrue("Phone Save must stay below the viewport: $save / $input", save.top >= input.bottom)
+            assertTrue("Save stays inside the page: $save / $window", save.bottom <= window.bottom)
             assertTrue("Viewport stays inside the page: $input / $window", input.bottom <= window.bottom)
             val layouts = mutableListOf<TextLayoutResult>()
             fieldNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
@@ -161,6 +167,11 @@ class WorkspaceEditorPageTest {
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.workspace_word_wrap)).performClick()
         compose.onNodeWithTag("workspaceEditorText").performTextInput(" + ".repeat(120))
         compose.onNodeWithTag("workspaceEditorSave").assertIsDisplayed()
+        compose.runOnIdle { desktop.value = true }
+        val desktopSave = compose.onNodeWithTag("workspaceEditorSave").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val desktopInput = compose.onNodeWithTag("workspaceEditorText").fetchSemanticsNode().boundsInRoot
+        assertTrue("Desktop Save remains in the toolbar", desktopSave.bottom <= desktopInput.top)
+        compose.onAllNodesWithTag("workspaceEditorSave").assertCountEquals(1)
         compose.runOnIdle { assertTrue(controller.state.value.draft!!.text.endsWith(" + ".repeat(120))) }
     }
 }

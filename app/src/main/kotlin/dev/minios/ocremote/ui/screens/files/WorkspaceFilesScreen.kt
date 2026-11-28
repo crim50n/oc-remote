@@ -102,6 +102,7 @@ import dev.minios.ocremote.data.api.isWindowsServerPath
 import dev.minios.ocremote.data.api.resolveServerPath
 import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.ui.components.AppLoadingEdge
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.components.forwardChevronIcon
 import dev.minios.ocremote.ui.screens.chat.LocalCodeWordWrap
@@ -181,6 +182,11 @@ fun WorkspaceFilesScreen(
     ) { uri ->
         if (uri != null) viewModel.savePreview(uri)
     }
+    val desktop = LocalSettingsDesktopLayout.current
+    val editPreview = if (canEdit) viewModel::openEditor else null
+    val openPreview = if (canOpen) ({ viewModel.openExternally() }) else null
+    val downloadPreview: (() -> Unit)? =
+        if (canDownload) ({ viewModel.prepareDownload()?.let(saveLauncher::launch) }) else null
     val closeSearch = {
         focusManager.clearFocus()
         keyboard?.hide()
@@ -241,6 +247,9 @@ fun WorkspaceFilesScreen(
 
     Scaffold(
         snackbarHost = { dev.minios.ocremote.ui.components.AppSnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (!desktop && preview != null) FileViewerBottomActions(editPreview, openPreview, downloadPreview)
+        },
         topBar = {
             if (preview != null) {
                 val copyPath = remember(preview.node.path, state.directory) {
@@ -262,9 +271,9 @@ fun WorkspaceFilesScreen(
                     onMode = { requestedMode = it },
                     onBack = onNavigateBack,
                     onFolder = if (isServerConnected) ({ searchVisible = false; viewModel.browseParent() }) else null,
-                    onEdit = if (canEdit) viewModel::openEditor else null,
-                    onOpenExternally = if (canOpen) ({ viewModel.openExternally() }) else null,
-                    onDownload = if (canDownload) ({ viewModel.prepareDownload()?.let(saveLauncher::launch) }) else null,
+                    onEdit = editPreview,
+                    onOpenExternally = openPreview,
+                    onDownload = downloadPreview,
                 ) {
                     AppDropdownMenuItem(
                         text = { Text(stringResource(R.string.workspace_copy_path)) },

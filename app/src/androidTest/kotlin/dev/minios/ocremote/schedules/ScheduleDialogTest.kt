@@ -37,11 +37,14 @@ class ScheduleDialogTest {
     private class Gateway : ScheduleGateway {
         var creates = 0
         var deletes = 0
+        var forcedRefreshes = 0
         var failCreate = false
         var listFailure = false
         var held: CompletableDeferred<Unit>? = null
         var entries = emptyList<ServerSchedule>()
-        override suspend fun requireAvailable(session: Session, force: Boolean) = Unit
+        override suspend fun requireAvailable(session: Session, force: Boolean) {
+            if (force) forcedRefreshes++
+        }
         override suspend fun list(sessionId: String): List<ServerSchedule> {
             if (listFailure) throw IOException("fixture refresh failure")
             return entries
@@ -75,12 +78,14 @@ class ScheduleDialogTest {
         return gateway
     }
 
+    private fun overflow() = compose.onNodeWithContentDescription(label(R.string.more_options)).performClick()
+
     @Test fun closingAndReopeningKeepsPromptAndAdvancedStartsCollapsed() {
         show()
         compose.onNodeWithTag("schedule-edit").performClick()
         compose.onNodeWithTag("schedule-advanced").assertDoesNotExist()
         field("schedule-prompt").performTextInput("Keep this draft\nAnd its newline")
-        compose.onNodeWithText(label(R.string.close)).performClick()
+        compose.onNodeWithContentDescription(label(R.string.close)).performClick()
         compose.runOnIdle { manager.open(session) }
         field("schedule-prompt").assertTextContains("Keep this draft\nAnd its newline")
         compose.runOnIdle { assertEquals("Keep this draft\nAnd its newline", manager.state.value.draft?.prompt) }
@@ -117,7 +122,12 @@ class ScheduleDialogTest {
         keys.send(KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.ACTION_DOWN, repeat = 1)
         keys.send(KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.ACTION_UP)
         compose.onNodeWithTag("schedule-submit").assertIsNotEnabled()
-        compose.runOnIdle { assertEquals(1, gateway.creates); held.complete(Unit) }
+        keys.hideIme()
+        overflow()
+        compose.onNodeWithText(label(R.string.usage_refresh)).assertIsNotEnabled()
+        compose.onNodeWithText(label(R.string.schedule_discard_draft)).assertIsNotEnabled()
+        compose.onNodeWithText(label(R.string.schedule_keep_draft)).assertIsEnabled()
+        compose.runOnIdle { assertEquals(1, gateway.creates); assertEquals(0, gateway.forcedRefreshes); held.complete(Unit) }
         compose.waitForIdle()
         compose.onNodeWithTag("schedule-ack").assertExists()
     }
@@ -126,14 +136,36 @@ class ScheduleDialogTest {
         show()
         compose.onNodeWithTag("schedule-edit").performClick()
         field("schedule-prompt").performTextInput("Keep unless I confirm")
+        overflow()
         compose.onNodeWithText(label(R.string.schedule_discard_draft)).performClick()
         compose.onNodeWithText(label(R.string.cancel)).performClick()
         field("schedule-prompt").assertTextContains("Keep unless I confirm")
+        overflow()
         compose.onNodeWithText(label(R.string.schedule_discard_draft)).performClick()
         compose.onNodeWithText(label(R.string.schedule_discard_confirm)).assertIsDisplayed()
         // The covered editor and the confirmation both contain this label; target the dialog action.
         compose.onAllNodesWithText(label(R.string.schedule_discard_draft)).onLast().performClick()
         compose.runOnIdle { assertNull(manager.state.value.draft) }
+    }
+
+    @Test fun phoneFooterStaysInOneRowAndOverflowRefreshAndKeepDraftStillWork() {
+        val gateway = show()
+        compose.onNodeWithTag("schedule-edit").performClick()
+        field("schedule-prompt").performTextInput("Pending draft")
+        val form = compose.onNodeWithTag("schedule-content").getUnclippedBoundsInRoot()
+        val close = compose.onNodeWithContentDescription(label(R.string.close)).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val create = compose.onNodeWithTag("schedule-submit").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(close.top >= form.bottom && create.top >= form.bottom)
+        assertTrue(create.top < close.bottom && close.top < create.bottom)
+        compose.onNodeWithText(label(R.string.usage_refresh)).assertDoesNotExist()
+        overflow()
+        compose.onNodeWithText(label(R.string.usage_refresh)).performClick()
+        compose.runOnIdle { assertEquals(1, gateway.forcedRefreshes) }
+        overflow()
+        compose.onNodeWithText(label(R.string.schedule_keep_draft)).performClick()
+        compose.onNodeWithTag("schedule-prompt").assertDoesNotExist()
+        compose.onNodeWithTag("schedule-edit").performClick()
+        field("schedule-prompt").assertTextContains("Pending draft")
     }
 
     @Test fun deleteIsConfirmedAndAbsentApiRunMetadataIsNotInvented() {

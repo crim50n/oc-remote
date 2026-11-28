@@ -12,7 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.layout.PinnableContainer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -50,6 +53,9 @@ internal val ServerExtensionsUiState.openSkill: ServerSkill?
 
 internal fun ServerExtensionsUiState.canRefresh(connected: Boolean) = connected && !loading && !working
 
+internal fun ServerExtensionsUiState.canActivateSkill(skill: ServerSkill) =
+    session != null && v2 && !skill.id.isNullOrBlank()
+
 @Composable
 internal fun ExtensionRefreshButton(enabled: Boolean, onRefresh: () -> Unit) {
     IconButton(onClick = onRefresh, enabled = enabled) {
@@ -65,40 +71,51 @@ internal fun ServerExtensionsCatalog(
     inDialog: Boolean,
     modifier: Modifier = Modifier,
     showInlineRefresh: Boolean = false,
+    pinWindowActions: Boolean = false,
 ) {
     val enabled = state.canRefresh(connected)
     val listState = rememberSaveableStateHolder()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.loading || state.working) LoadingLine(Modifier.fillMaxWidth())
-        if (state.error) {
-            ServerSettingNote(stringResource(R.string.extensions_error), color = MaterialTheme.colorScheme.error)
-        }
+        if (!pinWindowActions) ExtensionCatalogStatus(state)
         val selected = state.openSkill
         if (selected != null) {
             Column(Modifier.weight(1f, fill = !inDialog).verticalScroll(rememberScrollState())) {
-                SkillDetails(state, selected, enabled, actions.onActivate, inDialog)
+                if (pinWindowActions) ExtensionCatalogStatus(state, connected)
+                SkillDetails(state, selected, enabled, actions.onActivate, inDialog, pinWindowActions)
             }
         } else {
-            if (state.v2) {
-                TabRow(
-                    selectedTabIndex = state.catalog.ordinal,
-                    containerColor = if (isAmoledTheme()) Color.Black else MaterialTheme.colorScheme.surface,
-                ) {
-                    ExtensionCatalog.entries.forEach { tab ->
-                        Tab(
-                            selected = state.catalog == tab,
-                            onClick = { if (state.catalog != tab) actions.onCatalog(tab) },
-                            enabled = !state.working,
-                            text = {
-                                Text(stringResource(if (tab == ExtensionCatalog.SKILLS) R.string.skills_title else R.string.plugins_title))
-                            },
-                        )
-                    }
-                }
-            }
+            if (state.v2 && !pinWindowActions) ExtensionCatalogTabs(state, actions.onCatalog)
             listState.SaveableStateProvider(state.catalog.name) {
-                ExtensionList(state, connected, actions, inDialog, showInlineRefresh)
+                ExtensionList(state, connected, actions, inDialog, showInlineRefresh, pinWindowActions)
             }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionCatalogStatus(state: ServerExtensionsUiState, connected: Boolean = true) {
+    if (!connected) {
+        ServerSettingNote(stringResource(R.string.chat_server_disconnected), color = MaterialTheme.colorScheme.error)
+    }
+    if (state.loading || state.working) LoadingLine(Modifier.fillMaxWidth())
+    if (state.error) {
+        ServerSettingNote(stringResource(R.string.extensions_error), color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun ExtensionCatalogTabs(state: ServerExtensionsUiState, onCatalog: (ExtensionCatalog) -> Unit) {
+    TabRow(
+        selectedTabIndex = state.catalog.ordinal,
+        containerColor = if (isAmoledTheme()) Color.Black else MaterialTheme.colorScheme.surface,
+    ) {
+        ExtensionCatalog.entries.forEach { tab ->
+            Tab(
+                selected = state.catalog == tab,
+                onClick = { if (state.catalog != tab) onCatalog(tab) },
+                enabled = !state.working,
+                text = { Text(stringResource(if (tab == ExtensionCatalog.SKILLS) R.string.skills_title else R.string.plugins_title)) },
+            )
         }
     }
 }
@@ -110,38 +127,41 @@ private fun ColumnScope.ExtensionList(
     actions: ServerExtensionsActions,
     inDialog: Boolean,
     showInlineRefresh: Boolean,
+    pinWindowActions: Boolean,
 ) {
     val enabled = state.canRefresh(connected)
     var search by rememberSaveable { mutableStateOf("") }
-    var pluginMenu by remember { mutableStateOf(false) }
-    LaunchedEffect(enabled) { if (!enabled) pluginMenu = false }
     val query = search.trim()
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (state.unsupported) {
-            ServerSettingNote(stringResource(R.string.extensions_unsupported), Modifier.weight(1f))
-        } else {
-            ServerSettingSearch(search, { search = it }, modifier = Modifier.weight(1f))
-        }
-        if (showInlineRefresh) ExtensionRefreshButton(enabled, actions.onRefresh)
-        if (!state.unsupported && state.catalog == ExtensionCatalog.PLUGINS && state.v2) {
-            Box {
-                IconButton(onClick = { pluginMenu = true }, enabled = enabled) {
-                    Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options), Modifier.size(20.dp))
-                }
-                DropdownMenu(expanded = pluginMenu && enabled, onDismissRequest = { pluginMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.about_check_updates)) },
-                        leadingIcon = { Icon(Lucide.Download, null) },
-                        onClick = { pluginMenu = false; actions.onCheckUpdates() },
-                    )
-                }
+    val searchRow: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (state.unsupported) {
+                ServerSettingNote(stringResource(R.string.extensions_unsupported), Modifier.weight(1f))
+            } else {
+                ServerSettingSearch(
+                    search, { search = it }, modifier = Modifier.weight(1f),
+                    fieldModifier = if (pinWindowActions) pinFocusedSearch() else Modifier,
+                )
+            }
+            if (showInlineRefresh) ExtensionRefreshButton(enabled, actions.onRefresh)
+            if (!pinWindowActions && !state.unsupported && state.catalog == ExtensionCatalog.PLUGINS && state.v2) {
+                PluginCatalogActions(enabled, actions.onCheckUpdates)
             }
         }
     }
+    if (!pinWindowActions) searchRow()
     LazyColumn(
         modifier = Modifier.weight(1f, fill = !inDialog),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // Phone overlays always use the same search item. Opening the IME only changes the
+        // viewport, not the text field's identity or which catalog owns its draft.
+        if (pinWindowActions) {
+            if (!connected || state.loading || state.working || state.error) item("catalog-status") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { ExtensionCatalogStatus(state, connected) }
+            }
+            if (state.v2) item("catalog-tabs") { ExtensionCatalogTabs(state, actions.onCatalog) }
+            item("catalog-search") { searchRow() }
+        }
         item("scope") {
             ServerSettingDirectory(
                 state.directory, actions.onDirectory.takeIf { state.session == null },
@@ -185,6 +205,38 @@ private fun ColumnScope.ExtensionList(
     }
 }
 
+/** A focused search stays composed when a short viewport scrolls down to matching results. */
+@Composable
+private fun pinFocusedSearch(): Modifier {
+    val container = LocalPinnableContainer.current
+    var pin by remember(container) { mutableStateOf<PinnableContainer.PinnedHandle?>(null) }
+    val unpin = { pin?.release(); pin = null }
+    DisposableEffect(container) { onDispose { unpin() } }
+    return Modifier.onFocusChanged {
+        if (it.isFocused) {
+            if (pin == null) pin = container?.pin()
+        } else unpin()
+    }
+}
+
+@Composable
+internal fun PluginCatalogActions(enabled: Boolean, onCheckUpdates: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) expanded = false }
+    Box {
+        IconButton(onClick = { expanded = true }, enabled = enabled) {
+            Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options), Modifier.size(20.dp))
+        }
+        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.about_check_updates)) },
+                leadingIcon = { Icon(Lucide.Download, null) },
+                onClick = { expanded = false; onCheckUpdates() },
+            )
+        }
+    }
+}
+
 @Composable
 private fun CatalogEmpty(query: String) {
     ServerSettingNote(stringResource(if (query.isBlank()) R.string.extensions_empty else R.string.websearch_results_empty),
@@ -198,6 +250,7 @@ private fun SkillDetails(
     enabled: Boolean,
     onActivate: () -> Unit,
     inDialog: Boolean,
+    pinWindowActions: Boolean,
 ) {
     var showPath by rememberSaveable(skill.id, skill.name, skill.sourcePath) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
@@ -205,10 +258,8 @@ private fun SkillDetails(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         skill.description?.let { ServerSettingNote(it) }
         if (skill.autoinvoke == true) ServerSettingNote(stringResource(R.string.skills_autoinvoke))
-        if (state.session != null && state.v2 && !skill.id.isNullOrBlank()) {
-            TextButton(onClick = onActivate, enabled = enabled && !state.activationRequested) {
-                Text(stringResource(R.string.skills_activate))
-            }
+        if (state.canActivateSkill(skill)) {
+            if (!pinWindowActions) SkillActivateAction(enabled && !state.activationRequested, onActivate)
             if (state.activationRequested) ServerSettingNote(
                 stringResource(R.string.skills_requested), color = MaterialTheme.colorScheme.primary,
             )
@@ -223,6 +274,11 @@ private fun SkillDetails(
         SelectionContainer { Text(content, style = MaterialTheme.typography.bodySmall) }
         TextButton(onClick = { clipboard.setText(AnnotatedString(content)) }) { Text(stringResource(R.string.chat_copy)) }
     }
+}
+
+@Composable
+internal fun SkillActivateAction(enabled: Boolean, onActivate: () -> Unit) {
+    TextButton(onClick = onActivate, enabled = enabled) { Text(stringResource(R.string.skills_activate)) }
 }
 
 private fun pluginLabel(plugin: ServerPlugin): String {

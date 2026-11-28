@@ -27,6 +27,7 @@ import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Lucide
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import java.text.DateFormat
 import java.util.Date
@@ -42,11 +43,17 @@ internal fun TerminalDiagnosticsDialog(state: PersistentTerminalUiState, manager
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TerminalDiagnosticsContent(state: PersistentTerminalUiState, connected: Boolean,
     refresh: () -> Unit, close: () -> Unit, follow: (Boolean) -> Unit,
     previous: () -> Unit, next: () -> Unit,
 ) {
+    val desktop = LocalSettingsDesktopLayout.current
+    val actions: @Composable () -> Unit = {
+        TextButton(onClick = refresh, enabled = connected && !state.loading) { Text(stringResource(R.string.usage_refresh)) }
+        TextButton(onClick = close) { Text(stringResource(R.string.close)) }
+    }
     Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(if (state.mode == PersistentPanel.HISTORY) R.string.persistent_history_snapshot else R.string.persistent_session_events),
             style = MaterialTheme.typography.titleMedium)
@@ -57,9 +64,10 @@ internal fun TerminalDiagnosticsContent(state: PersistentTerminalUiState, connec
             if (state.history == null && !state.loading) Text(stringResource(R.string.persistent_no_current), style = MaterialTheme.typography.bodySmall)
             TerminalText(state.history?.screen?.text.orEmpty(), Modifier.weight(1f))
         } else TerminalEventLog(state, connected, follow, previous, next, Modifier.weight(1f))
-        Row(Modifier.align(Alignment.End)) {
-            TextButton(onClick = refresh, enabled = connected && !state.loading) { Text(stringResource(R.string.usage_refresh)) }
-            TextButton(onClick = close) { Text(stringResource(R.string.close)) }
+        if (desktop) {
+            Row(Modifier.align(Alignment.End)) { actions() }
+        } else {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { actions() }
         }
     }
 }

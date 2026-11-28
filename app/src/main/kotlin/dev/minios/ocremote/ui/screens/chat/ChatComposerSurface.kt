@@ -70,6 +70,8 @@ import dev.minios.ocremote.data.api.AgentInfo
 import dev.minios.ocremote.data.api.CommandInfo
 import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.ProviderIcon
 import dev.minios.ocremote.ui.components.chatPanelShadow
@@ -1174,7 +1176,7 @@ internal fun ContextUsageDialog(
     contextWindow: Int,
     onDismiss: () -> Unit,
 ) {
-    val isAmoled = isAmoledTheme()
+    val desktop = LocalSettingsDesktopLayout.current
     val used = usage.currentTotal
     val percentage = if (contextWindow > 0) (used.toDouble() / contextWindow * 100).roundToInt() else 0
     val remaining = (contextWindow - used).coerceAtLeast(0)
@@ -1183,12 +1185,19 @@ internal fun ContextUsageDialog(
         percentage >= 70 -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
     }
+    val close: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            AppSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+        }
+    }
     AppDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
     ) {
+            if (!desktop) ResizeFloatingDialogForIme()
+            val body = if (desktop) Modifier else Modifier.weight(1f, fill = false)
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                modifier = body.verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(stringResource(R.string.chat_context_details), style = MaterialTheme.typography.titleMedium)
@@ -1245,9 +1254,11 @@ internal fun ContextUsageDialog(
                         value = String.format(Locale.US, "$%.4f", usage.totalCost),
                     )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    AppSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
-                }
+                if (desktop) close(Modifier)
+            }
+            if (!desktop) {
+                HorizontalDivider()
+                close(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
     }
 }

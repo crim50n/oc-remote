@@ -2,6 +2,8 @@ package dev.minios.ocremote.ui.screens.server
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -39,12 +41,14 @@ internal fun ServerExtensionsDialog(
     ServerExtensionsOverlay(state, connected, actions, onClose = controller::close)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ServerExtensionsOverlay(
     state: ServerExtensionsUiState,
     connected: Boolean,
     actions: ServerExtensionsActions,
     onClose: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val desktop = LocalSettingsDesktopLayout.current
     val selected = state.openSkill
@@ -52,10 +56,13 @@ internal fun ServerExtensionsOverlay(
     val backToList = { if (!state.working) actions.onSelect(null) }
     AppDialog(
         onDismissRequest = if (selected == null) onClose else backToList,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         if (!desktop) ResizeFloatingDialogForIme()
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (desktop) 14.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (selected != null) {
                     IconButton(onClick = backToList, enabled = !state.working) {
@@ -66,18 +73,29 @@ internal fun ServerExtensionsOverlay(
                     title, Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                ExtensionRefreshButton(state.canRefresh(connected), actions.onRefresh)
-                if (desktop) SettingsModalClose(onClose)
+                if (desktop) {
+                    ExtensionRefreshButton(state.canRefresh(connected), actions.onRefresh)
+                    SettingsModalClose(onClose)
+                }
             }
-            if (!connected) {
+            if (desktop && !connected) {
                 ServerSettingNote(stringResource(R.string.chat_server_disconnected), color = MaterialTheme.colorScheme.error)
             }
             ServerExtensionsCatalog(
                 state, connected, actions, inDialog = true,
                 modifier = Modifier.weight(1f, fill = false),
+                pinWindowActions = !desktop,
             )
             if (!desktop) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    val enabled = state.canRefresh(connected)
+                    if (selected == null && !state.unsupported && state.catalog == ExtensionCatalog.PLUGINS && state.v2) {
+                        PluginCatalogActions(enabled, actions.onCheckUpdates)
+                    }
+                    if (selected != null && state.canActivateSkill(selected)) {
+                        SkillActivateAction(enabled && !state.activationRequested, actions.onActivate)
+                    }
+                    ExtensionRefreshButton(enabled, actions.onRefresh)
                     SettingsModalClose(onClose)
                 }
             }

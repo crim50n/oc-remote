@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.luminance
@@ -26,6 +27,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.screens.chat.ChatUiState
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.UUID
@@ -86,8 +89,23 @@ internal fun GuiPluginPrototypeDialog(
     val surface = MaterialTheme.colorScheme.onSurface.toArgb()
     val colorScheme = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) "dark" else "light"
     val runtimeFailure = stringResource(R.string.gui_plugin_runtime_failed)
+    val desktop = LocalSettingsDesktopLayout.current
+    val runtimeActions: @Composable () -> Unit = {
+        TextButton(onClick = { invalidateRuntime(); controller?.disable(); enabled = !enabled; failed = false }) {
+            Text(stringResource(if (enabled) R.string.gui_prototype_disable else R.string.gui_prototype_enable))
+        }
+        TextButton(onClick = {
+            invalidateRuntime(); failed = false
+            if (serverState.serverMode) controller?.load()
+        }, enabled = enabled && (!serverState.serverMode || connected && !serverState.busy && serverState.selected != null)) {
+            Text(stringResource(R.string.gui_prototype_reload))
+        }
+    }
     AppDialog(onDismissRequest = ::closeDialog) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(stringResource(R.string.gui_prototype_title), style = MaterialTheme.typography.titleLarge)
             Text(stringResource(if (dev.minios.ocremote.distribution.DistributionPolicy.SERVER_GUI)
                 R.string.gui_plugin_scope else R.string.play_gui_bundled_only), style = MaterialTheme.typography.bodySmall)
@@ -136,17 +154,11 @@ internal fun GuiPluginPrototypeDialog(
                 "capability" -> R.string.gui_plugin_capability_failed
                 else -> R.string.gui_plugin_runtime_failed
             }), color = MaterialTheme.colorScheme.error)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { invalidateRuntime(); controller?.disable(); enabled = !enabled; failed = false }) {
-                    Text(stringResource(if (enabled) R.string.gui_prototype_disable else R.string.gui_prototype_enable))
+            if (desktop) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    runtimeActions()
+                    TextButton(onClick = ::closeDialog) { Text(stringResource(R.string.close)) }
                 }
-                TextButton(onClick = {
-                    invalidateRuntime(); failed = false
-                    if (serverState.serverMode) controller?.load()
-                }, enabled = enabled && (!serverState.serverMode || connected && !serverState.busy && serverState.selected != null)) {
-                    Text(stringResource(R.string.gui_prototype_reload))
-                }
-                TextButton(onClick = ::closeDialog) { Text(stringResource(R.string.close)) }
             }
             if (enabled && foreground && !failed && (!serverState.serverMode || serverState.loaded != null && controller?.current() == true)) key(lifetime, generation) {
                 // New WebView, realm and generation on enable/reload/foreground restoration.
@@ -265,6 +277,15 @@ internal fun GuiPluginPrototypeDialog(
                     onReset = null,
                     onRelease = { instance.release() },
                 )
+            }
+        }
+        if (!desktop) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                runtimeActions()
+                SettingsModalClose(onClose = ::closeDialog)
             }
         }
     }

@@ -49,13 +49,14 @@ class WorktreeFollowupUiTest {
         val state = mutableStateOf(loaded)
         var newSessions = 0
         var dismissals = 0
+        var refreshes = 0
         var requestedDirectory: String? = null
         compose.setContent {
             MaterialTheme {
                 WorktreeDialog(
                     state.value, true, onDismiss = { dismissals++ }, onProject = {
                         state.value = state.value.copy(projectId = it.id, projectSelectionRevision = 1)
-                    }, onRefresh = {}, onCreate = { _, _, _, _ -> }, onRemove = {}, onReset = {},
+                    }, onRefresh = { refreshes++ }, onCreate = { _, _, _, _ -> }, onRemove = {}, onReset = {},
                     onNewSession = { newSessions++ }, onMove = { directory, _ ->
                         requestedDirectory = directory
                         state.value = state.value.copy(
@@ -74,6 +75,16 @@ class WorktreeFollowupUiTest {
         compose.onNodeWithText(checkout.name!!).assertExists()
         compose.onNodeWithTag("worktreeCreateName").assertDoesNotExist()
         action(R.string.worktree_create).assertIsDisplayed()
+        val refresh = compose.onNodeWithContentDescription(text(R.string.usage_refresh))
+        val listViewport = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+        assertTrue(refresh.assertIsDisplayed().getUnclippedBoundsInRoot().top >= listViewport.getUnclippedBoundsInRoot().bottom)
+        refresh.assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(1, refreshes)
+            state.value = loaded.copy(operation = WorktreeOperation(WorktreeAction.CREATE, first.worktree))
+        }
+        refresh.assertIsNotEnabled()
+        compose.runOnIdle { state.value = loaded }
         capture("worktree-list")
         compose.onNodeWithText(first.displayName).performClick()
         compose.onNodeWithText(second.worktree).assertIsDisplayed().performClick()

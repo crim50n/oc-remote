@@ -6,24 +6,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.X
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.ClosedWorkspaceTab
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.SettingsModalClose
 
 @Composable
 internal fun ClosedTabsDialog(entries: List<ClosedWorkspaceTab>, servers: List<ServerConfig>,
     onRestore: (String) -> Unit, onDismiss: () -> Unit) {
+    val desktop = LocalSettingsDesktopLayout.current
     AppDialog(onDismissRequest = onDismiss) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(stringResource(R.string.tabs_recently_closed), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            IconButton(onClick = onDismiss) { Icon(Lucide.X, stringResource(R.string.close)) }
+            if (desktop) SettingsModalClose(onClose = onDismiss)
         }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp).weight(1f, fill = false)) {
             items(entries.asReversed(), key = { it.tab.key }) { entry ->
@@ -34,6 +39,11 @@ internal fun ClosedTabsDialog(entries: List<ClosedWorkspaceTab>, servers: List<S
                     colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                     modifier = Modifier.clickable(enabled = entry.tab.serverId == null || server != null) { onRestore(entry.tab.key) },
                 )
+            }
+        }
+        if (!desktop) {
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.End) {
+                SettingsModalClose(onClose = onDismiss)
             }
         }
     }

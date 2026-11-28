@@ -132,7 +132,7 @@ class VoiceLifecycleRegressionTest {
             fixture.endpoint.awaitHeldRequest()
             awaitKeyDuringCatalog(fixture)
             val refresh = compose.onNodeWithTag("voiceSetupRefresh")
-            refresh.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            refresh.assertIsDisplayed().assertIsNotEnabled()
 
             // Real Activity ON_STOP, not a synthetic LifecycleRegistry.
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -157,7 +157,7 @@ class VoiceLifecycleRegressionTest {
             awaitCatalog(fixture, requestCount = 2)
             assertEquals("Resume retries the canceled catalog once", 2, fixture.catalogRequests)
             compose.onNodeWithTag("voiceSetupDone").assertIsNotEnabled()
-            refresh.performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+            refresh.assertIsDisplayed().assertIsEnabled().performClick()
             awaitCatalog(fixture, requestCount = 3)
             assertEquals(3, fixture.catalogRequests)
             compose.onNodeWithTag("voiceSetupDone").assertIsNotEnabled()

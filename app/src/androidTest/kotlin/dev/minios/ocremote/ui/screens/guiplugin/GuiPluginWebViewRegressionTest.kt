@@ -13,11 +13,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.UiController
@@ -38,6 +44,7 @@ import dev.minios.ocremote.domain.model.Message
 import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.domain.model.TimeInfo
 import dev.minios.ocremote.ui.components.LocalAmoledTheme
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.screens.chat.ChatMessage
 import dev.minios.ocremote.ui.screens.chat.ChatUiState
 import kotlinx.coroutines.CoroutineScope
@@ -623,10 +630,33 @@ class GuiPluginWebViewRegressionTest {
         assertJs(webView, "document.getElementById('root').childElementCount === 0")
     }
 
-    private fun mountDialog(controller: GuiPluginController? = null) {
+    @Test fun compactRuntimeActionsStayOutsideThePreviewScroll() {
+        mountDialog()
+        val scrollAncestor = hasAnyAncestor(hasScrollAction())
+        val close = hasContentDescription(compose.activity.getString(R.string.close))
+        val disable = hasText(compose.activity.getString(R.string.gui_prototype_disable))
+        val reload = hasText(compose.activity.getString(R.string.gui_prototype_reload))
+
+        for (action in listOf(close, disable, reload)) {
+            compose.onNode(action and !scrollAncestor).assertIsDisplayed()
+        }
+        compose.onNode(close).performClick()
+        compose.onNode(close).assertDoesNotExist()
+    }
+
+    @Test fun desktopKeepsItsInlineTextClose() {
+        mountDialog(desktop = true)
+        val label = compose.activity.getString(R.string.close)
+        compose.onNodeWithContentDescription(label).assertDoesNotExist()
+        compose.onNode(hasText(label) and hasAnyAncestor(hasScrollAction()))
+            .performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText(label).assertDoesNotExist()
+    }
+
+    private fun mountDialog(controller: GuiPluginController? = null, desktop: Boolean = false) {
         mounted = true
         compose.setContent {
-            CompositionLocalProvider(LocalAmoledTheme provides true) {
+            CompositionLocalProvider(LocalAmoledTheme provides true, LocalSettingsDesktopLayout provides desktop) {
                 MaterialTheme(colorScheme = darkColorScheme(surface = Color.Black)) {
                     if (visible.value) {
                         GuiPluginPrototypeDialog(sessionId.value, chat.value, connected = controller != null, onClose = {
@@ -639,12 +669,12 @@ class GuiPluginWebViewRegressionTest {
     }
 
     private fun click(stringId: Int) {
-        compose.onNodeWithText(compose.activity.getString(stringId)).performScrollTo().performClick()
+        action(stringId).performClick()
         compose.waitForIdle()
     }
 
     private fun clickAndAssertImmediateRetirement(stringId: Int, previous: WebView) {
-        val button = compose.onNodeWithText(compose.activity.getString(stringId)).performScrollTo()
+        val button = action(stringId)
         compose.mainClock.autoAdvance = false
         try {
             button.performClick()
@@ -653,6 +683,16 @@ class GuiPluginWebViewRegressionTest {
             compose.mainClock.autoAdvance = true
         }
         compose.waitForIdle()
+    }
+
+    private fun action(stringId: Int): SemanticsNodeInteraction {
+        val label = compose.activity.getString(stringId)
+        return when (stringId) {
+            R.string.close -> compose.onNodeWithContentDescription(label)
+            R.string.gui_prototype_enable, R.string.gui_prototype_disable, R.string.gui_prototype_reload ->
+                compose.onNodeWithText(label)
+            else -> compose.onNodeWithText(label).performScrollTo()
+        }
     }
 
     private fun serverController(source: ServerSource, configuration: () -> Long = { 1L }): GuiPluginController {

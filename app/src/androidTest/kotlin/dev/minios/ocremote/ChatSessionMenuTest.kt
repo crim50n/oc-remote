@@ -21,6 +21,7 @@ import dev.minios.ocremote.ui.screens.chat.copySessionValue
 import dev.minios.ocremote.ui.navigation.sessionWebLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -314,11 +315,15 @@ class ChatSessionMenuTest {
         text(R.string.session_menu_capability_unknown).assertExists()
         listOf(R.string.chat_attach, R.string.menu_workspace_files, R.string.tool_terminal,
             R.string.menu_new_session, R.string.gui_prototype_title, R.string.settings_title).forEach { text(it).assertDoesNotExist() }
+        val body = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).getUnclippedBoundsInRoot()
+        for (action in listOf(text(R.string.usage_refresh), text(R.string.close))) {
+            assertTrue(action.assertIsDisplayed().getUnclippedBoundsInRoot().top >= body.bottom)
+        }
         compose.runOnIdle { assertEquals(0, refreshes) }
-        text(R.string.usage_refresh).performScrollTo().performClick()
+        text(R.string.usage_refresh).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, refreshes); connected.value = false }
         text(R.string.usage_refresh).assertIsNotEnabled()
-        text(R.string.close).performScrollTo().performClick()
+        text(R.string.close).assertIsDisplayed().performClick()
         text(R.string.session_menu_capabilities).assertDoesNotExist()
     }
 }

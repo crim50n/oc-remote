@@ -243,41 +243,43 @@ class MainActivity : ComponentActivity() {
                 }
                 
                 dev.minios.ocremote.ui.screens.server.VoiceScreenshotHost(voiceScreenshots, this@MainActivity)
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    if (sessionFeatures != null) androidx.compose.runtime.CompositionLocalProvider(
-                        dev.minios.ocremote.ui.components.LocalSessionFeatures provides requireNotNull(sessionFeatures),
+                dev.minios.ocremote.ui.navigation.NavigationWindow {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
                     ) {
-                        val transfersRequested by showFileTransfers.collectAsState()
-                        dev.minios.ocremote.ui.components.GlobalFileTransfers(
-                            manager = fileTransfers,
-                            openRequested = transfersRequested,
-                            onOpenConsumed = { showFileTransfers.value = false },
+                        if (sessionFeatures != null) androidx.compose.runtime.CompositionLocalProvider(
+                            dev.minios.ocremote.ui.components.LocalSessionFeatures provides requireNotNull(sessionFeatures),
                         ) {
-                        NavGraph(
-                            sessionNotifications = sessionNotifications,
-                            syncSettingsFlow = _syncSettingsFlow,
-                            sharedAttachmentsFlow = _sharedAttachmentsFlow,
-                            onExternalIntentHandled = ::acknowledgeNavigation,
-                            settingsRepository = settingsRepository,
-                            serverRepository = serverRepository,
-                            connectionState = serverConnectionStateRepository,
-                            connectionCommands = serverConnectionCommands,
-                            sessionWorkspace = sessionWorkspace,
-                            eventReducer = eventReducer,
-                            connectedServerIds = connectedServerIds,
-                            connectingServerIds = connectingServerIds,
-                            voiceCallFlow = _voiceCallFlow,
-                            resolveVoiceCall = voiceCalls::launch,
-                            voiceCallRuntime = voiceCalls,
-                            voiceAssistantConfigured = voiceAssistantConfigured,
-                            voiceOwners = voiceOwners,
-                            voiceAppLocation = voiceAppLocation,
-                            voiceAppNavigation = voiceAppNavigation,
-                            voiceUserApproval = voiceUserApproval,
-                        )
+                            val transfersRequested by showFileTransfers.collectAsState()
+                            dev.minios.ocremote.ui.components.GlobalFileTransfers(
+                                manager = fileTransfers,
+                                openRequested = transfersRequested,
+                                onOpenConsumed = { showFileTransfers.value = false },
+                            ) {
+                                NavGraph(
+                                    sessionNotifications = sessionNotifications,
+                                    syncSettingsFlow = _syncSettingsFlow,
+                                    sharedAttachmentsFlow = _sharedAttachmentsFlow,
+                                    onExternalIntentHandled = ::acknowledgeNavigation,
+                                    settingsRepository = settingsRepository,
+                                    serverRepository = serverRepository,
+                                    connectionState = serverConnectionStateRepository,
+                                    connectionCommands = serverConnectionCommands,
+                                    sessionWorkspace = sessionWorkspace,
+                                    eventReducer = eventReducer,
+                                    connectedServerIds = connectedServerIds,
+                                    connectingServerIds = connectingServerIds,
+                                    voiceCallFlow = _voiceCallFlow,
+                                    resolveVoiceCall = voiceCalls::launch,
+                                    voiceCallRuntime = voiceCalls,
+                                    voiceAssistantConfigured = voiceAssistantConfigured,
+                                    voiceOwners = voiceOwners,
+                                    voiceAppLocation = voiceAppLocation,
+                                    voiceAppNavigation = voiceAppNavigation,
+                                    voiceUserApproval = voiceUserApproval,
+                                )
+                            }
                         }
                     }
                 }

@@ -4,13 +4,19 @@ import android.content.ClipboardManager
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
@@ -25,6 +31,7 @@ import dev.minios.ocremote.testing.RussianFixtureActivity
 import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.LocalSettingsTabNavigation
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -368,6 +375,62 @@ class ServerSettingsPresentationTest {
         contextualExtensions(desktop = true)
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun shortPhoneExtensionsCanSearchAndReachResultsWithoutLosingFocusOrFooter() {
+        val height = mutableStateOf(280.dp)
+        var refreshes = 0
+        var selected: ServerSkill? = null
+        val state = ServerExtensionsUiState(
+            visible = true, v2 = true, loaded = true, directory = "/project",
+            session = Session("session-fixture", directory = "/project", time = Session.Time(1L, 1L)),
+            skills = listOf(ServerSkill("Unrelated fixture", "Does not match")) +
+                List(20) { ServerSkill("Target skill $it", "Searchable result") },
+        )
+        render {
+            CompositionLocalProvider(LocalSettingsDesktopLayout provides false) {
+                // Only the synthetic keyboard-resized height, not this device's IME, sets the viewport.
+                InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+                    ServerExtensionsOverlay(
+                        state, connected = true,
+                        actions = ServerExtensionsActions(
+                            onRefresh = { refreshes++ },
+                            onDirectory = {},
+                            onCatalog = {},
+                            onSelect = { selected = it },
+                            onActivate = {},
+                            onCheckUpdates = {},
+                            onUpdate = {},
+                        ),
+                        onClose = {},
+                        modifier = Modifier.heightIn(max = height.value),
+                    )
+                }
+            }
+        }
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog()))
+        val search = compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
+        list.performScrollToNode(hasSetTextAction())
+        search.performSemanticsAction(SemanticsActions.RequestFocus)
+        search.assertIsFocused().performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("Target skill")) }
+
+        // About 200 dp above the keyboard minus the dialog's ordinary outer margin.
+        compose.runOnIdle { height.value = 168.dp }
+        val close = description(R.string.close).assertIsDisplayed()
+        val refresh = description(R.string.usage_refresh).assertIsDisplayed().assertIsEnabled()
+        val footer = listOf(close, refresh).map { it.getUnclippedBoundsInRoot() }
+        list.performScrollToNode(hasText("Target skill 19"))
+        text("Target skill 19").assertIsDisplayed().performClick()
+        assertEquals(footer, listOf(close, refresh).map { it.assertIsDisplayed().getUnclippedBoundsInRoot() })
+        refresh.performClick()
+        compose.runOnIdle {
+            assertEquals("Target skill 19", selected?.name)
+            assertEquals(1, refreshes)
+        }
+
+        list.performScrollToIndex(1)
+        search.assertIsDisplayed().assertIsFocused().assertTextContains("Target skill")
+    }
+
     private fun contextualExtensions(desktop: Boolean) {
         val skill = ServerSkill("Context fixture skill", "Instructions for the contextual fixture.", id = "fixture")
         val state = mutableStateOf(ServerExtensionsUiState(
@@ -377,13 +440,14 @@ class ServerSettingsPresentationTest {
             skills = listOf(skill) + List(30) { ServerSkill("Skill $it", "Fixture") },
         ))
         var activations = 0
+        var refreshes = 0
         var returnsToList = 0
         render {
             CompositionLocalProvider(LocalSettingsDesktopLayout provides desktop) {
                 if (state.value.visible) ServerExtensionsOverlay(
                     state.value, connected = true,
                     actions = ServerExtensionsActions(
-                        onRefresh = {},
+                        onRefresh = { refreshes++ },
                         onDirectory = { error("Chat cannot change the session's directory") },
                         onCatalog = {},
                         onSelect = { selected ->
@@ -399,22 +463,30 @@ class ServerSettingsPresentationTest {
             }
         }
         val close = description(R.string.close).assertIsDisplayed()
+        val refresh = description(R.string.usage_refresh).assertIsDisplayed().assertIsEnabled()
         compose.onAllNodesWithContentDescription(label(R.string.close)).assertCountEquals(1)
+        compose.onAllNodesWithContentDescription(label(R.string.usage_refresh)).assertCountEquals(1)
         val list = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
         val closeBounds = close.getUnclippedBoundsInRoot()
+        val refreshBounds = refresh.getUnclippedBoundsInRoot()
         val listBounds = list.getUnclippedBoundsInRoot()
         assertTrue(if (desktop) closeBounds.bottom <= listBounds.top else closeBounds.top >= listBounds.bottom)
+        assertTrue(if (desktop) refreshBounds.bottom <= listBounds.top else refreshBounds.top >= listBounds.bottom)
         list.performScrollToIndex(30)
         assertEquals(closeBounds, close.assertIsDisplayed().getUnclippedBoundsInRoot())
-        list.performScrollToIndex(0)
+        assertEquals(refreshBounds, refresh.assertIsDisplayed().getUnclippedBoundsInRoot())
+        refresh.performClick()
+        list.performScrollToNode(hasText(skill.name))
         text(skill.name).performClick()
         val back = description(R.string.back).assertIsEnabled()
         node(R.string.skills_activate).performClick()
+        refresh.assertIsNotEnabled()
         back.assertIsNotEnabled()
         pressBack()
         text(skill.content).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, activations)
+            assertEquals(1, refreshes)
             assertEquals(0, returnsToList)
             state.value = state.value.copy(working = false)
         }

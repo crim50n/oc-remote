@@ -17,7 +17,6 @@ import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Lucide
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.SubagentJob
-import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppPickerItemShape
 
 /** Same live scoped jobs as the badge; no remembered list or second network snapshot. */
@@ -27,15 +26,14 @@ internal fun BackgroundAgentsDialog(
     onDismiss: () -> Unit,
     onOpenSession: (String) -> Unit,
 ) {
-    AppDialog(onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 600.dp).testTag("background-agents-dialog")) {
-        BackgroundActivityDialogHeader(
-            title = stringResource(R.string.chat_background_agents_compact, jobs.size),
-            closeDescription = stringResource(R.string.close),
-            onClose = onDismiss,
-            modifier = Modifier.testTag("background-agents-header"),
-            titleModifier = Modifier.testTag("background-agents-title"),
-        )
+    BackgroundActivityDialog(
+        title = stringResource(R.string.chat_background_agents_compact, jobs.size),
+        closeDescription = stringResource(R.string.close),
+        onClose = onDismiss,
+        modifier = Modifier.testTag("background-agents-dialog"),
+        headerModifier = Modifier.testTag("background-agents-header"),
+        titleModifier = Modifier.testTag("background-agents-title"),
+    ) {
         LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().testTag("background-agents-list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {

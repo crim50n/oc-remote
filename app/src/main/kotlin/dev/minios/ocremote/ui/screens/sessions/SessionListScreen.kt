@@ -26,6 +26,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -80,7 +83,10 @@ import dev.minios.ocremote.ui.components.appDialogElevation
 import dev.minios.ocremote.ui.components.appPopupBorder
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.AppLoadingEdge
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
+import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
 import dev.minios.ocremote.ui.screens.server.ServerSettingSearch
@@ -830,7 +836,7 @@ private fun OpenProjectDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val isAmoled = isAmoledTheme()
+    val desktop = LocalSettingsDesktopLayout.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
@@ -844,6 +850,7 @@ private fun OpenProjectDialog(
     var isCreatingFolder by remember { mutableStateOf(false) }
     var createFolderError by remember { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
 
     val isSearching = searchQuery.isNotBlank()
 
@@ -860,6 +867,7 @@ private fun OpenProjectDialog(
     // Re-list when currentDir changes
     LaunchedEffect(currentDir) {
         val dir = currentDir ?: return@LaunchedEffect
+        listState.requestScrollToItem(0)
         if (searchQuery.isBlank()) {
             isLoading = true
             directories = viewModel.listDirectories(dir)
@@ -870,6 +878,7 @@ private fun OpenProjectDialog(
     // Search debounce
     LaunchedEffect(searchQuery) {
         if (searchQuery.isBlank()) {
+            listState.requestScrollToItem(0)
             searchResults = emptyList()
             // Re-list current dir
             currentDir?.let {
@@ -902,190 +911,80 @@ private fun OpenProjectDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        if (!desktop) ResizeFloatingDialogForIme()
         Surface(
             modifier = Modifier
                 .widthIn(max = 840.dp).fillMaxWidth(0.92f)
-                .fillMaxHeight(0.75f),
+                .then(if (desktop) Modifier.fillMaxHeight(0.75f) else Modifier.heightIn(max = 720.dp).fillMaxHeight()),
             shape = AppDialogShape,
             color = appDialogContainerColor(),
             border = appAmoledBorder(),
             tonalElevation = appDialogElevation(),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.sessions_open_project),
-                        style = MaterialTheme.typography.titleMedium
+            OpenProjectPickerLayout(
+                modifier = Modifier.fillMaxSize(),
+                listState = listState,
+                onDismiss = onDismiss,
+                onCreateFolder = {
+                    showCreateFolderDialog = true
+                    createFolderError = null
+                    if (newFolderName.isBlank()) newFolderName = ""
+                },
+                search = {
+                    ServerSettingSearch(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        label = stringResource(R.string.sessions_search_folders),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        fieldModifier = Modifier.focusRequester(focusRequester),
                     )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Lucide.X, contentDescription = stringResource(R.string.close))
-                    }
-                }
-
-                ServerSettingSearch(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    label = stringResource(R.string.sessions_search_folders),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    fieldModifier = Modifier.focusRequester(focusRequester),
-                )
-
-                // Breadcrumb / current path (when not searching)
-                if (!isSearching && currentDir != null) {
-                    val canGoUp = currentDir != "/" && currentDir != homeDir
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                            .then(
-                                if (canGoUp) Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .clickable {
-                                        // Navigate up
-                                        val parent = currentDir!!.trimEnd('/').substringBeforeLast('/')
-                                        currentDir = parent.ifEmpty { "/" }
-                                    } else Modifier
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (canGoUp) {
-                            Icon(
-                                backIcon(),
-                                contentDescription = stringResource(R.string.back),
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                            )
+                },
+                breadcrumb = {
+                    currentDir?.takeUnless { isSearching }?.let { directory ->
+                        val parent = if (directory != "/" && directory != homeDir) {
+                            { currentDir = directory.trimEnd('/').substringBeforeLast('/').ifEmpty { "/" } }
+                        } else {
+                            null
                         }
-                        Text(
-                            text = tildeReplace(currentDir ?: "/"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        OpenProjectBreadcrumb(tildeReplace(directory), onParent = parent)
+                    }
+                },
+            ) {
+                val noEntries = if (isSearching) searchResults.isEmpty()
+                    else directories.isEmpty() && !(currentDir == homeDir && projects.isNotEmpty())
+                when {
+                    isLoading || noEntries -> item {
+                        val statusModifier = if (desktop) Modifier.fillParentMaxSize() else Modifier.fillMaxWidth().padding(16.dp)
+                        Box(statusModifier, contentAlignment = Alignment.Center) {
+                            if (isLoading) {
+                                PulsingDotsIndicator(dotSize = 10.dp, dotSpacing = 6.dp)
+                            } else {
+                                Text(
+                                    stringResource(if (isSearching) R.string.sessions_no_folders else R.string.sessions_empty_directory),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                )
+                            }
+                        }
+                    }
+                    isSearching -> items(searchResults) { path ->
+                        val absolutePath = path.trimEnd('/').ifEmpty { "/" }
+                        DirectoryRow(
+                            displayPath = tildeReplace(absolutePath) + "/",
+                            onClick = { onSelect(absolutePath) },
+                            onNavigate = {
+                                searchQuery = ""
+                                currentDir = absolutePath
+                            },
                         )
                     }
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                )
-
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Content
-                    when {
-                        isLoading -> {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                PulsingDotsIndicator(dotSize = 10.dp, dotSpacing = 6.dp)
-                            }
-                        }
-                        isSearching -> {
-                            // Search results
-                            if (searchResults.isEmpty()) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.sessions_no_folders),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                    )
-                                }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
-                                ) {
-                                    items(searchResults) { path ->
-                                        val absolutePath = path.trimEnd('/').ifEmpty { "/" }
-                                        DirectoryRow(
-                                            displayPath = tildeReplace(absolutePath) + "/",
-                                            onClick = { onSelect(absolutePath) },
-                                            onNavigate = {
-                                                // Navigate into this directory for further browsing
-                                                searchQuery = ""
-                                                currentDir = absolutePath
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        else -> {
-                            // Directory listing
-                            val showKnownProjects = currentDir == homeDir && projects.isNotEmpty()
-
-                            if (directories.isEmpty() && !showKnownProjects) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.sessions_empty_directory),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                    )
-                                }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
-                                ) {
-                                    items(directories, key = { it.name }) { node ->
-                                        val absPath = node.absolute ?: "${currentDir?.trimEnd('/')}/${node.name}"
-                                        DirectoryRow(
-                                            displayPath = tildeReplace(absPath) + "/",
-                                            onNavigate = {
-                                                // Navigate into this directory
-                                                currentDir = absPath
-                                            },
-                                            onClick = { onSelect(absPath) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    FloatingActionButton(
-                        onClick = {
-                            showCreateFolderDialog = true
-                            createFolderError = null
-                            if (newFolderName.isBlank()) newFolderName = ""
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .navigationBarsPadding()
-                            .imePadding()
-                            .padding(16.dp)
-                            .then(if (isAmoled) Modifier.appPopupBorder(FloatingActionButtonDefaults.shape) else Modifier),
-                        containerColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (isAmoled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer,
-                        elevation = if (isAmoled) {
-                            FloatingActionButtonDefaults.elevation(
-                                defaultElevation = 0.dp,
-                                pressedElevation = 0.dp,
-                                focusedElevation = 0.dp,
-                                hoveredElevation = 0.dp,
-                            )
-                        } else {
-                            FloatingActionButtonDefaults.elevation()
-                        },
-                    ) {
-                        Icon(Lucide.FolderPlus, contentDescription = stringResource(R.string.sessions_create_folder))
+                    else -> items(directories, key = { it.name }) { node ->
+                        val absolutePath = node.absolute ?: "${currentDir?.trimEnd('/')}/${node.name}"
+                        DirectoryRow(
+                            displayPath = tildeReplace(absolutePath) + "/",
+                            onClick = { onSelect(absolutePath) },
+                            onNavigate = { currentDir = absolutePath },
+                        )
                     }
                 }
             }
@@ -1187,6 +1086,104 @@ private fun OpenProjectDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun OpenProjectPickerLayout(
+    listState: LazyListState,
+    onDismiss: () -> Unit,
+    onCreateFolder: () -> Unit,
+    search: @Composable () -> Unit,
+    breadcrumb: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    entries: LazyListScope.() -> Unit,
+) {
+    val desktop = LocalSettingsDesktopLayout.current
+    val amoled = isAmoledTheme()
+    val heading: @Composable () -> Unit = {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.sessions_open_project),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (desktop) SettingsModalClose(onClose = onDismiss)
+        }
+    }
+    val divider: @Composable () -> Unit = {
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+    }
+    Column(modifier) {
+        if (desktop) {
+            heading()
+            search()
+            breadcrumb()
+            divider()
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                Modifier.fillMaxSize().testTag("openProjectResults"),
+                state = listState,
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                // When the keyboard leaves only a short viewport, the controls must not take
+                // all of it. The result list owns the scroll, and the action row never overlays it.
+                if (!desktop) {
+                    item { heading() }
+                    item { search() }
+                    item { Column { breadcrumb(); divider() } }
+                }
+                entries()
+            }
+            if (desktop) {
+                FloatingActionButton(
+                    onClick = onCreateFolder,
+                    modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().imePadding().padding(16.dp)
+                        .then(if (amoled) Modifier.appPopupBorder(FloatingActionButtonDefaults.shape) else Modifier),
+                    containerColor = if (amoled) Color.Black else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (amoled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer,
+                    elevation = if (amoled) FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)
+                        else FloatingActionButtonDefaults.elevation(),
+                ) {
+                    Icon(Lucide.FolderPlus, stringResource(R.string.sessions_create_folder))
+                }
+            }
+        }
+        if (!desktop) {
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                IconButton(onClick = onCreateFolder) {
+                    Icon(Lucide.FolderPlus, stringResource(R.string.sessions_create_folder))
+                }
+                SettingsModalClose(onClose = onDismiss)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenProjectBreadcrumb(path: String, onParent: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 4.dp)
+            .then(if (onParent != null) Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onParent) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (onParent != null) {
+            Icon(backIcon(), stringResource(R.string.back), Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+        }
+        Text(
+            path,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

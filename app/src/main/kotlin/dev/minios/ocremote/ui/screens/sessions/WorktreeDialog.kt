@@ -97,6 +97,8 @@ internal fun WorktreeDialog(
     var moveChanges by rememberSaveable(state.openRevision, movingSession?.id) { mutableStateOf(false) }
     val enabled = connected && !state.loading && !state.working
     val mutationsEnabled = enabled && !state.identityResolutionPending && state.project != null
+    val refreshEnabled = enabled && state.moveVerificationDirectory == null &&
+        !state.identityResolutionPending && state.readError == null
     val navigateBack = { page = WorktreePage.LIST }
     val closeOrBack = { if (page == WorktreePage.LIST) onDismiss() else navigateBack() }
     val edit = { draft: WorktreeFormDraft -> savedDrafts = drafts.edit(draft) }
@@ -214,7 +216,7 @@ internal fun WorktreeDialog(
                 when (page) {
                     WorktreePage.LIST -> WorktreeList(
                         state, connected, enabled, mutationsEnabled, moveChanges, { moveChanges = it },
-                        onProject, onRefresh, onIncludeArchived, onMove, onNewSession,
+                        onProject, onRefresh.takeIf { desktop }, refreshEnabled, onIncludeArchived, onMove, onNewSession,
                         onEditProject = {
                             advancedProjectEdit = additionalFeatures
                             onBeginProjectEdit()
@@ -268,17 +270,25 @@ internal fun WorktreeDialog(
             }
         }
         if (page == WorktreePage.LIST) {
-            if (!fullScreen && !desktop) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
-                    SettingsModalClose(onClose = onDismiss)
-                }
-            } else if (movingSession == null && state.project != null) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.End) {
-                    AppPrimaryButton(onClick = { page = WorktreePage.CREATE }, enabled = mutationsEnabled) {
-                        Icon(Lucide.Plus, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.worktree_create))
+            val createAvailable = movingSession == null && state.project != null
+            val closeAvailable = !fullScreen && !desktop
+            val refreshAvailable = !desktop && state.project != null
+            if (createAvailable || closeAvailable || refreshAvailable) {
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(
+                        horizontal = if (closeAvailable) 8.dp else 16.dp,
+                        vertical = if (closeAvailable) 0.dp else 8.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                ) {
+                    if (refreshAvailable) WorktreeRefreshButton(onRefresh, refreshEnabled)
+                    if (closeAvailable) SettingsModalClose(onClose = onDismiss)
+                    if (createAvailable) {
+                        AppPrimaryButton(onClick = { page = WorktreePage.CREATE }, enabled = mutationsEnabled) {
+                            Icon(Lucide.Plus, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.worktree_create))
+                        }
                     }
                 }
             }
@@ -504,7 +514,8 @@ private fun WorktreeList(
     moveChanges: Boolean,
     onMoveChanges: (Boolean) -> Unit,
     onProject: (Project) -> Unit,
-    onRefresh: () -> Unit,
+    onRefresh: (() -> Unit)?,
+    refreshEnabled: Boolean,
     onIncludeArchived: (Boolean) -> Unit,
     onMove: (String, Boolean) -> Unit,
     onNewSession: (String) -> Unit,
@@ -518,8 +529,7 @@ private fun WorktreeList(
         WorktreeProjectPicker(
             project, state.projects,
             pickerEnabled = mutationsEnabled && state.moveOutcome == null && state.moveVerificationDirectory == null,
-            refreshEnabled = enabled && state.moveVerificationDirectory == null && !state.identityResolutionPending &&
-                state.readError == null,
+            refreshEnabled = refreshEnabled,
             onProject, onRefresh,
             onEditProject = onEditProject.takeUnless { moving },
             onInitialize = onInitialize.takeIf {
@@ -585,7 +595,7 @@ private fun WorktreeProjectPicker(
     pickerEnabled: Boolean,
     refreshEnabled: Boolean,
     onProject: (Project) -> Unit,
-    onRefresh: () -> Unit,
+    onRefresh: (() -> Unit)?,
     onEditProject: (() -> Unit)?,
     onInitialize: (() -> Unit)?,
     v2: Boolean,
@@ -618,9 +628,7 @@ private fun WorktreeProjectPicker(
                 }
             }
         }
-        IconButton(onClick = onRefresh, enabled = refreshEnabled) {
-            Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh))
-        }
+        if (onRefresh != null) WorktreeRefreshButton(onRefresh, refreshEnabled)
         if (onEditProject != null || onInitialize != null) {
             Box {
                 IconButton(onClick = { actionsMenu = true }, enabled = pickerEnabled) {
@@ -640,6 +648,13 @@ private fun WorktreeProjectPicker(
         }
     }
     if (project.isArchived) Text(stringResource(R.string.project_archived), style = MaterialTheme.typography.labelMedium)
+}
+
+@Composable
+private fun WorktreeRefreshButton(onRefresh: () -> Unit, enabled: Boolean) {
+    IconButton(onClick = onRefresh, enabled = enabled) {
+        Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh))
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -10,6 +10,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.RefreshCw
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.nativeFormExternalUrl
 import dev.minios.ocremote.domain.model.FeatureAvailability
@@ -20,6 +22,7 @@ import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.screens.chat.TerminalKeyboardInput
@@ -33,9 +36,22 @@ fun WebSearchDialog(state: WebSearchUiState, controller: WebSearchController, co
     val provider = state.providers.firstOrNull { it.id == state.selectedProviderId }
     val providerLabel = if (state.selectedProviderId == null) stringResource(R.string.websearch_provider_default)
         else provider?.let { it.name.ifBlank { it.id } } ?: state.selectedProviderId
+    val desktop = LocalSettingsDesktopLayout.current
+    val searchActions: @Composable () -> Unit = {
+        AppPrimaryButton(onClick = controller::search, enabled = connected && state.canSearch) {
+            Text(stringResource(R.string.websearch_search))
+        }
+        if (desktop) TextButton(onClick = controller::refresh, enabled = connected && !state.busy) {
+            Text(stringResource(R.string.websearch_refresh))
+        } else IconButton(onClick = controller::refresh, enabled = connected && !state.busy) {
+            Icon(Lucide.RefreshCw, stringResource(R.string.websearch_refresh))
+        }
+        if (state.busy) TextButton(onClick = controller::cancel) { Text(stringResource(R.string.cancel)) }
+    }
     AppSettingsDialog(
         title = stringResource(R.string.websearch_title),
         onDismissRequest = controller::close,
+        actions = searchActions.takeUnless { desktop },
         modalClose = controller::close,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -68,15 +84,7 @@ fun WebSearchDialog(state: WebSearchUiState, controller: WebSearchController, co
             if (state.providersLoaded && state.providers.isEmpty()) Text(stringResource(R.string.websearch_providers_empty))
             if (state.providerMissing) Text(stringResource(R.string.websearch_provider_missing),
                 color = MaterialTheme.colorScheme.error)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppPrimaryButton(onClick = controller::search, enabled = connected && state.canSearch) {
-                    Text(stringResource(R.string.websearch_search))
-                }
-                TextButton(onClick = controller::refresh, enabled = connected && !state.busy) {
-                    Text(stringResource(R.string.websearch_refresh))
-                }
-                if (state.busy) TextButton(onClick = controller::cancel) { Text(stringResource(R.string.cancel)) }
-            }
+            if (desktop) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { searchActions() }
             if (state.error) {
                 if (state.availability == FeatureAvailability.UNSUPPORTED) Text(stringResource(R.string.websearch_unavailable))
                 else {

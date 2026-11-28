@@ -211,7 +211,9 @@ internal fun VoiceModalFrame(content: @Composable () -> Unit) {
     // session stays outside this content and reaches Navigation's normal dismiss handler.
     BoxWithConstraints(Modifier.widthIn(max = minOf(560.dp, visibleWindow.width)).fillMaxWidth(0.94f)) {
         val availableHeight = minOf(maxHeight, visibleWindow.height)
-        val panelHeight = (availableHeight * 0.86f).coerceAtMost(720.dp)
+        // Keep the outside-dismiss strip, but use more of a short IME-resized viewport.
+        val panelHeight = maxOf(availableHeight * 0.86f, minOf(224.dp, availableHeight - 8.dp))
+            .coerceIn(0.dp, 720.dp)
         Surface(Modifier.fillMaxWidth().heightIn(max = panelHeight).testTag("voiceModalPanel")
             .onGloballyPositioned { placed = true }
             .graphicsLayer { alpha = opacity.value },

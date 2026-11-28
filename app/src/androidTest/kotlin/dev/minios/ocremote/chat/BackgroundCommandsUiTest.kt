@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.navigation.NavigationWindow
 import dev.minios.ocremote.data.api.BackgroundCommandsApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.domain.model.BackgroundCommand
@@ -159,6 +160,7 @@ class BackgroundCommandsUiTest {
     @Test fun longCommandsUseTheCommonDialogAndScrollWithoutMovingActionsAcrossThemes() {
         compose.mainClock.autoAdvance = false
         val theme = mutableIntStateOf(0)
+        var desktop = false
         val labels = strings.copy(title = "Фоновые команды", running = "Выполняется",
             refresh = "Обновить", close = "Закрыть",
             scopeDescription = "Команды этой сессии и её подагентов. Старые завершённые команды могут быть недоступны.")
@@ -176,7 +178,10 @@ class BackgroundCommandsUiTest {
             val density=androidx.compose.ui.platform.LocalDensity.current
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density,1.3f)) {
                 dev.minios.ocremote.ui.theme.OpenCodeTheme(darkTheme = theme.intValue != 0, amoledDark = theme.intValue == 2) {
-                    BackgroundCommandsDialog(state,labels,controller)
+                    NavigationWindow { wide ->
+                        SideEffect { desktop = wide }
+                        BackgroundCommandsDialog(state, labels, controller)
+                    }
                 }
             }
         }
@@ -194,8 +199,12 @@ class BackgroundCommandsUiTest {
             java.io.File(dir,"background-commands-$mode.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
             list.performScrollToIndex(12)
             assertEquals(before,header.getUnclippedBoundsInRoot())
-            compose.onNodeWithContentDescription(labels.refresh).assertIsDisplayed()
-            compose.onNodeWithContentDescription(labels.close).assertIsDisplayed()
+            listOf(labels.refresh, labels.close).forEach { label ->
+                val action = compose.onNodeWithContentDescription(label).assertIsDisplayed()
+                val bounds = action.getUnclippedBoundsInRoot()
+                val viewport = list.getUnclippedBoundsInRoot()
+                org.junit.Assert.assertTrue(if (desktop) bounds.bottom <= viewport.top else bounds.top >= viewport.bottom)
+            }
         }
     }
 

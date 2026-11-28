@@ -59,16 +59,19 @@ class ForkDialogTest {
             if (cursor == null) MessagePage(listOf(user("recent", "Recent prompt")), "older")
             else MessagePage(listOf(user("old", "Older searchable needle")), null)
         })
-        reveal("fork-create").assertIsNotEnabled()
+        val create = compose.onNodeWithTag("fork-create").assertIsDisplayed().assertIsNotEnabled()
+        val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        assertTrue(create.getUnclippedBoundsInRoot().top >= list.getUnclippedBoundsInRoot().bottom)
         reveal("fork-search").performTextInput("NEEDLE")
         compose.onNodeWithTag("fork-source-recent").assertDoesNotExist()
         reveal("fork-load-older").performClick()
         compose.waitUntil(5000) { controller.state.value.sources.size == 2 }
         reveal("fork-source-old").performClick()
-        reveal("fork-create").assertIsEnabled()
+        create.assertIsDisplayed().assertIsEnabled()
+        assertTrue(create.getUnclippedBoundsInRoot().top >= list.getUnclippedBoundsInRoot().bottom)
         compose.runOnIdle { assertEquals("old", controller.state.value.selectedId); assertEquals(2, pages) }
         reveal("fork-search").performTextReplacement("missing")
-        reveal("fork-create").assertIsNotEnabled()
+        create.assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test fun busyPreventsSecondCreateAndFailedNavigationOffersOpenForAcknowledgedId() {
@@ -80,15 +83,15 @@ class ForkDialogTest {
             create = { creates++; release.await(); created },
             navigate = { assertEquals(created.id, it); opens++; canNavigate })
         compose.onNodeWithTag("fork-source-selected").performScrollTo().performClick()
-        compose.onNodeWithTag("fork-create").performScrollTo().performClick()
+        compose.onNodeWithTag("fork-create").assertIsDisplayed().performClick()
         compose.onNodeWithTag("fork-create").assertIsNotEnabled()
         compose.runOnIdle { assertEquals(1, creates); release.complete(Unit) }
         compose.waitUntil(5000) { controller.state.value.created != null }
         compose.onNodeWithTag("fork-created-id").performScrollTo().assertTextEquals(created.id)
         compose.onNodeWithTag("fork-create").assertDoesNotExist()
-        compose.onNodeWithTag("fork-open").performScrollTo().performClick()
+        compose.onNodeWithTag("fork-open").assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(controller.state.value.openError); canNavigate = true }
-        compose.onNodeWithTag("fork-open").performScrollTo().performClick()
+        compose.onNodeWithTag("fork-open").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, creates); assertEquals(2, opens); assertFalse(controller.state.value.visible) }
     }
 }

@@ -121,8 +121,10 @@ class AdditionalApiSettingsTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodes(submit and isEnabled()).fetchSemanticsNodes().size == 1
             }
-            compose.onNode(submit).performScrollTo().assertIsDisplayed().assertIsEnabled()
-                .performSemanticsAction(SemanticsActions.OnClick)
+            val submitButton = compose.onNode(submit).assertIsDisplayed().assertIsEnabled()
+            val refresh = compose.onNodeWithContentDescription(context.getString(R.string.websearch_refresh))
+            refresh.assertIsDisplayed().assertIsEnabled()
+            submitButton.performSemanticsAction(SemanticsActions.OnClick)
             runBlocking {
                 checkNotNull(withTimeoutOrNull(10_000) { fixture.searchEntered.await() }) {
                     "Search did not reach the HTTP fixture; paths=${fixture.requests}"
@@ -135,9 +137,12 @@ class AdditionalApiSettingsTest {
             compose.onNodeWithText(query).assertExists()
             assertTrue(fixture.search.state.value.visible)
             assertTrue(fixture.search.state.value.busy)
+            refresh.assertIsDisplayed().assertIsNotEnabled()
             fixture.releaseSearch.complete(Unit)
             compose.waitUntil(10_000) { fixture.search.state.value.response != null }
+            val submitBounds = submitButton.assertIsDisplayed().getUnclippedBoundsInRoot()
             compose.onNodeWithText("Retained fixture result").performScrollTo().assertIsDisplayed()
+            assertEquals(submitBounds, submitButton.assertIsDisplayed().getUnclippedBoundsInRoot())
             compose.onNodeWithText(query).performScrollTo().assertExists()
             compose.onNodeWithContentDescription(context.getString(R.string.close)).assertIsDisplayed().performClick()
             assertExtrasAbsent()

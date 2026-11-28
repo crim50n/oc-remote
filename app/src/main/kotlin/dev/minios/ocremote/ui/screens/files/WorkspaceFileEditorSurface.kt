@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -31,8 +32,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSnackbarHost
 import dev.minios.ocremote.ui.components.LoadingLine
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.components.backIcon
 import kotlin.math.ceil
@@ -72,9 +75,30 @@ internal fun WorkspaceFileEditorSurface(
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val saveLabel = stringResource(R.string.workspace_save_server)
+    val desktop = LocalSettingsDesktopLayout.current
+    val save = { if (canSave) onSave() }
     Scaffold(modifier = Modifier.fillMaxSize().imePadding().testTag("workspaceEditorPage"),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { AppSnackbarHost(snackbarHost) },
+        bottomBar = {
+            if (!desktop) {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Column(Modifier.fillMaxWidth().windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                    )) {
+                        HorizontalDivider()
+                        AppPrimaryButton(
+                            onClick = save,
+                            enabled = canSave,
+                            modifier = Modifier.align(Alignment.End)
+                                .padding(horizontal = 12.dp, vertical = 4.dp).testTag("workspaceEditorSave"),
+                        ) {
+                            Text(saveLabel)
+                        }
+                    }
+                }
+            }
+        },
         topBar = {
             TopAppBar(title = { Column {
                 Text(draft.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -86,9 +110,9 @@ internal fun WorkspaceFileEditorSurface(
                         Icon(Lucide.WrapText, stringResource(R.string.workspace_word_wrap),
                             tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    if (desktop) TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
                         tooltip = { PlainTooltip { Text(saveLabel) } }, state = rememberTooltipState()) {
-                        IconButton(onClick = { if (canSave) onSave() }, enabled = canSave,
+                        IconButton(onClick = save, enabled = canSave,
                             modifier = Modifier.testTag("workspaceEditorSave")) {
                             Icon(Lucide.Save, saveLabel, tint = if (canSave) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))

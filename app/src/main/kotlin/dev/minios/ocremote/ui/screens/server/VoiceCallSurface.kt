@@ -30,6 +30,7 @@ import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import kotlinx.coroutines.flow.StateFlow
 
 /** Window-based classification retained for the composer geometry contract. */
@@ -87,7 +88,11 @@ internal fun VoiceCallSurface(
             ?: stringResource(R.string.voice_scope_global_title)
         val chatEnabled = setup.launch != null && setup.sessionNavigationAvailable
         BoxWithConstraints(modifier.fillMaxWidth()) {
+            val shortViewport = maxHeight < 250.dp
+            // Below this, a separate footer would leave less than a touch target in the chrome.
+            val minHeightForFooter = if (textMode) 188.dp else 124.dp
             val composerLines = if (maxHeight < 380.dp) 1 else 3
+            val editorState = if (state.textProblem == null) state else state.copy(textProblem = null)
             VoiceCompactCallPanel(
                 state = state, title = title, status = status, elapsedSeconds = elapsedSeconds,
                 audioLevels = sound, onMute = onMute, onEnd = onEnd,
@@ -105,20 +110,29 @@ internal fun VoiceCallSurface(
                 headerActions = {
                     VoiceCallSettings(state, showBackendAnswers, onShowBackendAnswers, onSetup)
                 },
+                shortViewport = shortViewport,
+                scrollWindowActions = maxHeight < minHeightForFooter,
+                composer = {
+                    if (textMode && canComposeBeforeCall) {
+                        VoiceTextComposer(editorState, onTextChanged,
+                            onSend = { focus.clearFocus(); onStartWithText() },
+                            maxLines = composerLines, preCall = true, canStart = canStart, pendingStart = pendingStart,
+                            showHints = !shortViewport)
+                    } else if (textMode) {
+                        VoiceTextComposer(editorState, onTextChanged, onSendText,
+                            maxLines = composerLines, showHints = !shortViewport)
+                    }
+                },
             ) {
                 VoiceCallNotices(state, setup, canStart, inCall, pendingStart, onSetup, onOpenSession)
+                if (shortViewport && textMode && (canComposeBeforeCall || active)) {
+                    VoiceTextComposerHints(editorState, preCall = canComposeBeforeCall)
+                }
                 if (textMode && (!canComposeBeforeCall || canExpand)) {
                     HorizontalDivider(Modifier.padding(top = 6.dp))
+                    val transcriptSize = if (shortViewport) Modifier.heightIn(max = 100.dp) else Modifier.weight(1f)
                     VoiceCallMessages(state, fontSize, compactMessages,
-                        Modifier.fillMaxWidth().weight(1f), showBackendAnswers)
-                }
-                if (textMode && canComposeBeforeCall) {
-                    VoiceTextComposer(state.copy(textProblem = null), onTextChanged,
-                        onSend = { focus.clearFocus(); onStartWithText() },
-                        maxLines = composerLines, preCall = true, canStart = canStart, pendingStart = pendingStart)
-                } else if (textMode) {
-                    VoiceTextComposer(state.copy(textProblem = null), onTextChanged, onSendText,
-                        maxLines = composerLines)
+                        Modifier.fillMaxWidth().then(transcriptSize), showBackendAnswers)
                 }
             }
         }
@@ -148,74 +162,96 @@ internal fun VoiceCompactCallPanel(
     onSpeaker: (() -> Unit)? = null,
     onOpenSession: (() -> Unit)? = null,
     headerActions: @Composable RowScope.() -> Unit = {},
+    shortViewport: Boolean = false,
+    scrollWindowActions: Boolean = false,
+    composer: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val desktop = LocalSettingsDesktopLayout.current
     val ending = pendingStart || state.phase in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)
     val muteLabel = stringResource(if (state.muted) R.string.voice_unmute else R.string.voice_mute)
     val callLabel = stringResource(if (ending) R.string.voice_end
         else if ((attempted || state.error != null) && state.codingProblem != VoiceCodingProblem.REPLY_UNCERTAIN)
             R.string.voice_retry_call else R.string.voice_start)
-    Column(Modifier.fillMaxWidth().padding(12.dp).testTag("voiceCompactCallPanel")) {
-        Row(Modifier.fillMaxWidth().testTag("voiceTopPanel"), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).heightIn(min = 48.dp)
-                .clickable(enabled = onOpenSession != null, role = Role.Button,
-                    onClickLabel = stringResource(R.string.voice_open_session)) { onOpenSession?.invoke() }
-                .testTag("voiceOpenCodingSession").padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.Center) {
-                Text(stringResource(R.string.voice_talking_in), style = MaterialTheme.typography.labelSmall,
-                    color = if (onOpenSession != null) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (onOpenSession != null) 1f else 0.38f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("voiceCompactSessionTitle"))
-            }
-            IconToggleButton(checked = textExpanded, onCheckedChange = { onOpen() }, enabled = openEnabled,
-                modifier = Modifier.size(48.dp).testTag("voiceCompactOpenConversation")) {
-                Icon(if (textExpanded) Lucide.ArrowDownToLine else Lucide.MessageSquare,
-                    stringResource(if (textExpanded) R.string.chat_collapse else R.string.voice_open_conversation),
-                    tint = if (!openEnabled) LocalContentColor.current else if (textExpanded)
-                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            headerActions()
-            IconButton(onClick = onCollapse, modifier = Modifier.size(48.dp).testTag("voiceCompactCollapse")) {
-                Icon(Lucide.ChevronDown, stringResource(R.string.voice_hide_controls))
-            }
-            if (!ending) IconButton(onClick = onClose,
-                modifier = Modifier.size(48.dp).testTag("voiceCompactClose")) {
-                Icon(Lucide.X, stringResource(R.string.close))
-            }
+    val windowActions: @Composable () -> Unit = {
+        IconButton(onClick = onCollapse, modifier = Modifier.size(48.dp).testTag("voiceCompactCollapse")) {
+            Icon(Lucide.ChevronDown, stringResource(R.string.voice_hide_controls))
         }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("voiceCallControls"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.size(56.dp).clip(CircleShape).testTag("voiceCompactOrb")) {
-                VoiceCallOrb(state.phase, state.muted, Modifier.fillMaxSize().testTag("voiceCallOrb"),
-                    audioLevels, state.assistantWorking || state.textSending,
-                    confirming = confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),
-                    standby = state.liveStandby)
-            }
-            Text("%02d:%02d".format(elapsedSeconds / 60L, elapsedSeconds % 60L),
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).testTag("voiceCallElapsed"))
-            IconToggleButton(checked = state.muted, onCheckedChange = { onMute() }, enabled = state.canToggleMute,
-                modifier = Modifier.size(48.dp).testTag("voiceCompactMute"),
-                colors = IconButtonDefaults.iconToggleButtonColors(checkedContentColor = MaterialTheme.colorScheme.primary)) {
-                Icon(if (state.muted) Lucide.MicOff else Lucide.Mic, muteLabel)
-            }
-            FilledIconButton(onClick = if (ending) onEnd else onStart,
-                enabled = if (ending) state.phase != VoicePhase.STOPPING else canStart,
-                modifier = Modifier.size(48.dp).testTag("voiceCompactEnd").semantics {
-                    stateDescription = status
-                    liveRegion = LiveRegionMode.Polite
-                },
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (ending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    contentColor = if (ending) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary)) {
-                Icon(if (ending) Lucide.PhoneOff else Lucide.Phone, callLabel)
-            }
-            if (onSpeaker != null) VoiceSpeakerControl(state, onSpeaker)
+        if (!ending) IconButton(onClick = onClose,
+            modifier = Modifier.size(48.dp).testTag("voiceCompactClose")) {
+            Icon(Lucide.X, stringResource(R.string.close))
         }
-        content()
+    }
+    val chromeScroll = rememberScrollState()
+    val chromeModifier = if (shortViewport) {
+        Modifier.testTag("voiceCallChromeScroll").verticalScroll(chromeScroll)
+    } else Modifier
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (shortViewport) 6.dp else 12.dp)
+        .testTag("voiceCompactCallPanel")) {
+        // Measure the composer and phone footer before allocating the remaining viewport to chrome and transcript.
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).then(chromeModifier)) {
+            Row(Modifier.fillMaxWidth().testTag("voiceTopPanel"), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).heightIn(min = 48.dp)
+                    .clickable(enabled = onOpenSession != null, role = Role.Button,
+                        onClickLabel = stringResource(R.string.voice_open_session)) { onOpenSession?.invoke() }
+                    .testTag("voiceOpenCodingSession").padding(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.Center) {
+                    Text(stringResource(R.string.voice_talking_in), style = MaterialTheme.typography.labelSmall,
+                        color = if (onOpenSession != null) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (onOpenSession != null) 1f else 0.38f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("voiceCompactSessionTitle"))
+                }
+                IconToggleButton(checked = textExpanded, onCheckedChange = { onOpen() }, enabled = openEnabled,
+                    modifier = Modifier.size(48.dp).testTag("voiceCompactOpenConversation")) {
+                    Icon(if (textExpanded) Lucide.ArrowDownToLine else Lucide.MessageSquare,
+                        stringResource(if (textExpanded) R.string.chat_collapse else R.string.voice_open_conversation),
+                        tint = if (!openEnabled) LocalContentColor.current else if (textExpanded)
+                            MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                headerActions()
+                if (desktop) windowActions()
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("voiceCallControls"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(56.dp).clip(CircleShape).testTag("voiceCompactOrb")) {
+                    VoiceCallOrb(state.phase, state.muted, Modifier.fillMaxSize().testTag("voiceCallOrb"),
+                        audioLevels, state.assistantWorking || state.textSending,
+                        confirming = confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),
+                        standby = state.liveStandby)
+                }
+                Text("%02d:%02d".format(elapsedSeconds / 60L, elapsedSeconds % 60L),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).testTag("voiceCallElapsed"))
+                IconToggleButton(checked = state.muted, onCheckedChange = { onMute() }, enabled = state.canToggleMute,
+                    modifier = Modifier.size(48.dp).testTag("voiceCompactMute"),
+                    colors = IconButtonDefaults.iconToggleButtonColors(checkedContentColor = MaterialTheme.colorScheme.primary)) {
+                    Icon(if (state.muted) Lucide.MicOff else Lucide.Mic, muteLabel)
+                }
+                FilledIconButton(onClick = if (ending) onEnd else onStart,
+                    enabled = if (ending) state.phase != VoicePhase.STOPPING else canStart,
+                    modifier = Modifier.size(48.dp).testTag("voiceCompactEnd").semantics {
+                        stateDescription = status
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (ending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        contentColor = if (ending) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary)) {
+                    Icon(if (ending) Lucide.PhoneOff else Lucide.Phone, callLabel)
+                }
+                if (onSpeaker != null) VoiceSpeakerControl(state, onSpeaker)
+            }
+            if (!desktop && scrollWindowActions) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { windowActions() }
+            }
+            content()
+        }
+        composer()
+        if (!desktop && !scrollWindowActions) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { windowActions() }
+        }
     }
 }
 

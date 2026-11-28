@@ -10,10 +10,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +63,9 @@ import dev.minios.ocremote.ui.screens.home.usesManagedLocalConnect
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppPickerItemShape
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
+import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
 import dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay
@@ -515,57 +521,6 @@ internal fun NavGraph(
         }
     }
 
-    // Share Target Picker Dialog
-    if (showSharePicker && pendingShareUris.isNotEmpty()) {
-        ShareTargetPickerDialog(
-            servers = sharePickerServers,
-            sessions = sharePickerSessions,
-            serverSessions = sharePickerServerSessions,
-            connectedServerIds = connectedServerIds,
-            preferencesByServer = sharePickerPreferences.mapValues { (_, preferences) ->
-                preferences.copy(
-                    favoriteIds = if (sessionFeatures.favorites) preferences.favoriteIds else emptyList(),
-                    categoryAssignments = if (sessionFeatures.categories) preferences.categoryAssignments else emptyMap(),
-                )
-            },
-            favoriteOrder = if (sessionFeatures.favorites) sharePickerFavoriteOrder else emptyList(),
-            categories = if (sessionFeatures.categories) sharePickerCategories else emptyList(),
-            attachmentCount = pendingShareUris.size,
-            onSelectSession = { server, session ->
-                showSharePicker = false
-                reopenSharePickerAfterConnect = false
-                shares.select(server.id, session.id)
-                val route = Screen.Chat.createRoute(server.id, session.id)
-                Log.i(TAG, "Share → navigating to session ${session.id} on ${server.displayName}")
-                navController.leaveChildSessions()
-                if (navController.currentDestination?.route == Screen.Chat.routePattern) navController.popBackStack()
-                navController.navigate(route) { launchSingleTop = true }
-            },
-            onNewSession = { server ->
-                showSharePicker = false
-                reopenSharePickerAfterConnect = false
-                val route = Screen.SessionList.createRoute(server.id)
-                Log.i(TAG, "Share → navigating to session list on ${server.displayName}")
-                navController.navigate(route) { launchSingleTop = true }
-                navController.currentBackStackEntry?.let { shares.select(server.id, creationEntryId = it.id) }
-            },
-            onManageServers = {
-                showSharePicker = false
-                reopenSharePickerAfterConnect = connectedServerIds.isEmpty()
-                navController.navigate(Screen.Home.route) {
-                    launchSingleTop = true
-                    popUpTo(Screen.Home.route)
-                }
-                if (sharePickerServers.isEmpty()) addServerRequest++
-            },
-            onDismiss = {
-                showSharePicker = false
-                reopenSharePickerAfterConnect = false
-                shares.clear()
-            }
-        )
-    }
-
     val shareCreationEntry = shares.delivery?.creationEntryId
     LaunchedEffect(shareCreationEntry, currentEntry?.id) {
         val current = navController.currentBackStackEntry ?: return@LaunchedEffect
@@ -655,6 +610,55 @@ internal fun NavGraph(
     }
 
     NavigationWindow { desktopTabs ->
+        if (showSharePicker && pendingShareUris.isNotEmpty()) {
+            ShareTargetPickerDialog(
+                servers = sharePickerServers,
+                sessions = sharePickerSessions,
+                serverSessions = sharePickerServerSessions,
+                connectedServerIds = connectedServerIds,
+                preferencesByServer = sharePickerPreferences.mapValues { (_, preferences) ->
+                    preferences.copy(
+                        favoriteIds = if (sessionFeatures.favorites) preferences.favoriteIds else emptyList(),
+                        categoryAssignments = if (sessionFeatures.categories) preferences.categoryAssignments else emptyMap(),
+                    )
+                },
+                favoriteOrder = if (sessionFeatures.favorites) sharePickerFavoriteOrder else emptyList(),
+                categories = if (sessionFeatures.categories) sharePickerCategories else emptyList(),
+                attachmentCount = pendingShareUris.size,
+                onSelectSession = { server, session ->
+                    showSharePicker = false
+                    reopenSharePickerAfterConnect = false
+                    shares.select(server.id, session.id)
+                    val route = Screen.Chat.createRoute(server.id, session.id)
+                    Log.i(TAG, "Share → navigating to session ${session.id} on ${server.displayName}")
+                    navController.leaveChildSessions()
+                    if (navController.currentDestination?.route == Screen.Chat.routePattern) navController.popBackStack()
+                    navController.navigate(route) { launchSingleTop = true }
+                },
+                onNewSession = { server ->
+                    showSharePicker = false
+                    reopenSharePickerAfterConnect = false
+                    val route = Screen.SessionList.createRoute(server.id)
+                    Log.i(TAG, "Share → navigating to session list on ${server.displayName}")
+                    navController.navigate(route) { launchSingleTop = true }
+                    navController.currentBackStackEntry?.let { shares.select(server.id, creationEntryId = it.id) }
+                },
+                onManageServers = {
+                    showSharePicker = false
+                    reopenSharePickerAfterConnect = connectedServerIds.isEmpty()
+                    navController.navigate(Screen.Home.route) {
+                        launchSingleTop = true
+                        popUpTo(Screen.Home.route)
+                    }
+                    if (sharePickerServers.isEmpty()) addServerRequest++
+                },
+                onDismiss = {
+                    showSharePicker = false
+                    reopenSharePickerAfterConnect = false
+                    shares.clear()
+                },
+            )
+        }
         val hasWorkspaceTabs = desktopTabs && sessionFeatures.tabs
         val latestHasWorkspaceTabs by rememberUpdatedState(hasWorkspaceTabs)
         LaunchedEffect(currentPage, hasWorkspaceTabs) {
@@ -901,10 +905,19 @@ internal fun ShareTargetPickerDialog(
     onNewSession: (server: ServerConfig) -> Unit,
     onManageServers: () -> Unit,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
     val isAmoled = isAmoledTheme()
+    val desktop = LocalSettingsDesktopLayout.current
     var query by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val updateQuery: (String) -> Unit = { value ->
+        if (query != value) {
+            query = value
+            listState.requestScrollToItem(0)
+        }
+    }
     val focusManager = LocalFocusManager.current
 
     val items = remember(
@@ -935,6 +948,7 @@ internal fun ShareTargetPickerDialog(
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        if (!desktop) ResizeFloatingDialogForIme()
         Surface(
             modifier = Modifier
                 .widthIn(max = 840.dp).fillMaxWidth(0.92f)
@@ -954,33 +968,22 @@ internal fun ShareTargetPickerDialog(
             color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLowest,
             tonalElevation = if (isAmoled) 0.dp else 6.dp,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 24.dp, end = 12.dp, top = 20.dp, bottom = 14.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+            SharePickerColumn(modifier) { short ->
+                val compactChrome = short && activeServers.isNotEmpty()
+                // With the IME open in a short phone window, share the Close row with the heading.
+                val headingInFooter = compactChrome && !desktop
+                if (!headingInFooter) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(
+                            start = 24.dp,
+                            end = 12.dp,
+                            top = if (compactChrome) 4.dp else 20.dp,
+                            bottom = if (compactChrome) 4.dp else 14.dp,
+                        ),
+                        verticalAlignment = Alignment.Top,
                     ) {
-                        Text(
-                            text = stringResource(R.string.share_send_attachments_to),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (attachmentCount == 1)
-                                stringResource(R.string.attachment_count_single)
-                            else
-                                stringResource(R.string.attachment_count_multiple, attachmentCount),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Lucide.X, contentDescription = stringResource(R.string.close))
+                        SharePickerHeading(attachmentCount, Modifier.weight(1f), compact = compactChrome)
+                        if (desktop) SettingsModalClose(onClose = onDismiss)
                     }
                 }
 
@@ -989,6 +992,10 @@ internal fun ShareTargetPickerDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(
+                                    if (desktop) Modifier else Modifier.weight(1f, fill = false)
+                                        .verticalScroll(rememberScrollState()),
+                                )
                                 .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1047,7 +1054,9 @@ internal fun ShareTargetPickerDialog(
                     }
                     else -> {
                         Surface(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).height(48.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = if (compactChrome) 4.dp else 8.dp)
+                                .height(48.dp),
                             shape = AppPickerItemShape,
                             color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1060,7 +1069,7 @@ internal fun ShareTargetPickerDialog(
                                 Icon(Lucide.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 BasicTextField(
                                     value = query,
-                                    onValueChange = { query = it },
+                                    onValueChange = updateQuery,
                                     singleLine = true,
                                     modifier = Modifier.weight(1f),
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -1080,206 +1089,228 @@ internal fun ShareTargetPickerDialog(
                                         }
                                     },
                                 )
-                                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                                if (query.isNotEmpty()) IconButton(onClick = { updateQuery("") }) {
                                     Icon(Lucide.X, stringResource(R.string.cancel), Modifier.size(18.dp))
                                 }
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
-                        if (items.isEmpty()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 28.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    Lucide.MessageCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(32.dp).mirrorForRtl(),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    text = stringResource(if (query.isBlank()) R.string.share_no_sessions else R.string.sessions_no_search_results),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                if (query.isBlank()) Text(
-                                    text = stringResource(R.string.share_create_session_body),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                )
-                            }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f, fill = false)
-                                    .heightIn(max = 440.dp),
-                                contentPadding = PaddingValues(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                items(items, key = { "${it.server.id}/${it.session.id}" }) { item ->
-                                    val projectName = item.session.directory
-                                        .trimEnd('/')
-                                        .substringAfterLast('/')
-                                        .ifEmpty { null }
-                                    val subtitle = buildString {
-                                        if (projectName != null) append(projectName)
-                                        if (activeServers.size > 1) {
-                                            if (isNotEmpty()) append(" · ")
-                                            append(item.server.displayName)
-                                        }
-                                    }
-
-                                    Surface(
-                                        onClick = { onSelectSession(item.server, item.session) },
-                                        modifier = Modifier
-                                            .fillMaxWidth(),
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (isAmoled) Color.Black else Color.Transparent,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outlineVariant.copy(
-                                                alpha = if (isAmoled) 1f else 0.55f,
-                                            ),
-                                        ),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        ) {
-                                            Surface(
-                                                modifier = Modifier.size(40.dp),
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.primaryContainer,
-                                                border = if (isAmoled) {
-                                                    BorderStroke(
-                                                        1.dp,
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                                                    )
-                                                } else null,
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        Lucide.MessageCircle,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(20.dp).mirrorForRtl(),
-                                                        tint = if (isAmoled) {
-                                                            MaterialTheme.colorScheme.primary
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    if (item.isFavorite) {
-                                                        Icon(
-                                                            Lucide.Star,
-                                                            contentDescription = stringResource(R.string.session_favorite),
-                                                            modifier = Modifier.size(14.dp),
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                        )
-                                                    }
-                                                    Text(
-                                                        text = item.session.title
-                                                            ?: stringResource(R.string.session_untitled),
-                                                        modifier = Modifier.weight(1f),
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                                if (item.category != null || subtitle.isNotBlank()) {
-                                                    Row(
-                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        item.category?.let { category ->
-                                                            val categoryColor = sessionCategoryColor(category.color)
-                                                            Icon(
-                                                                sessionCategoryIcon(category.icon),
-                                                                contentDescription = category.name,
-                                                                modifier = Modifier.size(13.dp),
-                                                                tint = categoryColor,
-                                                            )
-                                                            Text(
-                                                                text = category.name,
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = categoryColor,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                        }
-                                                        if (subtitle.isNotBlank()) {
-                                                            Text(
-                                                                text = subtitle,
-                                                                modifier = Modifier.weight(1f),
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            Text(
-                                                text = dateFormat.format(Date(item.session.time.updated)),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 440.dp),
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = if (compactChrome) 4.dp else 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            for (server in activeServers) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onNewSession(server) }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Icon(
-                                        Lucide.Plus,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = if (activeServers.size > 1)
-                                            stringResource(R.string.sessions_new_on_server, server.displayName)
-                                        else
-                                            stringResource(R.string.sessions_new_short),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                    )
+                            if (items.isEmpty()) item { SharePickerEmptyState(query.isBlank()) }
+                            items(items, key = { "session:${it.server.id}/${it.session.id}" }) { item ->
+                                SharePickerResultRow(item, activeServers.size > 1, dateFormat, isAmoled) {
+                                    onSelectSession(item.server, item.session)
                                 }
+                            }
+                            item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)) }
+                            items(activeServers, key = { "new-session:${it.id}" }) { server ->
+                                ShareNewSessionRow(server, activeServers.size > 1, onNewSession)
                             }
                         }
                     }
                 }
+                if (!desktop) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (headingInFooter) SharePickerHeading(attachmentCount, Modifier.weight(1f), compact = true)
+                        SettingsModalClose(onClose = onDismiss)
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SharePickerColumn(modifier: Modifier, content: @Composable ColumnScope.(short: Boolean) -> Unit) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val short = maxHeight < 240.dp
+        Column(Modifier.fillMaxWidth()) { content(short) }
+    }
+}
+
+@Composable
+private fun SharePickerHeading(attachmentCount: Int, modifier: Modifier, compact: Boolean = false) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 3.dp)) {
+        Text(
+            text = stringResource(R.string.share_send_attachments_to),
+            style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = if (compact) 1 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = if (attachmentCount == 1) stringResource(R.string.attachment_count_single)
+                else stringResource(R.string.attachment_count_multiple, attachmentCount),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = if (compact) 1 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SharePickerEmptyState(noQuery: Boolean) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            Lucide.MessageCircle,
+            contentDescription = null,
+            modifier = Modifier.size(32.dp).mirrorForRtl(),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = stringResource(if (noQuery) R.string.share_no_sessions else R.string.sessions_no_search_results),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (noQuery) Text(
+            text = stringResource(R.string.share_create_session_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun SharePickerResultRow(
+    item: SharePickerItem,
+    multipleServers: Boolean,
+    dateFormat: SimpleDateFormat,
+    isAmoled: Boolean,
+    onClick: () -> Unit,
+) {
+    val projectName = item.session.directory.trimEnd('/').substringAfterLast('/').ifEmpty { null }
+    val subtitle = buildString {
+        if (projectName != null) append(projectName)
+        if (multipleServers) {
+            if (isNotEmpty()) append(" · ")
+            append(item.server.displayName)
+        }
+    }
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = if (isAmoled) Color.Black else Color.Transparent,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoled) 1f else 0.55f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.primaryContainer,
+                border = if (isAmoled) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
+                } else null,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Lucide.MessageCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp).mirrorForRtl(),
+                        tint = if (isAmoled) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (item.isFavorite) {
+                        Icon(
+                            Lucide.Star,
+                            contentDescription = stringResource(R.string.session_favorite),
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        text = item.session.title ?: stringResource(R.string.session_untitled),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (item.category != null || subtitle.isNotBlank()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        item.category?.let { category ->
+                            val categoryColor = sessionCategoryColor(category.color)
+                            Icon(
+                                sessionCategoryIcon(category.icon),
+                                contentDescription = category.name,
+                                modifier = Modifier.size(13.dp),
+                                tint = categoryColor,
+                            )
+                            Text(
+                                text = category.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = categoryColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                text = subtitle,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = dateFormat.format(Date(item.session.time.updated)),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShareNewSessionRow(server: ServerConfig, multipleServers: Boolean, onNewSession: (ServerConfig) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onNewSession(server) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Lucide.Plus, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(
+            text = if (multipleServers) stringResource(R.string.sessions_new_on_server, server.displayName)
+                else stringResource(R.string.sessions_new_short),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }

@@ -73,9 +73,10 @@ import dev.minios.ocremote.data.repository.SyncStatus
 import dev.minios.ocremote.data.sync.SyncConflictArea
 import dev.minios.ocremote.data.sync.SyncConflictSummary
 import dev.minios.ocremote.ui.components.AppCardShape
-import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import java.text.DateFormat
 import java.util.Date
@@ -637,26 +638,14 @@ internal fun SyncStatusControls(
     }
 
     if (showVersionDialog) {
-        AppSettingsDialog(
-            title = stringResource(R.string.sync_choose_version),
-            onDismissRequest = { showVersionDialog = false },
-            actions = {
-                AppSecondaryButton(onClick = { showVersionDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        ) {
-            Text(
-                stringResource(R.string.sync_choose_version_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        val desktop = LocalSettingsDesktopLayout.current
+        val versionActions: @Composable (Modifier) -> Unit = { modifier ->
             AppSecondaryButton(
                 onClick = {
                     showVersionDialog = false
                     onUseRemote()
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = modifier,
                 enabled = canSync,
                 outlined = true,
             ) {
@@ -667,12 +656,29 @@ internal fun SyncStatusControls(
                     showVersionDialog = false
                     onKeepLocal()
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = modifier,
                 enabled = canSync,
                 outlined = true,
             ) {
                 Text(stringResource(R.string.sync_keep_local))
             }
+        }
+        AppSettingsDialog(
+            title = stringResource(R.string.sync_choose_version),
+            onDismissRequest = { showVersionDialog = false },
+            actions = {
+                if (!desktop) versionActions(Modifier)
+                AppSecondaryButton(onClick = { showVersionDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        ) {
+            Text(
+                stringResource(R.string.sync_choose_version_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (desktop) versionActions(Modifier.fillMaxWidth())
         }
     }
 }

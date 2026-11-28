@@ -116,7 +116,9 @@ class BackgroundAgentsDialogTest {
         compose.onNodeWithTag("background-agents-list").performScrollToIndex(29)
         compose.onNodeWithTag("background-agent-child-1").assertIsDisplayed()
         assertEquals(before, header.getUnclippedBoundsInRoot())
-        compose.onNodeWithContentDescription(context.getString(R.string.close)).assertIsDisplayed().performClick()
+        val close = compose.onNodeWithContentDescription(context.getString(R.string.close)).assertIsDisplayed()
+        org.junit.Assert.assertTrue(close.getUnclippedBoundsInRoot().top >= list.getUnclippedBoundsInRoot().bottom)
+        close.performClick()
         compose.onNodeWithTag("background-agents-dialog").assertDoesNotExist()
     }
 }

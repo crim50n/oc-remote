@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -493,12 +495,82 @@ class VoiceModalNavigationUiTest {
             assertTrue(panel.bottom - panel.top < available)
             assertTrue(controls.top >= panel.top && controls.bottom <= input.top)
             assertTrue(input.bottom <= panel.bottom)
-            compose.onNodeWithTag("voiceCompactCollapse").assertIsDisplayed()
+            val hide = compose.onNodeWithTag("voiceCompactCollapse").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(hide.top >= input.bottom && hide.bottom <= panel.bottom)
             compose.onNodeWithTag("voiceCompactEnd").assertIsDisplayed()
             compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsEnabled()
             compose.onNodeWithTag("voiceOrbGestureSurface").assertDoesNotExist()
         }
         screenshot("short-wide-resized.png")
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun phoneImeSizedViewportKeepsDraftAndSendWhileCallActionsRemainReachable() {
+        val height = mutableStateOf(340.dp)
+        var draft by mutableStateOf("")
+        var starts = 0
+        var startsWithText = 0
+        compose.setContent {
+            OpenCodeTheme(darkTheme = true) {
+                nav = rememberNavController()
+                NavHost(nav, startDestination = "session") {
+                    composable("session") { Text("Underlying session") }
+                    voiceDialogDestination {
+                        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
+                            Box(Modifier.width(340.dp).height(height.value)) {
+                                VoiceModalFrame {
+                                    // Exercise real focus with a deterministic keyboard-sized viewport.
+                                    InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+                                        VoiceCallSurface(
+                                            VoiceUiState(textDraft = draft), VoiceSetupState(),
+                                            canStart = true, onStart = { starts++ }, onStartWithText = { startsWithText++ },
+                                            onTextChanged = { draft = it },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.runOnUiThread { nav.navigate(Screen.Voice.createRoute()) }
+        compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+        val editor = compose.onNodeWithTag("voiceTextInput")
+        editor.performSemanticsAction(SemanticsActions.RequestFocus)
+        editor.performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("Retain this draft")) }
+
+        compose.runOnIdle { height.value = 200.dp }
+        editor.assertIsDisplayed().assertIsFocused().assertTextContains("Retain this draft")
+        val send = compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsEnabled()
+        val sendBounds = send.getUnclippedBoundsInRoot()
+        assertTrue(sendBounds.bottom - sendBounds.top >= 48.dp)
+        compose.onNodeWithTag("voiceCallChromeScroll").assert(hasScrollAction())
+        listOf("voiceCompactMute", "voiceCompactEnd", "voiceCompactSpeaker", "voiceCompactOpenConversation").forEach { tag ->
+            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().assertIsEnabled()
+        }
+        listOf("voiceCompactCollapse", "voiceCompactClose").forEach { tag ->
+            val button = compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(button.top >= editor.getUnclippedBoundsInRoot().bottom)
+        }
+        assertEquals(sendBounds, send.getUnclippedBoundsInRoot())
+
+        // If even less height remains, Hide/Close are reachable through the same chrome scroll.
+        compose.runOnIdle { height.value = 160.dp }
+        listOf("voiceCompactCollapse", "voiceCompactClose").forEach { tag ->
+            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+        editor.assertIsFocused().assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("Retain this draft", draft)
+            assertEquals(0, starts)
+            assertEquals(0, startsWithText)
+        }
+        send.assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(0, starts)
+            assertEquals(1, startsWithText)
+        }
     }
 
     private fun host(call: RetainedModalCall, base: String, showSettingsTopBar: Boolean = true) {
@@ -690,7 +762,8 @@ class VoiceModalNavigationUiTest {
         val nativeWindow = Rect(location[0], location[1], location[0] + decor.width, location[1] + decor.height)
         val rootLocation = IntArray(2).also { view.getLocationOnScreen(it) }
         val allNodes = owner?.getAllSemanticsNodes(mergingEnabled = false).orEmpty()
-        val tags = setOf("voiceModalPanel", "voiceTopPanel", "voiceCallControls", "voiceTextInput", "voiceTextSend", "voiceCompactEnd")
+        val tags = setOf("voiceModalPanel", "voiceTopPanel", "voiceCallControls", "voiceTextInput", "voiceTextSend",
+            "voiceCompactEnd", "voiceCompactCollapse", "voiceCallChromeScroll")
         val nodes = allNodes.mapNotNull { node ->
             val tag = node.config.getOrNull(SemanticsProperties.TestTag)?.takeIf { it in tags } ?: return@mapNotNull null
             val rect = node.boundsInRoot
@@ -716,11 +789,17 @@ class VoiceModalNavigationUiTest {
                     rect.right <= viewport.right + 1f && rect.bottom <= viewport.bottom + 1f)
         }
         inside("native dialog window", RectF(layout.window))
-        for (tag in listOf("voiceModalPanel", "voiceTopPanel", "voiceCallControls", "voiceTextInput", "voiceTextSend", "voiceCompactEnd")) {
+        val scrollsChrome = "voiceCallChromeScroll" in layout.nodes
+        val chromeTags = if (scrollsChrome) listOf("voiceCallChromeScroll")
+            else listOf("voiceTopPanel", "voiceCallControls", "voiceCompactEnd", "voiceCompactCollapse")
+        for (tag in listOf("voiceModalPanel", "voiceTextInput", "voiceTextSend") + chromeTags) {
             inside(tag, layout.nodes.getValue(tag))
         }
-        assertTrue("Header remains above the editor: $layout",
-            layout.nodes.getValue("voiceTopPanel").bottom <= layout.nodes.getValue("voiceTextInput").top)
+        val headerOrChrome = if (scrollsChrome) "voiceCallChromeScroll" else "voiceTopPanel"
+        assertTrue("Chrome remains above the editor: $layout",
+            layout.nodes.getValue(headerOrChrome).bottom <= layout.nodes.getValue("voiceTextInput").top)
+        if (!scrollsChrome) assertTrue("Phone Hide remains below the editor and above the IME: $layout",
+            layout.nodes.getValue("voiceCompactCollapse").top >= layout.nodes.getValue("voiceTextInput").bottom)
     }
 
     private fun assertBottomAnchored(layout: NativeLayout) {

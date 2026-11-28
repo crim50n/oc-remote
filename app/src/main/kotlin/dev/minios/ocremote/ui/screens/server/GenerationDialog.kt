@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.RefreshCw
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.DecisionAnswer
 import dev.minios.ocremote.data.api.GenerationAsset
@@ -36,6 +38,7 @@ import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.LoadingLine
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import kotlinx.serialization.json.JsonObject
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -80,10 +83,30 @@ internal fun GenerationDialog(state: GenerationUiState, controller: GenerationCo
             localError = true
         }
     }
+    val desktop = LocalSettingsDesktopLayout.current
+    val canRefresh = connected && !state.catalogBusy && !state.busy
+    val runActions: @Composable () -> Unit = {
+        AppPrimaryButton(controller::generate, enabled = connected && !state.busy &&
+            (state.mode == GenerationMode.CONTEXT || state.modelSource != GenerationModelSource.CATALOG ||
+                (state.catalogLoaded && state.models.any { it.generationKey == state.selectedModel && it.enabled }))) {
+            Text(stringResource(R.string.generation_run))
+        }
+        if (state.busy || state.exporting) AppSecondaryButton(controller::cancel) { Text(stringResource(R.string.cancel)) }
+    }
     AppSettingsDialogLayout(
         title = stringResource(if (state.mode == GenerationMode.CONTEXT) R.string.generation_context else R.string.generation_title),
         onDismissRequest = controller::close,
         modalClose = controller::close,
+        actions = if (desktop) null else {
+            {
+                if (state.mode != GenerationMode.CONTEXT) {
+                    IconButton(onClick = controller::refreshModels, enabled = canRefresh) {
+                        Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh))
+                    }
+                }
+                runActions()
+            }
+        },
     ) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
@@ -103,7 +126,7 @@ internal fun GenerationDialog(state: GenerationUiState, controller: GenerationCo
                     Text(stringResource(R.string.generation_model_type, state.mode.modelType!!.value), style = MaterialTheme.typography.labelMedium)
                     Text(stringResource(R.string.generation_catalog_scope), style = MaterialTheme.typography.bodySmall)
                     if (state.catalogBusy) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                    AppSecondaryButton(controller::refreshModels, enabled = connected && !state.catalogBusy && !state.busy) {
+                    if (desktop) AppSecondaryButton(controller::refreshModels, enabled = canRefresh) {
                         Text(stringResource(R.string.usage_refresh))
                     }
                     if (state.catalogLoaded && state.models.none { it.enabled }) Text(stringResource(R.string.generation_catalog_empty))
@@ -206,14 +229,7 @@ internal fun GenerationDialog(state: GenerationUiState, controller: GenerationCo
                 item { AppSecondaryButton(controller::addQuestion, enabled = !state.busy && state.questions.size < 32) { Text(stringResource(R.string.generation_add_question)) } }
             }
             item(key = "generation-actions") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppPrimaryButton(controller::generate, enabled = connected && !state.busy &&
-                        (state.mode == GenerationMode.CONTEXT || state.modelSource != GenerationModelSource.CATALOG ||
-                            (state.catalogLoaded && state.models.any { it.generationKey == state.selectedModel && it.enabled }))) {
-                        Text(stringResource(R.string.generation_run))
-                    }
-                    if (state.busy || state.exporting) AppSecondaryButton(controller::cancel) { Text(stringResource(R.string.cancel)) }
-                }
+                if (desktop) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { runActions() }
                 if (state.runStatus == GenerationRunStatus.RUNNING) ActivityIndicatorLine()
                 else if (state.busy || state.exporting) LoadingLine()
                 Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {

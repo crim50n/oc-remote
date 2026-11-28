@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -18,6 +19,8 @@ import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
 import dev.minios.ocremote.domain.model.FeatureAvailability
 
 internal enum class SessionMenuAction {
@@ -151,6 +154,7 @@ internal fun ChatSessionMenu(
 }
 
 /** Focused availability diagnostics; opening this dialog never probes the server. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SessionCapabilitiesDialog(
     state: SessionMenuCapabilities,
@@ -159,8 +163,20 @@ internal fun SessionCapabilitiesDialog(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val desktop = LocalSettingsDesktopLayout.current
+    val refresh: @Composable () -> Unit = {
+        TextButton(
+            onClick = onRefresh,
+            enabled = connected && state.target != null && !state.refreshing &&
+                state.target.protocol != dev.minios.ocremote.data.api.ServerProtocol.V1,
+        ) {
+            Text(stringResource(R.string.usage_refresh))
+        }
+    }
     AppDialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        if (!desktop) ResizeFloatingDialogForIme()
+        val body = if (desktop) Modifier else Modifier.weight(1f, fill = false)
+        Column(body.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.session_menu_capabilities), style = MaterialTheme.typography.titleLarge)
             Text(sessionTitle, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -170,18 +186,27 @@ internal fun SessionCapabilitiesDialog(
             if (state.target == null) Text(stringResource(R.string.workspace_context_unavailable), style = MaterialTheme.typography.bodySmall)
             if (!connected) Text(stringResource(R.string.chat_server_disconnected), color = MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.session_menu_availability_hint), style = MaterialTheme.typography.bodySmall)
-            SessionCapabilitiesArea(state, connected, onRefresh)
-            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.close)) }
+            SessionCapabilitiesArea(state)
+            if (desktop) {
+                refresh()
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.close)) }
+            }
+        }
+        if (!desktop) {
+            HorizontalDivider()
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                refresh()
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+            }
         }
     }
 }
 
 @Composable
-private fun SessionCapabilitiesArea(
-    state: SessionMenuCapabilities,
-    connected: Boolean,
-    onRefresh: () -> Unit,
-) {
+private fun SessionCapabilitiesArea(state: SessionMenuCapabilities) {
     listOf(R.string.schedules_title to state.schedules, R.string.artifacts_title to state.artifacts).forEach { (label, availability) ->
         Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
         when (availability) {
@@ -191,8 +216,4 @@ private fun SessionCapabilitiesArea(
         }
     }
     if (state.refreshing) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-    TextButton(onClick = onRefresh, enabled = connected && state.target != null && !state.refreshing &&
-        state.target.protocol != dev.minios.ocremote.data.api.ServerProtocol.V1) {
-        Text(stringResource(R.string.usage_refresh))
-    }
 }

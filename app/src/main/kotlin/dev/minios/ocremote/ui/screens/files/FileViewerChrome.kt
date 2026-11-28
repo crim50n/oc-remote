@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -57,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
@@ -65,6 +70,7 @@ import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppLoadingEdge
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.backIcon
 import dev.minios.ocremote.ui.components.mirrorForRtl
 
@@ -73,7 +79,7 @@ private val StripWidth = ActionSize * 5
 
 internal enum class FileViewMode { SOURCE, PREVIEW, DIFF }
 
-/** Null callbacks reserve a disabled slot; they never remove an action from the strip. */
+/** Navigation and view tools stay in the header; on desktop it also contains file actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FileViewerChrome(
@@ -92,6 +98,7 @@ internal fun FileViewerChrome(
     onDownload: (() -> Unit)?,
     moreMenu: @Composable ColumnScope.() -> Unit,
 ) {
+    val desktop = LocalSettingsDesktopLayout.current
     var showMore by remember(name) { mutableStateOf(false) }
     var showIdentity by remember(name) { mutableStateOf(false) }
     val titleStyle = MaterialTheme.typography.titleMedium
@@ -118,20 +125,10 @@ internal fun FileViewerChrome(
                     AppDropdownMenu(showMore, { showMore = false }, content = moreMenu)
                 }
             }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val strip = if (maxWidth < StripWidth) {
-                    // A very narrow split-screen can scroll instead of clipping or shrinking touch targets.
-                    Modifier.horizontalScroll(rememberScrollState()).width(StripWidth)
-                } else {
-                    Modifier.fillMaxWidth()
-                }
-                Row(strip, horizontalArrangement = Arrangement.SpaceEvenly) {
-                    ViewerIconButton(stringResource(R.string.workspace_parent_directory), Lucide.FolderUp, onFolder)
-                    ViewerModeButton(mode, hasPreviewMode, hasDiffMode, wordWrap, onWordWrap, onMode)
-                    ViewerIconButton(stringResource(R.string.workspace_edit_file), Lucide.Pencil, onEdit)
-                    ViewerIconButton(stringResource(R.string.workspace_open_in_another_app), Lucide.ExternalLink, onOpenExternally)
-                    ViewerIconButton(stringResource(R.string.workspace_download_file), Lucide.Download, onDownload)
-                }
+            ViewerActionStrip(if (desktop) StripWidth else ActionSize * 2) {
+                ViewerIconButton(stringResource(R.string.workspace_parent_directory), Lucide.FolderUp, onFolder)
+                ViewerModeButton(mode, hasPreviewMode, hasDiffMode, wordWrap, onWordWrap, onMode)
+                if (desktop) ViewerFileActions(onEdit, onOpenExternally, onDownload)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             // Always reserve loading feedback below the strip. Transfer progress remains in Downloads.
@@ -153,6 +150,43 @@ internal fun FileViewerChrome(
             }
         }
     }
+}
+
+@Composable
+internal fun FileViewerBottomActions(
+    onEdit: (() -> Unit)?,
+    onOpenExternally: (() -> Unit)?,
+    onDownload: (() -> Unit)?,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+        )) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ViewerActionStrip(ActionSize * 3) { ViewerFileActions(onEdit, onOpenExternally, onDownload) }
+        }
+    }
+}
+
+@Composable
+private fun ViewerActionStrip(minWidth: Dp, content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val strip = if (maxWidth < minWidth) {
+            // A narrow split-screen can scroll rather than clipping or shrinking touch targets.
+            Modifier.horizontalScroll(rememberScrollState()).width(minWidth)
+        } else {
+            Modifier.fillMaxWidth()
+        }
+        Row(strip, horizontalArrangement = Arrangement.SpaceEvenly) { content() }
+    }
+}
+
+/** Null callbacks reserve a disabled slot in both layouts. */
+@Composable
+private fun ViewerFileActions(onEdit: (() -> Unit)?, onOpenExternally: (() -> Unit)?, onDownload: (() -> Unit)?) {
+    ViewerIconButton(stringResource(R.string.workspace_edit_file), Lucide.Pencil, onEdit)
+    ViewerIconButton(stringResource(R.string.workspace_open_in_another_app), Lucide.ExternalLink, onOpenExternally)
+    ViewerIconButton(stringResource(R.string.workspace_download_file), Lucide.Download, onDownload)
 }
 
 @Composable

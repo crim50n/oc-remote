@@ -2,6 +2,7 @@ package dev.minios.ocremote.ui.screens.chat
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -25,6 +26,8 @@ import dev.minios.ocremote.ui.components.ApiFeatureMessage
 import dev.minios.ocremote.ui.components.AppDialogShape
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.rememberVisibleWindowSize
@@ -38,8 +41,9 @@ internal fun SideQuestionDialog(
     controller: SideQuestionController,
     connected: Boolean,
 ) {
+    val desktop = LocalSettingsDesktopLayout.current
     val window = rememberVisibleWindowSize()
-    val roomy = window.width >= 840.dp
+    val roomy = desktop && window.width >= 840.dp
     val clipboard = LocalClipboardManager.current
     var exportError by remember { mutableStateOf(false) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -58,10 +62,21 @@ internal fun SideQuestionDialog(
         }
     }
 
-    Dialog(onDismissRequest = controller::close,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()
-            .padding(if (roomy) 24.dp else 0.dp), contentAlignment = Alignment.Center) {
+    // Compose 1.7 uses the resize mode for decorFitsSystemWindows = false below API 31.
+    val fitPhoneWindow = !desktop && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    Dialog(
+        onDismissRequest = controller::close,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = fitPhoneWindow),
+    ) {
+        val viewport = if (fitPhoneWindow) {
+            ResizeFloatingDialogForIme()
+            // The full-width floating Dialog otherwise measures to screenHeightDp even when the
+            // native window resizes. Its visible frame already excludes the keyboard and system bars.
+            Modifier.heightIn(max = rememberVisibleWindowSize().height).fillMaxSize()
+        } else {
+            Modifier.fillMaxSize().systemBarsPadding().imePadding()
+        }
+        Box(viewport.padding(if (roomy) 24.dp else 0.dp), contentAlignment = Alignment.Center) {
             Surface(Modifier.widthIn(max = 1120.dp).fillMaxWidth().fillMaxHeight(),
                 shape = if (roomy) AppDialogShape else androidx.compose.ui.graphics.RectangleShape,
                 color = appDialogContainerColor(), border = appAmoledBorder()) {
@@ -70,13 +85,13 @@ internal fun SideQuestionDialog(
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.side_question_title), Modifier.weight(1f),
                             style = MaterialTheme.typography.titleLarge)
-                        TextButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
+                        if (desktop) TextButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
                     }
                     HorizontalDivider()
                     if (roomy) {
                         Row(Modifier.weight(1f)) {
                             LazyColumn(Modifier.weight(0.42f).fillMaxHeight(), contentPadding = PaddingValues(20.dp)) {
-                                item { SideQuestionEditor(state, target, controller, connected) }
+                                item { SideQuestionEditor(state, target, controller, connected, inlineActions = true) }
                             }
                             VerticalDivider()
                             LazyColumn(Modifier.weight(0.58f).fillMaxHeight(), contentPadding = PaddingValues(24.dp)) {
@@ -88,7 +103,7 @@ internal fun SideQuestionDialog(
                     } else {
                         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            item { SideQuestionEditor(state, target, controller, connected) }
+                            item { SideQuestionEditor(state, target, controller, connected, inlineActions = desktop) }
                             item { HorizontalDivider() }
                             item { SideQuestionAnswer(state, target,
                                 onCopy = { controller.generation.copyText { clipboard.setText(AnnotatedString(it)) } },
@@ -97,19 +112,27 @@ internal fun SideQuestionDialog(
                     }
                     if (exportError) Text(stringResource(R.string.generation_error),
                         Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                    if (!desktop) {
+                        HorizontalDivider()
+                        SideQuestionRequestActions(
+                            state, target, controller, connected,
+                            closeInFooter = true,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SideQuestionEditor(
     state: GenerationUiState,
     target: SideQuestionTarget?,
     controller: SideQuestionController,
     connected: Boolean,
+    inlineActions: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(state.prompt, controller::setQuestion, Modifier.fillMaxWidth(),
@@ -119,16 +142,7 @@ private fun SideQuestionEditor(
         SideQuestionConfiguration(target)
         if (!connected) Text(stringResource(R.string.chat_server_disconnected), color = MaterialTheme.colorScheme.error)
         if (target == null) Text(stringResource(R.string.side_question_context_unavailable), color = MaterialTheme.colorScheme.error)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppPrimaryButton(controller::ask,
-                enabled = connected && target != null && !state.busy && !state.exporting && state.prompt.isNotBlank()) {
-                Text(stringResource(if (state.contextRequestFailed && state.contextRequest?.question == state.prompt)
-                    R.string.side_question_retry else R.string.side_question_ask))
-            }
-            if (state.busy || state.exporting) AppSecondaryButton(controller.generation::cancel) {
-                Text(stringResource(R.string.cancel))
-            }
-        }
+        if (inlineActions) SideQuestionRequestActions(state, target, controller, connected)
         if (state.busy) {
             dev.minios.ocremote.ui.components.ActivityIndicatorLine()
             Text(stringResource(R.string.side_question_pending), style = MaterialTheme.typography.bodySmall)
@@ -143,6 +157,32 @@ private fun SideQuestionEditor(
             state.errorKind?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
         if (state.invalidInput) Text(stringResource(R.string.generation_invalid), color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SideQuestionRequestActions(
+    state: GenerationUiState,
+    target: SideQuestionTarget?,
+    controller: SideQuestionController,
+    connected: Boolean,
+    closeInFooter: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, if (closeInFooter) Alignment.End else Alignment.Start),
+    ) {
+        if (closeInFooter) TextButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
+        AppPrimaryButton(controller::ask,
+            enabled = connected && target != null && !state.busy && !state.exporting && state.prompt.isNotBlank()) {
+            Text(stringResource(if (state.contextRequestFailed && state.contextRequest?.question == state.prompt)
+                R.string.side_question_retry else R.string.side_question_ask))
+        }
+        if (state.busy || state.exporting) AppSecondaryButton(controller.generation::cancel) {
+            Text(stringResource(R.string.cancel))
+        }
     }
 }
 

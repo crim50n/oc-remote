@@ -6,10 +6,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.RefreshCw
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.screens.chat.TerminalKeyboardInput
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -22,10 +25,20 @@ internal fun IntegrationSourcesDialog(
 ) {
     val auth by controller.auth.state.collectAsState()
     val canAdd = connected && !state.busy && state.validUrl && state.availability.allowsActions
+    val desktop = LocalSettingsDesktopLayout.current
+    val catalogActions: @Composable () -> Unit = {
+        if (desktop) TextButton(onClick = controller::refresh, enabled = connected && !state.busy) {
+            Text(stringResource(R.string.usage_refresh))
+        } else IconButton(onClick = controller::refresh, enabled = connected && !state.busy) {
+            Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh))
+        }
+        if (state.busy) TextButton(onClick = controller::cancel) { Text(stringResource(R.string.cancel)) }
+    }
     AppSettingsDialog(
         title = stringResource(if (discoveryOnly) R.string.provider_accounts_advanced_sources else R.string.integration_sources_title),
         onDismissRequest = controller::close,
         actions = {
+            if (!desktop) catalogActions()
             AppPrimaryButton(onClick = controller::add, enabled = canAdd) { Text(stringResource(R.string.integration_source_add)) }
         },
         modalClose = controller::close,
@@ -43,12 +56,7 @@ internal fun IntegrationSourcesDialog(
                     supportingText = { Text(stringResource(R.string.integration_source_url_hint)) },
                     isError = state.url.isNotBlank() && !state.validUrl)
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = controller::refresh, enabled = connected && !state.busy) {
-                    Text(stringResource(R.string.usage_refresh))
-                }
-                if (state.busy) TextButton(onClick = controller::cancel) { Text(stringResource(R.string.cancel)) }
-            }
+            if (desktop) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { catalogActions() }
             if (state.added) Text(stringResource(R.string.integration_source_added))
             if (state.added && discoveryOnly) Text(stringResource(R.string.provider_accounts_source_added_hint),
                 style = MaterialTheme.typography.bodySmall)

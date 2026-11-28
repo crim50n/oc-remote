@@ -15,6 +15,7 @@ import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.HardwareSubmitTextField
 import dev.minios.ocremote.ui.components.LoadingLine
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 
 @Composable
@@ -29,21 +30,27 @@ internal fun SavedPermissionsDialog(state: SavedPermissionsUiState, connected: B
     val save = { if (canSave) onSave(state.draftAction, state.draftResource) }
     val cancelEdit = { if (!state.working) onEdit(null) }
     val closeManager = { if (!state.working) onClose() }
-    val editorActions: (@Composable () -> Unit)? = if (editing == null) null else {
-        {
-            AppSecondaryButton(onClick = cancelEdit, enabled = !state.working) {
-                Text(stringResource(R.string.cancel))
-            }
-            AppPrimaryButton(onClick = save, enabled = canSave) {
-                Text(stringResource(R.string.workspace_save_file))
-            }
+    val desktop = LocalSettingsDesktopLayout.current
+    val refresh: @Composable () -> Unit = {
+        TextButton(onClick = onRefresh, enabled = enabled) { Text(stringResource(R.string.usage_refresh)) }
+    }
+    val editorActions: @Composable () -> Unit = {
+        AppSecondaryButton(onClick = cancelEdit, enabled = !state.working) {
+            Text(stringResource(R.string.cancel))
+        }
+        AppPrimaryButton(onClick = save, enabled = canSave) {
+            Text(stringResource(R.string.workspace_save_file))
         }
     }
     AppSettingsDialog(
         title = stringResource(R.string.saved_permissions_title),
         onDismissRequest = if (editing == null) closeManager else cancelEdit,
         horizontalContentPadding = 16.dp,
-        actions = editorActions,
+        actions = when {
+            editing != null -> editorActions
+            !desktop -> refresh
+            else -> null
+        },
         modalClose = if (editing == null) closeManager else null,
         modalCloseEnabled = !state.working,
     ) {
@@ -62,7 +69,7 @@ internal fun SavedPermissionsDialog(state: SavedPermissionsUiState, connected: B
         } else {
             OutlinedTextField(state.projectId, onProject, Modifier.fillMaxWidth(), enabled = connected && !state.working,
                 singleLine = true, label = { Text(stringResource(R.string.saved_permissions_project)) })
-            TextButton(onClick = onRefresh, enabled = enabled) { Text(stringResource(R.string.usage_refresh)) }
+            if (desktop) refresh()
             when {
                 state.unsupported -> Text(stringResource(R.string.saved_permissions_unsupported))
                 state.loaded && state.permissions.isEmpty() -> Text(stringResource(R.string.saved_permissions_empty))

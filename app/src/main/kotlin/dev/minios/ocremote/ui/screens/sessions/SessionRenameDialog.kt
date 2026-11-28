@@ -40,7 +40,7 @@ internal fun RenameTitleDialog(
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
     enabled: Boolean = true,
-    onDismissRequest: () -> Unit = onDismiss,
+    dismissEnabled: Boolean = true,
     error: String? = null,
     onReset: (() -> Unit)? = null,
 ) {
@@ -48,16 +48,17 @@ internal fun RenameTitleDialog(
     var draft by remember { mutableStateOf(initialTitle) }
     val canRename = enabled && draft.isNotBlank()
     val submit = { if (canRename) onRename(draft) }
+    val dismiss = { if (dismissEnabled) onDismiss() }
     AppSettingsDialog(
         title = title,
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = dismiss,
         actions = {
             if (onReset != null) {
                 AppSecondaryButton(onClick = onReset, enabled = enabled) {
                     Text(stringResource(R.string.persistent_title_reset))
                 }
             }
-            AppSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+            AppSecondaryButton(onClick = dismiss, enabled = dismissEnabled) { Text(stringResource(R.string.cancel)) }
             AppPrimaryButton(onClick = submit, enabled = canRename) { Text(confirmLabel) }
         },
     ) {

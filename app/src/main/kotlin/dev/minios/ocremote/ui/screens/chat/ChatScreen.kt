@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -121,12 +122,15 @@ import dev.minios.ocremote.ui.components.AppLoadingEdge
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.appPopupContainerColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.rememberActivityPhase
+import dev.minios.ocremote.ui.components.rememberVisibleWindowSize
 import dev.minios.ocremote.ui.screens.sessions.SessionRenameDialog
 
 
@@ -2761,129 +2765,141 @@ internal fun mediaImageModel(uri: String): Any? {
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 internal fun ImagePreviewDialog(
     imageModel: Any,
     contentDescription: String?,
     onDismiss: () -> Unit,
     onSave: (() -> Unit)? = null,
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    val desktop = LocalSettingsDesktopLayout.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clipToBounds(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(imageModel) {
-                        detectTapGestures(
-                            onDoubleTap = { tapPosition ->
-                                if (scale > 1f) {
-                                    scale = 1f
-                                    offset = Offset.Zero
-                                } else {
-                                    scale = 2f
-                                    offset = Offset(
-                                        x = size.width / 2f - tapPosition.x,
-                                        y = size.height / 2f - tapPosition.y,
-                                    )
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(imageModel) {
-                        detectTransformGestures { centroid, pan, zoom, _ ->
-                            val previousScale = scale
-                            val newScale = (previousScale * zoom).coerceIn(1f, 5f)
-                            if (newScale == 1f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                                return@detectTransformGestures
-                            }
-
-                            val appliedZoom = newScale / previousScale
-                            val center = Offset(size.width / 2f, size.height / 2f)
-                            val requestedOffset = offset * appliedZoom +
-                                (center - centroid) * (appliedZoom - 1f) + pan
-                            val maxOffsetX = size.width * (newScale - 1f) / 2f
-                            val maxOffsetY = size.height * (newScale - 1f) / 2f
-                            offset = Offset(
-                                x = requestedOffset.x.coerceIn(-maxOffsetX, maxOffsetX),
-                                y = requestedOffset.y.coerceIn(-maxOffsetY, maxOffsetY),
-                            )
-                            scale = newScale
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                AsyncImage(
-                    model = imageModel,
-                    contentDescription = contentDescription,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        },
-                    contentScale = ContentScale.Fit,
+        val viewport = if (desktop) Modifier else {
+            ResizeFloatingDialogForIme()
+            Modifier.heightIn(max = rememberVisibleWindowSize().height)
+        }
+        Box(viewport.fillMaxSize().background(Color.Black)) {
+            Column(Modifier.fillMaxSize()) {
+                ImagePreviewViewport(imageModel, contentDescription, Modifier.fillMaxWidth().weight(1f))
+                if (!desktop) {
+                    ImagePreviewActions(
+                        onDismiss = onDismiss,
+                        onSave = onSave,
+                        modifier = Modifier.align(Alignment.End).windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                        ),
+                        buttonSize = 48.dp,
+                    )
+                }
+            }
+            if (desktop) {
+                ImagePreviewActions(
+                    onDismiss = onDismiss,
+                    onSave = onSave,
+                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding(),
+                    buttonSize = 40.dp,
                 )
             }
+        }
+    }
+}
 
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val actionContainerColor = Color.Black.copy(alpha = 0.58f)
-                val actionBorderColor = Color.White.copy(alpha = 0.32f)
-                val actionTintColor = Color.White
-
-                if (onSave != null) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = actionContainerColor,
-                        border = BorderStroke(1.dp, actionBorderColor),
-                    ) {
-                        IconButton(onClick = onSave, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                Lucide.Download,
-                                contentDescription = stringResource(R.string.chat_save_image),
-                                tint = actionTintColor,
-                                modifier = Modifier.size(22.dp),
+@Composable
+private fun ImagePreviewViewport(imageModel: Any, contentDescription: String?, modifier: Modifier) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier = modifier
+            .clipToBounds()
+            .pointerInput(imageModel) {
+                detectTapGestures(
+                    onDoubleTap = { tapPosition ->
+                        if (scale > 1f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2f
+                            offset = Offset(
+                                x = size.width / 2f - tapPosition.x,
+                                y = size.height / 2f - tapPosition.y,
                             )
                         }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = actionContainerColor,
-                    border = BorderStroke(1.dp, actionBorderColor),
-                ) {
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            Lucide.X,
-                            contentDescription = stringResource(R.string.close),
-                            tint = actionTintColor,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
+                    },
+                )
             }
+            .pointerInput(imageModel) {
+                detectTransformGestures { centroid, pan, zoom, _ ->
+                    val previousScale = scale
+                    val newScale = (previousScale * zoom).coerceIn(1f, 5f)
+                    if (newScale == 1f) {
+                        scale = 1f
+                        offset = Offset.Zero
+                        return@detectTransformGestures
+                    }
+
+                    val appliedZoom = newScale / previousScale
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val requestedOffset = offset * appliedZoom + (center - centroid) * (appliedZoom - 1f) + pan
+                    val maxOffsetX = size.width * (newScale - 1f) / 2f
+                    val maxOffsetY = size.height * (newScale - 1f) / 2f
+                    offset = Offset(
+                        x = requestedOffset.x.coerceIn(-maxOffsetX, maxOffsetX),
+                        y = requestedOffset.y.coerceIn(-maxOffsetY, maxOffsetY),
+                    )
+                    scale = newScale
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = imageModel,
+            contentDescription = contentDescription,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = offset.x
+                translationY = offset.y
+            },
+            contentScale = ContentScale.Fit,
+        )
+    }
+}
+
+@Composable
+private fun ImagePreviewActions(
+    onDismiss: () -> Unit,
+    onSave: (() -> Unit)?,
+    modifier: Modifier,
+    buttonSize: Dp,
+) {
+    Row(
+        modifier = modifier.padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onSave != null) {
+            ImagePreviewAction(Lucide.Download, stringResource(R.string.chat_save_image), buttonSize, onSave)
+        }
+        ImagePreviewAction(Lucide.X, stringResource(R.string.close), buttonSize, onDismiss)
+    }
+}
+
+@Composable
+private fun ImagePreviewAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    size: Dp,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color.Black.copy(alpha = 0.58f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+    ) {
+        IconButton(onClick = onClick, modifier = Modifier.size(size)) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
         }
     }
 }

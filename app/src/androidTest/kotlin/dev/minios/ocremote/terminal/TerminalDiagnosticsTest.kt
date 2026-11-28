@@ -47,6 +47,9 @@ class TerminalDiagnosticsTest {
             } }
         }
         compose.onNodeWithText("session.renamed").assertIsDisplayed()
+        val log = compose.onNodeWithTag("persistentLogEntries").getUnclippedBoundsInRoot()
+        assertTrue(compose.onNodeWithText(label(R.string.usage_refresh)).assertIsDisplayed().getUnclippedBoundsInRoot().top >= log.bottom)
+        assertTrue(compose.onNodeWithText(label(R.string.close)).assertIsDisplayed().getUnclippedBoundsInRoot().top >= log.bottom)
         compose.onNodeWithText(label(R.string.persistent_log_pause)).performClick()
         compose.runOnIdle {
             assertEquals(false, follow)

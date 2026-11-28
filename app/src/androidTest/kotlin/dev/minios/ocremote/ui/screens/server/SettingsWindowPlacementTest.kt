@@ -25,11 +25,12 @@ class SettingsWindowPlacementTest {
         val rules = List(12) { SavedPermission("id-$it", "project", "read", "src/$it", SavedPermission.Time(1, 1)) }
         val state = SavedPermissionsUiState(visible = true, loaded = true, projectId = "project", permissions = rules)
         val visible = mutableStateOf(true)
+        var refreshes = 0
         compose.setContent {
             OpenCodeTheme(darkTheme = true, dynamicColor = false) {
                 NavigationWindow {
                     if (visible.value) SavedPermissionsDialog(state, true, false, {}, { visible.value = false },
-                        {}, {}, {}, { _, _ -> }, {}, {}, {})
+                        {}, { refreshes++ }, {}, { _, _ -> }, {}, {}, {})
                 }
             }
         }
@@ -38,11 +39,21 @@ class SettingsWindowPlacementTest {
         compose.onAllNodes(close).assertCountEquals(1)
         val button = compose.onNode(close).assertIsDisplayed().assertHasClickAction()
         val initial = button.getUnclippedBoundsInRoot()
+        val refresh = compose.onNodeWithText(compose.activity.getString(R.string.usage_refresh)).assertIsDisplayed()
+        val refreshBounds = refresh.getUnclippedBoundsInRoot()
         val list = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("src/11"))).getUnclippedBoundsInRoot()
         if (desktop) assertTrue("Desktop X must be above the list", initial.bottom <= list.top)
-        else assertTrue("Phone X must be below the list", initial.top >= list.bottom)
+        else {
+            assertTrue("Phone X must be below the list", initial.top >= list.bottom)
+            assertTrue("Phone Refresh must be below the list", refreshBounds.top >= list.bottom)
+        }
         compose.onNodeWithText("src/11").performScrollTo().assertIsDisplayed()
         assertEquals(initial, button.getUnclippedBoundsInRoot())
+        if (!desktop) {
+            assertEquals(refreshBounds, refresh.assertIsDisplayed().getUnclippedBoundsInRoot())
+            refresh.performClick()
+            compose.runOnIdle { assertEquals(1, refreshes) }
+        }
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (InstrumentationRegistry.getArguments().getString("captureSettingsWindows") == "true") {
             val mode = if (desktop) "desktop" else "phone"
@@ -63,6 +74,7 @@ class SettingsWindowPlacementTest {
                     ).bufferedReader().use { it.lineSequence().any { line -> "mInputShown=true" in line } }
                 }
                 button.assertIsDisplayed()
+                refresh.assertIsDisplayed()
                 capture("permissions-phone-ime")
             }
         }

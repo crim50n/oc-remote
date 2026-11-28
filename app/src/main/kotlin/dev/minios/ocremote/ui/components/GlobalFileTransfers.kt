@@ -182,12 +182,11 @@ fun GlobalFileTransfers(
             }
         }
     }
-    if (expanded) AppDialog(onDismissRequest = { expanded = false }) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.downloads_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = { expanded = false }) { Icon(Lucide.X, stringResource(R.string.close), Modifier.size(20.dp)) }
-            }
+    if (expanded) AppSettingsDialogLayout(
+        title = stringResource(R.string.downloads_title), maxHeight = 640.dp,
+        onDismissRequest = { expanded = false }, modalClose = { expanded = false },
+    ) {
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (restoring || !localFilesReady) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
             if (restoreFailed != null) Text(stringResource(R.string.global_transfers_restore_failed), color = MaterialTheme.colorScheme.error)
             if (actionFailed) Text(stringResource(R.string.global_transfers_action_failed), color = MaterialTheme.colorScheme.error)

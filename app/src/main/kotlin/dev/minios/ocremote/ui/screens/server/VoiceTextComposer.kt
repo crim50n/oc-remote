@@ -35,7 +35,7 @@ import dev.minios.ocremote.data.voice.validVoiceText
 @Composable
 internal fun VoiceTextComposer(state: VoiceUiState, onChanged: (String) -> Unit, onSend: () -> Unit,
     onFocus: (Boolean) -> Unit = {}, maxLines: Int = 3,
-    preCall: Boolean = false, canStart: Boolean = false, pendingStart: Boolean = false) {
+    preCall: Boolean = false, canStart: Boolean = false, pendingStart: Boolean = false, showHints: Boolean = true) {
     val visible = if (preCall) state.isPreCall else state.phase == VoicePhase.ACTIVE
     if (!visible) return
     val canEdit = state.canEditText && !pendingStart
@@ -49,13 +49,13 @@ internal fun VoiceTextComposer(state: VoiceUiState, onChanged: (String) -> Unit,
             expandVertically(tween(320, easing = FastOutSlowInEasing), expandFrom = Alignment.Bottom),
         exit = ExitTransition.None,
     ) {
-        VoiceTextComposerContent(state, onChanged, onSend, onFocus, maxLines, preCall, canEdit, canSend)
+        VoiceTextComposerContent(state, onChanged, onSend, onFocus, maxLines, preCall, canEdit, canSend, showHints)
     }
 }
 
 @Composable
 private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) -> Unit, onSend: () -> Unit,
-    onFocus: (Boolean) -> Unit, maxLines: Int, preCall: Boolean, canEdit: Boolean, canSend: Boolean) {
+    onFocus: (Boolean) -> Unit, maxLines: Int, preCall: Boolean, canEdit: Boolean, canSend: Boolean, showHints: Boolean) {
     var field by remember { mutableStateOf(TextFieldValue(state.textDraft)) }
     if (field.text != state.textDraft) field = TextFieldValue(state.textDraft)
     // Clicking Send / the IME send action explicitly commits the displayed draft.
@@ -99,7 +99,24 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
                         if (preCall) R.string.voice_text_start_send else R.string.voice_text_send))
                 }
             })
-        if (!preCall && state.liveStandby) {
+        if (showHints) VoiceTextComposerHints(state, preCall)
+    }
+}
+
+@Composable
+internal fun VoiceTextComposerHints(state: VoiceUiState, preCall: Boolean) {
+    val hasStandbyHint = !preCall && state.liveStandby
+    val problem = state.textProblem
+    val hint = when {
+        problem == VoiceTextProblem.UNAVAILABLE -> R.string.voice_text_unavailable
+        problem == VoiceTextProblem.SUPERSEDED -> R.string.voice_text_superseded
+        problem == VoiceTextProblem.UNCERTAIN -> R.string.voice_text_uncertain
+        problem == VoiceTextProblem.FAILED -> R.string.voice_text_failed
+        state.textSending -> R.string.voice_text_pending
+        else -> null
+    }
+    if (hasStandbyHint || hint != null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (hasStandbyHint) {
             val standbyHint = when {
                 state.liveCommandsReady -> R.string.voice_text_standby_reply
                 state.muted -> R.string.voice_text_standby_wait_muted
@@ -108,15 +125,6 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
             Text(stringResource(standbyHint),
                 modifier = Modifier.padding(horizontal = 12.dp).testTag("voiceTextStandbyHint"),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val problem = state.textProblem
-        val hint = when {
-            problem == VoiceTextProblem.UNAVAILABLE -> R.string.voice_text_unavailable
-            problem == VoiceTextProblem.SUPERSEDED -> R.string.voice_text_superseded
-            problem == VoiceTextProblem.UNCERTAIN -> R.string.voice_text_uncertain
-            problem == VoiceTextProblem.FAILED -> R.string.voice_text_failed
-            state.textSending -> R.string.voice_text_pending
-            else -> null
         }
         hint?.let { Text(stringResource(it), Modifier.padding(horizontal = 12.dp),
             style = MaterialTheme.typography.bodySmall,

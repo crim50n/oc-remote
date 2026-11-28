@@ -122,6 +122,55 @@ class VoiceDialogStyleTest {
         compose.onNodeWithTag("voiceSettingsDialog").assertDoesNotExist()
     }
 
+    @Test fun voiceSetupPhoneFooterPinsRefreshDoneAndCloseWithoutChangingDesktopBack() {
+        var desktop by mutableStateOf(false)
+        var editable by mutableStateOf(true)
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            Frame(scale = 1.3f) {
+                CompositionLocalProvider(LocalSettingsDesktopLayout provides desktop) {
+                    Box(Modifier.size(320.dp, 300.dp)) {
+                        VoiceSetupSurface(
+                            VoiceUiState(),
+                            VoiceSetupState(preferencesLoaded = true),
+                            VoicePhoneAccessState(saved = VoiceSavedKeyStatus.AVAILABLE, useSaved = true),
+                            onClose = { actions += "close" },
+                            onModel = {},
+                            onRefresh = { actions += "refresh" },
+                            onKey = { it.fill('\u0000') },
+                            onDeleteKey = {},
+                            onDone = { actions += "done" },
+                            lockConfiguration = !editable,
+                            doneEnabled = editable,
+                        )
+                    }
+                }
+            }
+        }
+        val body = compose.onNode(hasScrollAction())
+        val refresh = compose.onNodeWithTag("voiceSetupRefresh").assertIsDisplayed().assertIsEnabled()
+        val done = compose.onNodeWithTag("voiceSetupDone").assertIsDisplayed().assertIsEnabled()
+        val close = compose.onNodeWithContentDescription(label(R.string.close)).assertIsDisplayed()
+        val back = compose.onNodeWithContentDescription(label(R.string.back)).assertDoesNotExist()
+        val initial = listOf(refresh, done, close).map { it.getUnclippedBoundsInRoot() }
+        assertTrue(initial.all { it.top >= body.getUnclippedBoundsInRoot().bottom })
+        compose.onNodeWithText(label(R.string.voice_network_section)).performScrollTo()
+        assertEquals(initial, listOf(refresh, done, close).map { it.getUnclippedBoundsInRoot() })
+        refresh.performClick()
+        done.performClick()
+        compose.runOnIdle { editable = false }
+        refresh.assertIsNotEnabled()
+        done.assertIsNotEnabled()
+        close.assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("refresh", "done", "close"), actions)
+            desktop = true
+        }
+        close.assertDoesNotExist()
+        assertTrue(back.assertIsDisplayed().getUnclippedBoundsInRoot().bottom <= body.getUnclippedBoundsInRoot().top)
+        refresh.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+    }
+
     @Test fun voiceModelPickerKeepsRejectedModelsDisabledAndReturnsExactAvailableId() {
         var selected: String? = null
         val state = VoiceUiState(loaded = true, selected = "gpt-live-1", models = listOf(

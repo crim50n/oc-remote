@@ -128,7 +128,7 @@ internal fun TerminalRenameDialog(request: TerminalRenameRequest, state: Persist
             onDismiss = onDismiss,
             onRename = { request.rename(it, onDismiss) },
             enabled = enabled,
-            onDismissRequest = { if (!state.working) onDismiss() },
+            dismissEnabled = !state.working,
             error = if (state.error) stringResource(
                 if (state.renameUnavailable) R.string.persistent_rename_unavailable else R.string.persistent_error,
             ) else null,

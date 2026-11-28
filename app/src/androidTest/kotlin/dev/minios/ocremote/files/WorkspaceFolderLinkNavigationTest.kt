@@ -419,11 +419,14 @@ class WorkspaceFolderLinkNavigationTest {
             fun positions() = slots.map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
 
             open("LICENSE")
-            compose.onNodeWithText("Folder fixture contents", substring = true).assertIsDisplayed()
+            val content = compose.onNodeWithText("Folder fixture contents", substring = true).assertIsDisplayed()
             edit.assertIsNotEnabled()
             mode.assertIsEnabled()
             external.assertIsEnabled()
             val licensePositions = positions()
+            val contentBounds = content.getUnclippedBoundsInRoot()
+            assertTrue(licensePositions.take(2).all { it.bottom <= contentBounds.top })
+            assertTrue(licensePositions.drop(2).all { it.top >= contentBounds.bottom })
             folder.performClick()
             open("image.png")
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("image.png").fetchSemanticsNodes().isNotEmpty() }

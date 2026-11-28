@@ -1,7 +1,12 @@
 package dev.minios.ocremote.ui.screens.sessions
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,6 +20,7 @@ import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionDetails
 import dev.minios.ocremote.domain.model.SessionStatistics
 import dev.minios.ocremote.domain.model.TimeInfo
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +83,38 @@ class SessionDetailsDialogTest {
         }
         compose.waitForIdle()
         return gateway
+    }
+
+    @Test fun closeFollowsTheParentLayoutWhileBackAndRefreshKeepTheirActions() {
+        val desktop = mutableStateOf(false)
+        var closes = 0
+        var backs = 0
+        var refreshes = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalSettingsDesktopLayout provides desktop.value) {
+                MaterialTheme {
+                    SessionDetailsSurface("Fixture", false, onClose = { closes++ }, onBack = { backs++ },
+                        onRefresh = { refreshes++ }, refreshEnabled = false) {
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("layout-fixture")) {
+                            items(100) { Text("Item $it") }
+                        }
+                    }
+                }
+            }
+        }
+        val content = compose.onNodeWithTag("layout-fixture")
+        val close = compose.onNodeWithText(label(R.string.close))
+        val back = compose.onNodeWithTag("details-back")
+        val refresh = compose.onNodeWithText(label(R.string.usage_refresh))
+        content.performScrollToIndex(80)
+        assertTrue(close.assertIsDisplayed().getUnclippedBoundsInRoot().top >= content.getUnclippedBoundsInRoot().bottom)
+        refresh.assertIsDisplayed().assertIsNotEnabled()
+        back.assertIsDisplayed().performClick()
+        close.performClick()
+        compose.runOnIdle { desktop.value = true }
+        compose.onAllNodesWithText(label(R.string.close)).assertCountEquals(1)
+        assertTrue(close.assertIsDisplayed().getUnclippedBoundsInRoot().bottom <= content.getUnclippedBoundsInRoot().top)
+        compose.runOnIdle { assertEquals(1, closes); assertEquals(1, backs); assertEquals(0, refreshes) }
     }
 
     @Test fun contextUsesReadablePreviewAndCleanDrilldownInsteadOfMessageIds() {

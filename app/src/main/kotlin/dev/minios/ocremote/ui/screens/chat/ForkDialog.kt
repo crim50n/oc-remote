@@ -17,6 +17,8 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
 import java.text.DateFormat
 import java.util.Date
 
@@ -29,9 +31,36 @@ internal fun ForkDialog(
     onOpenSaved: (String) -> Unit = {},
     onOpen: () -> Unit,
 ) {
+    val desktop = LocalSettingsDesktopLayout.current
+    val actions: @Composable (Modifier) -> Unit = { modifier ->
+        FlowRow(
+            modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            AppSecondaryButton(controller::close) { Text(stringResource(R.string.close)) }
+            if (state.created != null) {
+                AppPrimaryButton(onOpen, modifier = Modifier.testTag("fork-open"), enabled = !state.contextChanged) {
+                    Text(stringResource(R.string.fork_picker_open))
+                }
+            } else {
+                AppPrimaryButton(
+                    controller::submit,
+                    modifier = Modifier.testTag("fork-create"),
+                    enabled = connected && state.canCreate,
+                ) {
+                    Text(stringResource(R.string.fork_picker_create))
+                }
+            }
+        }
+    }
     AppDialog(controller::close) {
-        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!desktop) ResizeFloatingDialogForIme()
+        val body = if (desktop) Modifier else Modifier.weight(1f, fill = false)
+        LazyColumn(
+            body.fillMaxWidth(),
+            contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             item {
                 Text(stringResource(R.string.fork_picker_title), style = MaterialTheme.typography.titleLarge)
                 Text(stringResource(R.string.fork_picker_boundary), style = MaterialTheme.typography.bodySmall)
@@ -114,20 +143,11 @@ internal fun ForkDialog(
                 }
                 Text(stringResource(R.string.fork_picker_draft_hint), style = MaterialTheme.typography.bodySmall)
             }
-            item {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    AppSecondaryButton(controller::close) { Text(stringResource(R.string.close)) }
-                    if (state.created != null) {
-                        AppPrimaryButton(onOpen, modifier = Modifier.testTag("fork-open"), enabled = !state.contextChanged) {
-                            Text(stringResource(R.string.fork_picker_open))
-                        }
-                    } else {
-                        AppPrimaryButton(controller::submit, modifier = Modifier.testTag("fork-create"), enabled = connected && state.canCreate) {
-                            Text(stringResource(R.string.fork_picker_create))
-                        }
-                    }
-                }
-            }
+            if (desktop) item { actions(Modifier) }
+        }
+        if (!desktop) {
+            HorizontalDivider()
+            actions(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
     }
 }

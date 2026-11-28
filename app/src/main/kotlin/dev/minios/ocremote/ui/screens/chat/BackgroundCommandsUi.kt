@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.BorderStroke
 import dev.minios.ocremote.ui.components.AppDialog
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.AppPickerItemShape
 import dev.minios.ocremote.ui.components.backIcon
 import dev.minios.ocremote.R
@@ -67,29 +68,22 @@ internal fun BackgroundCommandsActivityRow(state: BackgroundCommandsState, strin
 }
 
 @Composable
-internal fun BackgroundActivityDialogHeader(
+internal fun BackgroundActivityDialog(
     title: String,
     closeDescription: String,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    headerModifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
     backDescription: String = "",
     onBack: (() -> Unit)? = null,
     refreshDescription: String = "",
     onRefresh: (() -> Unit)? = null,
     refreshEnabled: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    Row(
-        modifier.fillMaxWidth().padding(start = if (onBack == null) 20.dp else 4.dp, end = 4.dp, top = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (onBack != null) {
-            IconButton(onClick = onBack) {
-                Icon(backIcon(), contentDescription = backDescription)
-            }
-        }
-        Text(title, titleModifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val desktop = LocalSettingsDesktopLayout.current
+    val actions: @Composable () -> Unit = {
         if (onRefresh != null) {
             IconButton(onClick = onRefresh, enabled = refreshEnabled) {
                 Icon(Lucide.RefreshCw, contentDescription = refreshDescription)
@@ -98,6 +92,25 @@ internal fun BackgroundActivityDialogHeader(
         IconButton(onClick = onClose) {
             Icon(Lucide.X, contentDescription = closeDescription)
         }
+    }
+    AppDialog(onDismissRequest = onClose, modifier = modifier.fillMaxWidth().heightIn(max = 600.dp)) {
+        Row(
+            headerModifier.fillMaxWidth().heightIn(min = 48.dp)
+                .padding(start = if (onBack == null) 20.dp else 4.dp, end = 4.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) IconButton(onClick = onBack) {
+                Icon(backIcon(), contentDescription = backDescription)
+            }
+            Text(title, titleModifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (desktop) actions()
+        }
+        content()
+        if (!desktop) Row(
+            Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.End,
+        ) { actions() }
     }
 }
 
@@ -109,15 +122,14 @@ internal fun BackgroundCommandsDialog(state: BackgroundCommandsState, strings: B
     val cancellationStatus = selected?.let { state.cancellationStatuses[it.job.key] }
     val listState = rememberLazyListState()
     LaunchedEffect(state.selected, state.outputStart) { listState.scrollToItem(0) }
-    AppDialog(onDismissRequest = controller::close,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 600.dp).testTag("background-commands-dialog")) {
-        BackgroundActivityDialogHeader(
-            title = strings.title, closeDescription = strings.close, onClose = controller::close,
-            modifier = Modifier.testTag("background-commands-header"),
-            backDescription = strings.back, onBack = if (selected != null) ({ controller.select(null) }) else null,
-            refreshDescription = strings.refresh, onRefresh = controller::refresh,
-            refreshEnabled = state.connected && !state.refreshing && !state.detailLoading,
-        )
+    BackgroundActivityDialog(
+        title = strings.title, closeDescription = strings.close, onClose = controller::close,
+        modifier = Modifier.testTag("background-commands-dialog"),
+        headerModifier = Modifier.testTag("background-commands-header"),
+        backDescription = strings.back, onBack = if (selected != null) ({ controller.select(null) }) else null,
+        refreshDescription = strings.refresh, onRefresh = controller::refresh,
+        refreshEnabled = state.connected && !state.refreshing && !state.detailLoading,
+    ) {
         LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().testTag("background-commands-list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.screens.files.FileViewMode
 import dev.minios.ocremote.ui.screens.files.FileViewerChrome
 import org.junit.Assert.assertEquals
@@ -45,7 +47,7 @@ class FileViewerChromeTest {
                 LocalDensity provides Density(density.density, 1.6f),
                 LocalLayoutDirection provides if (rtl.value) LayoutDirection.Rtl else LayoutDirection.Ltr,
             ) {
-                MaterialTheme {
+                DesktopChromeFixture {
                     Column(Modifier.width(280.dp)) {
                         FileViewerChrome(name, false, FileViewMode.SOURCE, false, false, false,
                             onWordWrap = {}, onMode = {}, onBack = {}, onFolder = {}, onEdit = {},
@@ -94,7 +96,7 @@ class FileViewerChromeTest {
         val name = mutableStateOf("LICENSE")
         val apk = "OC-Remote-full-debug-androidTest.apk"
         compose.setContent {
-            MaterialTheme {
+            DesktopChromeFixture {
                 Column(Modifier.width(280.dp)) {
                     FileViewerChrome(name.value,
                         false, FileViewMode.SOURCE, false, false, false,
@@ -122,7 +124,7 @@ class FileViewerChromeTest {
         val name = "تقرير-אב-" + "👩🏽‍💻".repeat(32) + "-جد.pdf"
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                MaterialTheme {
+                DesktopChromeFixture {
                     Column(Modifier.width(280.dp)) {
                         FileViewerChrome(name, false, FileViewMode.SOURCE, false, false, false,
                             onWordWrap = {}, onMode = {}, onBack = {}, onFolder = {}, onEdit = null,
@@ -149,7 +151,7 @@ class FileViewerChromeTest {
         val mode = mutableStateOf(FileViewMode.PREVIEW)
         val actionsCalled = mutableListOf<String>()
         compose.setContent {
-            MaterialTheme {
+            DesktopChromeFixture {
                 FileViewerChrome("readme.md", loading.value, mode.value, true, true, wrap.value,
                     onWordWrap = { wrap.value = !wrap.value; actionsCalled += "wrap" },
                     onMode = { mode.value = it; actionsCalled += it.name },
@@ -202,4 +204,11 @@ class FileViewerChromeTest {
 
     private fun button(id: Int) = compose.onNodeWithContentDescription(context.getString(id))
     private fun text(id: Int) = compose.onNodeWithText(context.getString(id))
+
+    @Composable
+    private fun DesktopChromeFixture(content: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalSettingsDesktopLayout provides true) {
+            MaterialTheme(content = content)
+        }
+    }
 }

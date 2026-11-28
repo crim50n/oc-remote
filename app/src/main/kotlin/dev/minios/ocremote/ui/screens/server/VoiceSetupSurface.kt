@@ -18,6 +18,8 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.VoiceOptions
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSwitch
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.components.backIcon
 
 /** Connects the same form to the selected owner on the settings page and in the call host. */
@@ -60,6 +62,7 @@ internal fun VoiceSetupForm(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun VoiceSetupSurface(
     state: VoiceUiState, setup: VoiceSetupState, phone: VoicePhoneAccessState,
     onClose: () -> Unit, onModel: (String) -> Unit,
@@ -77,12 +80,20 @@ internal fun VoiceSetupSurface(
     fillHeight: Boolean = false,
     lockConfiguration: Boolean = false,
 ) {
+    val desktop = LocalSettingsDesktopLayout.current
     val editable = !lockConfiguration && setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE
+    val done: @Composable (Modifier) -> Unit = { actionModifier ->
+        AppPrimaryButton(onClick = onDone, enabled = doneEnabled,
+            modifier = actionModifier.heightIn(min = 48.dp).testTag("voiceSetupDone")) {
+            Text(stringResource(R.string.voice_setup_done))
+        }
+    }
     Column(modifier.fillMaxWidth()) {
+        // Only the standalone setup card owns this close action; the page owns its normal Back.
         if (showHeader) {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            Row(Modifier.fillMaxWidth().padding(start = if (desktop) 4.dp else 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(backIcon(), stringResource(R.string.back)) }
+                if (desktop) IconButton(onClick = onClose) { Icon(backIcon(), stringResource(R.string.back)) }
                 Text(stringResource(R.string.voice_setup_title), style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f))
             }
@@ -97,7 +108,7 @@ internal fun VoiceSetupSurface(
                 VoiceModelPicker(state, onModel, setup.preferredModel, enabled = editable)
                 VoiceOutputSettings(setup.voiceOptions, editable, onVoice, onStandbyEnabled)
                 if (state.phase == VoicePhase.LOADING) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                VoiceSettingsAction(stringResource(R.string.voice_refresh), onRefresh, enabled = editable,
+                if (desktop) VoiceSettingsAction(stringResource(R.string.voice_refresh), onRefresh, enabled = editable,
                     modifier = Modifier.testTag("voiceSetupRefresh"))
             }
             VoiceSettingSection(stringResource(R.string.voice_transcript_assistant), Lucide.Brain) {
@@ -124,9 +135,19 @@ internal fun VoiceSetupSurface(
             setup.targetProblem?.let { Text(stringResource(codingErrorString(it)), color = MaterialTheme.colorScheme.error) }
         }
         HorizontalDivider()
-        AppPrimaryButton(onClick = onDone, enabled = doneEnabled,
-            modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("voiceSetupDone")) {
-            Text(stringResource(R.string.voice_setup_done))
+        if (desktop) done(Modifier.padding(16.dp).fillMaxWidth())
+        else {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(onClick = onRefresh, enabled = editable, modifier = Modifier.testTag("voiceSetupRefresh")) {
+                    Icon(Lucide.RefreshCw, stringResource(R.string.voice_refresh))
+                }
+                done(Modifier)
+                if (showHeader) SettingsModalClose(onClose)
+            }
         }
     }
 }

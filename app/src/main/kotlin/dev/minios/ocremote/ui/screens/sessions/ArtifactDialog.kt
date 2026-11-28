@@ -38,6 +38,7 @@ import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppDialogShape
 import dev.minios.ocremote.ui.components.AppPrimaryButton
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.rememberVisibleWindowSize
@@ -46,6 +47,7 @@ import dev.minios.ocremote.ui.components.rememberVisibleWindowSize
 @Composable
 internal fun ArtifactWorkSurface(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val roomy = rememberVisibleWindowSize().width >= 840.dp
+    val desktop = LocalSettingsDesktopLayout.current
     val uriHandler = LocalUriHandler.current
     Dialog(onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -61,10 +63,18 @@ internal fun ArtifactWorkSurface(title: String, onClose: () -> Unit, content: @C
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+                            if (desktop) TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
                         }
                         HorizontalDivider()
-                        content()
+                        if (desktop) {
+                            content()
+                        } else {
+                            Column(Modifier.fillMaxWidth().weight(1f), content = content)
+                            HorizontalDivider()
+                            TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End).padding(horizontal = 8.dp)) {
+                                Text(stringResource(R.string.close))
+                            }
+                        }
                     }
                 }
             }

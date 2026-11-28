@@ -25,6 +25,7 @@ import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppDialogShape
 import dev.minios.ocremote.ui.components.AppPrimaryButton
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.rememberVisibleWindowSize
@@ -293,6 +294,7 @@ internal fun DetailsLifecycle(connected: Boolean, manager: SessionDetailsManager
 internal fun SessionDetailsSurface(title: String, loading: Boolean, onClose: () -> Unit, onBack: (() -> Unit)?,
     onRefresh: (() -> Unit)?, refreshEnabled: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val roomy = rememberVisibleWindowSize().width >= 840.dp
+    val desktop = LocalSettingsDesktopLayout.current
     Dialog(onDismissRequest = { (onBack ?: onClose).invoke() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(if (roomy) 24.dp else 0.dp), contentAlignment = Alignment.Center) {
@@ -303,15 +305,18 @@ internal fun SessionDetailsSurface(title: String, loading: Boolean, onClose: () 
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         onBack?.let { TextButton(onClick = it, modifier = Modifier.testTag("details-back")) { Text(stringResource(R.string.back)) } }
                         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+                        if (desktop) TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
                     }
                     HorizontalDivider()
                     if (loading) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
                     content()
-                    onRefresh?.let {
+                    if (onRefresh != null || !desktop) {
                         HorizontalDivider()
                         DetailsActions(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                            TextButton(onClick = it, enabled = refreshEnabled) { Text(stringResource(R.string.usage_refresh)) }
+                            if (!desktop) TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+                            if (onRefresh != null) {
+                                TextButton(onClick = onRefresh, enabled = refreshEnabled) { Text(stringResource(R.string.usage_refresh)) }
+                            }
                         }
                     }
                 }
