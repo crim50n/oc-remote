@@ -354,6 +354,7 @@ class ComposerEditorTest {
                 compose.waitUntil(10_000) {
                     val imeTop = keyboardTop() ?: return@waitUntil false
                     val node = editor.fetchSemanticsNode()
+                    val done = compose.onNodeWithContentDescription(text(R.string.composer_collapse)).fetchSemanticsNode()
                     compose.runOnUiThread {
                         val window = WindowInspector.getGlobalWindowViews().singleOrNull { it.hasWindowFocus() }
                             ?: return@runOnUiThread false
@@ -372,6 +373,11 @@ class ComposerEditorTest {
                         // Clipped viewport versus caret at the actual, scrolled text origin. The real
                         // IME sets the screen-space boundary; cursor blink phase cannot hide a regression.
                         val field = node.boundsInWindow.translate(windowOffset)
+                        val action = done.boundsInWindow.translate(windowOffset)
+                        if (action.top < field.bottom || action.bottom > imeTop + 1) {
+                            measured = "Done must be below the editor and above the IME: $action, field=$field, imeTop=$imeTop"
+                            return@runOnUiThread false
+                        }
                         val caret = layout.getCursorRect(expectedOffset).translate(node.positionInWindow + windowOffset)
                         measured = "field=$field caret=$caret imeTop=$imeTop offset=$expectedOffset"
                         // In short landscape the entire viewport can be shorter than one line.

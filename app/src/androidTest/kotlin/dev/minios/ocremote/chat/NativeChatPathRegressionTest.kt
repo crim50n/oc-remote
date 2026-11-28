@@ -1162,6 +1162,12 @@ class NativeChatPathRegressionTest {
                         val beforeBannerRemoval = bubbles.fetchSemanticsNodes().map { it.boundsInRoot }
                         assertTrue("The connecting viewport should show several placeholders", bubbleCount >= 3)
                         val viewport = compose.onNodeWithTag("chat-history-skeleton-bubbles").getUnclippedBoundsInRoot()
+                        val firstBubble = bubbles[0].getUnclippedBoundsInRoot()
+                        val banner = compose.onNodeWithTag("chat-connection-banner").getUnclippedBoundsInRoot()
+                        assertEquals("Start under the toolbar, behind the outgoing banner", banner.top, firstBubble.top)
+                        assertTrue("Placeholders should vary in height and width",
+                            beforeBannerRemoval.map { it.height.toInt() }.distinct().size >= 3 &&
+                                beforeBannerRemoval.map { it.width.toInt() }.distinct().size >= 3)
                         val lastBubble = bubbles[bubbleCount - 1].getUnclippedBoundsInRoot()
                         assertTrue("Placeholders should reach the bottom of the chat viewport",
                             lastBubble.bottom >= viewport.bottom - 2.dp)

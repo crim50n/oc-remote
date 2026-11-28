@@ -378,11 +378,10 @@ internal fun ChatScreen(
     }
     val showHistoryOverlay = showColdHistory && (showHistorySkeleton ||
         (chatHistoryHandoff.armed && haveDrawnSkeleton && (connecting || isServerConnected)))
-    // Detach banner controls as soon as the connection opens, but keep the measured
-    // toolbar inset while the cold skeleton is on screen. Reclaim it before settling
-    // the real message anchor, never in the middle of the text dissolve.
+    // The timeline reclaims the banner inset on connection. The cold drawing layer
+    // starts behind the banner, so its exit uncovers placeholders already in place.
     var bannerHeightPx by remember(state.workspaceKey, desktopTabsVisible) { mutableIntStateOf(0) }
-    val keepBannerSpace = !isServerConnected || (showHistoryOverlay && !historyLoaded)
+    val keepBannerSpace = !isServerConnected
     val bannerSpace by animateFloatAsState(
         targetValue = if (keepBannerSpace) 1f else 0f,
         animationSpec = tween(300),
@@ -401,7 +400,7 @@ internal fun ChatScreen(
             ServerConnectionBanner(
                 connecting = isServerConnecting,
                 onConnect = onConnectServer,
-                modifier = background.onSizeChanged { bannerHeightPx = it.height },
+                modifier = background.testTag("chat-connection-banner").onSizeChanged { bannerHeightPx = it.height },
                 containerColor = Color.Transparent,
             )
         } else if (bannerInset > 0.dp) {
@@ -2265,13 +2264,17 @@ internal fun ChatScreen(
                     }
                 }
             }
-            if (showHistoryOverlay) {
+            if (showHistoryOverlay && (isServerConnected || bannerHeightPx > 0)) {
                 ChatHistoryOverlay(
                     handoff = chatHistoryHandoff,
                     announceLoading = isServerConnected,
                     blockHistoryInput = historyReveal != null,
                     phase = skeletonPhase,
-                    padding = padding,
+                    padding = PaddingValues(
+                        top = (padding.calculateTopPadding() - if (isServerConnected) bannerInset
+                            else with(LocalDensity.current) { bannerHeightPx.toDp() }).coerceAtLeast(0.dp),
+                        bottom = padding.calculateBottomPadding(),
+                    ),
                     maxContentWidth = chatWidthLimit,
                     modifier = Modifier.matchParentSize(),
                 )

@@ -158,7 +158,7 @@ private fun Density.sourceGeometry(
 ): HistorySources {
     val width = minOf(window.width.toFloat(), maxContentWidth?.toPx() ?: window.width.toFloat())
     val horizontalMargin = 20.dp.toPx().coerceAtMost(width / 2f)
-    val top = (padding.calculateTopPadding().toPx() + 12.dp.toPx()).coerceIn(0f, window.height.toFloat())
+    val top = padding.calculateTopPadding().toPx().coerceIn(0f, window.height.toFloat())
     val bottom = (window.height - padding.calculateBottomPadding().toPx() - 12.dp.toPx()).coerceAtLeast(top)
     val viewport = Rect(
         left = (window.width - width) / 2f + horizontalMargin,
@@ -168,18 +168,18 @@ private fun Density.sourceGeometry(
     )
     if (viewport.isEmpty) return HistorySources(viewport, emptyList())
     val gap = 12.dp.toPx()
-    val count = ((viewport.height + gap) / 64.dp.toPx()).toInt().coerceIn(1, 16)
-    val rowCap = (viewport.height - gap * (count - 1)) / count
-    val rowHeights = listOf(36.dp, 58.dp, 42.dp, 52.dp)
-    val widthFractions = listOf(0.46f, 0.76f, 0.61f, 0.84f)
-    val heights = List(count) { minOf(rowCap, rowHeights[it % 4].toPx()) }
-    val spacing = if (count == 1) 0f else (viewport.height - heights.sum()) / (count - 1)
+    val count = ((viewport.height + gap) / 78.dp.toPx()).roundToInt().coerceIn(1, 16)
+    val rowWeights = listOf(82f, 44f, 102f, 32f, 60f, 70f)
+    val widthFractions = listOf(0.69f, 0.85f, 0.53f, 0.62f, 0.39f, 0.90f)
+    val weights = List(count) { rowWeights[it % rowWeights.size] }
+    val unitHeight = (viewport.height - gap * (count - 1)) / weights.sum()
     var y = viewport.top
-    val rects = heights.mapIndexed { index, height ->
-        val rectWidth = viewport.width * widthFractions[index % 4]
+    val rects = weights.mapIndexed { index, weight ->
+        val height = weight * unitHeight
+        val rectWidth = viewport.width * widthFractions[index % widthFractions.size]
         val end = (index % 2 == 0) != rtl
         val left = if (end) viewport.right - rectWidth else viewport.left
-        Rect(left, y, left + rectWidth, y + height).also { y += height + spacing }
+        Rect(left, y, left + rectWidth, y + height).also { y += height + gap }
     }
     return HistorySources(viewport, rects)
 }

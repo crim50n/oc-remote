@@ -66,6 +66,7 @@ import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Maximize
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppSearchShape
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.isAmoledTheme
 
 @Composable
@@ -130,6 +131,7 @@ internal fun FullScreenComposerEditor(
         }
     }
     val editorLabel = stringResource(R.string.composer_editor_title)
+    val desktop = LocalSettingsDesktopLayout.current
     ComposerEditorWindow(
         // Android dismisses the IME before delivering the next Back to this dialog.
         onDismissRequest = { requestClose(false) },
@@ -143,9 +145,9 @@ internal fun FullScreenComposerEditor(
             anchor = anchor,
             closing = closing,
         ) {
-            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)) {
+            val done: @Composable () -> Unit = {
                 Box(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     IconButton(
@@ -169,6 +171,15 @@ internal fun FullScreenComposerEditor(
                         }
                     }
                 }
+            }
+            Column(
+                Modifier.padding(horizontal = 12.dp).padding(
+                    top = if (desktop) 4.dp else 12.dp,
+                    bottom = if (desktop) 12.dp else 4.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (desktop) done()
                 Surface(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     shape = AppSearchShape,
@@ -228,6 +239,7 @@ internal fun FullScreenComposerEditor(
                         )
                     }
                 }
+                if (!desktop) done()
             }
         }
         LaunchedEffect(textLayout, value.selection, viewportHeight) {
