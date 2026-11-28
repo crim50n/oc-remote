@@ -611,8 +611,8 @@ class ChatViewModel @AssistedInject constructor(
     private val _selectedAgent = MutableStateFlow("build" to false)
     private val _commands = MutableStateFlow<List<CommandInfo>>(emptyList())
     private val terminalWorkspaceFlow = _sessionWorkspaceId.map { workspaceId ->
-        ServerTerminalRegistry.workspaceFor(serverId, api, conn, workspaceId)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, ServerTerminalRegistry.workspaceFor(serverId, api, conn, _sessionWorkspaceId.value))
+        ServerTerminalRegistry.workspaceFor(server, api, workspaceId)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ServerTerminalRegistry.workspaceFor(server, api, _sessionWorkspaceId.value))
     private val terminalWorkspace: ServerTerminalWorkspace get() = terminalWorkspaceFlow.value
     internal val terminal = UnifiedTerminalController(viewModelScope, api, conn, terminalWorkspaceFlow, persistentTerminals, serverId = serverId) {
         val connection = connectionStateRepository.connectionSnapshot(serverId, conn)

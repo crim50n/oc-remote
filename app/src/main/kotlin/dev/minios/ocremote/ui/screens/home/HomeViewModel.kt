@@ -54,6 +54,7 @@ import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.service.AndroidServerConnectionCommands
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.service.CONFIGURATION_ADMISSION_TIMEOUT_MS
+import dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -347,6 +348,7 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             savedServerRegistry.filterIsInstance<SavedServerRegistry.Available>().collect { registry ->
                 val servers = registry.profiles
+                ServerTerminalRegistry.retireChangedProfiles(_uiState.value.servers, servers)
                 _uiState.update { state ->
                     state.copy(
                         servers = servers,
@@ -451,14 +453,21 @@ class HomeViewModel @Inject constructor(
                     else password.ifEmpty { null },
                 autoConnect = autoConnect
             )
-            serverRepository.updateServer(updatedServer, expectedRevision = editingServer.localConnectionRevision)
-            if (!editingServer.hasSameConnectionIdentity(updatedServer)) disconnectFromServer(editingServer.id)
+            val saved = serverRepository.updateServer(updatedServer, expectedRevision = editingServer.localConnectionRevision)
+            if (editingServer.localConnectionRevision != saved.localConnectionRevision ||
+                !editingServer.hasSameConnectionIdentity(saved)
+            ) {
+                ServerTerminalRegistry.retireProfile(editingServer)
+                // The service observes the revision and disconnects its old stream. An ID-only
+                // Disconnect command here could arrive after the replacement stream is installed.
+                retireLocalConnectionAttempt(editingServer.id)
+                _uiState.update { it.copy(connectingServerIds = connectingIds()) }
+            }
             if (
                 normalizeServerUrl(editingServer.url) != normalizeServerUrl(updatedServer.url) ||
                 editingServer.username != updatedServer.username
             ) {
                 eventReducer.clearForServer(editingServer.id)
-                dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.clearForServer(editingServer.id)
             }
         } else {
             serverRepository.addServer(
@@ -473,14 +482,15 @@ class HomeViewModel @Inject constructor(
 
     fun deleteServer(serverId: String) {
         viewModelScope.launch {
+            val retiredProfiles = _uiState.value.servers.filter { it.id == serverId }
             // Disconnect first if connected or connecting
             if (_uiState.value.connectedServerIds.contains(serverId) ||
                 _uiState.value.connectingServerIds.contains(serverId)) {
                 disconnectFromServer(serverId)
             }
             serverRepository.deleteServer(serverId)
+            retiredProfiles.forEach(ServerTerminalRegistry::retireProfile)
             eventReducer.clearForServer(serverId)
-            dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.clearForServer(serverId)
         }
     }
 
@@ -1292,9 +1302,13 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun dispatchDisconnect(serverId: String, onProcessed: (() -> Unit)? = null) {
+    private fun retireLocalConnectionAttempt(serverId: String) {
         connectionAttempts.retire(serverId)
         connectionAttemptJobs.remove(serverId)?.cancel()
+    }
+
+    private fun dispatchDisconnect(serverId: String, onProcessed: (() -> Unit)? = null) {
+        retireLocalConnectionAttempt(serverId)
         connectionCommands.disconnect(serverId, onProcessed)
         _uiState.update {
             it.copy(

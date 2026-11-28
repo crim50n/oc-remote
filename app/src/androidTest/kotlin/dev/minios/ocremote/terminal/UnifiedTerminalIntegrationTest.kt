@@ -756,7 +756,9 @@ class UnifiedTerminalIntegrationTest {
             events.setSessions(server.id, listOf(Session("ses_a", directory = "/fixture/ses_a", title = "Fixture ses_a", time = Session.Time(1, 1))))
             withContext(Dispatchers.Main.immediate) {
                 vm = model("ses_a")
-                ServerTerminalRegistry.setServerAvailable(server.id, true)
+                val connectionJob = scope.coroutineContext.job
+                ServerTerminalRegistry.connectionStarted(server, connectionJob)
+                ServerTerminalRegistry.setServerAvailable(server, connectionJob, true)
                 connections.updateConnectedServerIds(setOf(server.id))
             }
         }

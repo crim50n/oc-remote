@@ -32,6 +32,7 @@ import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SseEvent
+import dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -318,7 +319,11 @@ class OpenCodeConnectionService : Service() {
         serviceScope.launch {
             serverRepository.observedServers.collect { servers ->
                 synchronized(this@OpenCodeConnectionService) {
-                    acceptedConfigurations = unambiguousSavedProfiles(servers)
+                    val currentConfigurations = unambiguousSavedProfiles(servers)
+                    ServerTerminalRegistry.retireChangedProfiles(
+                        acceptedConfigurations.values, currentConfigurations.values,
+                    )
+                    acceptedConfigurations = currentConfigurations
                     serverConnectionStateRepository.updateConfigurations(acceptedConfigurations.values.toList())
                     connections.values.toList().forEach { state ->
                         val current = acceptedConfigurations[state.config.id]
@@ -328,7 +333,6 @@ class OpenCodeConnectionService : Service() {
                             permissionNotifications.configurationChanged(state.config.id)
                             disconnect(state.config.id)
                             eventReducer.clearForServer(state.config.id)
-                            dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.clearForServer(state.config.id)
                         }
                     }
                     acceptedConnectionRevisions.value = acceptedConfigurations.mapValues { it.value.localConnectionRevision }
@@ -425,20 +429,22 @@ class OpenCodeConnectionService : Service() {
     }
 
     override fun onDestroy() {
+        synchronized(this) {
+            serviceScope.cancel()
+            disconnectAllInternal(stopService = false)
+        }
         serverConnectionStateRepository.updateConnectedServerIds(emptySet())
         unregisterReceiver(wakeReceiver)
         connectivityManager.unregisterNetworkCallback(networkCallback)
         super.onDestroy()
         if (BuildConfig.DEBUG) Log.d(TAG, "Service destroyed")
-        disconnectAllInternal(stopService = false)
-        serviceScope.cancel()
     }
 
     // ============ Connection ownership ============
 
     @Synchronized
     private fun connectInternal(requested: ServerConfig) {
-        if (timedOut) return
+        if (timedOut || !serviceScope.isActive) return
         val server = exactSavedConnectionOwner(requested, acceptedConfigurations.values) ?: return
         // Each saved profile owns its stream and reducer even if it shares another profile's URL.
         val conn = ServerConnection.from(server.url, server.username, server.password)
@@ -465,7 +471,9 @@ class OpenCodeConnectionService : Service() {
         replaced?.let {
             it.sseJob.cancel()
             reconciliationJobs.cancel(server.id)
+            ServerTerminalRegistry.connectionStopped(it.config, it.sseJob)
         }
+        ServerTerminalRegistry.connectionStarted(state.config, state.sseJob)
 
         if (BuildConfig.DEBUG) Log.d(TAG, "Connecting to configured server")
 
@@ -497,7 +505,7 @@ class OpenCodeConnectionService : Service() {
         _connectedServerIds.update { it - serverId }
         _connectingServerIds.update { it - serverId }
 
-        clearConnectionTransientState(serverId)
+        clearConnectionTransientState(state)
 
         if (connections.isEmpty()) {
             foregroundStarts.finishIfIdle()
@@ -521,19 +529,19 @@ class OpenCodeConnectionService : Service() {
             foregroundStarts.cancelPending()
         }
 
-        for ((_, state) in connections) {
+        val states = connections.values.toList()
+        for (state in states) {
             state.sseJob.cancel()
         }
         reconciliationJobs.cancelAll()
-        val serverIds = connections.keys.toList()
         connections.clear()
 
         _connectedServerIds.value = emptySet()
         _connectingServerIds.value = emptySet()
 
-        for (serverId in serverIds) {
-            serverConnectionStateRepository.retireAuthentication(serverId)
-            clearConnectionTransientState(serverId)
+        for (state in states) {
+            serverConnectionStateRepository.retireAuthentication(state.config.id)
+            clearConnectionTransientState(state)
         }
 
         releaseWakeLock()
@@ -643,6 +651,7 @@ class OpenCodeConnectionService : Service() {
                 }
                 state.sseJob.cancel()
                 reconciliationJobs.cancel(state.config.id)
+                ServerTerminalRegistry.connectionStarted(replacement.config, job)
                 _connectedServerIds.update { it - state.config.id }
                 _connectingServerIds.update { it + state.config.id }
                 job.start()
@@ -873,7 +882,7 @@ class OpenCodeConnectionService : Service() {
 
         _connectedServerIds.update { it - serverId }
         _connectingServerIds.update { it - serverId }
-        clearConnectionTransientState(serverId)
+        clearConnectionTransientState(state)
 
         if (connections.isEmpty()) {
             releaseWakeLock()
@@ -888,18 +897,10 @@ class OpenCodeConnectionService : Service() {
 
     @Synchronized
     private fun updateServerConnected(serverId: String, connected: Boolean, expectedJob: Job) {
-        var changed = false
-        connections.computeIfPresent(serverId) { _, state ->
-            if (state.sseJob !== expectedJob) return@computeIfPresent state
-            if (state.isConnected == connected) {
-                state
-            } else {
-                changed = true
-                state.copy(isConnected = connected)
-            }
-        }
-        if (!changed) return
-        dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.setServerAvailable(serverId, connected)
+        val state = connections[serverId] ?: return
+        if (state.sseJob !== expectedJob || !expectedJob.isActive || state.isConnected == connected) return
+        connections[serverId] = state.copy(isConnected = connected)
+        ServerTerminalRegistry.setServerAvailable(state.config, expectedJob, connected)
         if (connected) {
             _connectingServerIds.update { it - serverId }
             _connectedServerIds.update { it + serverId }
@@ -910,9 +911,9 @@ class OpenCodeConnectionService : Service() {
         updatePersistentNotification()
     }
 
-    private fun clearConnectionTransientState(serverId: String) {
-        dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry.setServerAvailable(serverId, false)
-        eventReducer.clearTransientForServer(serverId)
+    private fun clearConnectionTransientState(state: ServerConnectionState) {
+        ServerTerminalRegistry.connectionStopped(state.config, state.sseJob)
+        eventReducer.clearTransientForServer(state.config.id)
     }
 
     private suspend fun calculateBackoff(attempt: Int): Long {

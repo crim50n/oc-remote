@@ -2,22 +2,33 @@ package dev.minios.ocremote.ui.screens.chat
 
 import dev.minios.ocremote.logging.AppLogger as Log
 import dev.minios.ocremote.data.api.OpenCodeApi
-import dev.minios.ocremote.data.api.PtySocket
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.ServerProtocol
+import dev.minios.ocremote.data.api.ServerProtocolRegistry
+import dev.minios.ocremote.data.repository.ServerProfileRevision
+import dev.minios.ocremote.data.repository.savedProfileRevision
+import dev.minios.ocremote.domain.model.ServerConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 private const val WORKSPACE_TAG = "ServerTerminalWorkspace"
@@ -69,41 +80,105 @@ data class TerminalTabUi(
 }
 
 internal class ServerTerminalWorkspace(
-    private val api: OpenCodeApi,
-    private val conn: ServerConnection,
-    private val workspaceId: String? = null,
+    private val transport: Transport,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private data class RuntimeTab(
+    constructor(api: OpenCodeApi, conn: ServerConnection, workspaceId: String? = null) :
+        this(ApiTransport(api, conn, workspaceId))
+
+    internal data class PtyHandle(val id: String, val directory: String?)
+
+    internal interface Transport {
+        suspend fun create(title: String, cwd: String?, directory: String?): String
+        suspend fun connect(pty: PtyHandle, cursor: Long): Socket
+        suspend fun resize(pty: PtyHandle, cols: Int, rows: Int): Boolean
+        /** Returns once DELETE was accepted or the scoped PTY was already absent. */
+        suspend fun delete(pty: PtyHandle)
+    }
+
+    internal interface Socket {
+        /** A V2 upgrade may be followed by 4404 instead of replay/cursor frames. */
+        val confirmsAttachment: Boolean get() = false
+        suspend fun read(onCursor: suspend (Long) -> Unit, onText: suspend (String) -> Unit): Int?
+        suspend fun send(input: String)
+        suspend fun close()
+    }
+
+    private class ApiTransport(
+        private val api: OpenCodeApi,
+        private val conn: ServerConnection,
+        private val workspaceId: String?,
+    ) : Transport {
+        override suspend fun create(title: String, cwd: String?, directory: String?) =
+            api.createPty(conn, title, cwd, directory, workspaceId).id
+
+        override suspend fun connect(pty: PtyHandle, cursor: Long): Socket {
+            val socket = api.openPtySocket(conn, pty.id, cursor, pty.directory, workspaceId)
+            val modern = ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2
+            return object : Socket {
+                override val confirmsAttachment = modern
+
+                override suspend fun read(onCursor: suspend (Long) -> Unit, onText: suspend (String) -> Unit) =
+                    socket.readLoop(onText = onText, onCursor = onCursor)?.code?.toInt()
+
+                override suspend fun send(input: String) = socket.send(input)
+                override suspend fun close() = socket.close()
+            }
+        }
+
+        override suspend fun resize(pty: PtyHandle, cols: Int, rows: Int) =
+            api.updatePtySize(conn, pty.id, cols, rows, pty.directory, workspaceId)
+
+        override suspend fun delete(pty: PtyHandle) {
+            // The facade returns false only for an acknowledged 404, and throws for other failures.
+            api.removePty(conn, pty.id, pty.directory, workspaceId)
+        }
+    }
+
+    private class RuntimeTab(
         val id: String,
-        var title: String,
-        val emulator: TerminalEmulator = TerminalEmulator(),
-        var fontSizeSp: Float = DEFAULT_TERMINAL_FONT_SIZE_SP,
-        var directory: String? = null,
-        var ptyId: String? = null,
-        var socket: PtySocket? = null,
-        var readerJob: Job? = null,
-        var reconnectJob: Job? = null,
-        var reconnectAttempt: Int = 0,
-        var state: TerminalTabState = TerminalTabState.Starting,
-        var lastSize: Pair<Int, Int>? = null,
-        var pendingSize: Pair<Int, Int>? = null,
-        var resizeJob: Job? = null,
-        var creationJob: Job? = null,
-    )
-
-    private data class ResizeRequest(
-        val tabId: String,
-        val ptyId: String,
-        val cols: Int,
-        val rows: Int,
+        val title: String,
+        val cwd: String?,
         val directory: String?,
-    )
+        var fontSizeSp: Float,
+    ) {
+        val emulator = TerminalEmulator()
+        val resizeMutex = Mutex()
+        var pty: PtyHandle? = null
+        var cursor = 0L
+        var resetOnAttach = false
+        var generation = 0L
+        var attachment: Attachment? = null
+        var connectionJob: Job? = null
+        var removeIfInterrupted = false
+        val waiters = mutableListOf<(Boolean) -> Unit>()
+        var state = TerminalTabState.Starting
+        var desiredSize: Pair<Int, Int>? = null
+    }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private class Attachment(val socket: Socket) {
+        val input = Channel<String>(Channel.UNLIMITED)
+        val sizeChanged = Channel<Unit>(Channel.CONFLATED)
+        var acknowledgedSize: Pair<Int, Int>? = null
+        var confirmationJob: Job? = null
+        var readerJob: Job? = null
+        var writerJob: Job? = null
+        var resizeJob: Job? = null
+    }
+
+    private class PendingDelete {
+        var job: Job? = null
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val tabs = mutableListOf<RuntimeTab>()
+    private val pendingDeletes = mutableMapOf<PtyHandle, PendingDelete>()
+    private val closingSockets = mutableSetOf<Job>()
     private val lock = Any()
+    private var nextTabNumber = 1
     private var defaultFontSizeSp: Float = DEFAULT_TERMINAL_FONT_SIZE_SP
-    @Volatile private var serverAvailable = false
+    private var serverAvailable = false
+    private var disposed = false
 
     private val _tabList = MutableStateFlow<List<TerminalTabUi>>(emptyList())
     val tabList: StateFlow<List<TerminalTabUi>> = _tabList
@@ -131,175 +206,146 @@ internal class ServerTerminalWorkspace(
     }
 
     fun ensureActiveTab(cwd: String?, directory: String?, onResult: (Boolean) -> Unit = {}) {
-        val active = synchronized(lock) { activeTabLocked() }
-        if (active == null) {
-            val tab = synchronized(lock) { addTabLocked(directory) }
-            startTabCreation(tab, cwd, removeOnFailure = true, onResult)
-            return
+        val result = synchronized(lock) {
+            val tab = activeTabLocked()
+            when {
+                disposed -> false
+                tab == null && !serverAvailable -> false
+                tab == null -> {
+                    startCreationLocked(addTabLocked(cwd, directory), removeOnFailure = true, onResult)
+                    null
+                }
+                isConnectingLocked(tab) -> {
+                    tab.waiters += onResult
+                    null
+                }
+                tab.state == TerminalTabState.Disconnected && tab.pty != null && serverAvailable -> {
+                    startReconnectLocked(tab, immediate = true, onResult = onResult)
+                    null
+                }
+                else -> true // An existing buffer can be opened while offline or after exit.
+            }
         }
-        if (active.state == TerminalTabState.Disconnected && active.ptyId != null) {
-            recoverTab(active.id, onResult)
-        } else {
-            onResult(true)
-        }
+        result?.let(onResult)
     }
 
     fun createTab(cwd: String?, directory: String?, onResult: (Boolean) -> Unit = {}) {
-        val tab = synchronized(lock) { addTabLocked(directory) }
-        startTabCreation(tab, cwd, removeOnFailure = true, onResult)
+        synchronized(lock) {
+            if (serverAvailable) {
+                startCreationLocked(addTabLocked(cwd, directory), removeOnFailure = true, onResult)
+                return
+            }
+        }
+        onResult(false)
     }
 
-    private var nextTabNumber = 1
-
-    private fun addTabLocked(directory: String?): RuntimeTab {
+    private fun addTabLocked(cwd: String?, directory: String?): RuntimeTab {
         val tab = RuntimeTab(
             id = UUID.randomUUID().toString(),
             title = "[${nextTabNumber++}]",
-            fontSizeSp = defaultFontSizeSp,
+            cwd = cwd,
             directory = directory,
+            fontSizeSp = defaultFontSizeSp,
         )
-        tabs.add(tab)
+        tabs += tab
         _activeTabId.value = tab.id
-        publishTabsLocked()
         return tab
     }
 
-    private fun startTabCreation(
+    private fun startCreationLocked(
         tab: RuntimeTab,
-        cwd: String?,
         removeOnFailure: Boolean,
         onResult: (Boolean) -> Unit,
     ) {
-        publishActiveState()
-
-        tab.creationJob?.cancel()
-        tab.creationJob = scope.launch {
-            var createdPtyId: String? = null
+        val generation = ++tab.generation
+        tab.state = TerminalTabState.Starting
+        tab.removeIfInterrupted = removeOnFailure
+        tab.waiters += onResult
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var created: PtyHandle? = null
+            var unbound: Socket? = null
             try {
-                val info = api.createPty(
-                    conn = conn,
-                    title = tab.title,
-                    cwd = cwd,
-                    directory = tab.directory,
-                    workspaceId = workspaceId,
-                )
-                createdPtyId = info.id
-                val socket = api.openPtySocket(conn, info.id, cursor = 0, directory = tab.directory, workspaceId = workspaceId)
-
-                val accepted = synchronized(lock) {
-                    if (!serverAvailable || tabs.none { it.id == tab.id }) {
-                        false
-                    } else {
-                        if (!removeOnFailure) tab.emulator.reset()
-                        tab.ptyId = info.id
-                        bindConnectedSocketLocked(tab, socket)
-                        true
-                    }
+                if (!synchronized(lock) { isCurrentLocked(tab, generation) }) return@launch
+                val pty = PtyHandle(transport.create(tab.title, tab.cwd, tab.directory), tab.directory)
+                created = pty
+                currentCoroutineContext().ensureActive()
+                if (!synchronized(lock) { isCurrentLocked(tab, generation) }) return@launch
+                val socket = transport.connect(pty, cursor = 0L)
+                unbound = socket
+                currentCoroutineContext().ensureActive()
+                val callbacks = synchronized(lock) {
+                    if (!isCurrentLocked(tab, generation)) return@launch
+                    tab.pty = pty
+                    tab.cursor = 0L
+                    tab.resetOnAttach = !removeOnFailure
+                    unbound = null
+                    created = null
+                    bindSocketLocked(tab, generation, pty, socket)
                 }
-                if (!accepted) {
-                    socket.close()
-                    api.removePty(conn, info.id, tab.directory, workspaceId)
-                    return@launch
-                }
-
-                publishActiveState()
-                onResult(true)
+                completeConnected(tab, generation, callbacks)
             } catch (e: CancellationException) {
-                createdPtyId?.let { ptyId ->
-                    withContext(NonCancellable) {
-                        try { withTimeoutOrNull(2000) { api.removePty(conn, ptyId, tab.directory, workspaceId) } }
-                        catch (cleanup: Exception) { Log.e(WORKSPACE_TAG, "Unable to clean up cancelled PTY", java.io.IOException(cleanup.javaClass.simpleName)) }
-                    }
-                }
-                synchronized(lock) {
-                    tab.creationJob = null
-                    if (tabs.any { it.id == tab.id }) {
-                        tab.state = TerminalTabState.Exited
-                        publishTabsLocked()
-                    }
-                }
-                publishActiveState()
+                finishFailedCreation(tab, generation)
                 throw e
             } catch (e: Exception) {
                 Log.e(WORKSPACE_TAG, "Failed to create tab", e)
-                createdPtyId?.let { ptyId ->
-                    try {
-                        api.removePty(conn, ptyId, tab.directory, workspaceId)
-                    } catch (cleanup: Exception) {
-                        Log.e(WORKSPACE_TAG, "Unable to clean up failed PTY", java.io.IOException(cleanup.javaClass.simpleName))
-                    }
-                }
-                synchronized(lock) {
-                    if (removeOnFailure) {
-                        tabs.removeAll { it.id == tab.id }
-                        if (_activeTabId.value == tab.id) {
-                            _activeTabId.value = tabs.lastOrNull()?.id
-                        }
-                    } else {
-                        tab.state = TerminalTabState.Exited
-                    }
-                    publishTabsLocked()
-                }
-                publishActiveState()
-                onResult(false)
+                finishFailedCreation(tab, generation)
             } finally {
-                synchronized(lock) { tab.creationJob = null }
+                created?.let { synchronized(lock) { enqueueDeleteLocked(it) } }
+                unbound?.let { withContext(NonCancellable) { closeSocket(it) } }
             }
         }
+        tab.connectionJob = job
+        publishStateLocked()
+        job.start()
+    }
+
+    private fun finishFailedCreation(tab: RuntimeTab, generation: Long) {
+        val callbacks = synchronized(lock) {
+            if (!isCurrentLocked(tab, generation)) return
+            if (tab.removeIfInterrupted) removeTabLocked(tab) else tab.state = TerminalTabState.Exited
+            finishConnectionLocked(tab)
+        }
+        complete(callbacks, false)
     }
 
     fun switchTab(tabId: String) {
         synchronized(lock) {
             if (tabs.none { it.id == tabId }) return
             _activeTabId.value = tabId
+            publishStateLocked()
         }
-        publishActiveState()
     }
 
     fun closeTab(tabId: String) {
-        val removed = synchronized(lock) {
-            val index = tabs.indexOfFirst { it.id == tabId }
-            if (index == -1) return
-            val tab = tabs.removeAt(index)
-            if (_activeTabId.value == tabId) {
-                _activeTabId.value = tabs.getOrNull(index)?.id ?: tabs.lastOrNull()?.id
-            }
-            publishTabsLocked()
-            tab
+        val callbacks = synchronized(lock) {
+            val tab = tabs.firstOrNull { it.id == tabId } ?: return
+            removeTabLocked(tab)
+            detachLocked(tab)
+            tab.pty?.let(::enqueueDeleteLocked)
+            takeWaitersLocked(tab).also { publishStateLocked() }
         }
+        complete(callbacks, false)
+    }
 
-        removed.readerJob?.cancel()
-        removed.reconnectJob?.cancel()
-        removed.resizeJob?.cancel()
-        removed.creationJob?.cancel()
-        scope.launch {
-            try {
-                removed.socket?.close()
-            } catch (_: Exception) {
-            }
-            try {
-                removed.ptyId?.let { api.removePty(conn, it, removed.directory, workspaceId) }
-            } catch (_: Exception) {
-            }
+    private fun removeTabLocked(tab: RuntimeTab) {
+        val index = tabs.indexOf(tab)
+        tabs.removeAt(index)
+        if (_activeTabId.value == tab.id) {
+            _activeTabId.value = tabs.getOrNull(index)?.id ?: tabs.lastOrNull()?.id
         }
-        publishActiveState()
     }
 
     fun sendTabInput(tabId: String, input: String) {
-        val socket = synchronized(lock) { tabs.firstOrNull { it.id == tabId }?.socket } ?: return
-        scope.launch {
-            try {
-                socket.send(input)
-            } catch (e: Exception) {
-                Log.e(WORKSPACE_TAG, "Failed to write terminal input", e)
-            }
+        synchronized(lock) {
+            val tab = tabs.firstOrNull { it.id == tabId } ?: return
+            if (tab.state == TerminalTabState.Connected) tab.attachment?.input?.trySend(input)
         }
     }
 
     fun clearActiveBuffer() {
-        val tab = synchronized(lock) { activeTabLocked() } ?: return
-        tab.emulator.reset()
-        if (_activeTabId.value == tab.id) {
+        synchronized(lock) {
+            val tab = activeTabLocked() ?: return
+            tab.emulator.reset()
             _activeVersion.value = tab.emulator.version
         }
     }
@@ -326,57 +372,59 @@ internal class ServerTerminalWorkspace(
     }
 
     fun disposeTransport() {
-        serverAvailable = false
-        val sockets = synchronized(lock) {
-            val current = tabs.mapNotNull { it.socket }
-            tabs.forEach { tab ->
-                tab.socket = null
-                tab.readerJob?.cancel(); tab.reconnectJob?.cancel(); tab.resizeJob?.cancel(); tab.creationJob?.cancel()
-                tab.state = TerminalTabState.Disconnected
-            }
-            publishTabsLocked()
-            current
+        val (callbacks, closing) = synchronized(lock) {
+            if (disposed) return
+            disposed = true
+            serverAvailable = false
+            // Retirement only detaches. Never retry destructive requests with a retired profile.
+            stopDeletesLocked()
+            pendingDeletes.clear()
+            disconnectTabsLocked() to closingSockets.toList()
         }
-        publishActiveState()
+        complete(callbacks, false)
         scope.launch {
             try {
-                withTimeoutOrNull(2000) {
-                    coroutineScope { sockets.forEach { socket -> launch {
-                        try { socket.close() }
-                        catch (e: Exception) { Log.e(WORKSPACE_TAG, "Unable to detach terminal transport", java.io.IOException(e.javaClass.simpleName)) }
-                    } } }
-                }
-            } finally { scope.cancel() }
+                closing.joinAll()
+            } finally {
+                scope.cancel()
+            }
         }
     }
 
     fun setServerAvailable(available: Boolean) {
-        if (serverAvailable == available) return
-        serverAvailable = available
-        synchronized(lock) {
+        val callbacks = synchronized(lock) {
+            if (disposed || serverAvailable == available) return
+            serverAvailable = available
             if (!available) {
-                tabs.forEach { tab ->
-                    tab.creationJob?.cancel()
-                    tab.creationJob = null
-                    tab.reconnectJob?.cancel()
-                    tab.reconnectJob = null
-                    tab.resizeJob?.cancel()
-                    tab.resizeJob = null
-                    if (tab.state == TerminalTabState.Reconnecting) tab.state = TerminalTabState.Disconnected
-                }
+                stopDeletesLocked()
+                disconnectTabsLocked()
             } else {
-                tabs.filter { tab ->
-                    tab.ptyId != null && tab.state != TerminalTabState.Connected && tab.reconnectJob?.isActive != true
-                }.forEach { tab ->
-                    tab.state = TerminalTabState.Reconnecting
-                    tab.reconnectJob = scope.launch {
-                        reconnectLoop(tab.id, immediate = true, onFirstResult = null)
+                pendingDeletes.toMap().forEach { (pty, pending) -> scheduleDeleteLocked(pty, pending) }
+                tabs.toList().forEach { tab ->
+                    if (tab.state == TerminalTabState.Disconnected && tab.pty != null) {
+                        startReconnectLocked(tab, immediate = true)
                     }
                 }
+                emptyList()
             }
-            publishTabsLocked()
         }
-        publishActiveState()
+        complete(callbacks, false)
+    }
+
+    private fun disconnectTabsLocked(): List<(Boolean) -> Unit> {
+        val callbacks = mutableListOf<(Boolean) -> Unit>()
+        for (tab in tabs.toList()) {
+            detachLocked(tab)
+            callbacks += takeWaitersLocked(tab)
+            when {
+                tab.removeIfInterrupted -> removeTabLocked(tab)
+                tab.state == TerminalTabState.Exited -> Unit
+                tab.pty == null -> tab.state = TerminalTabState.Exited
+                else -> tab.state = TerminalTabState.Disconnected
+            }
+        }
+        publishStateLocked()
+        return callbacks
     }
 
     fun resizeActive(cols: Int, rows: Int) {
@@ -384,282 +432,509 @@ internal class ServerTerminalWorkspace(
         val size = cols to rows
         synchronized(lock) {
             val tab = activeTabLocked() ?: return
-            if (tab.lastSize == size) return
-            tab.emulator.resize(cols, rows)
-            tab.lastSize = size
-            if (_activeTabId.value == tab.id) {
+            if (tab.desiredSize != size) {
+                tab.emulator.resize(cols, rows)
+                tab.desiredSize = size
                 _activeVersion.value = tab.emulator.version
             }
-            if (tab.state == TerminalTabState.Connected && tab.ptyId != null) {
-                tab.pendingSize = size
-                scheduleResizeLocked(tab)
-            }
+            tab.attachment?.sizeChanged?.trySend(Unit)
         }
     }
 
-    private fun scheduleResizeLocked(tab: RuntimeTab) {
-        if (tab.resizeJob?.isActive == true) return
-        tab.resizeJob = scope.launch { resizeLoop(tab.id) }
-    }
-
-    private suspend fun resizeLoop(tabId: String) {
+    private suspend fun resizeLoop(tab: RuntimeTab, generation: Long, pty: PtyHandle, attachment: Attachment) {
+        var failures = 0
         while (true) {
-            if (!serverAvailable) return
-            delay(120)
-            if (!serverAvailable) return
-            val request = synchronized(lock) {
-                val tab = tabs.firstOrNull { it.id == tabId } ?: return
-                val size = tab.pendingSize
-                val ptyId = tab.ptyId
-                if (size == null || ptyId == null || tab.state != TerminalTabState.Connected) {
-                    tab.resizeJob = null
-                    return
-                }
-                tab.pendingSize = null
-                ResizeRequest(tab.id, ptyId, size.first, size.second, tab.directory)
+            val settled = synchronized(lock) {
+                if (!isCurrentLocked(tab, generation, attachment)) return
+                tab.state != TerminalTabState.Connected ||
+                    tab.desiredSize == null || tab.desiredSize == attachment.acknowledgedSize
             }
-            try {
-                val ok = api.updatePtySize(
-                    conn = conn,
-                    ptyId = request.ptyId,
-                    cols = request.cols,
-                    rows = request.rows,
-                    directory = request.directory,
-                    workspaceId = workspaceId,
-                )
-                if (!ok) Log.w(WORKSPACE_TAG, "Resize rejected for tab ${request.tabId}")
-            } catch (e: Exception) {
-                Log.w(WORKSPACE_TAG, "Failed to resize tab ${request.tabId}: ${request.cols}x${request.rows}", e)
+            if (settled) attachment.sizeChanged.receive()
+            delay(120)
+            // Do not let an older in-flight PUT overwrite the new attachment's acknowledged size.
+            val result = tab.resizeMutex.withLock {
+                val size = synchronized(lock) {
+                    if (!isCurrentLocked(tab, generation, attachment)) return
+                    attachment.sizeChanged.tryReceive()
+                    if (tab.state != TerminalTabState.Connected) null
+                    else tab.desiredSize?.takeUnless { it == attachment.acknowledgedSize }
+                } ?: return@withLock null
+                currentCoroutineContext().ensureActive()
+                val ok = try {
+                    transport.resize(pty, size.first, size.second)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(WORKSPACE_TAG, "Failed to resize tab ${tab.id}", e)
+                    false
+                }
+                size to ok
+            } ?: continue
+            val (size, ok) = result
+            synchronized(lock) {
+                if (!isCurrentLocked(tab, generation, attachment)) return
+                // An unacknowledged request might still have changed the remote size.
+                attachment.acknowledgedSize = size.takeIf { ok }
+            }
+            if (ok) {
+                failures = 0
+            } else {
+                val backoff = RECONNECT_BACKOFF_MS[failures]
+                failures = (failures + 1).coerceAtMost(RECONNECT_BACKOFF_MS.lastIndex)
+                withTimeoutOrNull(backoff) { attachment.sizeChanged.receive() }
             }
         }
     }
 
     fun recoverTab(tabId: String, onResult: (Boolean) -> Unit = {}) {
-        val tab = synchronized(lock) { tabs.firstOrNull { it.id == tabId } }
-        if (tab == null) {
-            onResult(false)
-            return
-        }
-        when (terminalRecoveryAction(tab.state, tab.ptyId != null)) {
-            TerminalRecoveryAction.None -> onResult(true)
-            TerminalRecoveryAction.Restart -> {
-                synchronized(lock) {
-                    tab.readerJob?.cancel()
-                    tab.reconnectJob?.cancel()
-                    tab.resizeJob?.cancel()
-                    tab.creationJob?.cancel()
-                    tab.socket = null
-                    tab.ptyId = null
-                    tab.state = TerminalTabState.Starting
-                    tab.reconnectAttempt = 0
-                    publishTabsLocked()
+        val result = synchronized(lock) {
+            val tab = tabs.firstOrNull { it.id == tabId }
+            when {
+                tab == null || !serverAvailable -> false
+                isConnectingLocked(tab) -> {
+                    tab.waiters += onResult
+                    null
                 }
-                startTabCreation(tab, tab.directory, removeOnFailure = false, onResult)
-            }
-            TerminalRecoveryAction.Reconnect -> synchronized(lock) {
-                tab.reconnectJob?.cancel()
-                tab.reconnectAttempt = 0
-                tab.state = TerminalTabState.Reconnecting
-                tab.reconnectJob = scope.launch {
-                    reconnectLoop(tabId = tab.id, immediate = true, onFirstResult = onResult)
-                }
-                publishTabsLocked()
-            }
-        }
-        publishActiveState()
-    }
-
-    private fun activeTabLocked(): RuntimeTab? {
-        val id = _activeTabId.value ?: return null
-        return tabs.firstOrNull { it.id == id }
-    }
-
-    private fun bindConnectedSocketLocked(tab: RuntimeTab, socket: PtySocket) {
-        tab.socket = socket
-        tab.state = TerminalTabState.Connected
-        tab.reconnectAttempt = 0
-        tab.reconnectJob?.cancel()
-        tab.reconnectJob = null
-        tab.readerJob?.cancel()
-        tab.readerJob = scope.launch {
-            try {
-                socket.readLoop { chunk ->
-                    tab.emulator.process(chunk)
-                    if (_activeTabId.value == tab.id) {
-                        _activeVersion.value = tab.emulator.version
+                else -> when (terminalRecoveryAction(tab.state, tab.pty != null)) {
+                    TerminalRecoveryAction.None -> true
+                    TerminalRecoveryAction.Restart -> {
+                        // Keep the exact old handle even if replacement creation wins the race with DELETE.
+                        tab.pty?.let(::enqueueDeleteLocked)
+                        tab.pty = null
+                        startCreationLocked(tab, removeOnFailure = false, onResult)
+                        null
+                    }
+                    TerminalRecoveryAction.Reconnect -> {
+                        startReconnectLocked(tab, immediate = true, onResult = onResult)
+                        null
                     }
                 }
+            }
+        }
+        result?.let(onResult)
+    }
+
+    private fun startReconnectLocked(tab: RuntimeTab, immediate: Boolean, onResult: ((Boolean) -> Unit)? = null) {
+        val pty = checkNotNull(tab.pty)
+        val generation = ++tab.generation
+        tab.state = TerminalTabState.Reconnecting
+        onResult?.let { tab.waiters += it }
+        val job = scope.launch(start = CoroutineStart.LAZY) { reconnectLoop(tab, generation, pty, immediate) }
+        tab.connectionJob = job
+        publishStateLocked()
+        job.start()
+    }
+
+    private fun bindSocketLocked(
+        tab: RuntimeTab,
+        generation: Long,
+        pty: PtyHandle,
+        socket: Socket,
+    ): List<(Boolean) -> Unit> {
+        val attachment = Attachment(socket)
+        tab.attachment = attachment
+        tab.connectionJob = null
+        tab.removeIfInterrupted = false
+        val callbacks = if (socket.confirmsAttachment) {
+            if (tab.state == TerminalTabState.Starting) tab.state = TerminalTabState.Connecting
+            attachment.confirmationJob = scope.launch {
+                delay(10_000)
+                onSocketClosed(tab, generation, attachment, code = null, onlyIfUnconfirmed = true)
+            }
+            publishStateLocked()
+            emptyList()
+        } else {
+            confirmAttachmentLocked(tab, attachment)
+        }
+        attachment.writerJob = scope.launch {
+            try {
+                for (input in attachment.input) {
+                    if (!synchronized(lock) { isCurrentLocked(tab, generation, attachment) }) return@launch
+                    currentCoroutineContext().ensureActive()
+                    socket.send(input)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(WORKSPACE_TAG, "Failed to write terminal input", e)
+                onSocketClosed(tab, generation, attachment, code = null)
+            }
+        }
+        attachment.readerJob = scope.launch {
+            var code: Int? = null
+            try {
+                code = socket.read(
+                    onCursor = readCursor@{ cursor ->
+                        val ready = synchronized(lock) {
+                            if (!isCurrentLocked(tab, generation, attachment)) return@readCursor
+                            // Replay can be truncated; the server reports its absolute end before live output.
+                            tab.cursor = cursor
+                            confirmAttachmentLocked(tab, attachment)
+                        }
+                        completeConnected(tab, generation, ready)
+                    },
+                    onText = readText@{ chunk ->
+                        val ready = synchronized(lock) {
+                            if (!isCurrentLocked(tab, generation, attachment)) return@readText
+                            val confirmed = confirmAttachmentLocked(tab, attachment)
+                            tab.emulator.process(chunk)
+                            // Both API versions measure JS string.length (UTF-16), not UTF-8 bytes.
+                            tab.cursor += chunk.length
+                            if (_activeTabId.value == tab.id) _activeVersion.value = tab.emulator.version
+                            confirmed
+                        }
+                        completeConnected(tab, generation, ready)
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(WORKSPACE_TAG, "Tab stream closed: ${tab.id}", e)
             } finally {
-                onSocketClosed(tab.id, socket)
+                onSocketClosed(tab, generation, attachment, code)
             }
         }
-        publishTabsLocked()
-        tab.lastSize?.let { size ->
-            tab.pendingSize = size
-            scheduleResizeLocked(tab)
-        }
+        attachment.resizeJob = scope.launch { resizeLoop(tab, generation, pty, attachment) }
+        return callbacks
     }
 
-    private fun onSocketClosed(tabId: String, socket: PtySocket) {
-        var shouldReconnect = false
-        synchronized(lock) {
-            val tab = tabs.firstOrNull { it.id == tabId } ?: return
-            if (tab.socket !== socket) return
-            tab.socket = null
-            tab.state = if (serverAvailable) TerminalTabState.Reconnecting else TerminalTabState.Disconnected
-            tab.readerJob = null
-            tab.resizeJob?.cancel()
-            tab.resizeJob = null
-            tab.pendingSize = tab.lastSize
-            publishTabsLocked()
-            shouldReconnect = serverAvailable && tab.ptyId != null && tab.reconnectJob?.isActive != true
-            if (shouldReconnect) {
-                tab.reconnectJob = scope.launch {
-                    reconnectLoop(tabId = tabId, immediate = false, onFirstResult = null)
-                }
-            }
+    private fun confirmAttachmentLocked(tab: RuntimeTab, attachment: Attachment): List<(Boolean) -> Unit> {
+        if (tab.state == TerminalTabState.Connected) return emptyList()
+        tab.state = TerminalTabState.Connected
+        if (tab.resetOnAttach) {
+            tab.resetOnAttach = false
+            tab.emulator.reset()
         }
-        publishActiveState()
+        attachment.confirmationJob?.cancel()
+        attachment.confirmationJob = null
+        attachment.sizeChanged.trySend(Unit)
+        publishStateLocked()
+        return takeWaitersLocked(tab)
     }
 
-    private suspend fun reconnectLoop(tabId: String, immediate: Boolean, onFirstResult: ((Boolean) -> Unit)?) {
-        var firstAttempt = true
-        while (true) {
-            if (!serverAvailable) {
-                synchronized(lock) {
-                    tabs.firstOrNull { it.id == tabId }?.let { tab ->
-                        tab.reconnectJob = null
-                        if (tab.state == TerminalTabState.Reconnecting) tab.state = TerminalTabState.Disconnected
-                        publishTabsLocked()
-                    }
-                }
-                publishActiveState()
-                return
-            }
-            val snapshot = synchronized(lock) {
-                val tab = tabs.firstOrNull { it.id == tabId } ?: return
-                if (tab.state == TerminalTabState.Connected) {
-                    tab.reconnectJob = null
-                    if (firstAttempt) onFirstResult?.invoke(true)
-                    return
-                }
-                val pty = tab.ptyId
-                if (pty == null) {
-                    tab.reconnectJob = null
-                    if (firstAttempt) onFirstResult?.invoke(false)
-                    return
-                }
-                Triple(pty, tab.directory, tab.reconnectAttempt)
-            }
-
-            val delayMs = if (firstAttempt && immediate) {
-                0L
+    private fun onSocketClosed(
+        tab: RuntimeTab,
+        generation: Long,
+        attachment: Attachment,
+        code: Int?,
+        onlyIfUnconfirmed: Boolean = false,
+    ) {
+        val callbacks = synchronized(lock) {
+            if (!isCurrentLocked(tab, generation, attachment)) return
+            if (onlyIfUnconfirmed && tab.state == TerminalTabState.Connected) return
+            val waiting = takeWaitersLocked(tab)
+            detachLocked(tab)
+            if (code == 4404) {
+                // V2 can upgrade an exited PTY, then reject attachment. Keep its DELETE handle.
+                tab.state = TerminalTabState.Exited
+                publishStateLocked()
             } else {
-                RECONNECT_BACKOFF_MS[snapshot.third.coerceIn(0, RECONNECT_BACKOFF_MS.lastIndex)]
+                startReconnectLocked(tab, immediate = false)
             }
-            if (delayMs > 0) kotlinx.coroutines.delay(delayMs)
+            waiting
+        }
+        complete(callbacks, false)
+    }
 
+    private suspend fun reconnectLoop(tab: RuntimeTab, generation: Long, pty: PtyHandle, immediate: Boolean) {
+        for ((attempt, backoff) in RECONNECT_BACKOFF_MS.withIndex()) {
+            if (attempt != 0 || !immediate) delay(backoff)
+            val cursor = synchronized(lock) {
+                if (!isCurrentLocked(tab, generation)) return
+                tab.cursor
+            }
+            var unbound: Socket? = null
             try {
-                val socket = api.openPtySocket(conn, snapshot.first, cursor = -1, directory = snapshot.second, workspaceId = workspaceId)
-                synchronized(lock) {
-                    val tab = tabs.firstOrNull { it.id == tabId }
-                    if (tab == null || tab.ptyId != snapshot.first) {
-                        scope.launch { socket.close() }
-                        return@synchronized
-                    }
-                    bindConnectedSocketLocked(tab, socket)
+                val socket = transport.connect(pty, cursor)
+                unbound = socket
+                currentCoroutineContext().ensureActive()
+                val callbacks = synchronized(lock) {
+                    if (!isCurrentLocked(tab, generation)) return
+                    unbound = null
+                    bindSocketLocked(tab, generation, pty, socket)
                 }
-                publishActiveState()
-                if (firstAttempt) onFirstResult?.invoke(true)
+                completeConnected(tab, generation, callbacks)
                 return
+            } catch (e: CancellationException) {
+                val callbacks = synchronized(lock) {
+                    if (!isCurrentLocked(tab, generation)) return
+                    tab.state = TerminalTabState.Disconnected
+                    finishConnectionLocked(tab)
+                }
+                complete(callbacks, false)
+                throw e
             } catch (e: Exception) {
-                if (isMissingPtyFailure(e)) {
-                    Log.w(WORKSPACE_TAG, "PTY no longer exists for tab $tabId")
+                val missing = isMissingPtyFailure(e)
+                val last = attempt == RECONNECT_BACKOFF_MS.lastIndex
+                val callbacks = synchronized(lock) {
+                    if (!isCurrentLocked(tab, generation)) return
+                    when {
+                        missing -> {
+                            tab.pty = null
+                            tab.state = TerminalTabState.Exited
+                            finishConnectionLocked(tab)
+                        }
+                        last -> {
+                            tab.state = TerminalTabState.Disconnected
+                            finishConnectionLocked(tab)
+                        }
+                        else -> takeWaitersLocked(tab)
+                    }
+                }
+                Log.w(WORKSPACE_TAG, "Unable to reconnect terminal ${tab.id}", e)
+                complete(callbacks, false)
+                if (missing || last) return
+            } finally {
+                unbound?.let { withContext(NonCancellable) { closeSocket(it) } }
+            }
+        }
+    }
+
+    private fun detachLocked(tab: RuntimeTab) {
+        tab.generation++
+        val attachment = tab.attachment
+        tab.attachment = null
+        tab.connectionJob?.cancel()
+        tab.connectionJob = null
+        if (attachment == null) return
+        attachment.input.cancel()
+        attachment.sizeChanged.cancel()
+        attachment.confirmationJob?.cancel()
+        attachment.readerJob?.cancel()
+        attachment.writerJob?.cancel()
+        attachment.resizeJob?.cancel()
+        val closing = scope.launch { closeSocket(attachment.socket) }
+        closingSockets += closing
+        closing.invokeOnCompletion { synchronized(lock) { closingSockets -= closing } }
+    }
+
+    private suspend fun closeSocket(socket: Socket) {
+        try {
+            withTimeoutOrNull(2_000) { socket.close() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(WORKSPACE_TAG, "Unable to detach terminal transport", e)
+        }
+    }
+
+    private fun enqueueDeleteLocked(pty: PtyHandle) {
+        if (disposed) return
+        val pending = pendingDeletes.getOrPut(pty, ::PendingDelete)
+        if (serverAvailable) scheduleDeleteLocked(pty, pending)
+    }
+
+    private fun scheduleDeleteLocked(pty: PtyHandle, pending: PendingDelete) {
+        if (pending.job != null) return
+        val deleteJob = scope.launch(start = CoroutineStart.LAZY) {
+            val job = currentCoroutineContext()[Job]
+            var failure = 0
+            try {
+                while (synchronized(lock) { serverAvailable && pending.job === job }) {
+                    currentCoroutineContext().ensureActive()
+                    val acknowledged = try {
+                        transport.delete(pty)
+                        true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(WORKSPACE_TAG, "Unable to remove terminal", e)
+                        false
+                    }
                     synchronized(lock) {
-                        val tab = tabs.firstOrNull { it.id == tabId } ?: return
-                        tab.ptyId = null
-                        tab.state = TerminalTabState.Exited
-                        tab.reconnectJob = null
-                        publishTabsLocked()
+                        if (!serverAvailable || pending.job !== job) return@launch
+                        if (acknowledged) {
+                            pendingDeletes.remove(pty)
+                            return@launch
+                        }
                     }
-                    publishActiveState()
-                    if (firstAttempt) onFirstResult?.invoke(false)
-                    return
+                    delay(RECONNECT_BACKOFF_MS[failure])
+                    failure = (failure + 1).coerceAtMost(RECONNECT_BACKOFF_MS.lastIndex)
                 }
-                Log.w(WORKSPACE_TAG, "Reconnect failed for tab $tabId", e)
-                synchronized(lock) {
-                    val tab = tabs.firstOrNull { it.id == tabId } ?: return
-                    tab.reconnectAttempt += 1
-                    if (tab.reconnectAttempt >= RECONNECT_BACKOFF_MS.size) {
-                        tab.state = TerminalTabState.Disconnected
-                        tab.reconnectJob = null
-                    }
-                    publishTabsLocked()
-                }
-                if (firstAttempt) onFirstResult?.invoke(false)
-                firstAttempt = false
-                val stopped = synchronized(lock) {
-                    tabs.firstOrNull { it.id == tabId }?.state == TerminalTabState.Disconnected
-                }
-                if (stopped) return
+            } finally {
+                synchronized(lock) { if (pending.job === job) pending.job = null }
+            }
+        }
+        pending.job = deleteJob
+        deleteJob.start()
+    }
+
+    private fun stopDeletesLocked() {
+        pendingDeletes.values.forEach { pending ->
+            val job = pending.job
+            pending.job = null
+            job?.cancel()
+        }
+    }
+
+    private fun isCurrentLocked(tab: RuntimeTab, generation: Long, attachment: Attachment? = null): Boolean =
+        serverAvailable && tab.generation == generation && tab in tabs &&
+            (attachment == null || tab.attachment === attachment)
+
+    private fun isConnectingLocked(tab: RuntimeTab): Boolean =
+        tab.connectionJob != null || (tab.attachment != null && tab.state != TerminalTabState.Connected)
+
+    private fun takeWaitersLocked(tab: RuntimeTab): List<(Boolean) -> Unit> =
+        tab.waiters.toList().also { tab.waiters.clear() }
+
+    private fun finishConnectionLocked(tab: RuntimeTab): List<(Boolean) -> Unit> {
+        tab.connectionJob = null
+        tab.removeIfInterrupted = false
+        publishStateLocked()
+        return takeWaitersLocked(tab)
+    }
+
+    private fun complete(callbacks: List<(Boolean) -> Unit>, success: Boolean) {
+        deliver(callbacks) { success }
+    }
+
+    private fun completeConnected(tab: RuntimeTab, generation: Long, callbacks: List<(Boolean) -> Unit>) {
+        // A close/offline transition may happen after binding and before callback dispatch.
+        deliver(callbacks) { synchronized(lock) { isCurrentLocked(tab, generation) } }
+    }
+
+    private fun deliver(callbacks: List<(Boolean) -> Unit>, success: () -> Boolean) {
+        for (callback in callbacks) {
+            try {
+                callback(success())
+            } catch (e: Exception) {
+                Log.e(WORKSPACE_TAG, "Terminal result callback failed", e)
             }
         }
     }
 
-    private fun publishTabsLocked() {
-        _tabList.value = tabs.map { TerminalTabUi(it.id, it.title, it.state, it.ptyId != null) }
-    }
+    private fun activeTabLocked(): RuntimeTab? = tabs.firstOrNull { it.id == _activeTabId.value }
 
-    private fun publishActiveState() {
-        val active = synchronized(lock) {
-            activeTabLocked()?.let {
-                Triple(it.state == TerminalTabState.Connected, it.emulator.version, it.fontSizeSp)
-            }
-        }
-        if (active == null) {
-            _activeConnected.value = false
-            _activeVersion.value = 0L
-            _activeFontSizeSp.value = defaultFontSizeSp
-            return
-        }
-        _activeConnected.value = active.first
-        _activeVersion.value = active.second
-        _activeFontSizeSp.value = active.third
+    private fun publishStateLocked() {
+        val active = activeTabLocked()
+        _activeConnected.value = active?.state == TerminalTabState.Connected
+        _activeVersion.value = active?.emulator?.version ?: 0L
+        _activeFontSizeSp.value = active?.fontSizeSp ?: defaultFontSizeSp
+        _tabList.value = tabs.map { TerminalTabUi(it.id, it.title, it.state, it.pty != null) }
     }
 }
 
-internal object ServerTerminalRegistry {
+internal class TerminalWorkspaceRegistry<Workspace : Any>(
+    private val setAvailable: (Workspace, Boolean) -> Unit,
+    private val detach: (Workspace) -> Unit,
+) {
+    private data class ProfileKey(
+        val serverId: String,
+        val revision: ServerProfileRevision?,
+        val connection: ServerConnection,
+    )
+
+    private class Profile<Workspace> {
+        val workspaces = mutableMapOf<String?, Workspace>()
+        var job: Job? = null
+        var available = false
+    }
+
     private val lock = Any()
-    private data class ScopeKey(val serverId: String, val workspaceId: String?, val conn: ServerConnection)
-    private val byScope = mutableMapOf<ScopeKey, ServerTerminalWorkspace>()
-    private val availability = mutableMapOf<String, Boolean>()
+    private val profiles = mutableMapOf<ProfileKey, Profile<Workspace>>()
+    // Revisions never become current again. Keep only credential-free markers so late callers
+    // cannot recreate a usable old scope or let a stale service start make it available.
+    private val retired = mutableSetOf<ServerProfileRevision>()
 
-    fun workspaceFor(serverId: String, api: OpenCodeApi, conn: ServerConnection, workspaceId: String? = null): ServerTerminalWorkspace {
-        synchronized(lock) {
-            val key = ScopeKey(serverId, workspaceId, conn)
-            return byScope.getOrPut(key) {
-                ServerTerminalWorkspace(api, conn, workspaceId).also { it.setServerAvailable(availability[serverId] == true) }
-            }
+    fun workspaceFor(
+        server: ServerConfig,
+        workspaceId: String?,
+        create: (ServerConnection) -> Workspace,
+    ): Workspace = synchronized(lock) {
+        val key = server.profileKey()
+        if (key.isRetired()) return@synchronized create(key.connection).also(detach)
+        val profile = profiles.getOrPut(key) { Profile() }
+        profile.workspaces.getOrPut(workspaceId) {
+            create(key.connection).also { setAvailable(it, profile.available) }
         }
     }
 
-    fun setServerAvailable(serverId: String, available: Boolean) {
-        val workspaces = synchronized(lock) {
-            availability[serverId] = available
-            byScope.filterKeys { it.serverId == serverId }.values.toList()
-        }
-        workspaces.forEach { it.setServerAvailable(available) }
+    fun connectionStarted(server: ServerConfig, job: Job) = synchronized(lock) {
+        val key = server.profileKey()
+        if (job.isCancelled || key.isRetired()) return@synchronized
+        val profile = profiles.getOrPut(key) { Profile() }
+        if (profile.job === job) return@synchronized
+        profile.job = job
+        profile.publishAvailable(false)
     }
 
-    fun clearForServer(serverId: String) {
-        val workspaces = synchronized(lock) {
-            val removed = byScope.filterKeys { it.serverId == serverId }
-            removed.keys.forEach(byScope::remove)
-            availability.remove(serverId)
-            removed.values.toList()
-        }
-        workspaces.forEach { it.disposeTransport() }
+    fun setServerAvailable(server: ServerConfig, job: Job, available: Boolean) = synchronized(lock) {
+        val profile = profiles[server.profileKey()] ?: return@synchronized
+        if (profile.job === job && job.isActive) profile.publishAvailable(available)
     }
+
+    fun connectionStopped(server: ServerConfig, job: Job) = synchronized(lock) {
+        val key = server.profileKey()
+        val profile = profiles[key] ?: return@synchronized
+        if (profile.job !== job) return@synchronized
+        profile.job = null
+        profile.publishAvailable(false)
+        if (profile.workspaces.isEmpty()) profiles.remove(key)
+    }
+
+    fun retireChangedProfiles(previous: Collection<ServerConfig>, current: Collection<ServerConfig>) {
+        val byId = current.groupBy(ServerConfig::id)
+        for (server in previous) {
+            val latest = byId[server.id]?.singleOrNull()
+            if (latest?.profileKey() != server.profileKey()) retireProfile(server)
+        }
+    }
+
+    fun retireProfile(server: ServerConfig) = synchronized(lock) {
+        val key = server.profileKey()
+        val revision = key.revision
+        if (revision != null) {
+            retired.add(revision)
+            // A saved revision represents exactly one connection. Do not leave any alternate
+            // transport scopes for that revision attached if a caller supplied a wrong connection.
+            removeMatchingProfiles { it.revision == revision }
+        } else {
+            removeMatchingProfiles { it == key }
+        }
+    }
+
+    fun clearForServer(serverId: String) = synchronized(lock) {
+        removeMatchingProfiles { it.serverId == serverId }
+    }
+
+    private fun removeMatchingProfiles(matches: (ProfileKey) -> Boolean) {
+        val removed = profiles.keys.filter(matches)
+        removed.forEach { key -> profiles.remove(key)?.workspaces?.values?.forEach(detach) }
+    }
+
+    private fun Profile<Workspace>.publishAvailable(value: Boolean) {
+        if (available == value) return
+        available = value
+        workspaces.values.toList().forEach { setAvailable(it, value) }
+    }
+
+    private fun ServerConfig.profileKey() = ProfileKey(
+        id, savedProfileRevision(), ServerConnection.from(url, username, password),
+    )
+
+    private fun ProfileKey.isRetired(): Boolean = revision != null && revision in retired
+}
+
+internal object ServerTerminalRegistry {
+    private val registry = TerminalWorkspaceRegistry(
+        ServerTerminalWorkspace::setServerAvailable, ServerTerminalWorkspace::disposeTransport,
+    )
+
+    fun workspaceFor(server: ServerConfig, api: OpenCodeApi, workspaceId: String? = null): ServerTerminalWorkspace {
+        return registry.workspaceFor(server, workspaceId) { ServerTerminalWorkspace(api, it, workspaceId) }
+    }
+
+    fun connectionStarted(server: ServerConfig, job: Job) = registry.connectionStarted(server, job)
+
+    fun setServerAvailable(server: ServerConfig, job: Job, available: Boolean) =
+        registry.setServerAvailable(server, job, available)
+
+    fun connectionStopped(server: ServerConfig, job: Job) = registry.connectionStopped(server, job)
+
+    fun retireChangedProfiles(previous: Collection<ServerConfig>, current: Collection<ServerConfig>) =
+        registry.retireChangedProfiles(previous, current)
+
+    fun retireProfile(server: ServerConfig) = registry.retireProfile(server)
+
+    fun clearForServer(serverId: String) = registry.clearForServer(serverId)
 }
