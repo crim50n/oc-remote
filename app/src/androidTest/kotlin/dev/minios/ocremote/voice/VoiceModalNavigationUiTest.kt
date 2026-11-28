@@ -169,16 +169,18 @@ class VoiceModalNavigationUiTest {
             // The page borrows the idle configuration without replacing its presentation.
             compose.onNodeWithTag("openSettings").performClick()
             awaitIdleSettings(call)
+            assertSettingsPage(showTopBar = true)
             compose.onNodeWithTag("voiceCompactCallPanel").assertDoesNotExist()
             compose.onNodeWithText(compose.activity.getString(R.string.voice_setup_done))
                 .assertIsEnabled().performClick()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
             compose.onNodeWithTag("voiceInAppOverlay").assertIsDisplayed()
+            val disposalsAfterSettings = assertReturnedFromSettings("home")
             compose.runOnIdle { assertEquals(retainedId, call.registry.idlePresentation.value?.id) }
 
             compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
             awaitIdleSettings(call, requireStartReady = true)
-            assertModalOver("home")
+            assertModalOver("home", disposalsAfterSettings)
             compose.onNodeWithTag("voiceCompactMute").assertIsOn()
             compose.onNodeWithTag("voiceCompactSpeaker").assertIsOn()
             compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
@@ -276,9 +278,9 @@ class VoiceModalNavigationUiTest {
                 .assertIsEnabled().performClick()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
             call.assertRetained()
-            compose.runOnIdle { underlyingDisposals = 0 }
+            val disposalsAfterSettings = assertReturnedFromSettings("session")
             compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
-            assertModalOver("session")
+            assertModalOver("session", disposalsAfterSettings)
             compose.onNodeWithTag("voiceTextInput").assertTextContains("Retained draft")
             // Dialog has its own dispatcher. The Activity's dispatcher would bypass the
             // focused dialog and can finish this one-destination test Activity instead.
@@ -289,10 +291,10 @@ class VoiceModalNavigationUiTest {
             call.assertRetained()
             // Same entry route used by notification resume, including its frozen launch.
             compose.runOnUiThread { nav.navigate(voiceRouteForRequest(call.runtime.state.value)) { launchSingleTop = true } }
-            assertModalOver("session")
+            assertModalOver("session", disposalsAfterSettings)
             compose.onNodeWithTag("voiceTextInput").assertTextContains("Retained draft")
             compose.runOnIdle {
-                assertEquals(0, underlyingDisposals)
+                assertEquals(disposalsAfterSettings, underlyingDisposals)
                 assertTrue(call.attachments.size >= 3)
                 assertTrue(call.attachments.all { it.controller === call.controller })
             }
@@ -585,12 +587,27 @@ class VoiceModalNavigationUiTest {
         }
     }
 
-    private fun assertModalOver(base: String) {
+    private fun assertReturnedFromSettings(base: String): Int {
+        compose.onNodeWithTag("voiceSettingsPage").assertDoesNotExist()
+        compose.onNodeWithTag(base).assertIsDisplayed()
+        return compose.runOnIdle {
+            assertEquals(base, nav.currentDestination?.route)
+            // The settings page replaces the base composition once. A subsequent
+            // FloatingWindow must stay over the new composition without disposing it.
+            assertEquals(1, underlyingDisposals)
+            underlyingDisposals
+        }
+    }
+
+    private fun assertModalOver(base: String, expectedBaseDisposals: Int = 0) {
         compose.onNode(isDialog()).assertExists()
         compose.onNodeWithTag(base).assertIsDisplayed()
         compose.onNodeWithTag("voiceModalPanel").assertIsDisplayed()
         compose.onNodeWithTag("voiceOrbGestureSurface").assertDoesNotExist()
-        compose.runOnIdle { assertTrue(nav.currentDestination is FloatingWindow); assertEquals(0, underlyingDisposals) }
+        compose.runOnIdle {
+            assertTrue(nav.currentDestination is FloatingWindow)
+            assertEquals("The call modal must not dispose its underlying page", expectedBaseDisposals, underlyingDisposals)
+        }
         val panel = compose.onNodeWithTag("voiceModalPanel").getUnclippedBoundsInRoot()
         val page = compose.onNodeWithTag(base).getUnclippedBoundsInRoot()
         assertTrue("The session must remain visible around the card", panel.bottom - panel.top < (page.bottom - page.top) * 0.96f)

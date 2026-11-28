@@ -99,7 +99,7 @@ class VoiceOptionsSetupUiTest {
         compose.runOnIdle { current.value = setup(runBlocking { preferences.read().options }); visible.value = true }
         compose.onNodeWithTag("voiceOutputVoiceField").performScrollTo().assert(hasText("Willow")).performClick()
         choice("Willow").assertIsSelected()
-        compose.onNodeWithText(compose.activity.getString(R.string.close)).performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.close)).performClick()
         compose.onNodeWithTag("voiceAutoStandbySwitch").performScrollTo().assertIsOff()
         compose.onNodeWithText(compose.activity.getString(R.string.voice_auto_standby_description, 30)).assertIsDisplayed()
     }

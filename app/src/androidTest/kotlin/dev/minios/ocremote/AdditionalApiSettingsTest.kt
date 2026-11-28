@@ -139,7 +139,7 @@ class AdditionalApiSettingsTest {
             compose.waitUntil(10_000) { fixture.search.state.value.response != null }
             compose.onNodeWithText("Retained fixture result").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(query).performScrollTo().assertExists()
-            text(R.string.close).assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription(context.getString(R.string.close)).assertIsDisplayed().performClick()
             assertExtrasAbsent()
             compose.runOnIdle { fixture.search.controller.open() }
             assertFalse(fixture.search.state.value.visible)

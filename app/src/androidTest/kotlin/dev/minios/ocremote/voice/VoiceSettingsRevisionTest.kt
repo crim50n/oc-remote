@@ -168,9 +168,16 @@ class VoiceSettingsRevisionTest {
         assertTrue("Model status should wrap at large font scale", layout.single().lineCount > 1)
         assertFalse("Wrapped model status must not be clipped", layout.single().hasVisualOverflow)
         assertTrue(description.getUnclippedBoundsInRoot().bottom < row.getUnclippedBoundsInRoot().bottom)
-        compose.onNodeWithText(text(R.string.close)).assertIsDisplayed()
+        val closeLabel = text(R.string.close)
+        val close = compose.onNode(hasContentDescription(closeLabel) and
+            hasAnyAncestor(hasTestTag("voiceSettingsDialog")))
+        close.assertIsDisplayed().assert(hasAnyAncestor(hasTestTag("voiceSettingsDialogActions")))
+        assertTrue("The accessible Close stays below the scrolling list",
+            close.getUnclippedBoundsInRoot().top >= choices.getUnclippedBoundsInRoot().bottom)
+        compose.onNodeWithText(closeLabel).assertDoesNotExist()
         capture("settings-model-dialog.png")
         row.performClick()
+        compose.onNodeWithTag("voiceSettingsDialog").assertDoesNotExist()
         compose.runOnIdle { assertEquals(candidate, chosen) }
     }
 

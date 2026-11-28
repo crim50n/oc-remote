@@ -2,7 +2,6 @@ package dev.minios.ocremote.ui.screens.server
 
 import android.content.ClipboardManager
 import android.graphics.Bitmap
-import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -12,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.ClientMcpState
@@ -377,6 +377,7 @@ class ServerSettingsPresentationTest {
             skills = listOf(skill) + List(30) { ServerSkill("Skill $it", "Fixture") },
         ))
         var activations = 0
+        var returnsToList = 0
         render {
             CompositionLocalProvider(LocalSettingsDesktopLayout provides desktop) {
                 if (state.value.visible) ServerExtensionsOverlay(
@@ -385,7 +386,10 @@ class ServerSettingsPresentationTest {
                         onRefresh = {},
                         onDirectory = { error("Chat cannot change the session's directory") },
                         onCatalog = {},
-                        onSelect = { state.value = state.value.copy(selectedSkill = it) },
+                        onSelect = { selected ->
+                            if (selected == null) returnsToList++
+                            state.value = state.value.copy(selectedSkill = selected)
+                        },
                         onActivate = { activations++; state.value = state.value.copy(working = true) },
                         onCheckUpdates = {},
                         onUpdate = {},
@@ -404,19 +408,27 @@ class ServerSettingsPresentationTest {
         assertEquals(closeBounds, close.assertIsDisplayed().getUnclippedBoundsInRoot())
         list.performScrollToIndex(0)
         text(skill.name).performClick()
-        description(R.string.back).assertIsEnabled()
+        val back = description(R.string.back).assertIsEnabled()
         node(R.string.skills_activate).performClick()
-        description(R.string.back).assertIsNotEnabled()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        back.assertIsNotEnabled()
+        pressBack()
         text(skill.content).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, activations)
+            assertEquals(0, returnsToList)
             state.value = state.value.copy(working = false)
         }
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        text(skill.name).assertIsDisplayed()
+        // runOnIdle changes the fixture, but the dialog can still have its old guarded callback.
+        back.assertIsEnabled()
+        pressBack()
+        compose.onNode(hasText(skill.name) and hasClickAction()).assertIsDisplayed()
         text(skill.content).assertDoesNotExist()
-        description(R.string.back).assertDoesNotExist()
+        back.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, returnsToList) }
+        text(skill.name).performClick()
+        back.assertIsEnabled().performClick()
+        text(skill.content).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, returnsToList) }
         close.performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
     }
