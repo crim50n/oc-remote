@@ -8,17 +8,11 @@ import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.domain.model.*
 import io.ktor.client.*
 import io.ktor.client.call.*
-import io.ktor.client.plugins.websocket.ClientWebSocketSession
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.HttpMethod
 import io.ktor.http.*
-import io.ktor.websocket.CloseReason
-import io.ktor.websocket.close
-import io.ktor.websocket.Frame
-import io.ktor.websocket.readText
-import io.ktor.websocket.send
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -771,31 +765,53 @@ class OpenCodeApi @Inject constructor(
         return null
     }
 
-    /** Legacy servers remove exited PTYs; V2 retains them until explicit removal. */
-    suspend fun getPty(conn: ServerConnection, ptyId: String, directory: String): PtyInfo? {
+    /** Legacy servers may remove exited PTYs; V2 retains them until explicit removal. */
+    suspend fun getPty(
+        conn: ServerConnection,
+        ptyId: String,
+        directory: String?,
+        workspaceId: String? = null,
+    ): PtyInfo? {
+        val modern = isV2(conn)
         return try {
-            if (isV2(conn)) return v2.getPty(conn, ptyId, directory)
-            val response = httpClient.get("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
-                conn.authHeader?.let { header("Authorization", it) }
-                directoryHeader(directory)
-                parameter("directory", directory)
+            if (modern) {
+                require(workspaceId == null)
+                v2.getPty(conn, ptyId, directory)
+            } else {
+                httpClient.prepareGet("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
+                    conn.authHeader?.let { header("Authorization", it) }
+                    directoryHeader(directory)
+                    directory?.let { parameter("directory", it) }
+                    workspaceId?.let { parameter("workspace", it) }
+                }.execute { response ->
+                    requireOpenCodeResponse(response, json)
+                    json.decodeFromString<PtyInfo>(response.bodyAsText()).also { check(it.id == ptyId) }
+                }
             }
-            requireOpenCodeResponse(response, json)
-            json.decodeFromString<PtyInfo>(response.bodyAsText()).also { check(it.id == ptyId) }
         } catch (error: OpenCodeHttpException) {
             if (error.statusCode == 404) null else throw error
         }
     }
 
+    /** False means the scoped PTY was already absent; other failures are not successful removal. */
     suspend fun removePty(conn: ServerConnection, ptyId: String, directory: String? = null, workspaceId: String? = null): Boolean {
-        if (isV2(conn)) { require(workspaceId == null); v2.request(conn, "/api/pty/${ptyId.encodeURLPathPart()}", HttpMethod.Delete, directory = directory); return true }
-        val response = httpClient.delete("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
-            conn.authHeader?.let { header("Authorization", it) }
-            directoryHeader(directory)
-            directory?.let { parameter("directory", it) }
-            workspaceId?.let { parameter("workspace", it) }
+        val modern = isV2(conn)
+        return try {
+            if (modern) {
+                require(workspaceId == null)
+                v2.removePty(conn, ptyId, directory)
+            } else {
+                httpClient.prepareDelete("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
+                    conn.authHeader?.let { header("Authorization", it) }
+                    directoryHeader(directory)
+                    directory?.let { parameter("directory", it) }
+                    workspaceId?.let { parameter("workspace", it) }
+                }.execute { response -> requireOpenCodeResponse(response, json) }
+            }
+            true
+        } catch (error: OpenCodeHttpException) {
+            if (error.statusCode == 404) false else throw error
         }
-        return response.status.isSuccess()
     }
 
     suspend fun updatePtySize(
@@ -828,7 +844,15 @@ class OpenCodeApi @Inject constructor(
     suspend fun openPtySocket(
         conn: ServerConnection,
         ptyId: String,
-        cursor: Int = -1,
+        cursor: Int,
+        directory: String? = null,
+        workspaceId: String? = null,
+    ): PtySocket = openPtySocket(conn, ptyId, cursor.toLong(), directory, workspaceId)
+
+    suspend fun openPtySocket(
+        conn: ServerConnection,
+        ptyId: String,
+        cursor: Long? = -1L,
         directory: String? = null,
         workspaceId: String? = null,
     ): PtySocket {
@@ -843,7 +867,7 @@ class OpenCodeApi @Inject constructor(
             httpClient.webSocketSession {
                 method = HttpMethod.Get
                 url("$wsBase/pty/${ptyId.encodeURLPathPart()}/connect")
-                parameter("cursor", cursor)
+                cursor?.let { parameter("cursor", it) }
                 if (ticket != null) parameter("ticket", ticket) else conn.authHeader?.let { header("Authorization", it) }
                 directoryHeader(directory)
                 directory?.let { parameter("directory", it) }
@@ -854,7 +878,7 @@ class OpenCodeApi @Inject constructor(
             verifyLegacyPtyExists(httpClient, conn, ptyId, directory, workspaceId)
             throw java.io.IOException("PTY connection failed: ${e.javaClass.simpleName}")
         }
-        return PtySocket(session)
+        return PtySocket(session, json)
     }
 
     // ============ Messages ============
@@ -1341,38 +1365,6 @@ class OpenCodeApi @Inject constructor(
     suspend fun listDirectory(
         conn: ServerConnection, path: String = "", directory: String? = null, workspaceId: String? = null,
     ): List<FileNode> = workspaceFiles.list(conn, path, directory, workspaceId)
-}
-
-class PtySocket(
-    private val session: ClientWebSocketSession
-) {
-    suspend fun send(input: String) {
-        try { session.send(input) }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { throw java.io.IOException("PTY input failed: ${e.javaClass.simpleName}") }
-    }
-
-    suspend fun close() {
-        try { session.close(CloseReason(CloseReason.Codes.NORMAL, "closed")) }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { throw java.io.IOException("PTY disconnect failed: ${e.javaClass.simpleName}") }
-    }
-
-    suspend fun readLoop(onText: suspend (String) -> Unit) {
-        try { for (frame in session.incoming) {
-            when (frame) {
-                is Frame.Text -> onText(frame.readText())
-                is Frame.Binary -> {
-                    val data = frame.data
-                    // Server sends cursor metadata as 0x00 + JSON. Skip it.
-                    if (data.isNotEmpty() && data[0].toInt() == 0) continue
-                    onText(data.toString(Charsets.UTF_8))
-                }
-                else -> { /* ignore */ }
-            }
-        } } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { throw java.io.IOException("PTY stream failed: ${e.javaClass.simpleName}") }
-    }
 }
 
 // ============ Request/Response DTOs ============

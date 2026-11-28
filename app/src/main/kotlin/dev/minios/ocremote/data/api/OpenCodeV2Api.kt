@@ -1018,9 +1018,12 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
             args?.let { put("args", JsonArray(it.map(::JsonPrimitive))) }
         }, directory).data())
 
-    suspend fun getPty(conn: ServerConnection, ptyId: String, directory: String): PtyInfo =
+    suspend fun getPty(conn: ServerConnection, ptyId: String, directory: String?): PtyInfo =
         json.decodeFromJsonElement<PtyInfo>(payload(conn, "/api/pty/${id(ptyId)}", directory = directory).data())
             .also { check(it.id == ptyId) }
+
+    suspend fun removePty(conn: ServerConnection, ptyId: String, directory: String?) =
+        request(conn, "/api/pty/${id(ptyId)}", HttpMethod.Delete, directory = directory)
 
     suspend fun persistentTerminals(conn: ServerConnection, sessionId: String): List<dev.minios.ocremote.domain.model.PersistentTerminal> {
         val result = try { payload(conn, "/api/experimental/session/${id(sessionId)}/terminal").data() }
@@ -1101,7 +1104,7 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         return true
     }
 
-    suspend fun ptySocket(conn: ServerConnection, ptyId: String, cursor: Int, directory: String?): PtySocket {
+    suspend fun ptySocket(conn: ServerConnection, ptyId: String, cursor: Long?, directory: String?): PtySocket {
         val token = payload(conn, "/api/pty/${id(ptyId)}/connect-token", HttpMethod.Post,
             directory = directory, headers = mapOf("x-opencode-ticket" to "1")).data().jsonObject.str("ticket")
         require(token.isNotBlank()) { "OpenCode did not issue a PTY connection ticket" }
@@ -1110,7 +1113,8 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
             client.webSocketSession {
                 url("$wsBase/api/pty/${id(ptyId)}/connect")
                 conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
-                parameter("cursor", cursor); parameter("ticket", token)
+                cursor?.let { parameter("cursor", it) }
+                parameter("ticket", token)
                 directoryHeader(directory)
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -1118,7 +1122,7 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
             request(conn, "/api/pty/${id(ptyId)}", directory = directory)
             throw java.io.IOException("PTY connection failed: ${e.javaClass.simpleName}")
         }
-        return PtySocket(socket)
+        return PtySocket(socket, json)
     }
 }
 
