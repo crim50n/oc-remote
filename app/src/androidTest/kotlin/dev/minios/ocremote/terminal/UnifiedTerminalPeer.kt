@@ -42,9 +42,10 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
     private val persistent = linkedMapOf<String, String>()
     private val titles = ConcurrentHashMap<String, String>()
     private val sequence = AtomicInteger()
+    private val ticketSequence = AtomicInteger()
     @Volatile private var closed = false
     @Volatile var listStatus = 200
-    @Volatile var occupied = false
+    @Volatile var occupiedTerminalId: String? = null
     @Volatile var truncatedReplay = false
     @Volatile var snapshotTail = 0L
     @Volatile var replayOutput = ""
@@ -127,7 +128,8 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
         }
         if (path.endsWith("/connect-token")) {
             check(r.method == "POST")
-            return 200 to if (v1) """{"ticket":"fixture-ticket"}""" else envelope("""{"ticket":"fixture-ticket"}""")
+            val token = """{"ticket":"fixture-ticket-${ticketSequence.incrementAndGet()}"}"""
+            return 200 to if (v1) token else envelope(token)
         }
         if (path == ordinary && r.method == "POST") {
             val id = "ordinary-${sequence.incrementAndGet()}"
@@ -209,9 +211,15 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
                 out.write(bytes); out.flush()
             }
         }
-        if (isPersistent) {
+        val rejectController = isPersistent && id == occupiedTerminalId &&
+            params["role"] == "controller" && params["takeover"] != "true"
+        if (rejectController) {
+            hold(attachedGate)
+            // The daemon rejects a competing controller before "attached"; it never silently downgrades it.
+            frame(8, byteArrayOf((4404 ushr 8).toByte(), 4404.toByte()) + "fixture peer close text".toByteArray())
+        } else if (isPersistent) {
             val session = synchronized(persistent) { persistent.getValue(id) }
-            val grantedRole = if (occupied && params["takeover"] != "true") "observer" else params["role"]
+            val grantedRole = params["role"]
             val requested = params.getValue("cursor").toLong()
             check(requested == snapshotTail) { "Replay must start at the checkpoint's output tail" }
             val replay = replayOutput.toByteArray()
@@ -255,7 +263,7 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
                 val bytes = exact(input, n)
                 if (mask != null) bytes.indices.forEach { bytes[it] = (bytes[it].toInt() xor mask[it % 4].toInt()).toByte() }
                 when (first and 15) {
-                    8 -> { frame(8, bytes); break }
+                    8 -> { if (!rejectController) frame(8, bytes); break }
                     9 -> frame(10, bytes)
                     1, 2 -> inputs += Input(id, isPersistent, bytes)
                 }

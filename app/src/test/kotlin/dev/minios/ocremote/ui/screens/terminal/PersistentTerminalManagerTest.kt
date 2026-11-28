@@ -210,6 +210,35 @@ class PersistentTerminalManagerTest {
         assertFalse(controlling.copy(terminals = listOf(terminal("one").copy(status = "exited"))).inputEnabled)
     }
 
+    @Test fun existingTerminalThatExitedBeforeSnapshotRemainsHistoricalWithoutAnUpgrade() = runBlocking {
+        ServerProtocolRegistry.clear()
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val snapshotPath = "/api/experimental/persistent-pty/old/snapshot"
+        val snapshotInfo = wire("old").replace("\"running\"", "\"exited\"")
+        val engine = FixtureEngine { request -> when (request.url.encodedPath) {
+            "/api/info" -> FixtureResponse("""{"version":"2.2.5","capabilities":{"persistentPty":true}}""")
+            "/api/experimental/session/s/terminal" -> FixtureResponse("""{"data":[${wire("old")}]}""")
+            snapshotPath -> FixtureResponse("""{"data":{"info":$snapshotInfo,"text":"old","checkpoint":"b2xk","cursor":{"x":3,"y":0}}}""")
+            else -> error("Unexpected historical terminal request")
+        } }
+        fixtureClient(engine, json).use { client ->
+            try {
+                val manager = PersistentTerminalManager(scope, api(client), conn, { true }, emptyFlow(), "server")
+                manager.setForeground(true)
+                manager.open(session)
+                val state = withTimeout(5_000) {
+                    manager.state.first { !it.connectionBusy && it.snapshot?.info?.status == "exited" }
+                }
+                assertEquals("old", state.selectedId)
+                assertEquals("exited", state.selected?.status)
+                assertFalse(state.attached)
+                assertFalse(state.inputEnabled)
+                assertEquals(1, engine.requests.count { it.url.encodedPath == snapshotPath })
+                assertTrue(engine.requests.all { it.method == HttpMethod.Get })
+            } finally { scope.cancel(); ServerProtocolRegistry.clear() }
+        }
+    }
+
     @Test fun movedSessionUsesCurrentDirectoryAndRevisionGuardsRejectRetiredMutations() = runBlocking {
         ServerProtocolRegistry.clear()
         val scope = CoroutineScope(coroutineContext + SupervisorJob())

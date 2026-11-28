@@ -383,8 +383,46 @@ class UnifiedTerminalIntegrationTest {
         } finally { compose.runOnIdle { visible.value = false }; f.close() }
     }
 
+    @Test fun preAttachedControllerCloseOnExistingTerminalRetriesAsObserverWithoutPtyMutation() {
+        val tail = 4_294_967_331L
+        val peer = UnifiedTerminalPeer().apply {
+            seed("existing")
+            occupiedTerminalId = "existing"
+            snapshotTail = tail
+            replayOutput = "existing terminal replay\r\n"
+        }
+        val f = Fixture(peer)
+        val visible = mutableStateOf(true)
+        try {
+            show(f, visible, foregroundBeforeOpen = true)
+            await { f.vm.persistentTerminals.state.value.viewerConnected }
+            val state = f.vm.persistentTerminals.state.value
+            assertEquals("existing", state.selectedId)
+            assertFalse(state.inputEnabled)
+            assertTrue(f.vm.persistentTerminals.emulator.renderSelectionText().contains("existing terminal replay"))
+
+            val attempts = peer.attachments.toList()
+            assertEquals(listOf("controller", "observer"), attempts.map { it["role"] })
+            assertTrue(attempts.all { it["id"] == "existing" && it["takeover"] == "false" && it["cursor"] == "$tail" })
+            assertEquals(2, attempts.mapNotNull { it["attachment_id"] }.distinct().size)
+            assertEquals(2, attempts.mapNotNull { it["ticket"] }.distinct().size)
+
+            val requests = peer.requests.toList()
+            val target = "/api/experimental/persistent-pty/existing/"
+            assertTrue(requests.takeWhile { it.uri.path != "${target}snapshot" }
+                .any { it.method == "GET" && it.uri.path == "/api/experimental/session/ses_a/terminal" })
+            assertEquals(listOf(
+                "GET snapshot", "POST connect-token", "GET connect",
+                "GET snapshot", "POST connect-token", "GET connect",
+            ), requests.filter { it.uri.path.startsWith(target) }.map { "${it.method} ${it.uri.path.removePrefix(target)}" })
+            assertTrue(requests.filter { it.uri.path.contains("/terminal") ||
+                it.uri.path.startsWith("/api/experimental/persistent-pty/") || it.uri.path.startsWith("/api/pty")
+            }.all { it.method == "GET" || it.method == "POST" && it.uri.path.endsWith("/connect-token") })
+        } finally { compose.runOnIdle { visible.value = false }; f.close() }
+    }
+
     @Test fun persistentUsesNormalChromeWithObserverControlNewSelectHideAndConfirmedRemove() {
-        val f = Fixture(UnifiedTerminalPeer().apply { seed("existing"); occupied = true })
+        val f = Fixture(UnifiedTerminalPeer().apply { seed("existing"); occupiedTerminalId = "existing" })
         val visible = mutableStateOf(true)
         val tabAction = mutableStateOf<dev.minios.ocremote.ui.navigation.SessionTabAction?>(null)
         try {
@@ -396,7 +434,7 @@ class UnifiedTerminalIntegrationTest {
             compose.onNodeWithText(label(R.string.persistent_observer)).assertIsDisplayed()
             val original = f.vm.activeTerminalTabId.value!!
             assertTrue(original.startsWith("session:ses_a:"))
-            assertEquals("controller", f.peer.attachments.last()["role"])
+            assertEquals("observer", f.peer.attachments.last()["role"])
             assertNotEquals("true", f.peer.attachments.last()["takeover"])
             screenshot("persistent-observer")
             compose.onNodeWithTag("terminalViewport").performMouseInput { click(center) }

@@ -24,6 +24,7 @@ import java.io.IOException
 import java.util.UUID
 
 private const val ATTACH_IDLE_TIMEOUT_MS = 15_000L
+private const val PTY_UNAVAILABLE_CLOSE_CODE = 4404
 
 enum class PersistentPanel { TERMINALS, HISTORY, LOG }
 
@@ -313,6 +314,7 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         val generation = controlGeneration
         controlJob = scope.launch {
             var connection: PersistentTerminalSocket? = null
+            var retryControl = control
             try {
                 previous?.join()
                 val snapshot = api.persistentSnapshot(conn, terminal.id)
@@ -338,9 +340,15 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
                 while (true) {
                     val packet = if (ready) active.readEvent() else readAttachEvent(active)
                     if (generation != controlGeneration || !isConnected()) break
-                    if (packet == null) {
+                    if (packet is PersistentTerminalSocket.Event.Closed) {
                         val phase = if (ready) "live" else if (attached) "replay" else "attachment"
-                        Log.w("PersistentTerminal", "Terminal WebSocket closed during $phase")
+                        Log.w("PersistentTerminal", "Terminal WebSocket closed during $phase (code=${packet.code ?: "unknown"})")
+                        // The daemon rejects a competing controller instead of granting observer.
+                        // 4404 is also used for other failures, so don't infer a conflict or take over.
+                        // Retry as observer within the existing budget, with a fresh snapshot and ticket.
+                        if (!attached && control && !takeover && packet.code == PTY_UNAVAILABLE_CLOSE_CODE) {
+                            retryControl = false
+                        }
                         break
                     }
                     if (packet is PersistentTerminalSocket.Event.Output) {
@@ -416,7 +424,7 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
                         delay(1000L * reconnectAttempts)
                         if (generation == controlGeneration) {
                             retryJob = null
-                            connectStream(desiredControl, false)
+                            connectStream(retryControl, false)
                         }
                     }
                 }
@@ -424,7 +432,7 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         }
     }
 
-    private suspend fun readAttachEvent(socket: PersistentTerminalSocket): PersistentTerminalSocket.Event? {
+    private suspend fun readAttachEvent(socket: PersistentTerminalSocket): PersistentTerminalSocket.Event {
         // Bound only a stalled attach/replay. A live PTY may legitimately be idle indefinitely.
         return try {
             withTimeout(ATTACH_IDLE_TIMEOUT_MS) { socket.readEvent() }

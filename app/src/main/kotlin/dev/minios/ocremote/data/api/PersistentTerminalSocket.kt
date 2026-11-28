@@ -1,9 +1,11 @@
 package dev.minios.ocremote.data.api
 
-import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.websocket.*
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import java.nio.ByteBuffer
+
+private const val CLOSE_REASON_TIMEOUT_MS = 250L
 
 internal fun persistentInputFrame(cols: Int, rows: Int, text: String): ByteArray {
     require(cols in 1..65535 && rows in 1..65535)
@@ -53,16 +55,17 @@ internal class PersistentReplay private constructor(private var remaining: Long?
 }
 
 class PersistentTerminalSocket internal constructor(
-    private val socket: DefaultClientWebSocketSession, private val json: Json,
+    private val socket: DefaultWebSocketSession, private val json: Json,
     val attachmentId: String,
 ) {
     sealed interface Event {
         data class Output(val bytes: ByteArray) : Event
         data class Control(val value: JsonObject) : Event
+        data class Closed(val code: Int?) : Event
     }
-    suspend fun readEvent(): Event? {
+    suspend fun readEvent(): Event {
         for (frame in socket.incoming) {
-            if (frame is Frame.Close) return null
+            if (frame is Frame.Close) return Event.Closed(frame.readReason()?.code?.toInt())
             require(frame.data.size <= 8 * 1024 * 1024) { "Terminal frame is too large" }
             if (frame is Frame.Text) {
                 val text = frame.readText()
@@ -71,7 +74,9 @@ class PersistentTerminalSocket internal constructor(
             }
             if (frame is Frame.Binary) return Event.Output(frame.data)
         }
-        return null
+        // Default sessions consume Close frames and may complete closeReason just after incoming ends.
+        // Keep only the numeric code and do not delay a disconnected viewer indefinitely.
+        return Event.Closed(withTimeoutOrNull(CLOSE_REASON_TIMEOUT_MS) { socket.closeReason.await()?.code?.toInt() })
     }
     suspend fun send(cols: Int, rows: Int, text: String) { socket.send(Frame.Binary(true, persistentInputFrame(cols, rows, text))) }
     suspend fun close() { socket.close() }

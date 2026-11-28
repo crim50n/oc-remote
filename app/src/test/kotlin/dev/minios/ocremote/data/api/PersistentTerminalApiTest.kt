@@ -1,7 +1,13 @@
 package dev.minios.ocremote.data.api
 
 import io.ktor.http.*
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.DefaultWebSocketSession
+import io.ktor.websocket.Frame
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -38,6 +44,23 @@ class PersistentTerminalApiTest {
         }, json).use { client ->
             assertEquals("prompt", OpenCodeV2Api(client, json).persistentSnapshot(conn, "pty_1").text)
         }
+    }
+
+    @Test fun preAttachedCloseKeepsOnlyNumericCodeWithAndWithoutAFilteredCloseFrame() = runTest {
+        val reason = CloseReason(4404.toShort(), "fixture private close text")
+        for (session in listOf(PtyFixtureSession(reason = reason), PtyFixtureSession(listOf(Frame.Close(reason))))) {
+            val event = PersistentTerminalSocket(session, json, "fixture").readEvent()
+            assertEquals(PersistentTerminalSocket.Event.Closed(4404), event)
+            assertFalse(event.toString().contains(reason.message))
+        }
+    }
+
+    @Test fun preAttachedEofWithoutCloseReasonReportsUnknownWithinABound() = runTest {
+        val session = object : DefaultWebSocketSession by PtyFixtureSession() {
+            override val closeReason = CompletableDeferred<CloseReason?>()
+        }
+        val event = withTimeout(1_000L) { PersistentTerminalSocket(session, json, "fixture").readEvent() }
+        assertEquals(PersistentTerminalSocket.Event.Closed(null), event)
     }
 
     @Test fun framedInputUsesBigEndianGridAndUtf8Bytes() {
