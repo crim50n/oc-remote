@@ -91,6 +91,37 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun `emoji presentation moves a right-margin base onto the next row regardless of chunking`() {
+        for (chunks in listOf(listOf("abc♥\uFE0FX"), listOf("abc♥", "\uFE0F", "X"))) {
+            val emulator = TerminalEmulator(4, 2)
+            chunks.forEach(emulator::process)
+
+            assertEquals("abc\n♥️X", emulator.renderSelectionText())
+            assertEquals(1 to 3, emulator.getCursorPosition())
+            val newRow = emulator.renderRuns()[1]
+            assertEquals("♥️", newRow[0].text)
+            assertEquals(0, newRow[0].col)
+            assertEquals(2, newRow[0].columns)
+            assertEquals("X ", newRow[1].text)
+            assertEquals(2, newRow[1].col)
+        }
+    }
+
+    @Test
+    fun `right-margin promotion vacates the scrollback cell and preserves the base style`() {
+        val emulator = TerminalEmulator(4, 1)
+        emulator.process("abc\u001B[31m♥")
+        assertEquals("abc♥", emulator.renderSelectionText())
+        emulator.process("\u001B[0m\uFE0FX")
+
+        assertEquals("abc\n♥️X", emulator.renderSelectionText(windowRows = 2))
+        val runs = emulator.renderRuns(windowRows = 2)
+        assertEquals("abc ", runs[0].single().text)
+        assertEquals(TerminalEmulator.ansiColor(1), runs[1][0].fg)
+        assertEquals(2, runs[1][1].col)
+    }
+
+    @Test
     fun `common emoji joins skin tones flags and emoji presentation stay in one glyph`() {
         val emulator = TerminalEmulator(14, 1)
         emulator.process("👍🏽👩")
@@ -189,5 +220,36 @@ class TerminalEmulatorTest {
             "Z\n漢",
             terminalSelectedText(rows, TerminalCellPoint(0, 6), TerminalCellPoint(1, 1)),
         )
+    }
+
+    @Test
+    fun `dense historical output only creates native placeholders for displayed rows`() {
+        val emulator = TerminalEmulator(80, 4)
+        val content = "界─".repeat(20) + "e\u0301😀"
+        for (row in 0 until 300) {
+            emulator.process("$row:$content\r\n")
+        }
+        val history = emulator.renderSelectionRows(windowRows = emulator.totalRowsWithScrollback())
+        val overlay = terminalSelectionOverlay(
+            history,
+            firstVisibleRow = 64,
+            viewportHeightPx = 21,
+            rowHeightPx = 10,
+            charWidthPx = 7.25f,
+        )
+
+        assertEquals((64..66).joinToString("\n") { "$it:$content" }, overlay.text)
+        val placeholders = overlay.getStringAnnotations(0, overlay.length)
+        assertEquals(3 * 42, placeholders.size)
+        assertEquals(listOf("界", "─"), placeholders.take(2).map { overlay.text.substring(it.start, it.end) })
+        assertEquals(listOf("15", "7"), placeholders.take(2).map { it.item })
+        // Column 4 is a wide continuation. The box-drawing character at column 5
+        // doesn't need its own metadata in the full-history snapshot.
+        assertEquals(22, history[64].glyphs.size)
+        assertEquals(
+            "界─",
+            terminalSelectedText(history, TerminalCellPoint(64, 4), TerminalCellPoint(64, 6)),
+        )
+        assertEquals("299:$content", history[299].text)
     }
 }

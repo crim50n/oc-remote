@@ -69,6 +69,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -123,6 +124,51 @@ internal fun terminalInputDelta(previous: String, current: String): String {
     val commonPrefixLength = previous.commonPrefixWith(current).length
     val deleted = previous.length - commonPrefixLength
     return "\u007F".repeat(deleted) + current.drop(commonPrefixLength)
+}
+
+internal fun terminalSelectionOverlay(
+    rows: List<TerminalSelectionRow>,
+    firstVisibleRow: Int,
+    viewportHeightPx: Int,
+    rowHeightPx: Int,
+    charWidthPx: Float,
+): AnnotatedString = buildAnnotatedString {
+    // Include a partly visible last row, but never lay out offscreen history.
+    val visibleRows = if (viewportHeightPx > 0) 1 + (viewportHeightPx - 1) / rowHeightPx else 0
+    val endRow = minOf(firstVisibleRow + visibleRows, rows.size)
+    for (index in firstVisibleRow until endRow) {
+        if (index > firstVisibleRow) append('\n')
+        val row = rows[index]
+        var offset = 0
+        var reservedColumns = 0
+        fun appendPlaceholder(start: Int, end: Int, columns: Int) {
+            // Android rounds each placeholder to integer pixels; diffuse its rounding error.
+            val before = (reservedColumns * charWidthPx).roundToInt()
+            reservedColumns += columns
+            val width = (reservedColumns * charWidthPx).roundToInt() - before
+            appendInlineContent(width.toString(), row.text.substring(start, end))
+        }
+        fun appendSimpleText(end: Int) {
+            var start = offset
+            while (offset < end) {
+                // Single-cell fallback glyphs (e.g. box drawing) don't need metadata in
+                // scrollback. Reserve their physical width only when laying out this window.
+                if (row.text[offset].code >= 0x80) {
+                    append(row.text, start, offset)
+                    appendPlaceholder(offset, offset + 1, columns = 1)
+                    start = offset + 1
+                }
+                offset++
+            }
+            append(row.text, start, end)
+        }
+        for (glyph in row.glyphs) {
+            appendSimpleText(glyph.textStart)
+            appendPlaceholder(glyph.textStart, glyph.textEnd, glyph.columns)
+            offset = glyph.textEnd
+        }
+        appendSimpleText(row.text.length)
+    }
 }
 
 private data class TerminalMetrics(
@@ -664,27 +710,10 @@ internal fun SessionTerminalInline(
                     }
                 }
 
-                // Keep native handles and clipboard. Inline placeholders reserve exact grid
-                // widths for wide/complex glyphs while retaining the real text for copying.
-                val selectionOutput = remember(terminalVersion, charWidthPx) {
-                    buildAnnotatedString {
-                        selectionRows.forEachIndexed { index, row ->
-                            if (index > 0) append('\n')
-                            var offset = 0
-                            var reservedColumns = 0
-                            for (glyph in row.glyphs) {
-                                append(row.text, offset, glyph.textStart)
-                                // Android rounds each placeholder to an integer pixel. Diffuse
-                                // that rounding so consecutive wide glyphs don't accumulate drift.
-                                val before = (reservedColumns * charWidthPx).roundToInt()
-                                reservedColumns += glyph.columns
-                                val width = (reservedColumns * charWidthPx).roundToInt() - before
-                                appendInlineContent(width.toString(), row.text.substring(glyph.textStart, glyph.textEnd))
-                                offset = glyph.textEnd
-                            }
-                            append(row.text, offset, row.text.length)
-                        }
-                    }
+                // Native selection uses only the visible window. Desktop selection still uses
+                // the entire column-addressable snapshot, including offscreen history.
+                val selectionOutput = remember(terminalVersion, firstVisibleRow, viewportHeightPx, rowHeightPx, charWidthPx) {
+                    terminalSelectionOverlay(selectionRows, firstVisibleRow, viewportHeightPx, rowHeightPx, charWidthPx)
                 }
                 val selectionInlineContent = remember(charWidthPx, density) {
                     with(density) {
@@ -709,6 +738,10 @@ internal fun SessionTerminalInline(
                     terminalStyle.copy(
                         color = Color.Transparent,
                         lineHeight = selectionLineHeight,
+                        lineHeightStyle = LineHeightStyle(
+                            alignment = LineHeightStyle.Alignment.Proportional,
+                            trim = LineHeightStyle.Trim.None,
+                        ),
                         textDirection = TextDirection.Ltr,
                         platformStyle = PlatformTextStyle(
                             spanStyle = null,
@@ -763,17 +796,30 @@ internal fun SessionTerminalInline(
                             }
                             .verticalScroll(terminalScrollState)
                     ) {
-                        key(selectionEpoch) { SelectionContainer {
-                            Text(
-                                text = selectionOutput,
-                                style = selectionStyle,
-                                inlineContent = selectionInlineContent,
-                                softWrap = false,
-                                maxLines = Int.MAX_VALUE,
-                                modifier = Modifier.fillMaxWidth()
-                                    .clearAndSetSemantics { }
-                            )
-                        } }
+                        // Keep a full-height scroll extent without composing the offscreen rows.
+                        // Cancel the scroll translation for the window so it stays aligned with the
+                        // Canvas, which draws the first visible row at y=0, even mid-cell scroll.
+                        Box(Modifier.fillMaxWidth().height(with(density) { (viewportHeightPx + maxScrollPx).toDp() })) {
+                            key(selectionEpoch, firstVisibleRow) {
+                                DisposableEffect(terminalTextToolbar) {
+                                    onDispose { terminalTextToolbar.hide() }
+                                }
+                                SelectionContainer(
+                                    modifier = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset {
+                                        androidx.compose.ui.unit.IntOffset(0, terminalScrollState.value.coerceAtMost(maxScrollPx))
+                                    },
+                                ) {
+                                    Text(
+                                        text = selectionOutput,
+                                        style = selectionStyle,
+                                        inlineContent = selectionInlineContent,
+                                        softWrap = false,
+                                        maxLines = Int.MAX_VALUE,
+                                        modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

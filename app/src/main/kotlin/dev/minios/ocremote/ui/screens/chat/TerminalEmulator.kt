@@ -324,7 +324,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                 val cell = cellAt(row, col)
                 val start = text.length
                 cell.appendText(text)
-                if (cell.glyph != null || cell.width != 1 || cell.ch.code >= 0x80) {
+                if (cell.glyph != null || cell.width != 1) {
                     val glyphs = specialGlyphs ?: ArrayList<TerminalSelectionGlyph>().also { specialGlyphs = it }
                     glyphs.add(TerminalSelectionGlyph(col, cell.width, start, text.length))
                 }
@@ -812,14 +812,18 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                         val emojiPresentation = codePoint == TERMINAL_EMOJI_SELECTOR &&
                             (isTerminalEmoji(base) || isTerminalKeycapBase(base))
                         val keycap = codePoint == TERMINAL_KEYCAP && isTerminalKeycapBase(base)
-                        // If the base already occupied the rightmost cell, keep it there: the
-                        // selector is late and moving it would rewrite output on a different row.
-                        if ((emojiPresentation || modifier || keycap || joinedEmoji) &&
-                            cell.width == 1 && !aboutToAutoWrap && cursorCol == lead + 1
-                        ) {
-                            if (row[cursorCol].width != 1) eraseGlyphAt(row, cursorCol)
-                            setWideContinuation(row, lead)
-                            advanceCursor(lead, 2)
+                        if ((emojiPresentation || modifier || keycap || joinedEmoji) && cell.width == 1 && cols >= 2) {
+                            if (aboutToAutoWrap) {
+                                // The base was emitted before its width was known. Vacate the
+                                // rightmost cell before wrapping (which may save it to scrollback).
+                                val promoted = cell.copy()
+                                blankCell(cell)
+                                emitGlyph(promoted.ch, promoted.glyph, width = 2, style = promoted)
+                            } else if (cursorCol == lead + 1) {
+                                if (row[cursorCol].width != 1) eraseGlyphAt(row, cursorCol)
+                                setWideContinuation(row, lead)
+                                advanceCursor(lead, 2)
+                            }
                         }
                     }
                     return
@@ -836,7 +840,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         }
     }
 
-    private fun emitGlyph(ch: Char, glyph: String? = null, width: Int = 1) {
+    private fun emitGlyph(ch: Char, glyph: String? = null, width: Int = 1, style: Cell? = null) {
         if (aboutToAutoWrap || cursorCol + width > cols) {
             cursorCol = 0
             doLinefeed()
@@ -846,10 +850,10 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         if (row[cursorCol].width != 1) eraseGlyphAt(row, cursorCol)
         if (width == 2 && row[cursorCol + 1].width != 1) eraseGlyphAt(row, cursorCol + 1)
         val cell = row[cursorCol]
+        if (style == null) setCurrentStyle(cell) else cell.copyFrom(style)
         cell.ch = ch
         cell.glyph = glyph
         cell.width = width
-        setCurrentStyle(cell)
         if (width == 2) setWideContinuation(row, cursorCol)
         advanceCursor(cursorCol, width)
     }
