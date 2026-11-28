@@ -59,6 +59,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -342,10 +344,11 @@ class AccentSettingsTest {
         private val owner = SupervisorJob()
         private val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) { file }
         private val failNextWrite = AtomicBoolean(false)
+        private val committedSettings = MutableStateFlow<Preferences?>(null)
         private val settingsStore = object : DataStore<Preferences> by store {
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
                 if (failNextWrite.getAndSet(false)) throw IOException("Fixture rejected a settings write")
-                return store.updateData(transform)
+                return store.updateData(transform).also { committedSettings.value = it }
             }
         }
         private val json = NetworkModule.provideJson()
@@ -384,8 +387,10 @@ class AccentSettingsTest {
         }
 
         fun assertColorsSaved(palette: AppPalette, accent: AppAccentColor): Unit = runBlocking {
+            // DataStore's data flow can emit before the temporary file is renamed on the first write.
+            // updateData returns only after the write commits.
             checkNotNull(withTimeoutOrNull(5_000) {
-                store.data.first {
+                committedSettings.filterNotNull().first {
                     it[SettingsRepository.PALETTE_KEY] == palette.id && it[SettingsRepository.ACCENT_COLOR_KEY] == accent.id
                 }
             }) { "DataStore did not save palette ${palette.id} and accent ${accent.id} together" }

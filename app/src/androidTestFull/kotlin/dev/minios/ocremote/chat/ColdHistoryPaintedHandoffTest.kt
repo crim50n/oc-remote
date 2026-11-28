@@ -67,22 +67,26 @@ class ColdHistoryPaintedHandoffTest {
         val loading = captureLoading()
 
         compose.runOnIdle { fixture.stage = Stage.RESTORING }
-        advanceFrame()
-        advanceFrame() // Enter the handoff effect while the older page is still held.
-        assertStillLoading(loading)
+        repeat(2) {
+            advanceFrame()
+            assertStillLoading(loading)
+        }
         val oldTop = bounds(MESSAGE_TAG).top
 
         compose.runOnIdle { fixture.topPadding = 108.dp }
-        advanceFrame()
-        advanceFrame()
+        repeat(2) {
+            advanceFrame()
+            assertStillLoading(loading)
+        }
         assertTrue("The scoped padding change must move the measured list while the anchor is pending",
             bounds(MESSAGE_TAG).top > oldTop)
-        assertStillLoading(loading)
 
         // The anchor can become ready a frame before the older-page loading marker is removed.
         compose.runOnIdle { fixture.anchorReady = true }
-        repeat(4) { advanceFrame() }
-        assertStillLoading(loading)
+        repeat(4) {
+            advanceFrame()
+            assertStillLoading(loading)
+        }
 
         compose.runOnIdle { fixture.stage = Stage.READY }
         assertPaintedMorphAndDissolve(loading)
@@ -118,7 +122,7 @@ class ColdHistoryPaintedHandoffTest {
         }
     }
 
-    private fun captureLoading(): LoadingFrame {
+    private fun captureLoading(): PixelMap {
         compose.onNodeWithTag(SKELETON_TAG).assertIsDisplayed()
         compose.onNodeWithText(SHELL_TEXT).assertDoesNotExist()
         compose.mainClock.autoAdvance = false
@@ -129,28 +133,36 @@ class ColdHistoryPaintedHandoffTest {
         val probe = shape.center - origin
         val pixels = capturePanel()
         assertTrue("Loading must actually paint a neutral placeholder", pixels.sample(probe).isSkeletonGray())
-        return LoadingFrame(probe, pixels)
+        return pixels
     }
 
-    private fun assertStillLoading(loading: LoadingFrame) {
+    private fun assertStillLoading(loading: PixelMap) {
         compose.onNodeWithTag(SKELETON_TAG).assertIsDisplayed()
         compose.onNodeWithTag(MORPH_TAG).assertDoesNotExist()
-        compose.onNodeWithText(SHELL_TEXT, useUnmergedTree = true).assertDoesNotExist()
-        val loadingEarlier = compose.activity.getString(R.string.chat_loading_earlier)
-        compose.onNodeWithText(loadingEarlier, useUnmergedTree = true).assertDoesNotExist()
-        assertEquals("Pending placement must leave the already-painted loading slot in place",
-            loading.pixels.sample(loading.probe), capturePanel().sample(loading.probe))
+        // Measured children can appear in the unmerged tree before they paint. With the pulse
+        // fixed, the entire panel must match the loading image: no shifted slots, shell or label.
+        val current = capturePanel()
+        assertEquals(loading.width, current.width)
+        assertEquals(loading.height, current.height)
+        for (y in 0 until current.height) {
+            for (x in 0 until current.width) {
+                val before = loading[x, y]
+                val now = current[x, y]
+                if (before != now) {
+                    throw AssertionError("Pending older history changed pixel ($x, $y): $before -> $now")
+                }
+            }
+        }
     }
 
-    private fun assertPaintedMorphAndDissolve(loading: LoadingFrame) {
+    private fun assertPaintedMorphAndDissolve(loading: PixelMap) {
         val morph = compose.onNodeWithTag(MORPH_TAG)
-        val shell = compose.onNodeWithText(SHELL_TEXT, useUnmergedTree = true)
+        val shell = compose.onNodeWithText(SHELL_TEXT)
         val origin = bounds(PANEL_TAG).topLeft
         val deadline = compose.mainClock.currentTime + 4_000L
         var paintedExtension = false
         var partialShellProbe: Offset? = null
         var sawMorph = false
-        val expansionX = with(compose.density) { 9.dp.toPx() }.roundToInt().toFloat()
 
         while (compose.mainClock.currentTime < deadline) {
             advanceFrame()
@@ -159,31 +171,22 @@ class ColdHistoryPaintedHandoffTest {
                 continue
             }
             sawMorph = true
+            if (paintedExtension && partialShellProbe != null) continue
+
             val field = bounds(MESSAGE_TAG).translate(-origin)
-            if (!paintedExtension) {
-                val shape = bounds(PLACEHOLDER_TAG).translate(-origin)
-                // The real field fills the row; source slots all start away from this outer strip.
-                // Sample only while the moving edge is still clearly short of its final position.
-                if (shape.left > field.left + 2f && shape.left + 2f < expansionX &&
-                    shape.right > expansionX + 2f && shape.height > 4f) {
-                    val probe = Offset(expansionX, shape.center.y)
-                    assertEquals("The extension sample must be outside all loading paint",
-                        Color.White, loading.pixels.sample(probe))
-                    assertTrue("The intermediate extension should paint skeleton, not the final shell",
-                        capturePanel().sample(probe).isSkeletonGray())
-                    shell.assertDoesNotExist()
-                    paintedExtension = true
+            val shape = bounds(PLACEHOLDER_TAG).translate(-origin)
+            val atDestination = shape.matchesField(field)
+            val current = capturePanel()
+            val shellProbe = field.shellPaintProbe()
+            val shellColor = current.sample(shellProbe)
+            if (!atDestination) {
+                assertTrue("The shell painted before the placeholder reached the field: $shellColor",
+                    abs(shellColor.green - shellColor.red) < 0.02f)
+                if (!paintedExtension && abs(shape.width - field.width) > 2f) {
+                    paintedExtension = hasPaintedExtension(loading, current, shape)
                 }
-            }
-            if (partialShellProbe == null && shell.isDisplayed()) {
-                val probe = field.shellPaintProbe()
-                val color = capturePanel().sample(probe)
-                // The running shell field is pure green. A partly composited shell has nonzero
-                // red/blue from the backing panel but a measurably stronger green channel.
-                if (color.red in 0.08f..0.82f && color.green > color.red + 0.08f &&
-                    abs(color.red - color.blue) < 0.02f) {
-                    partialShellProbe = probe
-                }
+            } else if (partialShellProbe == null && shellColor.isPartiallyPaintedShell()) {
+                partialShellProbe = shellProbe
             }
         }
 
@@ -194,6 +197,16 @@ class ColdHistoryPaintedHandoffTest {
         val finalProbe = bounds(MESSAGE_TAG).translate(-origin).shellPaintProbe()
         assertTrue("The shell moved at the end of the dissolve", (finalProbe - probe).getDistance() <= 1f)
         assertEquals("The same pixel must end in the opaque shell field", Color.Green, capturePanel().sample(probe))
+    }
+
+    private fun hasPaintedExtension(loading: PixelMap, current: PixelMap, shape: Rect): Boolean {
+        // Look across the moving shape instead of requiring it to intersect a fixed probe on a
+        // specific animation frame. The new gray paint must be inside the intermediate bounds
+        // and outside every source slot, so finding a stationary skeleton alone cannot pass.
+        val y = shape.center.y.roundToInt().coerceIn(0, current.height - 1)
+        val left = (shape.left.roundToInt() + 2).coerceAtLeast(0)
+        val right = (shape.right.roundToInt() - 2).coerceAtMost(current.width - 1)
+        return (left..right).any { x -> loading[x, y] == Color.White && current[x, y].isSkeletonGray() }
     }
 
     private fun advanceFrame() {
@@ -211,10 +224,16 @@ class ColdHistoryPaintedHandoffTest {
     // Probe below the shell label, clear of anti-aliased text.
     private fun Rect.shellPaintProbe() = Offset(center.x, bottom - height / 4)
 
+    private fun Rect.matchesField(field: Rect) =
+        maxOf(abs(left - field.left), abs(right - field.right), abs(top - field.top), abs(bottom - field.bottom)) <= 2f
+
     private fun Color.isSkeletonGray() =
         red in 0.6f..0.97f && abs(red - green) < 0.02f && abs(red - blue) < 0.02f
 
-    private data class LoadingFrame(val probe: Offset, val pixels: PixelMap)
+    // An opaque shell is pure green. A partially composited one still has red/blue from
+    // the neutral backdrop, with a measurably stronger green channel.
+    private fun Color.isPartiallyPaintedShell() =
+        red in 0.08f..0.92f && green > red + 0.08f && abs(red - blue) < 0.02f
 
     private enum class Stage { COLD, RESTORING, READY }
 
