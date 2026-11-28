@@ -9,6 +9,7 @@ import androidx.compose.ui.input.pointer.*
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 internal class TerminalDesktopInputState {
     var focused by mutableStateOf(false)
@@ -17,15 +18,15 @@ internal class TerminalDesktopInputState {
     var menuPosition by mutableStateOf(Offset.Zero)
     var start by mutableStateOf<TerminalCellPoint?>(null)
     var end by mutableStateOf<TerminalCellPoint?>(null)
-    var lines: List<String> = emptyList()
+    var selectionRows: List<TerminalSelectionRow> = emptyList()
     var pageHeight = 0f
     private var deadAccent = 0
 
-    fun selectedText(): String = terminalSelectedText(lines, start, end)
-    fun selectAll(value: List<String>) {
-        lines = value
+    fun selectedText(): String = terminalSelectedText(selectionRows, start, end)
+    fun selectAll(value: List<TerminalSelectionRow>) {
+        selectionRows = value
         start = TerminalCellPoint(0, 0)
-        end = TerminalCellPoint(value.lastIndex.coerceAtLeast(0), value.lastOrNull()?.length ?: 0)
+        end = TerminalCellPoint(value.lastIndex.coerceAtLeast(0), value.lastOrNull()?.columns ?: 0)
     }
 
     fun key(
@@ -74,14 +75,16 @@ internal class TerminalDesktopInputState {
 }
 
 internal data class TerminalMouseGrid(val charWidth: Float, val rowHeight: Int, val columns: Int,
-    val rows: Int, val firstVisibleRow: Int, val totalRows: Int)
+    val rows: Int, val firstVisibleRow: Int)
 
 @Composable
 internal fun terminalMouseInput(
     input: TerminalDesktopInputState, emulator: TerminalEmulator, grid: TerminalMouseGrid, connected: Boolean,
+    selectionRows: List<TerminalSelectionRow>,
     onFocus: () -> Unit, onSend: (String) -> Unit, onScroll: (Float) -> Unit, onZoom: (Float) -> Unit,
 ): Modifier {
     val currentGrid by rememberUpdatedState(grid)
+    val currentSelectionRows by rememberUpdatedState(selectionRows)
     val currentConnected by rememberUpdatedState(connected)
     val focus by rememberUpdatedState(onFocus)
     val send by rememberUpdatedState(onSend)
@@ -102,9 +105,13 @@ internal fun terminalMouseInput(
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.type == PointerType.Mouse } ?: continue
                 val g = currentGrid
-                val column = (change.position.x / g.charWidth.coerceAtLeast(1f)).toInt().coerceIn(0, g.columns - 1)
+                val columnFraction = change.position.x / g.charWidth.coerceAtLeast(1f)
+                val column = columnFraction.toInt().coerceIn(0, g.columns - 1)
                 val row = (change.position.y / g.rowHeight.coerceAtLeast(1)).toInt().coerceIn(0, g.rows - 1)
                 val cell = TerminalCellPoint(row + g.firstVisibleRow, column)
+                // Local selection uses cell boundaries (including the right edge of the last
+                // column); application mouse reporting still uses the physical cell hit.
+                val selectionPoint = TerminalCellPoint(cell.row, columnFraction.roundToInt().coerceIn(0, g.columns))
                 val modifiers = (if (event.keyboardModifiers.isAltPressed) 8 else 0) + (if (event.keyboardModifiers.isCtrlPressed) 16 else 0)
                 val appMouse = currentConnected && emulator.mouseTracking != TerminalMouseTracking.NONE && !event.keyboardModifiers.isShiftPressed
                 input.localMouse = !appMouse
@@ -125,9 +132,9 @@ internal fun terminalMouseInput(
                         reporting = appMouse
                         if (reporting) { input.start = null; input.end = null; button?.let { report(it) } }
                         else if (button == 0) {
-                            input.lines = emulator.renderSelectionText(0, g.totalRows).lines()
-                            input.start = cell
-                            input.end = cell
+                            input.selectionRows = currentSelectionRows
+                            input.start = selectionPoint
+                            input.end = selectionPoint
                         } else if (button == 2) {
                             input.menuPosition = change.position
                             input.menu = true
@@ -138,7 +145,7 @@ internal fun terminalMouseInput(
                         val motion = (reporting && emulator.mouseTracking == TerminalMouseTracking.DRAG && button != null) ||
                             (appMouse && emulator.mouseTracking == TerminalMouseTracking.ANY)
                         if (motion && cell != lastReported) { report(32 + (button ?: 3)); lastReported = cell }
-                        else if (!reporting && button == 0) input.end = cell
+                        else if (!reporting && button == 0) input.end = selectionPoint
                         if (button != null || motion) event.changes.forEach { it.consume() }
                     }
                     PointerEventType.Release -> {

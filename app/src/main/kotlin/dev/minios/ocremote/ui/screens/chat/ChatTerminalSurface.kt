@@ -16,8 +16,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -57,12 +59,17 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.EmojiSupportMatch
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.PlatformParagraphStyle
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +83,9 @@ import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.theme.CodeTypography
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -369,6 +379,9 @@ internal fun SessionTerminalInline(
             }
             val charWidthPx = terminalMetrics.charWidthPx
             val rowHeightPx = terminalMetrics.rowHeightPx
+            val monospaceTypefaces = remember {
+                Array(4) { android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, it) }
+            }
             val termCols = terminalMetrics.columns
             val termRows = terminalMetrics.rows
             val maxScrollbackOffsetRows = remember(terminalVersion, termRows) {
@@ -377,17 +390,14 @@ internal fun SessionTerminalInline(
             val totalRows = remember(terminalVersion) {
                 emulator.totalRowsWithScrollback().coerceAtLeast(1)
             }
-            val renderedOutput = remember(terminalVersion, totalRows) {
-                emulator.render(
-                    scrollbackOffsetRows = 0,
-                    windowRows = totalRows,
-                )
-            }
             val renderedRuns = remember(terminalVersion, totalRows) {
                 emulator.renderRuns(
                     scrollbackOffsetRows = 0,
                     windowRows = totalRows,
                 )
+            }
+            val selectionRows = remember(terminalVersion, totalRows) {
+                emulator.renderSelectionRows(windowRows = totalRows)
             }
             val maxScrollPx = maxScrollbackOffsetRows * rowHeightPx
             val followThresholdPx = (rowHeightPx * 2).coerceAtLeast(1)
@@ -436,19 +446,14 @@ internal fun SessionTerminalInline(
                 }
             }
 
-            val accessibilityOutput = remember(terminalVersion, scrollbackOffsetRows, termRows) {
-                AnnotatedString(
-                    emulator.renderSelectionText(
-                        scrollbackOffsetRows = scrollbackOffsetRows,
-                        windowRows = termRows,
-                    ),
-                )
+            val accessibilityOutput = remember(terminalVersion, firstVisibleRow, termRows) {
+                AnnotatedString(selectionRows.asSequence().drop(firstVisibleRow).take(termRows).joinToString("\n") { it.text })
             }
 
             val terminalBgColor = Color.Black
             SideEffect { desktopInputState.pageHeight = viewportHeightPx.toFloat() }
             val mouseInput = terminalMouseInput(desktopInputState, emulator,
-                TerminalMouseGrid(charWidthPx, rowHeightPx, termCols, termRows, firstVisibleRow, totalRows), connected,
+                TerminalMouseGrid(charWidthPx, rowHeightPx, termCols, termRows, firstVisibleRow), connected, selectionRows,
                 onFocus = { focusRequester.requestFocus(); keyboard?.hide() }, onSend = onSendRawInput,
                 onScroll = ::scrollTerminal, onZoom = { onFontSizeChange(terminalZoomFontSize(latestFontSizeSp, it)) })
             Box(
@@ -538,7 +543,7 @@ internal fun SessionTerminalInline(
                         }
                     }
             ) {
-                // Canvas layer: draw each character at its exact grid position to
+                // Canvas layer: draw each glyph at its exact grid position to
                 // guarantee monospaced alignment for box-drawing characters.
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val nativeCanvas = drawContext.canvas.nativeCanvas
@@ -573,7 +578,7 @@ internal fun SessionTerminalInline(
                                 bgPaint.color = run.bg.toArgb()
                                 nativeCanvas.drawRect(
                                     x, y,
-                                    x + run.text.length * charWidthPx, y + rowH,
+                                    x + run.columns * charWidthPx, y + rowH,
                                     bgPaint
                                 )
                             }
@@ -585,18 +590,22 @@ internal fun SessionTerminalInline(
                                 run.italic -> android.graphics.Typeface.ITALIC
                                 else -> android.graphics.Typeface.NORMAL
                             }
-                            textPaint.typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, typefaceStyle)
+                            textPaint.typeface = monospaceTypefaces[typefaceStyle]
                             textPaint.isUnderlineText = run.underline
-                            // Draw each character individually at its grid position.
                             val textY = y + baseline
-                            for ((i, ch) in run.text.withIndex()) {
-                                if (ch != ' ') {
-                                    nativeCanvas.drawText(
-                                        ch.toString(),
-                                        x + i * charWidthPx,
-                                        textY,
-                                        textPaint
-                                    )
+                            if (run.singleGlyph) {
+                                // Let Android shape the entire cluster. A fallback font can have
+                                // a larger advance than the cell budget of the terminal grid.
+                                val advance = textPaint.measureText(run.text)
+                                val gridWidth = run.columns * charWidthPx
+                                if (advance > gridWidth) textPaint.textScaleX = gridWidth / advance
+                                nativeCanvas.drawText(run.text, x, textY, textPaint)
+                                textPaint.textScaleX = 1f
+                            } else {
+                                for (i in run.text.indices) {
+                                    if (run.text[i] != ' ') {
+                                        nativeCanvas.drawText(run.text, i, i + 1, x + i * charWidthPx, textY, textPaint)
+                                    }
                                 }
                             }
                         }
@@ -612,8 +621,13 @@ internal fun SessionTerminalInline(
                         val firstRow = maxOf(start.row, firstVisibleRow)
                         val lastRow = minOf(end.row, firstVisibleRow + termRows - 1)
                         for (row in firstRow..lastRow) {
-                            val from = if (row == start.row) start.column else 0
-                            val to = if (row == end.row) end.column else termCols
+                            val line = desktopInputState.selectionRows.getOrNull(row)
+                            val from = if (row == start.row) {
+                                line?.expandBoundary(start.column, end = false) ?: start.column
+                            } else 0
+                            val to = if (row == end.row) {
+                                line?.expandBoundary(end.column, end = true) ?: end.column
+                            } else termCols
                             drawRect(selectionColors.backgroundColor,
                                 topLeft = Offset(from * charWidthPx, ((row - firstVisibleRow) * rowHeightPx).toFloat()),
                                 size = androidx.compose.ui.geometry.Size((to - from).coerceAtLeast(0) * charWidthPx, rowHeightPx.toFloat()))
@@ -639,7 +653,7 @@ internal fun SessionTerminalInline(
                             })
                         // Bypass close-then-dispatch so selection and repeated zoom stay in the menu.
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_select_all)) },
-                            onClick = { desktopInputState.selectAll(emulator.renderSelectionText(0, totalRows).lines()) })
+                            onClick = { desktopInputState.selectAll(selectionRows) })
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text(stringResource(R.string.terminal_zoom_in)) },
                             onClick = { onFontSizeChange(terminalZoomFontSize(fontSizeSp, 1.1f)) })
@@ -650,26 +664,59 @@ internal fun SessionTerminalInline(
                     }
                 }
 
-                // Invisible text layer for native text selection (long-press copy).
-                // We strip all explicit span colors so text is invisible, but the
-                // Compose SelectionContainer still draws a visible selection highlight.
-                val selectionOutput = remember(terminalVersion) {
+                // Keep native handles and clipboard. Inline placeholders reserve exact grid
+                // widths for wide/complex glyphs while retaining the real text for copying.
+                val selectionOutput = remember(terminalVersion, charWidthPx) {
                     buildAnnotatedString {
-                        append(
-                            emulator.renderSelectionText(
-                                scrollbackOffsetRows = 0,
-                                windowRows = totalRows,
-                            )
-                        )
+                        selectionRows.forEachIndexed { index, row ->
+                            if (index > 0) append('\n')
+                            var offset = 0
+                            var reservedColumns = 0
+                            for (glyph in row.glyphs) {
+                                append(row.text, offset, glyph.textStart)
+                                // Android rounds each placeholder to an integer pixel. Diffuse
+                                // that rounding so consecutive wide glyphs don't accumulate drift.
+                                val before = (reservedColumns * charWidthPx).roundToInt()
+                                reservedColumns += glyph.columns
+                                val width = (reservedColumns * charWidthPx).roundToInt() - before
+                                appendInlineContent(width.toString(), row.text.substring(glyph.textStart, glyph.textEnd))
+                                offset = glyph.textEnd
+                            }
+                            append(row.text, offset, row.text.length)
+                        }
+                    }
+                }
+                val selectionInlineContent = remember(charWidthPx, density) {
+                    with(density) {
+                        (1..2).flatMap { columns ->
+                            val width = columns * charWidthPx
+                            listOf(floor(width).toInt(), ceil(width).toInt())
+                        }.filter { it > 0 }.associate { width ->
+                            width.toString() to InlineTextContent(
+                                Placeholder(
+                                    width = (width - 0.01f).toSp(),
+                                    height = 1.sp,
+                                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                                ),
+                            ) {}
+                        }
                     }
                 }
                 // Match the selection overlay line height to the canvas row height
                 // so selection handles align with the rendered text.
                 val selectionLineHeight = with(LocalDensity.current) { rowHeightPx.toSp() }
-                val selectionStyle = remember(fontSizeSp, selectionLineHeight) {
+                val selectionStyle = remember(terminalStyle, selectionLineHeight) {
                     terminalStyle.copy(
                         color = Color.Transparent,
                         lineHeight = selectionLineHeight,
+                        textDirection = TextDirection.Ltr,
+                        platformStyle = PlatformTextStyle(
+                            spanStyle = null,
+                            paragraphStyle = PlatformParagraphStyle(
+                                emojiSupportMatch = EmojiSupportMatch.None,
+                                includeFontPadding = false,
+                            ),
+                        ),
                     )
                 }
                 CompositionLocalProvider(
@@ -679,7 +726,7 @@ internal fun SessionTerminalInline(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .pointerInput(terminalTextToolbar, firstVisibleRow, charWidthPx, rowHeightPx, selectionOutput) {
+                            .pointerInput(terminalTextToolbar, firstVisibleRow, charWidthPx, rowHeightPx, selectionRows) {
                                 // Observe blank-cell gestures before the selection layer, which otherwise
                                 // consumes them without offering an action mode. Never intercept text,
                                 // scrolling, pinching, or mouse input.
@@ -689,8 +736,7 @@ internal fun SessionTerminalInline(
                                     if (down.type != PointerType.Touch) return@awaitEachGesture
                                     val row = firstVisibleRow + (down.position.y / rowHeightPx.coerceAtLeast(1)).toInt()
                                     val column = (down.position.x / charWidthPx.coerceAtLeast(1f)).toInt()
-                                    val line = selectionOutput.text.lineSequence().drop(row.coerceAtLeast(0)).firstOrNull().orEmpty()
-                                    if (line.getOrNull(column)?.isWhitespace() == false) return@awaitEachGesture
+                                    if (selectionRows.getOrNull(row)?.isTextAt(column) == true) return@awaitEachGesture
                                     val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                                         while (true) {
                                             val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -721,6 +767,7 @@ internal fun SessionTerminalInline(
                             Text(
                                 text = selectionOutput,
                                 style = selectionStyle,
+                                inlineContent = selectionInlineContent,
                                 softWrap = false,
                                 maxLines = Int.MAX_VALUE,
                                 modifier = Modifier.fillMaxWidth()
@@ -737,14 +784,21 @@ internal fun SessionTerminalInline(
                     (!emulator.cursorBlinkEnabled || !terminalHasFocus || cursorBlinkOn) &&
                     cursorPos != null
                 ) {
-                    val cursorCol = cursorPos.second.coerceIn(0, (termCols - 1).coerceAtLeast(0))
+                    val physicalCol = cursorPos.second.coerceIn(0, (termCols - 1).coerceAtLeast(0))
                     val cursorRow = cursorPos.first.coerceIn(0, (termRows - 1).coerceAtLeast(0))
+                    val cursorGlyph = if (emulator.cursorStyle != TerminalCursorStyle.BAR) {
+                        renderedRuns.getOrNull(firstVisibleRow + cursorRow)?.firstOrNull {
+                            it.singleGlyph && physicalCol in it.col until it.col + it.columns
+                        }
+                    } else null
+                    val cursorCol = cursorGlyph?.col ?: physicalCol
+                    val cursorCols = (cursorGlyph?.columns ?: 1).coerceAtMost(termCols - cursorCol)
                     val cursorX = with(LocalDensity.current) { (cursorCol * charWidthPx).toDp() }
                     val cursorY = with(LocalDensity.current) { (cursorRow * rowHeightPx).toDp() }
-                    val cursorW = with(LocalDensity.current) { charWidthPx.toDp() }
+                    val cursorW = with(LocalDensity.current) { (cursorCols * charWidthPx).toDp() }
                     val cursorH = with(LocalDensity.current) { rowHeightPx.toDp() }
 
-                    val cursorModifier = Modifier.offset(x = cursorX, y = cursorY).then(
+                    val cursorModifier = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(x = cursorX, y = cursorY).then(
                         when (emulator.cursorStyle) {
                             TerminalCursorStyle.BLOCK -> Modifier
                                 .size(width = cursorW, height = cursorH)

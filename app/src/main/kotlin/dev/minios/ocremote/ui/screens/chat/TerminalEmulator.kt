@@ -4,9 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 
 enum class TerminalCursorStyle { BLOCK, UNDERLINE, BAR }
@@ -36,15 +34,31 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         var reverse: Boolean = false,
         var underline: Boolean = false,
         var italic: Boolean = false,
+        // Keep the single-Char fast path; only supplementary or multi-code-point glyphs need a String.
+        internal var glyph: String? = null,
+        // 0 marks the trailing half of a width-2 glyph, not a second character.
+        internal var width: Int = 1,
     ) {
         fun reset() {
-            ch = ' '; fg = null; bg = null; bold = false; reverse = false
+            clearGlyph(); fg = null; bg = null; bold = false; reverse = false
             underline = false; italic = false
         }
 
         fun copyFrom(other: Cell) {
-            ch = other.ch; fg = other.fg; bg = other.bg; bold = other.bold
+            ch = other.ch; glyph = other.glyph; width = other.width
+            fg = other.fg; bg = other.bg; bold = other.bold
             reverse = other.reverse; underline = other.underline; italic = other.italic
+        }
+
+        internal fun clearGlyph() {
+            ch = ' '
+            glyph = null
+            width = 1
+        }
+
+        internal fun appendText(out: StringBuilder) {
+            val text = glyph
+            if (text != null) out.append(text) else out.append(ch)
         }
     }
 
@@ -89,6 +103,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         var useLineDrawingG0: Boolean = false,
         var useLineDrawingG1: Boolean = false,
         var useG0: Boolean = true,
+        var wrapPending: Boolean = false,
     )
 
     private var savedMain = SavedState()
@@ -130,6 +145,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
     // ESC sequence parser state
     private var escState = EscState.NORMAL
     private val escParams = StringBuilder()
+    private var pendingHighSurrogate = '\u0000'
 
     // Scrollback buffer for main screen (limited size)
     private val scrollback = mutableListOf<Array<Cell>>()
@@ -170,6 +186,8 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         altScreen = resizeScreen(altScreen, rows, cols, newRows, newCols)
         screen = if (onAltScreen) altScreen else mainScreen
 
+        if (cols != newCols || savedMain.row >= newRows) savedMain.wrapPending = false
+        if (cols != newCols || savedAlt.row >= newRows) savedAlt.wrapPending = false
         cols = newCols
         rows = newRows
         topMargin = 0
@@ -204,6 +222,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         cursorStyle = TerminalCursorStyle.BLOCK
         escState = EscState.NORMAL
         escParams.clear()
+        pendingHighSurrogate = '\u0000'
         oscEscSeen = false
         savedMain = SavedState()
         savedAlt = SavedState()
@@ -236,13 +255,13 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                 while (runStart < cols) {
                     val refCell = cellAt(row, runStart)
                     val sb = StringBuilder()
-                    sb.append(refCell.ch)
-                    var runEnd = runStart + 1
+                    refCell.appendText(sb)
+                    var runEnd = runStart + refCell.width
                     while (runEnd < cols) {
                         val nextCell = cellAt(row, runEnd)
                         if (!sameStyle(nextCell, refCell)) break
-                        sb.append(nextCell.ch)
-                        runEnd++
+                        nextCell.appendText(sb)
+                        runEnd += nextCell.width
                     }
                     // Resolve colors
                     val effFg: Color
@@ -281,14 +300,47 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         val out = StringBuilder()
         for (r in visibleRows.indices) {
             val row = visibleRows[r]
-            val lineChars = CharArray(cols)
-            for (c in 0 until cols) {
-                lineChars[c] = cellAt(row, c).ch
+            val end = selectionEndColumn(row)
+            var c = 0
+            while (c < end) {
+                val cell = cellAt(row, c)
+                cell.appendText(out)
+                c += cell.width
             }
-            out.append(String(lineChars).trimEnd(' '))
             if (r < visibleRows.lastIndex) out.append('\n')
         }
         return out.toString()
+    }
+
+    /** Immutable, column-addressable snapshot for local selection. */
+    @Synchronized
+    internal fun renderSelectionRows(scrollbackOffsetRows: Int = 0, windowRows: Int = rows): List<TerminalSelectionRow> =
+        resolveVisibleRows(scrollbackOffsetRows, windowRows).map { row ->
+            val end = selectionEndColumn(row)
+            val text = StringBuilder(end)
+            var specialGlyphs: MutableList<TerminalSelectionGlyph>? = null
+            var col = 0
+            while (col < end) {
+                val cell = cellAt(row, col)
+                val start = text.length
+                cell.appendText(text)
+                if (cell.glyph != null || cell.width != 1 || cell.ch.code >= 0x80) {
+                    val glyphs = specialGlyphs ?: ArrayList<TerminalSelectionGlyph>().also { specialGlyphs = it }
+                    glyphs.add(TerminalSelectionGlyph(col, cell.width, start, text.length))
+                }
+                col += cell.width
+            }
+            TerminalSelectionRow(text.toString(), end, specialGlyphs ?: emptyList())
+        }
+
+    private fun selectionEndColumn(row: Array<Cell>): Int {
+        var end = minOf(cols, row.size)
+        while (end > 0) {
+            val cell = cellAt(row, end - 1)
+            if (cell.width == 0 || cell.ch != ' ' || cell.glyph != null) break
+            end--
+        }
+        return end
     }
 
     /**
@@ -303,6 +355,10 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         val bold: Boolean,
         val italic: Boolean,
         val underline: Boolean,
+        val columns: Int = text.length,
+        // A run normally stores one UTF-16 unit per cell for fast grid drawing. Such runs may
+        // not include a combining cluster or a wide glyph: those each get one dedicated run.
+        val singleGlyph: Boolean = false,
     )
 
     /**
@@ -323,14 +379,19 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
             var runStart = 0
             while (runStart < cols) {
                 val refCell = cellAt(row, runStart)
-                val sb = StringBuilder()
-                sb.append(refCell.ch)
-                var runEnd = runStart + 1
-                while (runEnd < cols) {
-                    val nextCell = cellAt(row, runEnd)
-                    if (!sameStyle(nextCell, refCell)) break
-                    sb.append(nextCell.ch)
-                    runEnd++
+                val singleGlyph = refCell.width != 1 || refCell.glyph != null
+                var runEnd = runStart + refCell.width
+                val text = if (singleGlyph) {
+                    refCell.glyph ?: refCell.ch.toString()
+                } else {
+                    val sb = StringBuilder().append(refCell.ch)
+                    while (runEnd < cols) {
+                        val nextCell = cellAt(row, runEnd)
+                        if (nextCell.width != 1 || nextCell.glyph != null || !sameStyle(nextCell, refCell)) break
+                        sb.append(nextCell.ch)
+                        runEnd++
+                    }
+                    sb.toString()
                 }
                 val effFg: Color
                 val effBg: Color
@@ -343,12 +404,14 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                 }
                 runs.add(TerminalRun(
                     col = runStart,
-                    text = sb.toString(),
+                    text = text,
                     fg = effFg,
                     bg = effBg,
                     bold = refCell.bold,
                     italic = refCell.italic,
                     underline = refCell.underline,
+                    columns = runEnd - runStart,
+                    singleGlyph = singleGlyph,
                 ))
                 runStart = runEnd
             }
@@ -404,6 +467,15 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
     }
 
     private fun processNormal(ch: Char) {
+        val high = pendingHighSurrogate
+        if (high != '\u0000') {
+            pendingHighSurrogate = '\u0000'
+            if (ch.isLowSurrogate()) {
+                emitUnicode(Character.toCodePoint(high, ch))
+                return
+            }
+            emitGlyph('\uFFFD')
+        }
         when (ch) {
             '\u001B' -> {
                 escState = EscState.ESC
@@ -436,8 +508,15 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                 useG0 = (ch == '\u000F')
             }
             else -> {
-                if (ch.code < 32) return // ignore other control chars
-                emitChar(ch)
+                when {
+                    ch in ' '..'~' -> {
+                        val lineDrawing = if (useG0) useLineDrawingG0 else useLineDrawingG1
+                        emitGlyph(if (lineDrawing) mapLineDrawing(ch) else ch)
+                    }
+                    ch.isHighSurrogate() -> pendingHighSurrogate = ch
+                    ch.isLowSurrogate() -> emitGlyph('\uFFFD')
+                    ch.code >= 0xA0 -> emitUnicode(ch.code)
+                }
             }
         }
     }
@@ -708,40 +787,86 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
 
     // ── Character Emission ───────────────────────────────────────────
 
-    private fun emitChar(ch: Char) {
-        if (aboutToAutoWrap) {
-            // We need to wrap: move to next line
-            aboutToAutoWrap = false
-            cursorCol = 0
-            if (cursorRow + 1 >= bottomMargin) {
-                scrollUp()
-            } else {
-                cursorRow++
+    private fun emitUnicode(codePoint: Int) {
+        val category = Character.getType(codePoint)
+        val combining = isTerminalCombining(codePoint, category)
+        if (combining || isTerminalEmoji(codePoint)) {
+            val previousCol = if (aboutToAutoWrap) cursorCol else cursorCol - 1
+            if (previousCol >= 0) {
+                val row = screen[cursorRow]
+                val lead = if (row[previousCol].width == 0) previousCol - 1 else previousCol
+                val cell = row[lead]
+                val previousText = cell.glyph
+                val base = previousText?.codePointAt(0) ?: cell.ch.code
+                val joinedEmoji = previousText?.endsWith(TERMINAL_ZWJ.toChar()) == true &&
+                    isTerminalEmoji(base) && isTerminalEmoji(codePoint)
+                val modifier = isTerminalEmojiModifier(codePoint) && isTerminalEmoji(base)
+                val flag = isTerminalRegionalIndicator(codePoint) && isTerminalRegionalIndicator(base) &&
+                    previousText?.length == 2
+                if (combining || joinedEmoji || modifier || flag) {
+                    // Bound storage and copying for unbounded runs of combining marks.
+                    if ((previousText?.length ?: 1) < MAX_GLYPH_LENGTH) {
+                        cell.glyph = StringBuilder(previousText ?: cell.ch.toString())
+                            .appendCodePoint(codePoint)
+                            .toString()
+                        val emojiPresentation = codePoint == TERMINAL_EMOJI_SELECTOR &&
+                            (isTerminalEmoji(base) || isTerminalKeycapBase(base))
+                        val keycap = codePoint == TERMINAL_KEYCAP && isTerminalKeycapBase(base)
+                        // If the base already occupied the rightmost cell, keep it there: the
+                        // selector is late and moving it would rewrite output on a different row.
+                        if ((emojiPresentation || modifier || keycap || joinedEmoji) &&
+                            cell.width == 1 && !aboutToAutoWrap && cursorCol == lead + 1
+                        ) {
+                            if (row[cursorCol].width != 1) eraseGlyphAt(row, cursorCol)
+                            setWideContinuation(row, lead)
+                            advanceCursor(lead, 2)
+                        }
+                    }
+                    return
+                }
             }
+            if (combining) return
         }
-
-        // Apply VT100 line-drawing charset translation if active
-        val mapped = if (if (useG0) useLineDrawingG0 else useLineDrawingG1) {
-            mapLineDrawing(ch)
+        if (category == Character.FORMAT.toInt()) return
+        val width = if (cols >= 2 && isTerminalWide(codePoint)) 2 else 1
+        if (Character.isBmpCodePoint(codePoint)) {
+            emitGlyph(codePoint.toChar(), width = width)
         } else {
-            ch
+            emitGlyph('\u0000', String(Character.toChars(codePoint)), width)
+        }
+    }
+
+    private fun emitGlyph(ch: Char, glyph: String? = null, width: Int = 1) {
+        if (aboutToAutoWrap || cursorCol + width > cols) {
+            cursorCol = 0
+            doLinefeed()
         }
 
-        val cell = screen[cursorRow][cursorCol]
-        cell.ch = mapped
-        cell.fg = attrFg
-        cell.bg = attrBg
-        cell.bold = attrBold
-        cell.reverse = attrReverse
-        cell.underline = attrUnderline
-        cell.italic = attrItalic
+        val row = screen[cursorRow]
+        if (row[cursorCol].width != 1) eraseGlyphAt(row, cursorCol)
+        if (width == 2 && row[cursorCol + 1].width != 1) eraseGlyphAt(row, cursorCol + 1)
+        val cell = row[cursorCol]
+        cell.ch = ch
+        cell.glyph = glyph
+        cell.width = width
+        setCurrentStyle(cell)
+        if (width == 2) setWideContinuation(row, cursorCol)
+        advanceCursor(cursorCol, width)
+    }
 
-        if (cursorCol + 1 >= cols) {
-            // At right margin — set auto-wrap flag (don't move yet)
-            aboutToAutoWrap = true
-        } else {
-            cursorCol++
-        }
+    private fun setWideContinuation(row: Array<Cell>, lead: Int) {
+        val first = row[lead]
+        val second = row[lead + 1]
+        first.width = 2
+        second.copyFrom(first)
+        second.clearGlyph()
+        second.width = 0
+    }
+
+    private fun advanceCursor(col: Int, width: Int) {
+        val nextCol = col + width
+        aboutToAutoWrap = nextCol >= cols
+        cursorCol = nextCol.coerceAtMost(cols - 1)
     }
 
     // ── Line Feed & Scrolling ────────────────────────────────────────
@@ -863,36 +988,60 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
 
     private fun doInsertChars(count: Int) {
         aboutToAutoWrap = false
+        val row = screen[cursorRow]
         val n = count.coerceAtMost(cols - cursorCol)
+        // The two source boundaries may cut a glyph in half. Discard it instead of moving half.
+        eraseSplitGlyph(row, cursorCol)
+        eraseSplitGlyph(row, cols - n)
         // Shift chars right
         for (c in cols - 1 downTo cursorCol + n) {
-            screen[cursorRow][c].copyFrom(screen[cursorRow][c - n])
+            row[c].copyFrom(row[c - n])
         }
         // Blank inserted area
-        for (c in cursorCol until (cursorCol + n).coerceAtMost(cols)) {
-            blankCell(screen[cursorRow][c])
+        for (c in cursorCol until cursorCol + n) {
+            blankCell(row[c])
         }
     }
 
     private fun doDeleteChars(count: Int) {
         aboutToAutoWrap = false
+        val row = screen[cursorRow]
         val n = count.coerceAtMost(cols - cursorCol)
+        eraseSplitGlyph(row, cursorCol)
+        eraseSplitGlyph(row, cursorCol + n)
         // Shift chars left
         for (c in cursorCol until cols - n) {
-            screen[cursorRow][c].copyFrom(screen[cursorRow][c + n])
+            row[c].copyFrom(row[c + n])
         }
         // Blank vacated area at end
         for (c in cols - n until cols) {
-            blankCell(screen[cursorRow][c])
+            blankCell(row[c])
         }
     }
 
     private fun doEraseChars(count: Int) {
         aboutToAutoWrap = false
         val n = count.coerceAtMost(cols - cursorCol)
-        for (c in cursorCol until cursorCol + n) {
-            blankCell(screen[cursorRow][c])
+        eraseRow(screen[cursorRow], cursorCol, cursorCol + n)
+    }
+
+    private fun eraseSplitGlyph(row: Array<Cell>, boundary: Int) {
+        if (boundary in 1 until row.size && row[boundary].width == 0) {
+            eraseGlyphAt(row, boundary)
         }
+    }
+
+    private fun eraseGlyphAt(row: Array<Cell>, col: Int) {
+        val width = row[col].width
+        if (width == 0) blankCell(row[col - 1])
+        if (width == 2) blankCell(row[col + 1])
+        blankCell(row[col])
+    }
+
+    private fun eraseRow(row: Array<Cell>, start: Int, end: Int) {
+        val from = if (start > 0 && row[start].width == 0) start - 1 else start
+        val to = if (end < row.size && row[end].width == 0) end + 1 else end
+        for (c in from until to) blankCell(row[c])
     }
 
     // ── Erase In Display / Line ──────────────────────────────────────
@@ -903,9 +1052,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
             0 -> {
                 // Erase from cursor to end of screen
                 // Rest of current line
-                for (c in cursorCol until cols) {
-                    blankCell(screen[cursorRow][c])
-                }
+                eraseRow(screen[cursorRow], cursorCol, cols)
                 // All lines below
                 for (r in cursorRow + 1 until rows) {
                     for (c in 0 until cols) {
@@ -922,9 +1069,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                     }
                 }
                 // Start of cursor line through cursor
-                for (c in 0..cursorCol.coerceAtMost(cols - 1)) {
-                    blankCell(screen[cursorRow][c])
-                }
+                eraseRow(screen[cursorRow], 0, cursorCol + 1)
             }
             2 -> {
                 // Erase entire display
@@ -943,24 +1088,19 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
 
     private fun doEraseInLine(mode: Int) {
         aboutToAutoWrap = false
+        val row = screen[cursorRow]
         when (mode) {
             0 -> {
                 // Erase from cursor to end of line
-                for (c in cursorCol until cols) {
-                    blankCell(screen[cursorRow][c])
-                }
+                eraseRow(row, cursorCol, cols)
             }
             1 -> {
                 // Erase from start of line to cursor
-                for (c in 0..cursorCol.coerceAtMost(cols - 1)) {
-                    blankCell(screen[cursorRow][c])
-                }
+                eraseRow(row, 0, cursorCol + 1)
             }
             2 -> {
                 // Erase entire line
-                for (c in 0 until cols) {
-                    blankCell(screen[cursorRow][c])
-                }
+                eraseRow(row, 0, cols)
             }
         }
     }
@@ -982,6 +1122,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                             onAltScreen = true
                             screen = altScreen
                             clearScreenCells(altScreen)
+                            aboutToAutoWrap = false
                             topMargin = 0
                             bottomMargin = rows
                         }
@@ -1033,6 +1174,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         state.useLineDrawingG0 = useLineDrawingG0
         state.useLineDrawingG1 = useLineDrawingG1
         state.useG0 = useG0
+        state.wrapPending = aboutToAutoWrap
     }
 
     private fun restoreCursor() {
@@ -1048,7 +1190,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         useLineDrawingG0 = state.useLineDrawingG0
         useLineDrawingG1 = state.useLineDrawingG1
         useG0 = state.useG0
-        aboutToAutoWrap = false
+        aboutToAutoWrap = state.wrapPending && cursorCol == cols - 1
     }
 
     // ── SGR (Select Graphic Rendition) ───────────────────────────────
@@ -1169,7 +1311,11 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
 
     /** Blank a cell using current rendition attributes (terminal behavior for erase operations). */
     private fun blankCell(cell: Cell) {
-        cell.ch = ' '
+        cell.clearGlyph()
+        setCurrentStyle(cell)
+    }
+
+    private fun setCurrentStyle(cell: Cell) {
         cell.fg = attrFg
         cell.bg = attrBg
         cell.bold = attrBold
@@ -1200,11 +1346,14 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
     }
 
     private fun cellAt(row: Array<Cell>, col: Int): Cell {
-        if (col in row.indices) return row[col]
-        return EMPTY_CELL
+        if (col >= row.size) return EMPTY_CELL
+        val cell = row[col]
+        // Scrollback retains its original width. Don't render half a glyph at its clipped edge.
+        return if (cell.width == 2 && col == cols - 1) EMPTY_CELL else cell
     }
 
     companion object {
+        private const val MAX_GLYPH_LENGTH = 64
         private val EMPTY_CELL = Cell()
 
         fun makeScreen(rows: Int, cols: Int): Array<Array<Cell>> {
@@ -1232,6 +1381,9 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
             for (r in 0 until copyRows) {
                 for (c in 0 until copyCols) {
                     newScreen[r][c].copyFrom(old[r][c])
+                }
+                if (copyCols > 0 && newScreen[r][copyCols - 1].width == 2) {
+                    newScreen[r][copyCols - 1].clearGlyph()
                 }
             }
             return newScreen

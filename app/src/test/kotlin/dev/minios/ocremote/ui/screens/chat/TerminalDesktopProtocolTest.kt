@@ -44,7 +44,7 @@ class TerminalDesktopProtocolTest {
     }
 
     @Test fun selectionCopiesOnlyTheDraggedRangeInEitherDirection() {
-        val lines = listOf("first line", "second line")
+        val lines = listOf(TerminalSelectionRow("first line"), TerminalSelectionRow("second line"))
         val from = TerminalCellPoint(0, 6)
         val to = TerminalCellPoint(1, 6)
         assertEquals("line\nsecond", terminalSelectedText(lines, from, to))

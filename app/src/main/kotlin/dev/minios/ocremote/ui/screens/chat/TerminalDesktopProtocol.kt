@@ -79,15 +79,3 @@ internal fun terminalMouseSequence(encoding: TerminalMouseEncoding, button: Int,
     if (column > limit || row > limit) return null
     return "\u001b[M${(code + 32).toChar()}${(column + 32).toChar()}${(row + 32).toChar()}"
 }
-
-internal fun terminalSelectedText(lines: List<String>, first: TerminalCellPoint?, last: TerminalCellPoint?): String {
-    if (first == null || last == null || first == last || lines.isEmpty()) return ""
-    val start = minOf(first, last)
-    val end = maxOf(first, last)
-    return (start.row.coerceAtLeast(0)..end.row.coerceAtMost(lines.lastIndex)).joinToString("\n") { row ->
-        val line = lines[row]
-        val from = if (row == start.row) start.column.coerceIn(0, line.length) else 0
-        val to = if (row == end.row) end.column.coerceIn(from, line.length) else line.length
-        line.substring(from, to)
-    }
-}
