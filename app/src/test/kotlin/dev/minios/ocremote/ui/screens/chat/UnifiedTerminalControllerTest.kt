@@ -292,6 +292,60 @@ class UnifiedTerminalControllerTest {
         }
     }
 
+    @Test fun closingAnotherViewersTabDoesNotCompletePendingWorkspaceOpen() = runBlocking {
+        ServerProtocolRegistry.clear()
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val releaseA = CompletableDeferred<Unit>()
+        val startedA = CompletableDeferred<Unit>()
+        val transport = object : ServerTerminalWorkspace.Transport {
+            override suspend fun create(title: String, cwd: String?, directory: String?): String {
+                if (title == "[1]") awaitCancellation()
+                startedA.complete(Unit)
+                releaseA.await()
+                return "pty-a"
+            }
+            override suspend fun connect(pty: ServerTerminalWorkspace.PtyHandle, cursor: Long) =
+                object : ServerTerminalWorkspace.Socket {
+                    override suspend fun read(onCursor: suspend (Long) -> Unit, onText: suspend (String) -> Unit): Int? =
+                        awaitCancellation()
+                    override suspend fun send(input: String) {}
+                    override suspend fun close() {}
+                }
+            override suspend fun resize(pty: ServerTerminalWorkspace.PtyHandle, cols: Int, rows: Int) = true
+            override suspend fun delete(pty: ServerTerminalWorkspace.PtyHandle) {}
+        }
+        val engine = FixtureEngine { error("Unexpected request: ${it.url}") }
+        val workspace = ServerTerminalWorkspace(transport)
+        try { Fixture(scope, engine).use { f ->
+            workspace.setServerAvailable(true)
+            workspace.createTab("/repo", "/repo")
+            val b = workspace.activeTabId.value!!
+            // Another viewer selects B synchronously as A is added, before createTab returns.
+            val selection = scope.launch(Dispatchers.Unconfined) {
+                workspace.activeTabId.first { it != null && it != b }
+                workspace.switchTab(b)
+            }
+            val controller = UnifiedTerminalController(scope, f.api, conn, MutableStateFlow(workspace), f.manager) { f.target }
+            val results = mutableListOf<Boolean>()
+            controller.open(newTab = true, kind = TerminalKind.WORKSPACE, onResult = results::add)
+            withTimeout(5000) { startedA.await(); selection.join() }
+            assertEquals(b, workspace.activeTabId.value)
+            workspace.closeTab(b)
+            yield()
+            assertTrue("Closing B must not settle A's pending open", controller.busy.value)
+            assertTrue(results.isEmpty())
+            releaseA.complete(Unit)
+            withTimeout(5000) { controller.busy.first { !it } }
+            assertEquals(listOf(true), results)
+            controller.hide()
+        } } finally {
+            releaseA.complete(Unit)
+            workspace.disposeTransport()
+            scope.cancel()
+            ServerProtocolRegistry.clear()
+        }
+    }
+
     @Test fun explicitSessionChoiceNeverFallsBackWhenCapabilityOrListIsUnsupported() = runBlocking {
         for (capability in listOf(false, true)) {
             ServerProtocolRegistry.clear()

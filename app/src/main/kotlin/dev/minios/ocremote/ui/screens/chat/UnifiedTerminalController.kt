@@ -9,7 +9,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -164,20 +163,12 @@ internal class UnifiedTerminalController(
         updateForeground()
         // Workspace creation/connect outlives createTab's return. Keep New and selection guarded
         // until its callback, and publish the result only to the original viewer context.
-        val success = coroutineScope {
-            val workspace = workspaces.value
-            val result = CompletableDeferred<Boolean>()
-            val completed: (Boolean) -> Unit = { result.complete(it) }
-            if (newTab) workspace.createTab(expected.session.directory, expected.session.directory, completed)
-            else workspace.ensureActiveTab(expected.session.directory, expected.session.directory, completed)
-            val id = workspace.activeTabId.value
-            // Closing a starting tab cancels creation without invoking its transport callback.
-            val removal = launch {
-                workspace.tabList.first { tabs -> tabs.none { it.id == id } }
-                result.complete(false)
-            }
-            try { result.await() } finally { removal.cancel() }
-        }
+        val workspace = workspaces.value
+        val result = CompletableDeferred<Boolean>()
+        val completed: (Boolean) -> Unit = { result.complete(it) }
+        if (newTab) workspace.createTab(expected.session.directory, expected.session.directory, completed)
+        else workspace.ensureActiveTab(expected.session.directory, expected.session.directory, completed)
+        val success = result.await()
         if (token == generation && current(expected)) onResult(success)
     }
 
