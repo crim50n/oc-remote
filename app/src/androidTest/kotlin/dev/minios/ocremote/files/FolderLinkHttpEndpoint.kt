@@ -20,6 +20,7 @@ internal class FolderLinkHttpEndpoint(
     private val viewerFixtures: Boolean = false,
     private val screenshotCapture: Boolean = false,
     private val identityCapture: Boolean = false,
+    private val nestedFixtures: Boolean = false,
 ) : Closeable {
     data class Request(val uri: URI, val headers: Map<String, String>) {
         val query = uri.rawQuery.orEmpty().split('&').filter { it.isNotEmpty() }.associate {
@@ -109,7 +110,9 @@ internal class FolderLinkHttpEndpoint(
                         listOf("$CAPTURE_RELATIVE_APK_DIRECTORY/$CAPTURE_APK_NAME" to "file")
                     ROOT to "" -> listOf("docs.v2/" to "directory", "LICENSE" to "file", "README.md" to "file") +
                         if (viewerFixtures) listOf("image.png" to "file", "sample-build.apk" to "file") else emptyList()
-                    ROOT to "docs.v2" -> listOf("docs.v2/inside.txt" to "file")
+                    ROOT to "docs.v2" -> listOf("docs.v2/inside.txt" to "file") +
+                        if (nestedFixtures) listOf("docs.v2/deeper/" to "directory") else emptyList()
+                    ROOT to "docs.v2/deeper" -> emptyList()
                     EXTERNAL to "" -> listOf("guide.md" to "file")
                     else -> error("Unexpected listing $selected")
                 }
@@ -123,6 +126,11 @@ internal class FolderLinkHttpEndpoint(
                     }
                 }) } }
                 200 to if (v2) """{"data":$entries}""" else entries.toString()
+            }
+            "/api/fs/find" -> {
+                check(v2 && request.query["query"] == "README" && request.query["type"] == "file")
+                check(URLDecoder.decode(headers.getValue("x-opencode-directory"), "UTF-8") == ROOT)
+                200 to """{"data":[{"path":"README.md","type":"file"}]}"""
             }
             "/api/fs/read/inside.txt", "/api/fs/read/LICENSE", "/api/fs/read/README.md", "/api/fs/read/guide.md", "/file/content" -> {
                 val file = request.query["path"] ?: path.substringAfterLast('/')

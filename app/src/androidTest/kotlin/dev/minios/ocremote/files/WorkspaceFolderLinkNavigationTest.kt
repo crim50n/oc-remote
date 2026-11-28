@@ -74,6 +74,7 @@ class WorkspaceFolderLinkNavigationTest {
         val fixture = Fixture(v2, sameUrlProfiles = true)
         lateinit var nav: NavHostController
         lateinit var chat: NavBackStackEntry
+        lateinit var backDispatcher: androidx.activity.OnBackPressedDispatcher
         val root = FolderLinkHttpEndpoint.ROOT
         val encodedRoot = root.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
         val links = listOf("docs.v2", "docs.v2/", "file://$encodedRoot/docs.v2", "file://$encodedRoot/docs.v2/")
@@ -81,6 +82,8 @@ class WorkspaceFolderLinkNavigationTest {
         try {
             compose.setContent {
                 nav = rememberNavController()
+                backDispatcher = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current)
+                    .onBackPressedDispatcher
                 MaterialTheme {
                     // This fixture checks click routing and back stack ownership, not transition timing.
                     NavHost(
@@ -154,8 +157,16 @@ class WorkspaceFolderLinkNavigationTest {
                     assertNoViewerPath(root, "$root/docs.v2", "$root/docs.v2/inside.txt")
                     copyAndAssertServerPath(fixture, "$root/docs.v2/inside.txt")
                 }
-                val back = fixture.context.getString(R.string.back)
-                compose.onNodeWithContentDescription(back).performClick()
+                if (index == 1) {
+                    compose.runOnIdle { backDispatcher.onBackPressed() }
+                    compose.waitUntil(10_000) {
+                        fixture.latest?.uiState?.value?.let { !it.isLoading && it.listedDirectoryPath == "" } == true
+                    }
+                    compose.onNodeWithText("README.md").assertIsDisplayed()
+                    compose.runOnIdle { backDispatcher.onBackPressed() }
+                } else {
+                    button(fixture, R.string.back).performClick()
+                }
                 compose.onNodeWithText("Folder $index").assertIsDisplayed()
                 compose.runOnIdle { assertEquals(chatId, nav.currentBackStackEntry?.id) }
             }
@@ -198,11 +209,11 @@ class WorkspaceFolderLinkNavigationTest {
         }
     }
 
-    @Test fun v1BrowserBackExitsAndParentNavigatesFolders() = browserBack(false)
-    @Test fun v2BrowserBackExitsAndParentNavigatesFolders() = browserBack(true)
+    @Test fun v1SystemBackNavigatesUntilRootAndToolbarBackExits() = browserBack(false)
+    @Test fun v2SystemBackNavigatesUntilRootAndToolbarBackExits() = browserBack(true)
 
     private fun browserBack(v2: Boolean) {
-        val fixture = Fixture(v2)
+        val fixture = Fixture(v2, nestedFixtures = true)
         var exits = 0
         lateinit var backDispatcher: androidx.activity.OnBackPressedDispatcher
         try {
@@ -242,8 +253,20 @@ class WorkspaceFolderLinkNavigationTest {
             }
 
             // The callback is observed without removing this fixture's Files page.
-            compose.onNodeWithContentDescription(parent).performClick()
+            compose.onNodeWithText("deeper").performClick()
+            compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.currentPath == "docs.v2/deeper" }
+            compose.runOnIdle { backDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.currentPath == "docs.v2" }
+            compose.onNodeWithText("inside.txt").assertIsDisplayed()
+            compose.runOnIdle { assertEquals("Nested system Back must stay in Files", 1, exits) }
+            compose.runOnIdle { backDispatcher.onBackPressed() }
             compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.currentPath.isEmpty() }
+            compose.runOnIdle {
+                assertEquals("Navigating to the root must stay in Files", 1, exits)
+                backDispatcher.onBackPressed()
+                assertEquals("System Back at the root must leave Files", 2, exits)
+            }
+
             compose.onNodeWithText("README.md").performClick()
             compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "README.md" && !model.uiState.value.isLoading }
             compose.onNodeWithText("Open external guide").performClick()
@@ -251,18 +274,101 @@ class WorkspaceFolderLinkNavigationTest {
             compose.onNodeWithText("External fixture guide", substring = true).assertIsDisplayed()
             assertNoViewerPath(FolderLinkHttpEndpoint.EXTERNAL, "${FolderLinkHttpEndpoint.EXTERNAL}/guide.md")
             copyAndAssertServerPath(fixture, "${FolderLinkHttpEndpoint.EXTERNAL}/guide.md")
+            compose.runOnIdle { backDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "README.md" && !model.uiState.value.isLoading }
+            compose.runOnIdle { assertEquals("System Back should restore a previous preview", 2, exits) }
+            compose.onNodeWithText("Open external guide").performClick()
+            compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "guide.md" && !model.uiState.value.isLoading }
             compose.onNodeWithContentDescription(parent).performClick()
             compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null &&
                 model.uiState.value.currentPath == FolderLinkHttpEndpoint.EXTERNAL }
             compose.onNodeWithText("guide.md").performClick()
             compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "guide.md" && !model.uiState.value.isLoading }
             compose.runOnIdle {
-                assertEquals("Parent stays in Files", 1, exits)
+                assertEquals("Parent stays in Files", 2, exits)
                 backDispatcher.onBackPressed()
             }
+            compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null &&
+                model.uiState.value.currentPath == FolderLinkHttpEndpoint.EXTERNAL }
+            compose.onNodeWithContentDescription(parent).assertIsNotEnabled()
             compose.runOnIdle {
-                assertEquals("Android Back must leave Files rather than traverse previews", 2, exits)
-                assertEquals("guide.md", model.uiState.value.preview?.node?.name)
+                assertEquals("System Back from a preview stays in its parent", 2, exits)
+                backDispatcher.onBackPressed()
+                assertEquals("System Back at an external boundary must leave Files", 3, exits)
+            }
+            fixture.endpoint.assertHealthy()
+        } finally {
+            compose.runOnIdle { fixture.stores.forEach(ViewModelStore::clear) }
+            fixture.close()
+        }
+    }
+
+    @Test fun systemBackDismissesProjectSearchBeforeFolderNavigation() {
+        val fixture = Fixture(true)
+        val connected = mutableStateOf(true)
+        var exits = 0
+        lateinit var backDispatcher: androidx.activity.OnBackPressedDispatcher
+        try {
+            lateinit var model: WorkspaceFilesViewModel
+            lateinit var caps: ServerSettingsCapabilitiesViewModel
+            compose.runOnIdle { model = fixture.model(null); caps = fixture.capabilities(null) }
+            compose.setContent {
+                backDispatcher = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current)
+                    .onBackPressedDispatcher
+                MaterialTheme {
+                    WorkspaceFilesScreen(onNavigateBack = { exits++ }, viewModel = model, capabilitiesViewModel = caps,
+                        isServerConnected = connected.value)
+                }
+            }
+            fun openDocs() {
+                compose.onNodeWithText("docs.v2").performClick()
+                compose.waitUntil(10_000) { model.uiState.value.listedDirectoryPath == "docs.v2" && !model.uiState.value.isLoading }
+                compose.onNodeWithText("inside.txt").assertIsDisplayed()
+            }
+            fun searchProject() {
+                button(fixture, R.string.workspace_search_files).performClick()
+                compose.onNode(hasSetTextAction()).performTextReplacement("README")
+                compose.waitUntil(10_000) {
+                    !model.uiState.value.isLoading && model.uiState.value.entries.singleOrNull()?.name == "README.md"
+                }
+                compose.onNodeWithText("README.md").assertIsDisplayed()
+            }
+            compose.waitUntil(10_000) { model.uiState.value.listedDirectoryPath == "" && !model.uiState.value.isLoading }
+            openDocs()
+            searchProject()
+            compose.runOnIdle { backDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { model.uiState.value.searchQuery.isEmpty() && !model.uiState.value.isLoading }
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.onNodeWithText("inside.txt").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(0, exits); assertEquals("docs.v2", model.uiState.value.currentPath) }
+
+            searchProject()
+            compose.onNodeWithText("README.md").performClick()
+            compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "README.md" && !model.uiState.value.isLoading }
+            compose.runOnIdle { backDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) {
+                !model.uiState.value.isLoading && model.uiState.value.preview == null && model.uiState.value.listedDirectoryPath == ""
+            }
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.runOnIdle { assertEquals(0, exits) }
+
+            openDocs()
+            searchProject()
+            compose.runOnIdle {
+                fixture.connections.updateConnectedServerIds(emptySet())
+                connected.value = false
+            }
+            val requestCount = fixture.endpoint.requests.size
+            compose.runOnIdle { backDispatcher.onBackPressed() }
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.onNodeWithText("inside.txt").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(0, exits)
+                assertEquals("docs.v2", model.uiState.value.currentPath)
+                assertEquals("", model.uiState.value.searchQuery)
+                backDispatcher.onBackPressed()
+                assertEquals("Offline parent navigation must not consume Back", 1, exits)
+                assertEquals(requestCount, fixture.endpoint.requests.size)
             }
             fixture.endpoint.assertHealthy()
         } finally {
@@ -585,11 +691,14 @@ class WorkspaceFolderLinkNavigationTest {
     private fun inlineEditor(v2: Boolean) {
         val fixture = Fixture(v2)
         var exits = 0
+        lateinit var backDispatcher: androidx.activity.OnBackPressedDispatcher
         try {
             lateinit var model: WorkspaceFilesViewModel
             lateinit var caps: ServerSettingsCapabilitiesViewModel
             compose.runOnIdle { model = fixture.model(null); caps = fixture.capabilities(null) }
             compose.setContent { MaterialTheme {
+                backDispatcher = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current)
+                    .onBackPressedDispatcher
                 val binding = fixture.binding()
                 WorkspaceFilesScreen(onNavigateBack = { exits++ }, viewModel = model, capabilitiesViewModel = caps,
                     isServerConnected = binding.connected, isServerConnecting = binding.connecting)
@@ -610,7 +719,7 @@ class WorkspaceFolderLinkNavigationTest {
             compose.onNodeWithText("Open external guide").assertDoesNotExist()
             val draft = "# Unsaved server draft\nExact second line"
             compose.onNodeWithTag("workspaceEditorText").performTextReplacement(draft)
-            compose.onNodeWithContentDescription(fixture.context.getString(R.string.back)).performClick()
+            compose.runOnIdle { backDispatcher.onBackPressed() }
             compose.onNodeWithTag("workspaceEditorPage").assertDoesNotExist()
             compose.onNodeWithText("Open external guide").assertIsDisplayed()
             compose.runOnIdle { assertEquals(0, exits); assertEquals("README.md", model.uiState.value.preview?.node?.name) }
@@ -627,9 +736,10 @@ class WorkspaceFolderLinkNavigationTest {
         v2: Boolean, sameUrlProfiles: Boolean = false, viewerFixtures: Boolean = false,
         private val screenshotCapture: Boolean = false,
         private val identityCapture: Boolean = false,
+        nestedFixtures: Boolean = false,
     ) : AutoCloseable {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val endpoint = FolderLinkHttpEndpoint(v2, viewerFixtures, screenshotCapture, identityCapture)
+        val endpoint = FolderLinkHttpEndpoint(v2, viewerFixtures, screenshotCapture, identityCapture, nestedFixtures)
         private val json = NetworkModule.provideJson()
         private val client = NetworkModule.provideHttpClient(json)
         private val preferences = object : DataStore<Preferences> {

@@ -240,6 +240,13 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         val boundary: String,
     )
     private val fileBackStack = ArrayDeque<PreviewNavigation>()
+    private data class SearchOrigin(
+        val path: String,
+        val boundary: String,
+        val listedPath: String?,
+        val entries: List<FileNode>,
+    )
+    private var searchOrigin: SearchOrigin? = null
     private val serverId = server.id
     private val _uiState = MutableStateFlow(WorkspaceFilesUiState(directory = directory))
     val uiState = _uiState.asStateFlow()
@@ -365,6 +372,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         fileChangeRevision++
         requestedFile = null
         fileBackStack.clear()
+        searchOrigin = null
         thumbnails.evictAll()
         requestedLink = null
         gitDiffCache = null
@@ -592,6 +600,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         requestedFile = null
         requestedLink = null
         fileBackStack.clear()
+        searchOrigin = null
         loadJob = viewModelScope.launch {
             _uiState.update {
                 val sameListing = it.listedDirectoryPath == relative
@@ -625,12 +634,16 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
 
     fun searchFiles(query: String) {
         if (!isServerConnected()) return
-        if (query.isBlank()) { loadDirectory(_uiState.value.currentPath); return }
+        if (query.isBlank()) { dismissSearch(); return }
         fileEditor.close()
         navigationVersion++
         loadJob?.cancel()
         requestedFile = null
         // Search is project-scoped even when started from an explicitly opened external folder.
+        if (searchOrigin == null) {
+            val state = _uiState.value
+            searchOrigin = SearchOrigin(state.currentPath, browseBoundary, state.listedDirectoryPath, state.entries)
+        }
         browseBoundary = directory
         fileBackStack.clear()
         _uiState.update {
@@ -665,6 +678,32 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
                 Log.e(TAG, "Failed to search workspace files", e)
                 _uiState.update { it.copy(isLoading = false, error = e.message, availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)) }
             }
+        }
+    }
+
+    internal fun dismissSearch() {
+        val origin = searchOrigin ?: return
+        browseBoundary = origin.boundary
+        if (navigateDirectory(origin.path)) return
+
+        // Dismissing search is still local when offline. Restore the cached folder, not the results.
+        searchOrigin = null
+        navigationVersion++
+        loadJob?.cancel()
+        requestedFile = null
+        requestedLink = null
+        _uiState.update {
+            it.copy(
+                currentPath = origin.path,
+                listedDirectoryPath = origin.listedPath,
+                entries = origin.entries,
+                preview = null,
+                searchQuery = "",
+                matches = emptyList(),
+                error = null,
+                availability = null,
+                isLoading = false,
+            )
         }
     }
 
@@ -981,6 +1020,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         requestedFile = null
         requestedLink = null
         fileBackStack.clear()
+        searchOrigin = null
         val base = _uiState.value.gitBase
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, preview = null, error = null, availability = null, searchQuery = "", matches = emptyList(),

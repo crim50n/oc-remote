@@ -62,6 +62,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.TextLayoutResult
@@ -129,6 +131,8 @@ fun WorkspaceFilesScreen(
     val additionalApiFeatures by capabilitiesViewModel.additionalApiFeatures.collectAsState()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     var showActions by remember { mutableStateOf(false) }
     val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
@@ -144,6 +148,7 @@ fun WorkspaceFilesScreen(
     val fileSavedMessage = stringResource(R.string.workspace_file_saved)
     val fileSaveFailedMessage = stringResource(R.string.workspace_file_save_failed)
     val preview = state.preview
+    val showingSearch = searchVisible && preview == null && state.gitStatuses == null
     val canRefreshPreview = isServerConnected && !state.isLoading
     val searchContents = state.searchContents && state.capabilities.textSearch
     val previewBytes = remember(preview?.content) { preview?.content?.let(::workspaceFileBytes) }
@@ -176,12 +181,21 @@ fun WorkspaceFilesScreen(
     ) { uri ->
         if (uri != null) viewModel.savePreview(uri)
     }
-    val navigateBack = {
-        if (editorState.editor != null) viewModel.closeEditor()
-        else onNavigateBack()
+    val closeSearch = {
+        focusManager.clearFocus()
+        keyboard?.hide()
+        searchVisible = false
+        viewModel.dismissSearch()
     }
 
-    BackHandler(onBack = navigateBack)
+    BackHandler {
+        when {
+            editorState.editor != null -> viewModel.closeEditor()
+            showingSearch -> closeSearch()
+            viewModel.navigateUp() -> searchVisible = false
+            else -> onNavigateBack()
+        }
+    }
     val fileLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(viewModel, fileLifecycle) {
         fun updateVisibility() = viewModel.setVisible(fileLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
@@ -246,7 +260,7 @@ fun WorkspaceFilesScreen(
                     wordWrap = wordWrap,
                     onWordWrap = if (isTextPreview || diff != null) ({ viewModel.setWordWrap(!wordWrap) }) else null,
                     onMode = { requestedMode = it },
-                    onBack = navigateBack,
+                    onBack = onNavigateBack,
                     onFolder = if (isServerConnected) ({ searchVisible = false; viewModel.browseParent() }) else null,
                     onEdit = if (canEdit) viewModel::openEditor else null,
                     onOpenExternally = if (canOpen) ({ viewModel.openExternally() }) else null,
@@ -310,16 +324,15 @@ fun WorkspaceFilesScreen(
                     folderName = folderName,
                     breadcrumbs = breadcrumbs,
                     showingChanges = state.gitStatuses != null,
-                    searchVisible = searchVisible,
+                    searchVisible = showingSearch,
                     gridView = gridView,
                     connected = isServerConnected,
                     canBrowseParent = viewModel.canBrowseDirectoryParent(),
-                    onBack = navigateBack,
+                    onBack = onNavigateBack,
                     onParent = { searchVisible = false; viewModel.browseParent() },
                     onBreadcrumb = { if (viewModel.browseBreadcrumb(it)) searchVisible = false },
                     onSearch = {
-                        searchVisible = !searchVisible
-                        if (!searchVisible) viewModel.searchFiles("")
+                        if (showingSearch) closeSearch() else searchVisible = true
                     },
                     onToggleGridView = { viewModel.setGridView(!gridView) },
                 ) {
@@ -364,7 +377,7 @@ fun WorkspaceFilesScreen(
                     }
                 }
             }
-            if (searchVisible && preview == null && state.gitStatuses == null) {
+            if (showingSearch) {
                 WorkspaceFileSearch(
                     query = state.searchQuery,
                     onQueryChange = viewModel::searchFiles,
