@@ -237,7 +237,13 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
             hold(replayGate)
             if (!omitReplayComplete) frame(1, """{"type":"replay_complete","endOffset":$end}""".toByteArray())
             liveOutput.forEach { frame(2, it.toByteArray()) }
-        } else frame(1, "ORDINARY FIXTURE READY\r\n".toByteArray())
+        } else {
+            val output = "ORDINARY FIXTURE READY\r\n"
+            val requested = params["cursor"]?.toLongOrNull() ?: 0L
+            val offset = if (requested < 0) output.length else requested.coerceAtMost(output.length.toLong()).toInt()
+            if (offset < output.length) frame(1, output.substring(offset).toByteArray())
+            if (!v1) frame(2, byteArrayOf(0) + """{"cursor":${output.length}}""".toByteArray())
+        }
         try {
             while (!closed) {
                 val first = input.read(); if (first < 0) break

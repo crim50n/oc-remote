@@ -29,7 +29,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.datastore.core.DataStore
@@ -115,24 +115,6 @@ class AccentSettingsTest {
             captureIfRequested(if (amoled) "accent-settings-amoled" else "accent-settings-light")
 
             openPalette()
-            val options = listOf(
-                R.string.settings_accent_default,
-                R.string.settings_accent_blue,
-                R.string.settings_accent_teal,
-                R.string.settings_accent_rose,
-                R.string.settings_accent_amber,
-                R.string.settings_accent_purple,
-                R.string.settings_accent_green,
-                R.string.settings_palette_latte,
-                R.string.settings_palette_frappe,
-                R.string.settings_palette_macchiato,
-                R.string.settings_palette_mocha,
-                R.string.settings_palette_dracula,
-                R.string.settings_palette_nord,
-                R.string.settings_palette_solarized_light,
-                R.string.settings_palette_solarized_dark,
-                R.string.settings_palette_gruvbox_dark,
-            )
             assertSelectedOption(options, R.string.settings_accent_teal)
             option(R.string.settings_accent_teal).assertIsSelected()
             captureIfRequested(if (amoled) "accent-dialog-amoled" else "accent-dialog-light")
@@ -282,9 +264,18 @@ class AccentSettingsTest {
     private fun radioOption(id: Int) =
         hasAnyAncestor(isDialog()) and hasText(label(id)) and hasRole(Role.RadioButton) and hasClickAction()
 
+    private val options = listOf(
+        R.string.settings_accent_default, R.string.settings_accent_blue, R.string.settings_accent_teal,
+        R.string.settings_accent_rose, R.string.settings_accent_amber, R.string.settings_accent_purple,
+        R.string.settings_accent_green, R.string.settings_palette_latte, R.string.settings_palette_frappe,
+        R.string.settings_palette_macchiato, R.string.settings_palette_mocha, R.string.settings_palette_dracula,
+        R.string.settings_palette_nord, R.string.settings_palette_solarized_light,
+        R.string.settings_palette_solarized_dark, R.string.settings_palette_gruvbox_dark,
+    )
+
     private fun option(id: Int): SemanticsNodeInteraction {
         val matcher = radioOption(id)
-        compose.onNode(hasAnyAncestor(isDialog()) and hasScrollAction()).performScrollToNode(matcher)
+        compose.onNode(hasAnyAncestor(isDialog()) and hasScrollAction()).performScrollToIndex(options.indexOf(id))
         return compose.onNode(matcher).assertIsDisplayed()
     }
 
