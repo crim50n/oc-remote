@@ -152,7 +152,7 @@ class UnifiedTerminalControllerTest {
         val api = OpenCodeApi(client, json, SettingsRepository(store, json, context), MessageImageCache(context))
         var target = UnifiedTerminalController.TerminalTarget(session, 1, 1, 1)
         var managerConnected = true
-        val workspace = ServerTerminalWorkspace(api, conn)
+        val workspace = ServerTerminalWorkspace(api, conn).apply { setServerAvailable(true) }
         val manager = PersistentTerminalManager(scope, api, conn, { managerConnected }, emptyFlow(), "server",
             configurationRevision = { target.configuration }, locationRevision = { target.location }, connectionRevision = { target.connection })
         val controller = UnifiedTerminalController(scope, api, conn, MutableStateFlow(workspace), manager) { target }
