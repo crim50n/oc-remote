@@ -29,10 +29,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.UUID
 
 private const val WORKSPACE_TAG = "ServerTerminalWorkspace"
 private val RECONNECT_BACKOFF_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L)
+private const val CLOSED_CREATE_GRACE_MS = 10_000L
+// OpenCode retains at most 2 Mi UTF-16 code units for ordinary PTY replay.
+private const val MAX_REPLAY_CHARS = 2 * 1024 * 1024
 internal const val DEFAULT_TERMINAL_FONT_SIZE_SP = 13f
 
 internal fun isMissingPtyFailure(error: Throwable): Boolean {
@@ -97,7 +101,7 @@ internal class ServerTerminalWorkspace(
     }
 
     internal interface Socket {
-        /** A V2 upgrade may be followed by 4404 instead of replay/cursor frames. */
+        /** True when a successful attachment guarantees an absolute marker after replay. */
         val confirmsAttachment: Boolean get() = false
         suspend fun read(onCursor: suspend (Long) -> Unit, onText: suspend (String) -> Unit): Int?
         suspend fun send(input: String)
@@ -150,6 +154,8 @@ internal class ServerTerminalWorkspace(
         var generation = 0L
         var attachment: Attachment? = null
         var connectionJob: Job? = null
+        var createInFlight = false
+        var reconnectFailures = 0
         var removeIfInterrupted = false
         val waiters = mutableListOf<(Boolean) -> Unit>()
         var state = TerminalTabState.Starting
@@ -159,6 +165,7 @@ internal class ServerTerminalWorkspace(
     private class Attachment(val socket: Socket) {
         val input = Channel<String>(Channel.UNLIMITED)
         val sizeChanged = Channel<Unit>(Channel.CONFLATED)
+        var unconfirmedReplay = if (socket.confirmsAttachment) StringBuilder() else null
         var acknowledgedSize: Pair<Int, Int>? = null
         var confirmationJob: Job? = null
         var readerJob: Job? = null
@@ -219,7 +226,7 @@ internal class ServerTerminalWorkspace(
                     tab.waiters += onResult
                     null
                 }
-                tab.state == TerminalTabState.Disconnected && tab.pty != null && serverAvailable -> {
+                serverAvailable && canAutoReconnectLocked(tab) -> {
                     startReconnectLocked(tab, immediate = true, onResult = onResult)
                     null
                 }
@@ -259,15 +266,24 @@ internal class ServerTerminalWorkspace(
     ) {
         val generation = ++tab.generation
         tab.state = TerminalTabState.Starting
+        tab.reconnectFailures = 0
         tab.removeIfInterrupted = removeOnFailure
         tab.waiters += onResult
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var created: PtyHandle? = null
             var unbound: Socket? = null
             try {
-                if (!synchronized(lock) { isCurrentLocked(tab, generation) }) return@launch
-                val pty = PtyHandle(transport.create(tab.title, tab.cwd, tab.directory), tab.directory)
-                created = pty
+                synchronized(lock) {
+                    if (!isCurrentLocked(tab, generation)) return@launch
+                    tab.createInFlight = true
+                }
+                val pty = try {
+                    PtyHandle(transport.create(tab.title, tab.cwd, tab.directory), tab.directory).also { created = it }
+                } finally {
+                    synchronized(lock) {
+                        if (tab.generation == generation) tab.createInFlight = false
+                    }
+                }
                 currentCoroutineContext().ensureActive()
                 if (!synchronized(lock) { isCurrentLocked(tab, generation) }) return@launch
                 val socket = transport.connect(pty, cursor = 0L)
@@ -320,7 +336,7 @@ internal class ServerTerminalWorkspace(
         val callbacks = synchronized(lock) {
             val tab = tabs.firstOrNull { it.id == tabId } ?: return
             removeTabLocked(tab)
-            detachLocked(tab)
+            detachLocked(tab, allowCreateCleanup = true)
             tab.pty?.let(::enqueueDeleteLocked)
             takeWaitersLocked(tab).also { publishStateLocked() }
         }
@@ -401,7 +417,7 @@ internal class ServerTerminalWorkspace(
             } else {
                 pendingDeletes.toMap().forEach { (pty, pending) -> scheduleDeleteLocked(pty, pending) }
                 tabs.toList().forEach { tab ->
-                    if (tab.state == TerminalTabState.Disconnected && tab.pty != null) {
+                    if (canAutoReconnectLocked(tab)) {
                         startReconnectLocked(tab, immediate = true)
                     }
                 }
@@ -505,6 +521,7 @@ internal class ServerTerminalWorkspace(
                         null
                     }
                     TerminalRecoveryAction.Reconnect -> {
+                        tab.reconnectFailures = 0
                         startReconnectLocked(tab, immediate = true, onResult = onResult)
                         null
                     }
@@ -516,10 +533,14 @@ internal class ServerTerminalWorkspace(
 
     private fun startReconnectLocked(tab: RuntimeTab, immediate: Boolean, onResult: ((Boolean) -> Unit)? = null) {
         val pty = checkNotNull(tab.pty)
+        val backoff = if (immediate) 0L else RECONNECT_BACKOFF_MS[tab.reconnectFailures]
         val generation = ++tab.generation
         tab.state = TerminalTabState.Reconnecting
         onResult?.let { tab.waiters += it }
-        val job = scope.launch(start = CoroutineStart.LAZY) { reconnectLoop(tab, generation, pty, immediate) }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            if (backoff > 0) delay(backoff)
+            reconnect(tab, generation, pty)
+        }
         tab.connectionJob = job
         publishStateLocked()
         job.start()
@@ -567,23 +588,32 @@ internal class ServerTerminalWorkspace(
                     onCursor = readCursor@{ cursor ->
                         val ready = synchronized(lock) {
                             if (!isCurrentLocked(tab, generation, attachment)) return@readCursor
-                            // Replay can be truncated; the server reports its absolute end before live output.
-                            tab.cursor = cursor
-                            confirmAttachmentLocked(tab, attachment)
+                            if (attachment.unconfirmedReplay != null) {
+                                confirmAttachmentLocked(tab, attachment, cursor)
+                            } else {
+                                // Legacy sockets may emit a marker, but cannot require it for attachment.
+                                if (!socket.confirmsAttachment) tab.cursor = cursor
+                                emptyList()
+                            }
                         }
                         completeConnected(tab, generation, ready)
                     },
                     onText = readText@{ chunk ->
-                        val ready = synchronized(lock) {
+                        synchronized<Unit>(lock) {
                             if (!isCurrentLocked(tab, generation, attachment)) return@readText
-                            val confirmed = confirmAttachmentLocked(tab, attachment)
-                            tab.emulator.process(chunk)
-                            // Both API versions measure JS string.length (UTF-16), not UTF-8 bytes.
-                            tab.cursor += chunk.length
-                            if (_activeTabId.value == tab.id) _activeVersion.value = tab.emulator.version
-                            confirmed
+                            val replay = attachment.unconfirmedReplay
+                            if (replay != null) {
+                                if (chunk.length > MAX_REPLAY_CHARS - replay.length) {
+                                    throw IOException("PTY replay exceeded its size limit")
+                                }
+                                replay.append(chunk)
+                            } else {
+                                tab.emulator.process(chunk)
+                                // Both API versions measure JS string.length (UTF-16), not UTF-8 bytes.
+                                tab.cursor += chunk.length
+                                if (_activeTabId.value == tab.id) _activeVersion.value = tab.emulator.version
+                            }
                         }
-                        completeConnected(tab, generation, ready)
                     },
                 )
             } catch (e: CancellationException) {
@@ -598,13 +628,25 @@ internal class ServerTerminalWorkspace(
         return callbacks
     }
 
-    private fun confirmAttachmentLocked(tab: RuntimeTab, attachment: Attachment): List<(Boolean) -> Unit> {
+    private fun confirmAttachmentLocked(
+        tab: RuntimeTab,
+        attachment: Attachment,
+        absoluteCursor: Long? = null,
+    ): List<(Boolean) -> Unit> {
         if (tab.state == TerminalTabState.Connected) return emptyList()
-        tab.state = TerminalTabState.Connected
         if (tab.resetOnAttach) {
             tab.resetOnAttach = false
             tab.emulator.reset()
         }
+        attachment.unconfirmedReplay?.let { replay ->
+            // The server can clamp the replay start to its retained window. Commit the delivered
+            // suffix once and use the absolute marker, not requested cursor + replay length.
+            if (replay.isNotEmpty()) tab.emulator.process(replay.toString())
+            tab.cursor = checkNotNull(absoluteCursor)
+            attachment.unconfirmedReplay = null
+        }
+        tab.reconnectFailures = 0
+        tab.state = TerminalTabState.Connected
         attachment.confirmationJob?.cancel()
         attachment.confirmationJob = null
         attachment.sizeChanged.trySend(Unit)
@@ -623,80 +665,99 @@ internal class ServerTerminalWorkspace(
             if (!isCurrentLocked(tab, generation, attachment)) return
             if (onlyIfUnconfirmed && tab.state == TerminalTabState.Connected) return
             val waiting = takeWaitersLocked(tab)
+            val failedBeforeConfirmation = tab.state != TerminalTabState.Connected
             detachLocked(tab)
             if (code == 4404) {
                 // V2 can upgrade an exited PTY, then reject attachment. Keep its DELETE handle.
                 tab.state = TerminalTabState.Exited
                 publishStateLocked()
             } else {
-                startReconnectLocked(tab, immediate = false)
+                retryReconnectLocked(tab, failedBeforeConfirmation)
             }
             waiting
         }
         complete(callbacks, false)
     }
 
-    private suspend fun reconnectLoop(tab: RuntimeTab, generation: Long, pty: PtyHandle, immediate: Boolean) {
-        for ((attempt, backoff) in RECONNECT_BACKOFF_MS.withIndex()) {
-            if (attempt != 0 || !immediate) delay(backoff)
-            val cursor = synchronized(lock) {
+    private suspend fun reconnect(tab: RuntimeTab, generation: Long, pty: PtyHandle) {
+        val cursor = synchronized(lock) {
+            if (!isCurrentLocked(tab, generation)) return
+            tab.cursor
+        }
+        var unbound: Socket? = null
+        try {
+            val socket = transport.connect(pty, cursor)
+            unbound = socket
+            currentCoroutineContext().ensureActive()
+            val callbacks = synchronized(lock) {
                 if (!isCurrentLocked(tab, generation)) return
-                tab.cursor
+                unbound = null
+                bindSocketLocked(tab, generation, pty, socket)
             }
-            var unbound: Socket? = null
-            try {
-                val socket = transport.connect(pty, cursor)
-                unbound = socket
-                currentCoroutineContext().ensureActive()
-                val callbacks = synchronized(lock) {
-                    if (!isCurrentLocked(tab, generation)) return
-                    unbound = null
-                    bindSocketLocked(tab, generation, pty, socket)
-                }
-                completeConnected(tab, generation, callbacks)
-                return
-            } catch (e: CancellationException) {
-                val callbacks = synchronized(lock) {
-                    if (!isCurrentLocked(tab, generation)) return
-                    tab.state = TerminalTabState.Disconnected
+            completeConnected(tab, generation, callbacks)
+        } catch (e: CancellationException) {
+            val callbacks = synchronized(lock) {
+                if (!isCurrentLocked(tab, generation)) return
+                tab.state = TerminalTabState.Disconnected
+                finishConnectionLocked(tab)
+            }
+            complete(callbacks, false)
+            throw e
+        } catch (e: Exception) {
+            val callbacks = synchronized(lock) {
+                if (!isCurrentLocked(tab, generation)) return
+                if (isMissingPtyFailure(e)) {
+                    tab.pty = null
+                    tab.state = TerminalTabState.Exited
                     finishConnectionLocked(tab)
+                } else {
+                    takeWaitersLocked(tab).also { retryReconnectLocked(tab, failed = true) }
                 }
-                complete(callbacks, false)
-                throw e
-            } catch (e: Exception) {
-                val missing = isMissingPtyFailure(e)
-                val last = attempt == RECONNECT_BACKOFF_MS.lastIndex
-                val callbacks = synchronized(lock) {
-                    if (!isCurrentLocked(tab, generation)) return
-                    when {
-                        missing -> {
-                            tab.pty = null
-                            tab.state = TerminalTabState.Exited
-                            finishConnectionLocked(tab)
-                        }
-                        last -> {
-                            tab.state = TerminalTabState.Disconnected
-                            finishConnectionLocked(tab)
-                        }
-                        else -> takeWaitersLocked(tab)
-                    }
-                }
-                Log.w(WORKSPACE_TAG, "Unable to reconnect terminal ${tab.id}", e)
-                complete(callbacks, false)
-                if (missing || last) return
-            } finally {
-                unbound?.let { withContext(NonCancellable) { closeSocket(it) } }
             }
+            Log.w(WORKSPACE_TAG, "Unable to reconnect terminal ${tab.id}", e)
+            complete(callbacks, false)
+        } finally {
+            unbound?.let { withContext(NonCancellable) { closeSocket(it) } }
         }
     }
 
-    private fun detachLocked(tab: RuntimeTab) {
+    private fun retryReconnectLocked(tab: RuntimeTab, failed: Boolean) {
+        if (failed) tab.reconnectFailures++
+        if (tab.reconnectFailures < RECONNECT_BACKOFF_MS.size) {
+            startReconnectLocked(tab, immediate = false)
+        } else {
+            tab.connectionJob = null
+            tab.state = TerminalTabState.Disconnected
+            publishStateLocked()
+        }
+    }
+
+    private fun canAutoReconnectLocked(tab: RuntimeTab): Boolean =
+        tab.state == TerminalTabState.Disconnected && tab.pty != null &&
+            tab.reconnectFailures < RECONNECT_BACKOFF_MS.size
+
+    private fun detachLocked(tab: RuntimeTab, allowCreateCleanup: Boolean = false) {
         tab.generation++
         val attachment = tab.attachment
         tab.attachment = null
-        tab.connectionJob?.cancel()
+        val connectionJob = tab.connectionJob
         tab.connectionJob = null
+        if (connectionJob != null) {
+            if (allowCreateCleanup && tab.createInFlight) {
+                // The server may already have created the process. Let the same job receive its
+                // ID and enqueue DELETE, but the invalidated generation may never connect it.
+                val deadline = scope.launch {
+                    delay(CLOSED_CREATE_GRACE_MS)
+                    connectionJob.cancel()
+                }
+                connectionJob.invokeOnCompletion { deadline.cancel() }
+            } else {
+                connectionJob.cancel()
+            }
+        }
+        tab.createInFlight = false
         if (attachment == null) return
+        attachment.unconfirmedReplay = null
         attachment.input.cancel()
         attachment.sizeChanged.cancel()
         attachment.confirmationJob?.cancel()

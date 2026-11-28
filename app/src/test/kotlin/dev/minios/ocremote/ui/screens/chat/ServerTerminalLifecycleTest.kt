@@ -55,6 +55,109 @@ class ServerTerminalLifecycleTest {
         workspace.disposeTransport()
     }
 
+    @Test fun `V2 upgrades without confirmation share one backoff budget until manual recovery`() = runTest {
+        val initial = FakeSocket(confirmsAttachment = true).apply { cursor(12) }
+        val recovery = FakeSocket(confirmsAttachment = true).apply { cursor(12) }
+        val unconfirmed = List(5) { FakeSocket(confirmsAttachment = true).apply { finish(1011) } }
+        val fake = FakeTransport(initial, *unconfirmed.toTypedArray(), recovery)
+        val workspace = workspace(fake)
+        workspace.createTab(null, "/scope")
+        runCurrent()
+        val tab = workspace.tabList.value.single().id
+        initial.finish(1011)
+        runCurrent()
+
+        for ((index, delay) in listOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L).withIndex()) {
+            advanceTimeBy(delay - 1)
+            assertEquals(index + 1, fake.connects.size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(index + 2, fake.connects.size)
+        }
+
+        assertEquals(TerminalTabState.Disconnected, workspace.tabList.value.single().state)
+        assertEquals(TerminalRecoveryAction.Reconnect, workspace.tabList.value.single().recoveryAction)
+        workspace.setServerAvailable(false)
+        workspace.setServerAvailable(true)
+        workspace.ensureActiveTab(null, "/scope")
+        advanceTimeBy(60_000)
+        assertEquals(6, fake.connects.size)
+
+        val result = mutableListOf<Boolean>()
+        workspace.recoverTab(tab) { result += it }
+        runCurrent()
+        assertEquals(listOf(true), result)
+        assertTrue(workspace.activeConnected.value)
+        assertEquals(PtyHandle("pty-1", "/scope") to 12L, fake.connects.last())
+        assertEquals(7, fake.connects.size)
+        workspace.disposeTransport()
+    }
+
+    @Test fun `truncated V2 replay commits only after its marker and resumes from absolute end`() = runTest {
+        val initial = FakeSocket(confirmsAttachment = true).apply {
+            cursor(5)
+            text("base")
+        }
+        val interrupted = FakeSocket(confirmsAttachment = true)
+        val complete = FakeSocket(confirmsAttachment = true)
+        val fake = FakeTransport(initial, interrupted, complete, FakeSocket(confirmsAttachment = true))
+        val workspace = workspace(fake)
+        workspace.createTab(null, "/scope")
+        runCurrent()
+        val committedVersion = workspace.activeVersion.value
+
+        workspace.setServerAvailable(false)
+        workspace.setServerAvailable(true)
+        runCurrent()
+        interrupted.text("incomplete-")
+        interrupted.text("replay")
+        runCurrent()
+        assertFalse(workspace.activeConnected.value)
+        assertEquals(committedVersion, workspace.activeVersion.value)
+        interrupted.finish(1011)
+        runCurrent()
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(listOf(0L, 9L, 9L), fake.connects.map { it.second })
+
+        complete.text("kept-")
+        complete.text("suffix")
+        runCurrent()
+        assertEquals("base", workspace.activeEmulator().renderSelectionText().lineSequence().first())
+        assertFalse(workspace.activeConnected.value)
+        val end = Int.MAX_VALUE.toLong() + 500
+        complete.cursor(end) // The retained window skipped far more than the replay contains.
+        runCurrent()
+        assertTrue(workspace.activeConnected.value)
+        assertEquals("basekept-suffix", workspace.activeEmulator().renderSelectionText().lineSequence().first())
+        complete.text("é🙂")
+        runCurrent()
+
+        workspace.setServerAvailable(false)
+        workspace.setServerAvailable(true)
+        runCurrent()
+        assertEquals(end + 3, fake.connects.last().second)
+        workspace.disposeTransport()
+    }
+
+    @Test fun `oversize V2 replay is discarded without publishing output`() = runTest {
+        val oversize = FakeSocket(confirmsAttachment = true)
+        val workspace = workspace(FakeTransport(oversize))
+        val result = mutableListOf<Boolean>()
+        workspace.createTab(null, "/scope") { result += it }
+        runCurrent()
+        val version = workspace.activeVersion.value
+        oversize.text("a".repeat(2 * 1024 * 1024))
+        oversize.text("overflow")
+        oversize.cursor(2_097_160)
+        runCurrent()
+        assertEquals(listOf(false), result)
+        assertEquals(version, workspace.activeVersion.value)
+        assertFalse(workspace.activeConnected.value)
+        assertEquals(1, oversize.closes)
+        workspace.disposeTransport()
+    }
+
     @Test fun `reattachment uses each absolute Long cursor plus rendered UTF16 units`() = runTest {
         val first = FakeSocket()
         val second = FakeSocket()
@@ -266,6 +369,72 @@ class ServerTerminalLifecycleTest {
         assertEquals(List(2) { PtyHandle("pty-1", "/scope") }, fake.deletes)
         assertEquals(1, fake.connects.size)
         workspace.disposeTransport()
+    }
+
+    @Test fun `closing during issued create waits for its exact ID without connecting`() = runTest {
+        val response = CompletableDeferred<String>()
+        val fake = FakeTransport().apply { createOverride = { response.await() } }
+        val workspace = workspace(fake)
+        val results = mutableListOf<Boolean>()
+        workspace.createTab("/start", "/scope") { results += it }
+        runCurrent()
+        assertEquals(1, fake.creates.size)
+
+        workspace.closeTab(workspace.tabList.value.single().id)
+        runCurrent()
+        assertEquals(listOf(false), results)
+        assertTrue(workspace.tabList.value.isEmpty())
+        assertTrue(fake.deletes.isEmpty())
+
+        response.complete("issued-pty")
+        runCurrent()
+        advanceTimeBy(60_000)
+        assertEquals(listOf(PtyHandle("issued-pty", "/scope")), fake.deletes)
+        assertTrue(fake.connects.isEmpty())
+        assertEquals(listOf(false), results)
+        workspace.disposeTransport()
+    }
+
+    @Test fun `closing does not hold a POST indefinitely when no ID arrives`() = runTest {
+        val response = CompletableDeferred<String>()
+        var finished = false
+        val fake = FakeTransport().apply {
+            createOverride = {
+                try {
+                    response.await()
+                } finally {
+                    finished = true
+                }
+            }
+        }
+        val workspace = workspace(fake)
+        workspace.createTab(null, "/scope")
+        runCurrent()
+        workspace.closeTab(workspace.tabList.value.single().id)
+        runCurrent()
+        assertFalse(finished)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(finished)
+        response.complete("too-late")
+        runCurrent()
+        assertTrue(fake.connects.isEmpty())
+        assertTrue(fake.deletes.isEmpty())
+        workspace.disposeTransport()
+    }
+
+    @Test fun `profile retirement suppresses cleanup of a closed in-flight create`() = runTest {
+        lateinit var suspended: Continuation<String>
+        val fake = FakeTransport().apply { createOverride = { suspendCoroutine { suspended = it } } }
+        val workspace = workspace(fake)
+        workspace.createTab(null, "/scope")
+        runCurrent()
+        workspace.closeTab(workspace.tabList.value.single().id)
+        workspace.disposeTransport()
+        suspended.resume("never-delete")
+        runCurrent()
+        assertTrue(fake.connects.isEmpty())
+        assertTrue(fake.deletes.isEmpty())
     }
 
     @Test fun `retirement never deletes a late created process or retries old pending closes`() = runTest {
