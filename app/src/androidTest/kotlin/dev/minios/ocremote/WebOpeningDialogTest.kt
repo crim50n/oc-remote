@@ -15,9 +15,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -62,18 +64,18 @@ class WebOpeningDialogTest {
     @get:Rule val compose = createComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun text(key: Int) = compose.onNodeWithText(context.getString(key))
-    private fun close() = text(R.string.cancel)
+    private fun close() = action(R.string.cancel)
     private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
     private fun action(key: Int) = compose.onNode(hasText(context.getString(key)) and hasRole(Role.Button))
-    private fun option(key: Int) = compose.onNode(
-        hasText(context.getString(key)) and hasRole(Role.RadioButton),
+    private fun rememberChoice() = compose.onNode(
+        hasText(context.getString(R.string.web_opening_remember)) and hasRole(Role.Checkbox),
     )
 
     @Test fun cancellationAndBothOptionRowsRespectRememberChoiceAndSettingsReset() = withFixture { fixture ->
         compose.onNodeWithText("Open fixture").performClick()
-        text(R.string.web_opening_in_app).assertIsDisplayed().assertHasClickAction()
-        text(R.string.web_opening_external).assertIsDisplayed().assertHasClickAction()
-        compose.onNode(isToggleable()).assertIsOff().performClick().assertIsOn()
+        action(R.string.web_opening_in_app).assertIsDisplayed().assertHasClickAction()
+        action(R.string.web_opening_external).assertIsDisplayed().assertHasClickAction()
+        rememberChoice().assertIsOff().performClick().assertIsOn()
         close().performClick()
         compose.runOnIdle {
             assertEquals(WebOpeningPreference.ASK, fixture.stored)
@@ -81,15 +83,15 @@ class WebOpeningDialogTest {
             assertTrue(fixture.opened.isEmpty())
         }
         compose.onNodeWithText("Open fixture").performClick()
-        compose.onNode(isToggleable()).assertIsOff()
-        text(R.string.web_opening_in_app).performClick()
+        rememberChoice().assertIsOff()
+        action(R.string.web_opening_in_app).performClick()
         compose.runOnIdle {
             assertEquals(listOf(WebOpeningPreference.IN_APP to fixture.target.link), fixture.opened)
             assertEquals(0, fixture.saves)
         }
         compose.onNodeWithText("Open fixture").performClick()
-        compose.onNode(isToggleable()).performClick()
-        text(R.string.web_opening_external).performClick()
+        rememberChoice().performClick()
+        action(R.string.web_opening_external).performClick()
         compose.runOnIdle { assertEquals(WebOpeningPreference.EXTERNAL_BROWSER, fixture.stored) }
         compose.onNodeWithText("Open fixture").performClick()
         text(R.string.settings_web_opening).assertDoesNotExist()
@@ -101,15 +103,46 @@ class WebOpeningDialogTest {
         compose.onNodeWithText("Preference fixture").performClick()
         close().assertHasClickAction()
         compose.onNodeWithContentDescription(context.getString(R.string.cancel)).assertDoesNotExist()
-        compose.onNode(isToggleable()).assertDoesNotExist()
-        text(R.string.web_opening_browser_auth).assertDoesNotExist()
-        compose.onAllNodes(hasRole(Role.RadioButton)).assertCountEquals(3)
-        option(R.string.web_opening_external).assertIsSelected()
-        option(R.string.web_opening_in_app).assertIsNotSelected()
-        option(R.string.web_opening_ask).assertIsNotSelected().performClick()
+        text(R.string.web_opening_browser_auth).assertIsDisplayed()
+        text(R.string.web_opening_ask).assertDoesNotExist()
+        rememberChoice().assertIsOn().performClick().assertIsOff()
+        close().performClick()
+        compose.runOnIdle {
+            assertEquals(WebOpeningPreference.EXTERNAL_BROWSER, fixture.stored)
+            assertTrue(fixture.settingsWrites.isEmpty())
+        }
+        compose.onNodeWithText("Preference fixture").performClick()
+        rememberChoice().assertIsOn().performClick().assertIsOff()
+        action(R.string.web_opening_in_app).performClick()
         compose.onNodeWithText("Open fixture").performClick()
-        text(R.string.web_opening_in_app).assertIsDisplayed()
-        compose.runOnIdle { assertEquals(WebOpeningPreference.ASK, fixture.stored) }
+        action(R.string.web_opening_in_app).assertIsDisplayed()
+        rememberChoice().assertIsOff()
+        compose.runOnIdle {
+            assertEquals(WebOpeningPreference.ASK, fixture.stored)
+            assertEquals(listOf(WebOpeningPreference.ASK), fixture.settingsWrites)
+            assertEquals(1, fixture.saves)
+            assertEquals(3, fixture.opened.size)
+        }
+    }
+
+    @Test fun checkedSettingsChoicesSaveEitherDestinationWithoutOpeningIt() = withFixture { fixture ->
+        compose.onNodeWithText("Preference fixture").performClick()
+        rememberChoice().assertIsOff().performClick().assertIsOn()
+        action(R.string.web_opening_in_app).performClick()
+        compose.runOnIdle { assertEquals(WebOpeningPreference.IN_APP, fixture.stored) }
+
+        compose.onNodeWithText("Preference fixture").performClick()
+        rememberChoice().assertIsOn()
+        action(R.string.web_opening_external).performClick()
+        compose.runOnIdle {
+            assertEquals(WebOpeningPreference.EXTERNAL_BROWSER, fixture.stored)
+            assertEquals(
+                listOf(WebOpeningPreference.IN_APP, WebOpeningPreference.EXTERNAL_BROWSER),
+                fixture.settingsWrites,
+            )
+            assertTrue(fixture.opened.isEmpty())
+            assertEquals(0, fixture.saves)
+        }
     }
 
     @Test fun savedExternalFailureOffersRetryAndInAppWithoutChangingSavedPreference() = withFixture { fixture ->
@@ -119,9 +152,9 @@ class WebOpeningDialogTest {
         }
         compose.onNodeWithText("Open fixture").performClick()
         text(R.string.web_opening_failed).assertIsDisplayed()
-        text(R.string.web_opening_external).performClick()
+        action(R.string.web_opening_external).performClick()
         compose.runOnIdle { assertEquals(2, fixture.externalAttempts); assertEquals(2, fixture.failures) }
-        text(R.string.web_opening_in_app).performClick()
+        action(R.string.web_opening_in_app).performClick()
         compose.runOnIdle {
             assertEquals(WebOpeningPreference.EXTERNAL_BROWSER, fixture.stored)
             assertEquals(0, fixture.saves)
@@ -161,8 +194,8 @@ class WebOpeningDialogTest {
             action(R.string.web_opening_external).assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(56.dp)
             close().assertIsDisplayed().assertHasClickAction()
             text(R.string.web_opening_browser_auth).assertIsDisplayed()
-            option(R.string.web_opening_ask).assertDoesNotExist()
-            val toggle = compose.onNode(isToggleable()).assertIsOff()
+            text(R.string.web_opening_ask).assertDoesNotExist()
+            val toggle = rememberChoice().assertIsOff()
             text(R.string.web_opening_remember).performClick()
             toggle.assertIsOn().performClick().assertIsOff()
             val name = listOf("light", "dark", "amoled")[mode]
@@ -170,45 +203,73 @@ class WebOpeningDialogTest {
         }
     }
 
-    @Test fun preferenceRowsShareOneSurfaceAndPaintOnlyTheSelectedTrailingCheck() {
+    @Test fun settingsAndSessionChooserHaveTheSameBoundsAndRowPaint() {
+        val settings = mutableStateOf(false)
         val accent = mutableStateOf(AppAccentColor.TEAL)
         val amoled = mutableStateOf(false)
         var dialog = Color.Unspecified
         var primary = Color.Unspecified
+        var chevron = Color.Unspecified
         compose.setContent {
             OpenCodeTheme(darkTheme = true, amoledDark = amoled.value, accentColor = accent.value) {
                 val container = appDialogContainerColor()
                 val activePrimary = MaterialTheme.colorScheme.primary
+                val activeChevron = MaterialTheme.colorScheme.onSurfaceVariant
                 SideEffect {
                     dialog = container
                     primary = activePrimary
+                    chevron = activeChevron
                 }
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    WebOpeningPreferenceDialog(WebOpeningPreference.ASK, onSelected = {}, onDismiss = {})
+                    if (settings.value) {
+                        WebOpeningPreferenceDialog(WebOpeningPreference.ASK, onSelected = {}, onDismiss = {})
+                    } else {
+                        WebOpeningChoiceDialog(onChoose = { _, _ -> }, onDismiss = {})
+                    }
                 }
             }
         }
-        val ask = option(R.string.web_opening_ask).assertIsSelected().assertHeightIsAtLeast(56.dp)
-        val external = option(R.string.web_opening_external).assertIsNotSelected().assertHeightIsAtLeast(56.dp)
-        fun assertPaint(): Int {
-            val fill = rowFill(external)
-            assertTrue(isNear(dialog, fill))
-            assertTrue(isNear(dialog, rowFill(ask)))
-            assertTrue("The selected row keeps its leading icon",
-                slotPixels(ask, leading = true).any { isNear(primary, it) })
-            assertTrue("The unselected row keeps its leading icon",
-                slotPixels(external, leading = true).any { isNear(primary, it) })
-            assertTrue("The trailing check follows the theme's accent",
-                slotPixels(ask, leading = false).any { isNear(primary, it) })
-            assertTrue("An unselected row has no trailing decoration",
-                slotPixels(external, leading = false).all { isNear(dialog, it) })
-            return fill
+        val inApp = action(R.string.web_opening_in_app)
+        val external = action(R.string.web_opening_external)
+        val rows = listOf(inApp, external)
+        fun layout() = listOf(
+            text(R.string.settings_web_opening).assert(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading),
+            ),
+            inApp.assertHasClickAction().assertHeightIsAtLeast(56.dp),
+            external.assertHasClickAction().assertHeightIsAtLeast(56.dp),
+            text(R.string.web_opening_browser_auth).assertHasNoClickAction(),
+            rememberChoice().assertIsOff().assertHasClickAction().assertHeightIsAtLeast(48.dp),
+            close().assertHasClickAction(),
+        ).map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
+
+        fun assertParity(): Int {
+            compose.runOnIdle { settings.value = false }
+            val sessionLayout = layout()
+            val sessionPaint = rows.map { it.captureToImage().toPixelMap().argbPixels() }
+            assertTrue(sessionLayout.zipWithNext().all { (above, below) -> above.bottom <= below.top })
+            compose.runOnIdle { settings.value = true }
+            assertEquals(sessionLayout, layout())
+            text(R.string.web_opening_ask).assertDoesNotExist()
+            val fills = rows.zip(sessionPaint).map { (row, pixels) ->
+                val image = row.captureToImage().toPixelMap()
+                assertArrayEquals(pixels, image.argbPixels())
+                // Away from the label and glyphs.
+                val fill = image[image.width / 2, image.height / 8].toArgb()
+                assertTrue(isNear(dialog, fill))
+                assertTrue("The leading icon follows the theme's accent",
+                    image.slotPixels(row.widthDp().value, leading = true).any { isNear(primary, it) })
+                assertTrue("Both rows have a trailing chevron",
+                    image.slotPixels(row.widthDp().value, leading = false).any { isNear(chevron, it) })
+                fill
+            }
+            return fills.last()
         }
-        val tealDialog = assertPaint()
+        val tealDialog = assertParity()
         compose.runOnIdle { accent.value = AppAccentColor.AMBER }
-        assertNotEquals(tealDialog, assertPaint())
+        assertNotEquals(tealDialog, assertParity())
         compose.runOnIdle { amoled.value = true }
-        assertEquals(Color.Black.toArgb(), assertPaint())
+        assertEquals(Color.Black.toArgb(), assertParity())
     }
 
     @Test fun preferenceFailureIsAnnouncedAndCanRetryWithoutChangingTheCurrentChoice() {
@@ -231,10 +292,14 @@ class WebOpeningDialogTest {
                 )
             }
         }
-        val external = option(R.string.web_opening_external)
-        external.assertIsNotSelected().performClick()
+        val external = action(R.string.web_opening_external)
+        val remember = rememberChoice().assertIsOff().performClick().assertIsOn()
+        external.performClick()
         compose.runOnIdle { assertEquals(listOf(WebOpeningPreference.EXTERNAL_BROWSER), saves) }
         external.assertIsNotEnabled().performTouchInput { click() }
+        action(R.string.web_opening_in_app).assertIsNotEnabled()
+        remember.assertIsNotEnabled().performTouchInput { click() }
+        remember.assertIsOn()
         close().assertIsNotEnabled().performTouchInput { click() }
         compose.runOnIdle {
             assertEquals(1, saves.size)
@@ -245,8 +310,8 @@ class WebOpeningDialogTest {
         text(R.string.web_opening_save_failed).assertIsDisplayed().assert(
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
         )
-        option(R.string.web_opening_ask).assertIsSelected()
-        external.assertIsEnabled().assertIsNotSelected().performClick()
+        remember.assertIsEnabled().assertIsOn()
+        external.assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(List(2) { WebOpeningPreference.EXTERNAL_BROWSER }, saves)
             busy.value = false
@@ -255,51 +320,69 @@ class WebOpeningDialogTest {
         compose.runOnIdle { assertEquals(1, dismisses) }
     }
 
-    @Test fun preferenceWrapsLabelsKeepsTheCloseVisibleAndScrollsToAnError() {
+    @Test fun preferenceWrapsLabelsAndKeepsHeadingAndCancelVisibleInCompactLtrAndRtl() {
         val label = context.getString(R.string.web_opening_external)
         val failed = mutableStateOf(false)
+        val direction = mutableStateOf(LayoutDirection.Ltr)
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2.25f)) {
-                WebOpeningPreferenceDialog(
-                    current = WebOpeningPreference.EXTERNAL_BROWSER,
-                    onSelected = {},
-                    onDismiss = {},
-                    failed = failed.value,
-                    modifier = Modifier.requiredWidth(210.dp).heightIn(max = 320.dp),
-                )
+            key(direction.value) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, 2.25f),
+                    LocalLayoutDirection provides direction.value,
+                ) {
+                    WebOpeningPreferenceDialog(
+                        current = WebOpeningPreference.EXTERNAL_BROWSER,
+                        onSelected = {},
+                        onDismiss = {},
+                        failed = failed.value,
+                        modifier = Modifier.requiredWidth(210.dp).heightIn(max = 320.dp),
+                    )
+                }
             }
         }
-        val row = option(R.string.web_opening_external).performScrollTo().assertIsSelected().assertIsDisplayed()
-        val layout = mutableListOf<TextLayoutResult>()
-        val labelNode = compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
-        labelNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
-        assertTrue(layout.single().lineCount > 1)
-        assertFalse(layout.single().hasVisualOverflow)
-        val unusedWidth = row.widthDp() - labelNode.widthDp()
-        // Two insets, one leading icon, one trailing check, and their gaps.
-        assertTrue(unusedWidth <= 95.dp)
-        close().assertIsDisplayed()
-        text(R.string.settings_web_opening).assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        compose.runOnIdle { failed.value = true }
-        text(R.string.web_opening_save_failed).assertIsDisplayed()
+        for (layoutDirection in LayoutDirection.entries) {
+            compose.runOnIdle {
+                failed.value = false
+                direction.value = layoutDirection
+            }
+            val heading = text(R.string.settings_web_opening).assertIsDisplayed()
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            val headingBounds = heading.getUnclippedBoundsInRoot()
+            val cancelBounds = close().assertIsDisplayed().getUnclippedBoundsInRoot()
+            val row = action(R.string.web_opening_external).performScrollTo().assertIsDisplayed()
+            val layout = mutableListOf<TextLayoutResult>()
+            val labelNode = compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+            labelNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+            assertTrue(layout.single().lineCount > 1)
+            assertFalse(layout.single().hasVisualOverflow)
+            // Two insets, a leading icon, a trailing chevron, and their gaps.
+            assertTrue(row.widthDp() - labelNode.widthDp() <= 95.dp)
+            val rowBounds = row.getUnclippedBoundsInRoot()
+            val labelBounds = labelNode.getUnclippedBoundsInRoot()
+            val leftGap = labelBounds.left - rowBounds.left
+            val rightGap = rowBounds.right - labelBounds.right
+            assertTrue(if (layoutDirection == LayoutDirection.Ltr) leftGap > rightGap else rightGap > leftGap)
+
+            rememberChoice().performScrollTo().assertIsDisplayed().assertIsOn()
+            assertEquals(headingBounds, heading.getUnclippedBoundsInRoot())
+            assertEquals(cancelBounds, close().getUnclippedBoundsInRoot())
+            compose.runOnIdle { failed.value = true }
+            text(R.string.web_opening_save_failed).assertIsDisplayed()
+            close().assertIsDisplayed()
+        }
     }
 
-    private fun rowFill(row: SemanticsNodeInteraction): Int {
-        val image = row.captureToImage().toPixelMap()
-        // Away from the label and glyphs.
-        return image[image.width / 2, image.height / 8].toArgb()
+    private fun PixelMap.argbPixels() = IntArray(width * height) { index ->
+        this[index % width, index / width].toArgb()
     }
 
     private fun SemanticsNodeInteraction.widthDp() = getUnclippedBoundsInRoot().let { it.right - it.left }
 
-    private fun slotPixels(row: SemanticsNodeInteraction, leading: Boolean): List<Int> {
-        val image = row.captureToImage().toPixelMap()
-        val widthDp = row.widthDp().value
-        val width = (image.width * (if (leading) 40 else 32) / widthDp).roundToInt()
-        val columns = if (leading) 0 until width else image.width - width until image.width
+    private fun PixelMap.slotPixels(widthDp: Float, leading: Boolean): List<Int> {
+        val slotWidth = (width * (if (leading) 40 else 32) / widthDp).roundToInt()
+        val columns = if (leading) 0 until slotWidth else width - slotWidth until width
         return buildList {
-            for (x in columns) for (y in 0 until image.height) add(image[x, y].toArgb())
+            for (x in columns) for (y in 0 until height) add(this@slotPixels[x, y].toArgb())
         }
     }
 
@@ -337,7 +420,11 @@ class WebOpeningDialogTest {
                             fixture.controller::dismiss, state.busy, state.failed)
                         if (fixture.settings.value) WebOpeningPreferenceDialog(
                             fixture.stored,
-                            onSelected = { fixture.stored = it; fixture.settings.value = false },
+                            onSelected = {
+                                fixture.stored = it
+                                fixture.settingsWrites += it
+                                fixture.settings.value = false
+                            },
                             onDismiss = { fixture.settings.value = false },
                         )
                     }
@@ -359,6 +446,7 @@ class WebOpeningDialogTest {
         var failures = 0
         var failExternal = false
         var externalAttempts = 0
+        val settingsWrites = mutableListOf<WebOpeningPreference>()
         val opened = mutableListOf<Pair<WebOpeningPreference, SessionWebLink>>()
         val controller = SessionWebOpeningController(scope, { target }, { stored }, { stored = it; saves++ },
             { opened += WebOpeningPreference.IN_APP to it },
