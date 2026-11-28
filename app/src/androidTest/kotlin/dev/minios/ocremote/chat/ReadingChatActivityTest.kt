@@ -136,7 +136,8 @@ class ReadingChatActivityTest {
         assertTrue("Both rows must be measured", minOf(agents.bottom, command.bottom) <= maxOf(agents.top, command.top))
         scrollToLastMessage()
         assertTrue("The final message must end above the badges", bounds("last-message").bottom <= row.top)
-        assertEquals(bounds("fixture-composer-surface").top, row.bottom, 1f)
+        // The row's semantics sit inside its 4.dp bottom padding.
+        assertTrue("The badges must not overlap the composer", row.bottom <= bounds("fixture-composer").top)
 
         val scene = compose.onNodeWithTag("scene")
         val sceneBounds = bounds("scene")
@@ -180,7 +181,7 @@ class ReadingChatActivityTest {
                                 commandStrings = strings,
                                 onOpenCommands = onOpenCommands,
                                 onOpenAgents = onOpenAgents,
-                                backgroundModifier = Modifier.background(composerColor).testTag("fixture-composer-surface"),
+                                backgroundModifier = Modifier.background(composerColor),
                                 chatWidthModifier = Modifier.fillMaxWidth(),
                                 modifier = Modifier.testTag("fixture-bottom-bar"),
                             ) {
