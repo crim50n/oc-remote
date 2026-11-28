@@ -151,7 +151,8 @@ class VoiceDialogStyleTest {
         val refresh = compose.onNodeWithTag("voiceSetupRefresh").assertIsDisplayed().assertIsEnabled()
         val done = compose.onNodeWithTag("voiceSetupDone").assertIsDisplayed().assertIsEnabled()
         val close = compose.onNodeWithContentDescription(label(R.string.close)).assertIsDisplayed()
-        val back = compose.onNodeWithContentDescription(label(R.string.back)).assertDoesNotExist()
+        val back = compose.onNodeWithContentDescription(label(R.string.back))
+        back.assertDoesNotExist()
         val initial = listOf(refresh, done, close).map { it.getUnclippedBoundsInRoot() }
         assertTrue(initial.all { it.top >= body.getUnclippedBoundsInRoot().bottom })
         compose.onNodeWithText(label(R.string.voice_network_section)).performScrollTo()
