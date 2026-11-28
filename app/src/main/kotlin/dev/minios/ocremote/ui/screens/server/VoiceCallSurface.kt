@@ -261,8 +261,8 @@ private fun VoiceCallSettings(
                 trailingIcon = { Switch(checked = showBackendAnswers, onCheckedChange = null) },
             )
             HorizontalDivider()
-            AppDropdownMenuItem(text = { Text(stringResource(R.string.voice_end_change_setup)) },
-                onClick = onSetup, modifier = Modifier.testTag("voiceCallFullSetup"))
+            AppDropdownMenuItem(text = { Text(stringResource(R.string.voice_fix_setup)) },
+                onClick = { expanded = false; onSetup() }, modifier = Modifier.testTag("voiceCallFullSetup"))
         }
     }
 }

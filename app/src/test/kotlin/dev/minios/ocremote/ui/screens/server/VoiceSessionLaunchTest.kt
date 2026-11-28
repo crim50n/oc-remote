@@ -38,8 +38,7 @@ class VoiceSessionLaunchTest {
         assertFalse(route.contains("password"))
         assertFalse(route.contains("serverUrl"))
         assertEquals("voice", Screen.Voice.createRoute())
-        assertEquals("voice?settingsOnly=true", Screen.Voice.createSettingsRoute())
-        assertEquals(route + "&settingsOnly=true", Screen.Voice.createSettingsRoute(launch))
+        assertEquals("voice_settings", Screen.VoiceSettings.route)
         assertFalse(Screen.Voice.createRoute(launch).contains("settingsOnly"))
     }
 
@@ -84,8 +83,8 @@ class VoiceSessionLaunchTest {
         )
         val retained = VoiceIdleInAppPresentation("retained", launch, presentation)
         assertEquals(Screen.Voice.createRoute(launch), voiceRouteForRequest(null, idle = retained))
-        assertEquals(Screen.Voice.createSettingsRoute(launch),
-            voiceRouteForRequest(null, launch.copy(sessionId = "different"), settingsOnly = true, idle = retained))
+        assertEquals(Screen.Voice.createRoute(launch),
+            voiceRouteForRequest(null, launch.copy(sessionId = "different"), idle = retained))
         assertEquals(Screen.Voice.createRoute(), voiceRouteForRequest(null, launch, idle = retained.copy(launch = null)))
     }
 

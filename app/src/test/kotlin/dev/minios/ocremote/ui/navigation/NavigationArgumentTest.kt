@@ -36,13 +36,14 @@ class NavigationArgumentTest {
     }
 
     @Test
-    fun `all eight destinations declare only their allowed arguments`() {
+    fun `server destinations declare only their allowed arguments`() {
         val routes = listOf(
             Triple(Screen.SessionList, Screen.SessionList.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerSettings, Screen.ServerSettings.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerProviders, Screen.ServerProviders.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerModelFilter, Screen.ServerModelFilter.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerMcp, Screen.ServerMcp.createRoute("id"), listOf("serverId")),
+            Triple(Screen.ServerExtensions, Screen.ServerExtensions.createRoute("id"), listOf("serverId")),
             Triple(Screen.Chat, Screen.Chat.createRoute("id", "child", ownerTabKey = "id:root"),
                 listOf("serverId", "sessionId", "openTerminal", "ownerTabKey")),
             Triple(Screen.WorkspaceFiles, Screen.WorkspaceFiles.createRoute("id", "/dir", "file", "workspace"),
@@ -55,6 +56,19 @@ class NavigationArgumentTest {
             assertEquals(keys, screen.routePattern.queryKeys())
             assertEquals(keys, route.queryKeys())
         }
+    }
+
+    @Test
+    fun `voice settings tab restores globally while extensions restores only its exact server`() {
+        val profile = ServerConfig("profile%id", "https://shared.test", password = "not-a-route-argument")
+        val other = profile.copy(id = "other")
+        val voice = PageTab(WorkspacePage.VOICE_SETTINGS, "Voice")
+        val extensions = PageTab(WorkspacePage.EXTENSIONS, "Extensions", profile.id)
+
+        assertEquals(Screen.VoiceSettings.route, workspacePageRoute(voice, emptyList()))
+        assertFalse(Screen.VoiceSettings.route.contains('?'))
+        assertEquals("server_extensions?serverId=profile%25id", workspacePageRoute(extensions, listOf(other, profile)))
+        assertNull(workspacePageRoute(extensions, listOf(other)))
     }
 
     @Test

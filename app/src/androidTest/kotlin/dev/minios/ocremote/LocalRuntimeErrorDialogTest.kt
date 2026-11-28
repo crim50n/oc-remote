@@ -1,10 +1,12 @@
 package dev.minios.ocremote
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.domain.model.*
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.screens.home.LocalRuntimeErrorDialog
 import org.junit.Assert.*
 import org.junit.Rule
@@ -36,7 +38,35 @@ class LocalRuntimeErrorDialogTest {
         compose.onNodeWithText(context.getString(R.string.local_runtime_error_title)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.local_runtime_open_termux)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.local_runtime_check)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.close)).assertIsDisplayed().performClick()
+        compose.onNodeWithText(context.getString(R.string.close)).assertDoesNotExist()
+        val close = compose.onNodeWithContentDescription(context.getString(R.string.close)).assertIsDisplayed()
+        val viewport = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).getUnclippedBoundsInRoot()
+        assertTrue(close.getUnclippedBoundsInRoot().top >= viewport.bottom)
+        close.performClick()
         compose.runOnIdle { assertEquals(1, dismissals) }
+    }
+
+    @Test fun desktopCloseStaysInTheHeaderAndDoesNotInvokeRecovery() {
+        var checks = 0
+        var termux = 0
+        var dismissals = 0
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalSettingsDesktopLayout provides true) {
+                    LocalRuntimeErrorDialog(null, "Fixture failure", { checks++ }, { termux++ }, { dismissals++ })
+                }
+            }
+        }
+        val close = hasContentDescription(context.getString(R.string.close))
+        compose.onAllNodes(close).assertCountEquals(1)
+        val exit = compose.onNode(close).assertIsDisplayed()
+        val viewport = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).getUnclippedBoundsInRoot()
+        assertTrue(exit.getUnclippedBoundsInRoot().bottom <= viewport.top)
+        exit.performClick()
+        compose.runOnIdle {
+            assertEquals(1, dismissals)
+            assertEquals(0, checks)
+            assertEquals(0, termux)
+        }
     }
 }

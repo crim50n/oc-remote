@@ -31,6 +31,7 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppPickerItemShape
 import dev.minios.ocremote.ui.components.AppSearchShape
+import dev.minios.ocremote.ui.components.LocalSettingsTabNavigation
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.backIcon
@@ -38,36 +39,24 @@ import dev.minios.ocremote.ui.components.isAmoledTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ServerSettingsTopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+internal fun ServerSettingsTopBar(
+    title: String,
+    onBack: () -> Unit,
+    showBack: Boolean = !LocalSettingsTabNavigation.current,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
     Column {
         TopAppBar(
             title = { Text(title, style = MaterialTheme.typography.titleLarge) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(backIcon(), stringResource(R.string.back)) } },
+            navigationIcon = {
+                if (showBack) {
+                    IconButton(onClick = onBack) { Icon(backIcon(), stringResource(R.string.back)) }
+                }
+            },
             actions = actions,
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
         )
         HorizontalDivider()
-    }
-}
-
-@Composable
-internal fun ServerSettingDialogHeader(
-    title: String,
-    onClose: () -> Unit,
-    actions: @Composable RowScope.() -> Unit = {},
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            title,
-            modifier = Modifier.weight(1f).semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        actions()
-        IconButton(onClick = onClose) {
-            Icon(Lucide.X, stringResource(R.string.close), Modifier.size(20.dp))
-        }
     }
 }
 
@@ -164,6 +153,7 @@ internal fun ServerSettingSearch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     fieldModifier: Modifier = Modifier,
+    clearIcon: ImageVector = Lucide.X,
 ) {
     val focus = LocalFocusManager.current
     val textColor = MaterialTheme.colorScheme.onSurface.let { if (enabled) it else it.copy(alpha = 0.38f) }
@@ -199,7 +189,7 @@ internal fun ServerSettingSearch(
                 },
             )
             if (query.isNotEmpty()) IconButton(onClick = { onQueryChange("") }, enabled = enabled) {
-                Icon(Lucide.X, stringResource(R.string.chat_clear), Modifier.size(18.dp))
+                Icon(clearIcon, stringResource(R.string.chat_clear), Modifier.size(18.dp))
             }
         }
     }

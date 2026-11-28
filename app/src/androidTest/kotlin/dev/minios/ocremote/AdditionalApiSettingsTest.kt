@@ -33,7 +33,6 @@ import dev.minios.ocremote.ui.screens.server.GenerationViewModel
 import dev.minios.ocremote.ui.screens.server.LegacyDiagnosticsViewModel
 import dev.minios.ocremote.ui.screens.server.SavedPermissionsViewModel
 import dev.minios.ocremote.ui.screens.server.ServerEnvironmentViewModel
-import dev.minios.ocremote.ui.screens.server.ServerExtensionsViewModel
 import dev.minios.ocremote.ui.screens.server.ServerSettingsCapabilitiesViewModel
 import dev.minios.ocremote.ui.screens.server.ServerSettingsScreen
 import dev.minios.ocremote.ui.screens.server.WebSearchViewModel
@@ -76,6 +75,8 @@ class AdditionalApiSettingsTest {
         compose.onNode(hasText("Usage limits") or hasText("Ограничения использования")).assertDoesNotExist()
         compose.onNode(isToggleable()).assertIsOff()
         captureServerSettings()
+        text(R.string.extensions_title).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, fixture.extensionNavigations) }
         assertEquals(listOf("/api/info"), fixture.requests.toList())
     }
 
@@ -84,6 +85,8 @@ class AdditionalApiSettingsTest {
         text(R.string.legacy_diagnostics_title).assertDoesNotExist()
         text(R.string.server_environment_title).assertDoesNotExist()
         text(R.string.voice_title).assertDoesNotExist()
+        text(R.string.skills_title).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, fixture.extensionNavigations) }
         compose.onNode(isToggleable()).performClick().assertIsOn()
         text(R.string.legacy_diagnostics_title).performScrollTo().assertIsEnabled()
         text(R.string.server_environment_title).performScrollTo().assertIsEnabled()
@@ -190,9 +193,16 @@ class AdditionalApiSettingsTest {
                             }) },
                         )
                         Box(Modifier.weight(1f)) {
-                            ServerSettingsScreen({}, {}, {}, {}, isServerConnected = fixture.online,
-                                extensionsViewModel = fixture.extensions, environmentViewModel = fixture.environment,
-                                capabilitiesViewModel = fixture.capabilities)
+                            ServerSettingsScreen(
+                                onNavigateBack = {},
+                                onOpenProviders = {},
+                                onOpenModels = {},
+                                onOpenMcp = {},
+                                onOpenExtensions = { fixture.extensionNavigations++ },
+                                isServerConnected = fixture.online,
+                                environmentViewModel = fixture.environment,
+                                capabilitiesViewModel = fixture.capabilities,
+                            )
                         }
                     }
                 }
@@ -216,6 +226,7 @@ class AdditionalApiSettingsTest {
     private class Fixture(val protocol: ServerProtocol, val online: Boolean) : ViewModelStoreOwner {
         override val viewModelStore = ViewModelStore()
         val render = mutableStateOf(true)
+        var extensionNavigations = 0
         val requests = CopyOnWriteArrayList<String>()
         val searchEntered = CompletableDeferred<Unit>()
         val releaseSearch = CompletableDeferred<Unit>()
@@ -267,7 +278,6 @@ class AdditionalApiSettingsTest {
             if (online) updateConnectedServerIds(setOf(server.id))
         }
         lateinit var capabilities: ServerSettingsCapabilitiesViewModel
-        lateinit var extensions: ServerExtensionsViewModel
         lateinit var environment: ServerEnvironmentViewModel
         lateinit var search: WebSearchViewModel
 
@@ -280,7 +290,6 @@ class AdditionalApiSettingsTest {
             runBlocking(Dispatchers.Main.immediate) {
                 // Protocol is cached before construction so each fixture resolves the intended UI.
                 capabilities = keep(ServerSettingsCapabilitiesViewModel(server, api, connections, settings))
-                extensions = keep(ServerExtensionsViewModel(server, api, connections))
                 environment = keep(ServerEnvironmentViewModel(server, api, connections, settings))
                 if (protocol == ServerProtocol.V2) {
                     keep(SavedPermissionsViewModel(server, api, connections, settings))

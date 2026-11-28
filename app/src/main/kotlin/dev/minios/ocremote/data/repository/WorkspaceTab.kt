@@ -17,6 +17,7 @@ sealed interface WorkspaceTab {
 enum class WorkspacePage(val serverScoped: Boolean = false) {
     HOME, FAVORITES, SETTINGS, SYNC, DIAGNOSTICS, ABOUT, UPDATES,
     SESSIONS(true), SERVER_SETTINGS(true), PROVIDERS(true), MODELS(true), MCP(true), FILES(true),
+    VOICE_SETTINGS, EXTENSIONS(true),
 }
 
 @Serializable

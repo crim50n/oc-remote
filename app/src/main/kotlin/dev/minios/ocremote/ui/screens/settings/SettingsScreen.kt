@@ -40,13 +40,14 @@ import dev.minios.ocremote.data.repository.LocalServerManager
 import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.domain.model.SessionCategory
+import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
+import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 import dev.minios.ocremote.ui.components.AppSettingsPickerDialog
 import dev.minios.ocremote.ui.components.WebOpeningPreferenceDialog
 import dev.minios.ocremote.ui.components.label
 import dev.minios.ocremote.ui.components.AppHaptics
 import dev.minios.ocremote.ui.components.AppHapticConfig
-import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.isAmoledTheme
@@ -970,25 +971,36 @@ internal fun SessionCategoriesDialog(
             onSave(editingId, name, color, icon)
         }
     }
+    val back = { if (editing) editing = false else onDismiss() }
 
-    AppDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxWidth(),
+    AppSettingsDialogLayout(
+        title = stringResource(if (editing) R.string.settings_category_edit else R.string.settings_session_categories),
+        onDismissRequest = back,
+        modalClose = onDismiss.takeUnless { editing },
+        actions = {
+            if (editing) {
+                AppDialogActions(
+                    dismissText = stringResource(R.string.cancel),
+                    confirmText = stringResource(R.string.settings_category_save),
+                    onDismiss = back,
+                    onConfirm = saveCategory,
+                    confirmEnabled = name.isNotBlank(),
+                )
+            } else {
+                AppPrimaryButton(onClick = { edit(null) }) {
+                    Text(stringResource(R.string.settings_category_add))
+                }
+            }
+        },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+                .weight(1f, fill = false)
+                .verticalScroll(key(editing) { rememberScrollState() })
+                .padding(horizontal = 24.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                text = stringResource(
-                    if (editing) R.string.settings_category_edit else R.string.settings_session_categories
-                ),
-                style = MaterialTheme.typography.titleMedium,
-            )
-
             if (editing) {
                 dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                     value = name,
@@ -1059,14 +1071,6 @@ internal fun SessionCategoriesDialog(
                         }
                     }
                 }
-
-                AppDialogActions(
-                    dismissText = stringResource(R.string.cancel),
-                    confirmText = stringResource(R.string.settings_category_save),
-                    onDismiss = { editing = false },
-                    onConfirm = saveCategory,
-                    confirmEnabled = name.isNotBlank(),
-                )
             } else {
                 if (categories.isEmpty()) {
                     Text(
@@ -1075,49 +1079,35 @@ internal fun SessionCategoriesDialog(
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
                 } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        categories.forEach { category ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { edit(category) }
-                                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                    categories.forEach { category ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { edit(category) }
+                                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = sessionCategoryIcon(category.icon),
+                                contentDescription = null,
+                                tint = sessionCategoryColor(category.color),
+                            )
+                            Text(
+                                text = category.name,
+                                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            IconButton(onClick = { onDelete(category.id) }) {
                                 Icon(
-                                    imageVector = sessionCategoryIcon(category.icon),
-                                    contentDescription = null,
-                                    tint = sessionCategoryColor(category.color),
+                                    Lucide.Trash2,
+                                    contentDescription = stringResource(R.string.settings_category_delete),
+                                    tint = MaterialTheme.colorScheme.error,
                                 )
-                                Text(
-                                    text = category.name,
-                                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                IconButton(onClick = { onDelete(category.id) }) {
-                                    Icon(
-                                        Lucide.Trash2,
-                                        contentDescription = stringResource(R.string.settings_category_delete),
-                                        tint = MaterialTheme.colorScheme.error,
-                                    )
-                                }
                             }
                         }
                     }
                 }
-
-                AppDialogActions(
-                    dismissText = stringResource(R.string.close),
-                    confirmText = stringResource(R.string.settings_category_add),
-                    onDismiss = onDismiss,
-                    onConfirm = { edit(null) },
-                )
             }
         }
     }

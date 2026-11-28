@@ -17,7 +17,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.RefreshCw
-import com.composables.icons.lucide.X
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.FeatureAvailability
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
@@ -38,8 +37,8 @@ internal fun LegacyDiagnosticsDialog(
             IconButton(onClick = controller::refresh, enabled = connected && !state.loading && state.canRead) {
                 Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh))
             }
-            IconButton(onClick = controller::close) { Icon(Lucide.X, stringResource(R.string.close)) }
         },
+        modalClose = controller::close,
     ) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),

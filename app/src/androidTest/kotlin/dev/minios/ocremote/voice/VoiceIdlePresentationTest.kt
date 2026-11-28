@@ -220,8 +220,14 @@ class VoiceIdlePresentationTest {
 
         suspend fun open(vm: VoiceViewModel, settingsOnly: Boolean = false) {
             withContext(Dispatchers.Main.immediate) {
-                vm.foregroundStarted() // Real dialog reentry delivers Lifecycle.ON_START before initialization resumes.
-                vm.open(settingsOnly)
+                if (settingsOnly) {
+                    vm.setupOwner.startSettings()
+                    vm.setupOwner.openSettings()
+                } else {
+                    // Real dialog reentry delivers Lifecycle.ON_START before initialization resumes.
+                    vm.foregroundStarted()
+                    vm.open()
+                }
             }
             withTimeout(5_000) {
                 vm.setup.first { it.preferencesLoaded }

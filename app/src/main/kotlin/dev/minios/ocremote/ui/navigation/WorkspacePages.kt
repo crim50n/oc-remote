@@ -13,6 +13,7 @@ internal fun workspacePageIcon(page: WorkspacePage) = when (page) {
     WorkspacePage.HOME, WorkspacePage.SESSIONS -> Lucide.Server
     WorkspacePage.FAVORITES -> Lucide.Star
     WorkspacePage.SETTINGS, WorkspacePage.SERVER_SETTINGS -> Lucide.Settings
+    WorkspacePage.VOICE_SETTINGS -> Lucide.Mic
     WorkspacePage.SYNC -> Lucide.CloudCog
     WorkspacePage.DIAGNOSTICS -> Lucide.Bug
     WorkspacePage.ABOUT -> Lucide.Info
@@ -29,6 +30,7 @@ private fun pageRouteName(page: WorkspacePage): String = when (page) {
     WorkspacePage.HOME -> Screen.Home.route
     WorkspacePage.FAVORITES -> Screen.CrossServerSessions.route
     WorkspacePage.SETTINGS -> Screen.Settings.route
+    WorkspacePage.VOICE_SETTINGS -> Screen.VoiceSettings.route
     WorkspacePage.SYNC -> Screen.SyncSettings.route
     WorkspacePage.DIAGNOSTICS -> Screen.Diagnostics.route
     WorkspacePage.ABOUT -> Screen.About.route
@@ -38,6 +40,7 @@ private fun pageRouteName(page: WorkspacePage): String = when (page) {
     WorkspacePage.PROVIDERS -> Screen.ServerProviders.route
     WorkspacePage.MODELS -> Screen.ServerModelFilter.route
     WorkspacePage.MCP -> Screen.ServerMcp.route
+    WorkspacePage.EXTENSIONS -> Screen.ServerExtensions.route
     WorkspacePage.FILES -> Screen.WorkspaceFiles.route
 }
 
@@ -45,6 +48,7 @@ private fun pageTitle(page: WorkspacePage): Int = when (page) {
     WorkspacePage.HOME -> R.string.menu_servers_sessions
     WorkspacePage.FAVORITES -> R.string.cross_sessions_favorites
     WorkspacePage.SETTINGS -> R.string.settings_title
+    WorkspacePage.VOICE_SETTINGS -> R.string.voice_title
     WorkspacePage.SYNC -> R.string.sync_title
     WorkspacePage.DIAGNOSTICS -> R.string.diagnostics_title
     WorkspacePage.ABOUT -> R.string.about_title
@@ -54,6 +58,7 @@ private fun pageTitle(page: WorkspacePage): Int = when (page) {
     WorkspacePage.PROVIDERS -> R.string.server_settings_providers
     WorkspacePage.MODELS -> R.string.server_settings_model_filter
     WorkspacePage.MCP -> R.string.server_mcp_title
+    WorkspacePage.EXTENSIONS -> R.string.extensions_title
     WorkspacePage.FILES -> R.string.menu_workspace_files
 }
 
@@ -88,6 +93,7 @@ internal fun workspacePageRoute(tab: PageTab, servers: List<ServerConfig>): Stri
         WorkspacePage.PROVIDERS -> Screen.ServerProviders.createRoute(serverId)
         WorkspacePage.MODELS -> Screen.ServerModelFilter.createRoute(serverId)
         WorkspacePage.MCP -> Screen.ServerMcp.createRoute(serverId)
+        WorkspacePage.EXTENSIONS -> Screen.ServerExtensions.createRoute(serverId)
         WorkspacePage.FILES -> Screen.WorkspaceFiles.createRoute(serverId, tab.directory, tab.filePath.orEmpty(), tab.workspaceId)
         else -> null
     }

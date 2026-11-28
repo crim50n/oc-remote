@@ -200,7 +200,7 @@ class ServerSettingsLifecycleTest {
         }) {
             val extensions = vm("extensions") { ServerExtensionsViewModel(a, api, connections) }
             try {
-                withContext(Dispatchers.Main) { extensions.controller.open() }
+                withContext(Dispatchers.Main) { extensions.openCatalog() }
                 withTimeout(5000) { firstEntered.await() }
                 aba(configuration)
                 withTimeout(5000) { freshEntered.await() }
@@ -213,6 +213,13 @@ class ServerSettingsLifecycleTest {
                 freshRelease.complete(Unit)
                 val fresh = withTimeout(5000) { extensions.controller.state.first { it.loaded && !it.loading } }
                 assertEquals("fresh", fresh.skills.single().id)
+                withContext(Dispatchers.Main) {
+                    extensions.controller.select(fresh.skills.single())
+                    // A navigation entry can re-enter composition without being replaced.
+                    extensions.openCatalog()
+                    assertEquals(fresh.skills.single(), extensions.controller.state.value.selectedSkill)
+                    assertFalse(extensions.controller.state.value.loading)
+                }
                 assertEquals(2, reads.get())
                 assertFalse(fresh.error)
             } finally { firstRelease.complete(Unit); freshRelease.complete(Unit) }

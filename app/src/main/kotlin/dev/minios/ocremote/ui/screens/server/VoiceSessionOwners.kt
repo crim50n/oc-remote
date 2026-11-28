@@ -61,6 +61,18 @@ class VoiceSessionOwners @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _idlePresentation = MutableStateFlow<VoiceIdleInAppPresentation?>(null)
     internal val idlePresentation = _idlePresentation.asStateFlow()
+    internal val activeCall = runtime.state
+
+    /** Borrow the existing configuration without changing its call or presentation lifetime. */
+    internal fun settingsOwner(
+        active: dev.minios.ocremote.data.voice.VoiceCallSnapshot?,
+        idle: VoiceIdleInAppPresentation?,
+    ): VoiceSessionOwner? = when {
+        active != null -> if (!sameActiveVoiceCall(active, runtime.state.value)) null
+            else entries.values.firstOrNull { it.owner.ownsCall(active) }?.owner
+        idle != null && isCurrent(idle) -> entries.values.firstOrNull { it.presentationId == idle.id }?.owner
+        else -> null
+    }
 
     /** Opening/collapsing a panel retains only presentation. Settings alone never call this. */
     internal fun showPresentation(owner: VoiceSessionOwner) {

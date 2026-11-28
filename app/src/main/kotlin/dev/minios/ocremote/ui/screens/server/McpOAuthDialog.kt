@@ -42,24 +42,28 @@ internal fun McpOAuthDialog(state: McpOAuthUiState, controller: McpOAuthControll
     val challenge = state.challenge
     val selected = state.selected
     val enteringKey = challenge == null && selected?.let { it.type == "key" && it.form.isNullOrEmpty() } == true
-    AppSettingsDialog(
-        title = state.name,
-        onDismissRequest = controller::close,
-        actions = {
-            AppSecondaryButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
+    val submittingChallenge = challenge?.takeIf { state.status == "pending" && it.mode != "command" }
+    val authActions: (@Composable () -> Unit)? = if (!enteringKey && submittingChallenge == null) null else {
+        {
             if (enteringKey) {
                 AppSecondaryButton(onClick = { controller.cancelMethod() }, enabled = !state.busy) { Text(stringResource(R.string.cancel)) }
                 AppPrimaryButton(onClick = { controller.begin(null, key = secret) }, enabled = connected && !state.busy && secret.isNotBlank()) {
                     Text(stringResource(R.string.question_submit))
                 }
             }
-            if (challenge != null && state.status == "pending" && challenge.mode != "command") {
+            if (submittingChallenge != null) {
                 AppPrimaryButton(onClick = { controller.complete(code) },
-                    enabled = connected && !state.busy && (code.isNotBlank() || challenge.mode == "auto")) {
+                    enabled = connected && !state.busy && (code.isNotBlank() || submittingChallenge.mode == "auto")) {
                     Text(stringResource(R.string.question_submit))
                 }
             }
-        },
+        }
+    }
+    AppSettingsDialog(
+        title = state.name,
+        onDismissRequest = controller::close,
+        actions = authActions,
+        modalClose = controller::close,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.busy) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())

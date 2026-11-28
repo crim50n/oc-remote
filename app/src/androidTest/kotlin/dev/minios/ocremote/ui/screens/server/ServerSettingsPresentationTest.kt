@@ -2,9 +2,12 @@ package dev.minios.ocremote.ui.screens.server
 
 import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
@@ -17,9 +20,13 @@ import dev.minios.ocremote.domain.model.ServerPlugin
 import dev.minios.ocremote.domain.model.ServerShellOption
 import dev.minios.ocremote.domain.model.ServerShellSettings
 import dev.minios.ocremote.domain.model.ServerSkill
+import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.testing.RussianFixtureActivity
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.LocalSettingsTabNavigation
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -225,15 +232,15 @@ class ServerSettingsPresentationTest {
         text("/opt/shells/zsh").performScrollTo().assertIsDisplayed()
         val save = dialogButton(R.string.server_save)
         compose.runOnIdle { state.value = state.value.copy(working = true) }
-        save.performScrollTo().assertIsNotEnabled()
+        save.assertIsDisplayed().assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(working = false) }
-        save.performScrollTo().performClick()
+        save.performClick()
         text("Команда").performScrollTo().performClick()
-        dialogButton(R.string.cancel).performScrollTo().performClick()
+        dialogButton(R.string.cancel).assertIsDisplayed().performClick()
         node(R.string.server_shell_default).performScrollTo().performClick()
-        save.performScrollTo().performClick()
+        save.performClick()
         text("Команда").performScrollTo().performClick()
-        save.performScrollTo().performClick()
+        save.performClick()
         compose.runOnIdle { assertEquals(listOf("shell:/opt/shells/zsh", "shell:null", "org:org_fixture_2"), calls) }
     }
 
@@ -255,13 +262,24 @@ class ServerSettingsPresentationTest {
         val online = mutableStateOf(true)
         val calls = mutableListOf<String>()
         render {
-            ServerExtensionsDialog(state.value, online.value, {}, {},
-                { newDirectory -> state.value = state.value.copy(directory = newDirectory) },
-                { catalog -> state.value = state.value.copy(catalog = catalog) },
-                { skill -> state.value = state.value.copy(selectedSkill = skill) }, {},
-                { calls += "check" }, { calls += "update:${it.source.target}" })
+            ServerExtensionsPage(
+                state.value, online.value, connecting = false, onConnect = {},
+                onBack = { calls += "navigateBack" }, showTopBar = true,
+                actions = ServerExtensionsActions(
+                    onRefresh = {},
+                    onDirectory = { state.value = state.value.copy(directory = it) },
+                    onCatalog = { state.value = state.value.copy(catalog = it) },
+                    onSelect = { state.value = state.value.copy(selectedSkill = it) },
+                    onActivate = { calls += "activate" },
+                    onCheckUpdates = { calls += "check" },
+                    onUpdate = { calls += "update:${it.source.target}" },
+                ),
+            )
         }
         assertEquals("Навыки и плагины", label(R.string.extensions_title))
+        node(R.string.extensions_title).assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        description(R.string.close).assertDoesNotExist()
         text(review.sourcePath).assertDoesNotExist()
         capture("skills-plugins")
         val search = description(R.string.websearch_search)
@@ -272,9 +290,13 @@ class ServerSettingsPresentationTest {
         text(review.name).performClick()
         text(review.content).assertIsDisplayed()
         text(review.sourcePath).assertDoesNotExist()
+        node(R.string.skills_activate).assertDoesNotExist()
+        description(R.string.close).assertDoesNotExist()
         node(R.string.local_runtime_error_details).performClick()
         text(review.sourcePath).assertIsDisplayed()
         description(R.string.back).performClick()
+        search.assertTextContains("review/SKILL")
+        text("Заметки к релизу").assertDoesNotExist()
         node(R.string.plugins_title).performClick()
         text("opencode-status").assertIsDisplayed()
         text("Не удалось загрузить плагин.").assertIsDisplayed()
@@ -287,7 +309,116 @@ class ServerSettingsPresentationTest {
         node(R.string.plugins_update).performClick()
         compose.runOnIdle { online.value = false }
         node(R.string.plugins_update).assertIsNotEnabled()
-        compose.runOnIdle { assertEquals(listOf("check", "update:npm:opencode-status"), calls) }
+        node(R.string.skills_title).performClick()
+        search.assertTextContains("review/SKILL")
+        description(R.string.back).performClick()
+        compose.runOnIdle { assertEquals(listOf("check", "update:npm:opencode-status", "navigateBack"), calls) }
+    }
+
+    @Test fun hostedExtensionsUseBackOnlyForSkillDetailAndKeepV1OfflineConnect() {
+        val skill = ServerSkill("Offline fixture skill", "Fixture skill instructions.")
+        val state = mutableStateOf(ServerExtensionsUiState(loaded = true, skills = listOf(skill)))
+        var hostBack = 0
+        var connects = 0
+        render {
+            BackHandler { hostBack++ }
+            CompositionLocalProvider(LocalSettingsTabNavigation provides true) {
+                ServerExtensionsPage(
+                    state.value, connected = false, connecting = false, onConnect = { connects++ },
+                    onBack = { error("The hosted list must not render page Back") }, showTopBar = false,
+                    actions = ServerExtensionsActions(
+                        onRefresh = { error("Offline refresh must be disabled") },
+                        onDirectory = {},
+                        onCatalog = { error("V1 must not expose catalog switching") },
+                        onSelect = { state.value = state.value.copy(selectedSkill = it) },
+                        onActivate = { error("The server catalog does not activate skills") },
+                        onCheckUpdates = {},
+                        onUpdate = {},
+                    ),
+                )
+            }
+        }
+        description(R.string.back).assertDoesNotExist()
+        description(R.string.close).assertDoesNotExist()
+        node(R.string.skills_title).assertDoesNotExist()
+        node(R.string.plugins_title).assertDoesNotExist()
+        description(R.string.usage_refresh).assertIsNotEnabled()
+        node(R.string.connect).assertIsDisplayed().performClick()
+        text(skill.name).performClick()
+        text(skill.content).assertIsDisplayed()
+        compose.onAllNodesWithContentDescription(label(R.string.back)).assertCountEquals(1)
+        compose.onAllNodesWithContentDescription(label(R.string.usage_refresh)).assertCountEquals(1)
+        description(R.string.close).assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        text(skill.content).assertDoesNotExist()
+        description(R.string.back).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, hostBack)
+            compose.activity.onBackPressedDispatcher.onBackPressed()
+            assertEquals(1, hostBack)
+            assertEquals(1, connects)
+        }
+    }
+
+    @Test fun contextualExtensionsPinPhoneCloseAndGuardBackDuringActivation() {
+        contextualExtensions(desktop = false)
+    }
+
+    @Test fun contextualExtensionsKeepOneDesktopHeaderClose() {
+        contextualExtensions(desktop = true)
+    }
+
+    private fun contextualExtensions(desktop: Boolean) {
+        val skill = ServerSkill("Context fixture skill", "Instructions for the contextual fixture.", id = "fixture")
+        val state = mutableStateOf(ServerExtensionsUiState(
+            visible = true, v2 = true, loaded = true,
+            session = Session("session-fixture", directory = "/project", time = Session.Time(1L, 1L)),
+            directory = "/project",
+            skills = listOf(skill) + List(30) { ServerSkill("Skill $it", "Fixture") },
+        ))
+        var activations = 0
+        render {
+            CompositionLocalProvider(LocalSettingsDesktopLayout provides desktop) {
+                if (state.value.visible) ServerExtensionsOverlay(
+                    state.value, connected = true,
+                    actions = ServerExtensionsActions(
+                        onRefresh = {},
+                        onDirectory = { error("Chat cannot change the session's directory") },
+                        onCatalog = {},
+                        onSelect = { state.value = state.value.copy(selectedSkill = it) },
+                        onActivate = { activations++; state.value = state.value.copy(working = true) },
+                        onCheckUpdates = {},
+                        onUpdate = {},
+                    ),
+                    onClose = { state.value = state.value.copy(visible = false) },
+                )
+            }
+        }
+        val close = description(R.string.close).assertIsDisplayed()
+        compose.onAllNodesWithContentDescription(label(R.string.close)).assertCountEquals(1)
+        val list = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+        val closeBounds = close.getUnclippedBoundsInRoot()
+        val listBounds = list.getUnclippedBoundsInRoot()
+        assertTrue(if (desktop) closeBounds.bottom <= listBounds.top else closeBounds.top >= listBounds.bottom)
+        list.performScrollToIndex(30)
+        assertEquals(closeBounds, close.assertIsDisplayed().getUnclippedBoundsInRoot())
+        list.performScrollToIndex(0)
+        text(skill.name).performClick()
+        description(R.string.back).assertIsEnabled()
+        node(R.string.skills_activate).performClick()
+        description(R.string.back).assertIsNotEnabled()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        text(skill.content).assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, activations)
+            state.value = state.value.copy(working = false)
+        }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        text(skill.name).assertIsDisplayed()
+        text(skill.content).assertDoesNotExist()
+        description(R.string.back).assertDoesNotExist()
+        close.performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
     }
 
     private fun render(content: @Composable () -> Unit) {

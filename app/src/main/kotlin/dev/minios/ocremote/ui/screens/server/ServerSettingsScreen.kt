@@ -41,10 +41,10 @@ fun ServerSettingsScreen(
     onOpenProviders: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenMcp: () -> Unit,
+    onOpenExtensions: () -> Unit,
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
-    extensionsViewModel: ServerExtensionsViewModel = serverViewModel(ServerExtensionsViewModel.Factory::create),
     environmentViewModel: ServerEnvironmentViewModel = serverViewModel(ServerEnvironmentViewModel.Factory::create),
     capabilitiesViewModel: ServerSettingsCapabilitiesViewModel =
         serverViewModel(ServerSettingsCapabilitiesViewModel.Factory::create),
@@ -57,7 +57,6 @@ fun ServerSettingsScreen(
     val generationViewModel = if (capabilities.v2) serverViewModel(GenerationViewModel.Factory::create) else null
     val webSearchViewModel = if (capabilities.v2) serverViewModel(WebSearchViewModel.Factory::create) else null
     val savedPermissions = permissionsViewModel?.state?.collectAsState()?.value
-    val extensions by extensionsViewModel.controller.state.collectAsState()
     val environment by environmentViewModel.state.collectAsState()
     val diagnostics = diagnosticsViewModel?.controller?.state?.collectAsState()?.value
     val generation = generationViewModel?.controller?.state?.collectAsState()?.value
@@ -67,8 +66,6 @@ fun ServerSettingsScreen(
     if (generation?.visible == true) GenerationDialog(generation, generationViewModel.controller, isServerConnected)
     if (diagnostics?.visible == true) LegacyDiagnosticsDialog(diagnostics, diagnosticsViewModel.controller, isServerConnected)
     if (environment.visible) ServerEnvironmentDialog(environment, isServerConnected, environmentViewModel)
-    if (extensions.visible) ServerExtensionsDialog(extensions, extensionsViewModel.controller, isServerConnected,
-        observeConnection = false)
     if (savedPermissions?.visible == true) SavedPermissionsDialog(savedPermissions, isServerConnected, isServerConnecting,
         onConnectServer, permissionsViewModel::close, permissionsViewModel::setProject, permissionsViewModel::refresh,
         permissionsViewModel::edit, permissionsViewModel::save, permissionsViewModel::remove,
@@ -124,7 +121,8 @@ fun ServerSettingsScreen(
                     Lucide.Puzzle,
                     if (capabilities.v2) R.string.extensions_title else R.string.skills_title,
                     if (capabilities.v2) R.string.extensions_description else R.string.skills_description,
-                ) { extensionsViewModel.controller.open() }
+                    onOpenExtensions,
+                )
                 if (additionalApiFeatures && permissionsViewModel != null) {
                     ServerSettingsNavigationRow(
                         Lucide.ShieldCheck, R.string.saved_permissions_title, R.string.saved_permissions_description,

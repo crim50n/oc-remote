@@ -23,6 +23,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.*
 import dev.minios.ocremote.ui.components.LocalAmoledTheme
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.screens.server.*
 import org.junit.Assert.*
 import org.junit.After
@@ -172,5 +173,38 @@ class VoiceDialogStyleTest {
         compose.onNodeWithTag("voiceSettingsDialogActions").assertIsDisplayed()
         compose.runOnIdle { assertEquals(39, chosen) }
         capture("long-list-dark.png")
+    }
+
+    @Test fun pickerUsesParentDesktopModeForItsSingleAccessibleClose() {
+        var desktop by mutableStateOf(false)
+        var visible by mutableStateOf(true)
+        var selections = 0
+        compose.setContent {
+            Frame {
+                // A narrow picker stays in desktop mode when the parent says so.
+                CompositionLocalProvider(LocalSettingsDesktopLayout provides desktop) {
+                    if (visible) VoiceChoiceDialog(label(R.string.voice_select_model), { visible = false }) {
+                        items(40) { VoiceChoiceRow("Model $it", selected = false, enabled = true) { selections++ } }
+                    }
+                }
+            }
+        }
+        val closeMatcher = hasContentDescription(label(R.string.close)) and
+            hasAnyAncestor(hasTestTag("voiceSettingsDialog"))
+        val close = compose.onNode(closeMatcher)
+        compose.onAllNodes(closeMatcher).assertCountEquals(1)
+        close.assert(hasAnyAncestor(hasTestTag("voiceSettingsDialogActions"))).assertIsDisplayed()
+        compose.onNodeWithTag("voiceSettingsChoices").performScrollToIndex(39)
+        close.assertIsDisplayed().performClick()
+        compose.onNodeWithTag("voiceSettingsDialog").assertDoesNotExist()
+        compose.runOnIdle { desktop = true; visible = true }
+        compose.onAllNodes(closeMatcher).assertCountEquals(1)
+        compose.onNodeWithTag("voiceSettingsDialogActions").assertDoesNotExist()
+        val closeBounds = close.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val choicesBounds = compose.onNodeWithTag("voiceSettingsChoices").getUnclippedBoundsInRoot()
+        assertTrue(closeBounds.bottom <= choicesBounds.top)
+        close.performClick()
+        compose.onNodeWithTag("voiceSettingsDialog").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, selections) }
     }
 }

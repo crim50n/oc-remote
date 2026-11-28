@@ -1,7 +1,5 @@
 package dev.minios.ocremote.ui.screens.sessions
 
-import android.view.View
-import android.view.WindowManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,16 +11,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.Project
@@ -36,7 +35,11 @@ import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.HardwareSubmitTextField
 import dev.minios.ocremote.ui.components.LoadingIndicator
 import dev.minios.ocremote.ui.components.LoadingLine
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
+import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.components.appSelectedItemColor
+import dev.minios.ocremote.ui.components.backIcon
 
 private enum class WorktreePage { LIST, CREATE, PROJECT, INITIALIZE, REMOVE, RESET }
 
@@ -78,6 +81,7 @@ internal fun WorktreeDialog(
     if (drafts != savedDrafts) SideEffect { savedDrafts = drafts }
     if (!state.visible) return
 
+    val latestState = rememberUpdatedState(state)
     val form = drafts.active ?: WorktreeFormDraft.from(state)
     var page by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf(WorktreePage.LIST) }
     var advancedCreate by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf(false) }
@@ -87,6 +91,9 @@ internal fun WorktreeDialog(
         mutableStateOf<String?>(null)
     }
     val movingSession = state.movingSession
+    val desktop = LocalSettingsDesktopLayout.current
+    // Project management has several forms; choosing a move target is a single contextual task.
+    val fullScreen = !desktop && movingSession == null
     var moveChanges by rememberSaveable(state.openRevision, movingSession?.id) { mutableStateOf(false) }
     val enabled = connected && !state.loading && !state.working
     val mutationsEnabled = enabled && !state.identityResolutionPending && state.project != null
@@ -134,13 +141,7 @@ internal fun WorktreeDialog(
         WorktreePage.REMOVE -> stringResource(R.string.delete)
         WorktreePage.RESET -> stringResource(R.string.worktree_reset)
     }
-    AppDialog(onDismissRequest = closeOrBack) {
-        val view = LocalView.current
-        DisposableEffect(view) {
-            generateSequence(view) { it.parent as? View }.filterIsInstance<DialogWindowProvider>()
-                .firstOrNull()?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            onDispose {}
-        }
+    WorktreeWindow(fullScreen, onBack = closeOrBack) {
         val focus = LocalFocusManager.current
         val create = {
             if (mutationsEnabled) {
@@ -159,18 +160,23 @@ internal fun WorktreeDialog(
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .padding(start = if (fullScreen || page != WorktreePage.LIST) 4.dp else 16.dp, end = 8.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, Modifier.weight(1f).testTag("worktreeHeading"), style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = closeOrBack) {
-                if (page == WorktreePage.LIST) Icon(Lucide.X, stringResource(R.string.close))
-                else Icon(Lucide.ChevronLeft, stringResource(R.string.back))
+            if (fullScreen || page != WorktreePage.LIST) {
+                IconButton(onClick = closeOrBack) { Icon(backIcon(), stringResource(R.string.back)) }
             }
+            Text(
+                title,
+                Modifier.weight(1f).testTag("worktreeHeading").semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+            )
+            if (desktop && page == WorktreePage.LIST) SettingsModalClose(onClose = onDismiss)
         }
         key(page, state.projectSelectionRevision) {
             Column(
-                Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
+                Modifier.weight(1f, fill = fullScreen).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -181,6 +187,30 @@ internal fun WorktreeDialog(
                 }
                 WorktreeStatus(state, page == WorktreePage.LIST, pageFailure, connected, connecting, enabled,
                     onConnect, onRetryRead)
+                if (movingSession == null && drafts.alternatives.isNotEmpty() &&
+                    (page == WorktreePage.LIST || page == WorktreePage.CREATE || page == WorktreePage.PROJECT)
+                ) {
+                    key(drafts.scope, state.openRevision, state.projectSelectionRevision) {
+                        WorktreeDraftPicker(
+                            draft = form,
+                            alternatives = drafts.alternatives,
+                            enabled = mutationsEnabled,
+                            onChoose = { chosen ->
+                                val latest = latestState.value
+                                val current = savedDrafts.reconcile(latest)
+                                if (current.scope == drafts.scope && current.openRevision == drafts.openRevision &&
+                                    current.selectionRevision == drafts.selectionRevision
+                                ) {
+                                    val switched = current.useAlternative(chosen, latest)
+                                    if (switched != current) {
+                                        focus.clearFocus()
+                                        savedDrafts = switched
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
                 when (page) {
                     WorktreePage.LIST -> WorktreeList(
                         state, connected, enabled, mutationsEnabled, moveChanges, { moveChanges = it },
@@ -238,7 +268,11 @@ internal fun WorktreeDialog(
             }
         }
         if (page == WorktreePage.LIST) {
-            if (movingSession == null && state.project != null) {
+            if (!fullScreen && !desktop) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                    SettingsModalClose(onClose = onDismiss)
+                }
+            } else if (movingSession == null && state.project != null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.End) {
                     AppPrimaryButton(onClick = { page = WorktreePage.CREATE }, enabled = mutationsEnabled) {
@@ -285,6 +319,85 @@ internal fun WorktreeDialog(
                 destructiveConfirm = page == WorktreePage.REMOVE || page == WorktreePage.RESET,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("worktreeFormActions"),
             )
+        }
+    }
+}
+
+@Composable
+private fun WorktreeWindow(
+    fullScreen: Boolean,
+    onBack: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (fullScreen) {
+        Dialog(
+            onDismissRequest = onBack,
+            properties = DialogProperties(
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxSize().systemBarsPadding().imePadding(), content = content)
+            }
+        }
+    } else {
+        AppDialog(onDismissRequest = onBack) {
+            ResizeFloatingDialogForIme()
+            content()
+        }
+    }
+}
+
+@Composable
+private fun WorktreeDraftPicker(
+    draft: WorktreeFormDraft,
+    alternatives: List<WorktreeFormDraft>,
+    enabled: Boolean,
+    onChoose: (WorktreeFormDraft) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }, enabled = enabled) {
+            Text(stringResource(R.string.artifact_local_drafts))
+            Spacer(Modifier.width(4.dp))
+            Icon(Lucide.ChevronDown, null, Modifier.size(16.dp))
+        }
+        AppDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            (listOf(draft) + alternatives).forEachIndexed { index, option ->
+                val metadata = option.metadata
+                val baseline = option.baseline
+                val summary = listOfNotNull(
+                    option.name.takeIf { it.isNotBlank() },
+                    option.branch.takeIf { it.isNotBlank() },
+                    option.from.takeIf { it.isNotBlank() },
+                    option.parent.takeIf { it.isNotBlank() },
+                    metadata.name.takeIf { it != baseline.name }?.ifBlank { "—" },
+                    metadata.canonical.takeIf { it != baseline.canonical }?.ifBlank { "—" },
+                    stringResource(R.string.project_metadata_icon).takeIf { metadata.icon != baseline.icon },
+                    stringResource(R.string.project_metadata_color).takeIf { metadata.color != baseline.color },
+                    stringResource(R.string.project_metadata_start).takeIf { metadata.start != baseline.start },
+                ).distinct().joinToString(" · ")
+                AppDropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("${stringResource(R.string.session_tabs_draft)} ${index + 1}")
+                            if (summary.isNotEmpty()) {
+                                Text(
+                                    summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    onClick = { if (index > 0) onChoose(option) },
+                    trailingIcon = if (index == 0) ({ Icon(Lucide.Check, null) }) else null,
+                    enabled = enabled,
+                )
+            }
         }
     }
 }

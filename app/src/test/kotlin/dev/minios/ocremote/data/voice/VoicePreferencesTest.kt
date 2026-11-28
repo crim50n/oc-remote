@@ -111,6 +111,27 @@ class VoicePreferencesTest {
         }
     }
 
+    @Test fun acceptingAStaleCatalogDefaultDoesNotRewriteSavedModelOrOutputOptions(): Unit = runBlocking {
+        val owner = SupervisorJob()
+        val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
+            temporary.root.resolve("voice-default-onboarding.preferences_pb")
+        }
+        val options = VoiceOptions("noeul", false, 60)
+        try {
+            val settings = VoicePreferences(store)
+            val assistant = VoicePreferences(store)
+            assertNull(settings.read().phoneModel)
+            assistant.options(options)
+            assertEquals("gpt-live-1", settings.modelIfUnset("gpt-live-1"))
+            assertEquals(VoicePreferenceSelection("gpt-live-1", options), settings.read())
+            assistant.model("gpt-live-1.1")
+            assertEquals("gpt-live-1.1", settings.modelIfUnset("gpt-live-1"))
+            assertEquals(VoicePreferenceSelection("gpt-live-1.1", options), settings.read())
+        } finally {
+            owner.cancelAndJoin()
+        }
+    }
+
     @Test fun retiringLegacyAudioRoutingPreservesAllThreeVoiceOptions(): Unit = runBlocking {
         val owner = SupervisorJob()
         val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {

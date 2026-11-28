@@ -166,6 +166,8 @@ class LocalRuntimeCardTest {
         compose.onNodeWithText(label(R.string.local_runtime_choose_branch)).assertDoesNotExist()
         compose.onNodeWithText(label(R.string.local_runtime_maintenance_needs_controls)).assertDoesNotExist()
         compose.onNodeWithText(label(R.string.local_runtime_optional_launch_scripts)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(label(R.string.close)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.cancel)).assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, runs) }
         compose.onNodeWithText(label(R.string.local_runtime_confirm_update)).performClick()
         compose.runOnIdle { assertEquals(1, runs) }
@@ -194,6 +196,40 @@ class LocalRuntimeCardTest {
         compose.runOnIdle { assertEquals(0, runs) }
         compose.onNodeWithText(label(R.string.local_runtime_confirm_switch)).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(1, runs) }
+    }
+
+    @Test fun closingMaintenanceAndCancellingAnInFlightWaitAreSeparateActions() {
+        org.junit.Assume.assumeTrue(dev.minios.ocremote.distribution.DistributionPolicy.LOCAL_RUNTIME)
+        val canCancelWait = mutableStateOf(false)
+        var waitCancellations = 0
+        var dismissals = 0
+        compose.setContent {
+            OpenCodeTheme(darkTheme = true) {
+                LocalRuntimeDialog(
+                    state = LocalRuntimeControlState(checking = true), message = null,
+                    canCancelWait = canCancelWait.value, onSelect = {}, onCheck = {},
+                    onRun = { _, _, _ -> error("Wait dismissal must not run maintenance") },
+                    onCopy = {}, onOpenTermux = {},
+                    onCancelWait = { waitCancellations++ }, onDismiss = { dismissals++ },
+                )
+            }
+        }
+        val close = compose.onNodeWithContentDescription(label(R.string.close))
+        val cancelWait = compose.onNodeWithText(label(R.string.local_runtime_cancel_wait))
+        cancelWait.assertDoesNotExist()
+        close.assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(1, dismissals)
+            assertEquals(0, waitCancellations)
+            canCancelWait.value = true
+        }
+        close.assertIsDisplayed()
+        cancelWait.assertIsDisplayed().performClick()
+        compose.onNodeWithText(label(R.string.cancel)).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, dismissals)
+            assertEquals(1, waitCancellations)
+        }
     }
 
 }

@@ -38,7 +38,6 @@ import dev.minios.ocremote.ui.components.isAmoledTheme
 internal fun VoiceChoiceDialog(
     title: String,
     onDismissRequest: () -> Unit,
-    closeText: String = stringResource(R.string.close),
     selectedIndex: Int = 0,
     content: LazyListScope.() -> Unit,
 ) {
@@ -49,11 +48,7 @@ internal fun VoiceChoiceDialog(
         maxHeight = 480.dp,
         titleModifier = Modifier.testTag("voiceSettingsDialogTitle"),
         actionsModifier = Modifier.testTag("voiceSettingsDialogActions"),
-        actions = {
-            AppSecondaryButton(onClick = onDismissRequest, modifier = Modifier.testTag("voiceSettingsDialogClose")) {
-                Text(closeText)
-            }
-        },
+        modalClose = onDismissRequest,
     ) {
         LazyColumn(state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false).padding(horizontal = 12.dp)

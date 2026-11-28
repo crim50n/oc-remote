@@ -7,10 +7,12 @@ import androidx.navigation.compose.composable
 import dev.minios.ocremote.data.repository.SavedServerRegistry
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.screens.about.AboutScreen
+import dev.minios.ocremote.ui.screens.server.ServerExtensionsScreen
 import dev.minios.ocremote.ui.screens.server.ServerMcpScreen
 import dev.minios.ocremote.ui.screens.server.ServerModelFilterScreen
 import dev.minios.ocremote.ui.screens.server.ServerProvidersScreen
 import dev.minios.ocremote.ui.screens.server.ServerSettingsScreen
+import dev.minios.ocremote.ui.screens.server.VoiceSettingsScreen
 import dev.minios.ocremote.ui.screens.settings.DiagnosticsScreen
 import dev.minios.ocremote.ui.screens.settings.SettingsScreen
 import dev.minios.ocremote.ui.screens.settings.SyncSettingsScreen
@@ -21,7 +23,6 @@ import kotlinx.coroutines.flow.Flow
 internal fun NavGraphBuilder.globalSettingsDestinations(
     nav: NavHostController,
     showTopBar: () -> Boolean,
-    onVoiceSettings: () -> Unit,
 ) {
     val back: () -> Unit = { nav.popBackStack() }
     composable(Screen.Settings.route) {
@@ -30,7 +31,13 @@ internal fun NavGraphBuilder.globalSettingsDestinations(
             onNavigateBack = back,
             onNavigateToDiagnostics = { nav.navigate(Screen.Diagnostics.route) },
             onNavigateToSync = { nav.navigate(Screen.SyncSettings.route) },
-            onNavigateToVoice = onVoiceSettings,
+            onNavigateToVoice = { nav.navigate(Screen.VoiceSettings.route) { launchSingleTop = true } },
+        )
+    }
+    composable(Screen.VoiceSettings.route) { entry ->
+        VoiceSettingsScreen(
+            showTopBar = showTopBar(),
+            onNavigateBack = { if (nav.currentBackStackEntry == entry) nav.popBackStack() },
         )
     }
     composable(Screen.SyncSettings.route) { SyncSettingsScreen(onNavigateBack = back, showTopBar = showTopBar()) }
@@ -54,6 +61,7 @@ internal fun NavGraphBuilder.serverSettingsDestinations(
     isConnected: (String) -> Boolean,
     isConnecting: (String) -> Boolean,
     connect: (NavBackStackEntry, ServerConfig) -> Unit,
+    showTopBar: () -> Boolean,
 ) {
     val back: () -> Unit = { nav.popBackStack() }
     serverDestination(Screen.ServerSettings, servers, back, recovery) { entry, server ->
@@ -66,6 +74,16 @@ internal fun NavGraphBuilder.serverSettingsDestinations(
             onOpenProviders = { nav.navigate(Screen.ServerProviders.createRoute(id)) },
             onOpenModels = { nav.navigate(Screen.ServerModelFilter.createRoute(id)) },
             onOpenMcp = { nav.navigate(Screen.ServerMcp.createRoute(id)) },
+            onOpenExtensions = { nav.navigate(Screen.ServerExtensions.createRoute(id)) { launchSingleTop = true } },
+        )
+    }
+    serverDestination(Screen.ServerExtensions, servers, back, recovery) { entry, server ->
+        ServerExtensionsScreen(
+            isServerConnected = isConnected(server.id),
+            isServerConnecting = isConnecting(server.id),
+            onConnectServer = { connect(entry, server) },
+            onNavigateBack = back,
+            showTopBar = showTopBar(),
         )
     }
     serverDestination(Screen.ServerProviders, servers, back, recovery) { entry, server ->

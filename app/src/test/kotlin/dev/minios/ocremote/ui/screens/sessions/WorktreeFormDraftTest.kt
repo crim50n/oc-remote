@@ -14,7 +14,7 @@ class WorktreeFormDraftTest {
         commands = buildJsonObject { put("start", start); put("future", true) },
     )
 
-    private fun state(project: Project) = WorktreeUiState(projects = listOf(project), projectId = project.id)
+    private fun state(project: Project) = WorktreeUiState(visible = true, projects = listOf(project), projectId = project.id)
 
     @Test fun refreshPreservesExplicitClearsAndDirtyCanonicalWhileUpdatingUntouchedNestedFields() {
         val before = state(project())
@@ -130,5 +130,93 @@ class WorktreeFormDraftTest {
         assertEquals("", book.active?.name)
         assertEquals("", book.active?.from)
         assertEquals("Local", book.active?.metadata?.name)
+    }
+
+    @Test fun collidingMigrationRetainsBothDraftsAcrossReopenAndChoosingEither() {
+        val destination = project(id = "repository", canonical = "/first")
+        val origin = project(id = "markerless", canonical = "/second")
+        var book = WorktreeDraftBook().reconcile(state(destination))
+        book = book.edit(requireNotNull(book.active).let {
+            it.copy(name = "destination checkout", metadata = it.metadata.copy(icon = "", name = "Destination edit"))
+        })
+        book = book.reconcile(state(origin).copy(projectSelectionRevision = 1))
+        book = book.edit(requireNotNull(book.active).let {
+            it.copy(name = "origin checkout", branch = "feature/origin", metadata = it.metadata.copy(start = "origin start"))
+        })
+        book = book.reconcile(state(destination).copy(
+            projectSelectionRevision = 1,
+            previousProjectIdentity = origin.id,
+            operationDirectory = origin.worktree,
+        ))
+        assertEquals("origin checkout", book.active?.name)
+        assertEquals("destination checkout", book.alternatives.single().name)
+
+        val reopened = state(destination.copy(name = "Remote rename", commands = buildJsonObject { put("start", "latest") }))
+            .copy(openRevision = 1, projectEditRevision = 2)
+        book = WorktreeDraftBook.restore(book.savedValues()).reconcile(reopened)
+        assertEquals("origin checkout", book.active?.name)
+        assertEquals("Remote rename", book.active?.metadata?.name)
+        assertEquals("origin start", book.active?.metadata?.start)
+
+        book = book.useAlternative(book.alternatives.single(), reopened)
+        assertEquals("destination checkout", book.active?.name)
+        assertEquals("Destination edit", book.active?.metadata?.name)
+        assertEquals("", book.active?.metadata?.icon)
+        assertEquals("latest", book.active?.metadata?.start)
+        assertEquals("", book.active?.branch)
+
+        book = WorktreeDraftBook.restore(book.savedValues()).reconcile(reopened.copy(openRevision = 2))
+        assertEquals("destination checkout", book.active?.name)
+        book = book.useAlternative(book.alternatives.single(), reopened.copy(openRevision = 2))
+        assertEquals("origin checkout", book.active?.name)
+        assertEquals("feature/origin", book.active?.branch)
+        assertEquals("origin start", book.active?.metadata?.start)
+        assertEquals("destination checkout", book.alternatives.single().name)
+
+        book = book.reconcile(reopened.copy(openRevision = 2, creationRevision = 1))
+        assertEquals("", book.active?.name)
+        assertEquals("destination checkout", book.alternatives.single().name)
+    }
+
+    @Test fun migratedDraftsOnlyFollowTheVerifiedProjectAndRootAcrossSwitches() {
+        val destination = project(id = "target", canonical = "/one", name = "Shared")
+        val origin = project(id = "old", canonical = "/two", name = "Shared")
+        val other = project(id = "unrelated", canonical = destination.worktree, name = "Shared")
+        var book = WorktreeDraftBook().reconcile(state(destination))
+        book = book.edit(requireNotNull(book.active).copy(name = "existing"))
+        book = book.reconcile(state(origin).copy(projectSelectionRevision = 1))
+        book = book.edit(requireNotNull(book.active).copy(name = "migrated"))
+        book = book.reconcile(state(destination).copy(projectSelectionRevision = 1, previousProjectIdentity = origin.id))
+        val staleOption = book.alternatives.single()
+
+        fun assertFresh(project: Project, revision: Int) {
+            book = book.useAlternative(staleOption, state(project).copy(projectSelectionRevision = revision))
+            assertEquals("", book.active?.name)
+            assertTrue(book.alternatives.isEmpty())
+        }
+        assertFresh(origin, 2) // The old catalog entry may remain visible even after migration.
+        assertFresh(other, 3) // Same display name and directory do not establish an identity.
+        assertFresh(destination.copy(worktree = "/unrelated-root"), 4) // A recycled ID cannot see the old root's drafts.
+        val switchedBack = state(destination.copy(worktree = "/one/")).copy(projectSelectionRevision = 5)
+        book = book.reconcile(switchedBack)
+        assertEquals("migrated", book.active?.name)
+        book = book.useAlternative(book.alternatives.single(), switchedBack)
+        assertEquals("existing", book.active?.name)
+        assertEquals("migrated", book.alternatives.single().name)
+    }
+
+    @Test fun legacySavedCollisionCanRecoverBothDraftsUnderTheVerifiedDestination() {
+        val destination = project(id = "target", canonical = "/destination")
+        val selected = state(destination)
+        val baseline = WorktreeFormDraft.from(selected)
+        val oldSavedValues = listOf(true, destination.id, 0, 0, 0, true, "old") +
+            (listOf(destination.id) + baseline.copy(name = "existing").savedValues()) +
+            (listOf("old") + baseline.copy(name = "migrated").savedValues())
+        val reopened = selected.copy(openRevision = 1)
+        var book = WorktreeDraftBook.restore(oldSavedValues).reconcile(reopened)
+        assertEquals("migrated", book.active?.name)
+        book = book.useAlternative(book.alternatives.single(), reopened)
+        assertEquals("existing", book.active?.name)
+        assertEquals("migrated", book.alternatives.single().name)
     }
 }

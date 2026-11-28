@@ -12,8 +12,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
@@ -70,18 +68,15 @@ internal fun LocalRuntimeDialog(
         title = stringResource(operation?.label() ?: R.string.local_runtime_more_actions, target.name),
         onDismissRequest = onDismiss,
         bodySpacing = 8.dp,
+        modalClose = onDismiss.takeUnless { canConfirm },
         actions = {
             if (waiting && canCancelWait) {
                 AppSecondaryButton(onClick = onCancelWait) {
                     Text(stringResource(R.string.local_runtime_cancel_wait))
                 }
             }
-            val closeText = stringResource(R.string.close)
-            AppSecondaryButton(
-                onClick = onDismiss,
-                modifier = Modifier.semantics { contentDescription = closeText },
-            ) {
-                Text(if (canConfirm) stringResource(R.string.cancel) else closeText)
+            if (canConfirm) {
+                AppSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             }
             if (canConfirm && operation != null && operation != LocalRuntimeMaintenance.UPGRADE_V2) {
                 AppPrimaryButton(onClick = {

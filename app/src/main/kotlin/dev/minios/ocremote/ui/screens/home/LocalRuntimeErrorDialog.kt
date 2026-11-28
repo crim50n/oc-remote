@@ -39,8 +39,8 @@ internal fun LocalRuntimeErrorDialog(issue: LocalRuntimeIssue?, fallback: String
     AppSettingsDialog(
         title = stringResource(R.string.local_runtime_error_title),
         onDismissRequest = onDismiss,
+        modalClose = onDismiss,
         actions = {
-            AppSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
             AppSecondaryButton(onClick = onOpenTermux) { Text(stringResource(R.string.local_runtime_open_termux)) }
             AppPrimaryButton(onClick = onCheck) { Text(stringResource(R.string.local_runtime_check)) }
         },

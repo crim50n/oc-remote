@@ -133,11 +133,12 @@ fun ServerProvidersScreen(
         val save = { if (canSave) viewModel.renameProviderAccount(account, scope, accountLabel) {
             editingAccount = null; accountLabel = ""
         } }
+        val cancel = { if (!uiState.isSaving) editingAccount = null }
         AppSettingsDialog(
             title = stringResource(R.string.session_rename_button),
-            onDismissRequest = { if (!uiState.isSaving) editingAccount = null },
+            onDismissRequest = cancel,
             actions = {
-                AppSecondaryButton(onClick = { editingAccount = null }) { Text(stringResource(R.string.cancel)) }
+                AppSecondaryButton(onClick = cancel, enabled = !uiState.isSaving) { Text(stringResource(R.string.cancel)) }
                 AppPrimaryButton(onClick = save, enabled = canSave) { Text(stringResource(R.string.server_save)) }
             },
         ) {
@@ -150,11 +151,12 @@ fun ServerProvidersScreen(
         }
     }
     removingAccount?.let { (account, scope) ->
+        val cancel = { if (!uiState.isSaving) removingAccount = null }
         AppSettingsDialog(
             title = stringResource(R.string.provider_accounts_saved_account),
-            onDismissRequest = { if (!uiState.isSaving) removingAccount = null },
+            onDismissRequest = cancel,
             actions = {
-                AppSecondaryButton(onClick = { removingAccount = null }) { Text(stringResource(R.string.cancel)) }
+                AppSecondaryButton(onClick = cancel, enabled = !uiState.isSaving) { Text(stringResource(R.string.cancel)) }
                 AppPrimaryButton(
                     onClick = { viewModel.removeProviderAccount(account, scope) { removingAccount = null } },
                     enabled = accountsEnabled && scope == uiState.accountScope,

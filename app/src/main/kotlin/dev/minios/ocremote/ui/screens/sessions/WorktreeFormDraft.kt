@@ -1,6 +1,7 @@
 package dev.minios.ocremote.ui.screens.sessions
 
 import dev.minios.ocremote.domain.model.Project
+import dev.minios.ocremote.domain.model.sameWorktreeDirectory
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -45,7 +46,15 @@ internal data class WorktreeFormDraft(
     val from: String = "",
     val parent: String = "",
 ) {
+    val hasEdits: Boolean get() = metadata != baseline ||
+        name.isNotEmpty() || branch.isNotEmpty() || from.isNotEmpty() || parent.isNotEmpty()
+
     fun clearCreation() = copy(name = "", branch = "", from = "", parent = "")
+
+    fun rebase(state: WorktreeUiState) = copy(
+        selectionRevision = state.projectSelectionRevision,
+        editRevision = state.projectEditRevision,
+    ).reconcile(state)
 
     fun savedValues(): List<Any> = listOf(selectionRevision, editRevision) + baseline.savedValues() +
         metadata.savedValues() + listOf(name, branch, from, parent)
@@ -81,58 +90,104 @@ internal data class WorktreeFormDraft(
     }
 }
 
+internal data class WorktreeDraftScope(val projectId: String, val root: String) {
+    fun matches(id: String, directory: String) = projectId == id &&
+        (root == directory || root.isNotBlank() && directory.isNotBlank() && sameWorktreeDirectory(root, directory))
+}
+
 /** Retains drafts by project, not by display name, and follows authoritative identity migration. */
 internal data class WorktreeDraftBook(
-    val drafts: Map<String, WorktreeFormDraft> = emptyMap(),
-    val projectId: String? = null,
+    val drafts: Map<WorktreeDraftScope, List<WorktreeFormDraft>> = emptyMap(),
+    val scope: WorktreeDraftScope? = null,
     val openRevision: Int = -1,
     val selectionRevision: Int = -1,
     val creationRevision: Int = 0,
-    val draftId: String? = projectId,
 ) {
-    val active: WorktreeFormDraft? get() = drafts[draftId]
+    private val currentDrafts get() = drafts[scope].orEmpty()
+    val active: WorktreeFormDraft? get() = currentDrafts.firstOrNull()
+    val alternatives: List<WorktreeFormDraft> get() = currentDrafts.drop(1)
 
     fun edit(draft: WorktreeFormDraft): WorktreeDraftBook =
-        draftId?.let { copy(drafts = drafts + (it to draft)) } ?: this
+        scope?.let { copy(drafts = drafts + (it to (listOf(draft) + alternatives))) } ?: this
+
+    fun useAlternative(draft: WorktreeFormDraft, state: WorktreeUiState): WorktreeDraftBook {
+        val book = reconcile(state)
+        if (scope != book.scope || openRevision != book.openRevision || selectionRevision != book.selectionRevision ||
+            !state.visible || state.project == null || state.movingSession != null ||
+            state.loading || state.working || state.identityResolutionPending
+        ) return book
+        val key = book.scope ?: return book
+        if (draft !in book.alternatives) return book
+        val remaining = (listOfNotNull(book.active) + (book.alternatives - draft)).filter { it.hasEdits }
+        return book.copy(drafts = book.drafts + (key to (listOf(draft.rebase(state)) + remaining)))
+    }
 
     fun reconcile(state: WorktreeUiState): WorktreeDraftBook {
         if (state.movingSession != null) return this
-        val id = state.project?.id ?: return this
+        val project = state.project ?: return this
+        val id = project.id
+        val root = project.worktree.ifBlank { project.path }.ifBlank { state.operationDirectory.orEmpty() }
+        if (id.isBlank() || root.isBlank()) return copy(scope = null)
+        val target = drafts.keys.firstOrNull { it.matches(id, root) } ?: WorktreeDraftScope(id, root)
         val sameSelection = openRevision == state.openRevision && selectionRevision == state.projectSelectionRevision
-        val migrated = sameSelection && projectId != null && projectId != id && state.previousProjectIdentity == projectId
-        val continued = sameSelection && (projectId == id || migrated)
-        // A markerless directory can resolve to an already-known project; don't replace its
-        // separately saved draft while the current directory's draft follows the migration.
-        val activeId = when {
-            migrated && id in drafts -> draftId ?: id
-            continued && !migrated -> draftId ?: id
-            else -> id
-        }
-        var draft = if (continued) active else drafts[id]?.copy(
-            selectionRevision = state.projectSelectionRevision,
-            editRevision = state.projectEditRevision,
-        )
-        draft = draft?.reconcile(state) ?: WorktreeFormDraft.from(state)
+        val migrated = scope != null && sameSelection && scope.projectId != id &&
+            state.previousProjectIdentity == scope.projectId
+        val acknowledgedRootChange = scope != null && sameSelection && scope.projectId == id && scope != target &&
+            active?.let { it.editRevision < state.projectEditRevision } == true
+        val transfer = migrated || acknowledgedRootChange
+        val continued = sameSelection && (scope == target || transfer)
+        val targetDrafts = drafts[target].orEmpty()
+        // Both sets of edits now belong to the verified destination. Keep the in-progress form
+        // active and leave the destination's existing edits available as a separate draft.
+        val group = if (transfer) currentDrafts + targetDrafts else targetDrafts
+        var draft = group.firstOrNull()?.let { if (continued) it.reconcile(state) else it.rebase(state) }
+            ?: WorktreeFormDraft.from(state)
         if (continued && creationRevision != state.creationRevision) draft = draft.clearCreation()
-        val retained = if (migrated && activeId != draftId) drafts - requireNotNull(draftId) else drafts
+        val retained = if (transfer) drafts - requireNotNull(scope) else drafts
         return WorktreeDraftBook(
-            retained + (activeId to draft), id, state.openRevision, state.projectSelectionRevision,
-            state.creationRevision, activeId,
+            retained + (target to (listOf(draft) + group.drop(1).filter { it.hasEdits })),
+            target, state.openRevision, state.projectSelectionRevision, state.creationRevision,
         )
     }
 
     fun savedValues(): List<Any> =
-        listOf(projectId != null, projectId.orEmpty(), openRevision, selectionRevision, creationRevision,
-            draftId != null, draftId.orEmpty()) +
-            drafts.flatMap { (id, draft) -> listOf(id) + draft.savedValues() }
+        listOf(1, openRevision, selectionRevision, creationRevision, scope != null,
+            scope?.projectId.orEmpty(), scope?.root.orEmpty()) +
+            drafts.flatMap { (key, group) ->
+                group.flatMap { listOf(key.projectId, key.root) + it.savedValues() }
+            }
 
     companion object {
-        fun restore(values: List<Any>): WorktreeDraftBook = WorktreeDraftBook(
-            values.drop(7).chunked(1 + WorktreeFormDraft.SAVED_SIZE)
-                .associate { (it.first() as String) to WorktreeFormDraft.restore(it.drop(1)) },
-            (values[1] as String).takeIf { values[0] as Boolean },
-            values[2] as Int, values[3] as Int, values[4] as Int,
-            (values[6] as String).takeIf { values[5] as Boolean },
-        )
+        fun restore(values: List<Any>): WorktreeDraftBook {
+            if (values[0] is Boolean) return restoreLegacy(values)
+            return WorktreeDraftBook(
+                values.drop(7).chunked(2 + WorktreeFormDraft.SAVED_SIZE).groupBy(
+                    keySelector = { WorktreeDraftScope(it[0] as String, it[1] as String) },
+                    valueTransform = { WorktreeFormDraft.restore(it.drop(2)) },
+                ),
+                if (values[4] as Boolean) WorktreeDraftScope(values[5] as String, values[6] as String) else null,
+                values[1] as Int, values[2] as Int, values[3] as Int,
+            )
+        }
+
+        private fun restoreLegacy(values: List<Any>): WorktreeDraftBook {
+            val projectId = (values[1] as String).takeIf { values[0] as Boolean }
+            val draftId = (values[6] as String).takeIf { values[5] as Boolean }
+            val saved = values.drop(7).chunked(1 + WorktreeFormDraft.SAVED_SIZE)
+                .associate { (it.first() as String) to WorktreeFormDraft.restore(it.drop(1)) }
+            val active = saved[draftId]
+            val scope = if (projectId != null && active != null) WorktreeDraftScope(projectId, active.baseline.canonical) else null
+            val drafts = buildMap<WorktreeDraftScope, List<WorktreeFormDraft>> {
+                if (scope != null && active != null) put(scope, listOf(active))
+                saved.forEach { (id, draft) ->
+                    if (id != draftId || scope == null) {
+                        val root = draft.baseline.canonical
+                        val key = keys.firstOrNull { it.matches(id, root) } ?: WorktreeDraftScope(id, root)
+                        put(key, get(key).orEmpty() + draft)
+                    }
+                }
+            }
+            return WorktreeDraftBook(drafts, scope, values[2] as Int, values[3] as Int, values[4] as Int)
+        }
     }
 }

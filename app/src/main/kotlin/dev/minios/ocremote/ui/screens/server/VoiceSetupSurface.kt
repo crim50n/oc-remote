@@ -20,6 +20,45 @@ import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSwitch
 import dev.minios.ocremote.ui.components.backIcon
 
+/** Connects the same form to the selected owner on the settings page and in the call host. */
+@Composable
+internal fun VoiceSetupForm(
+    owner: VoiceSessionOwner,
+    state: VoiceUiState,
+    setup: VoiceSetupState,
+    showBackendAnswers: Boolean,
+    onShowBackendAnswers: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
+    fillHeight: Boolean = false,
+    lockConfiguration: Boolean = false,
+    doneEnabled: ((VoicePhoneAccessState) -> Boolean)? = null,
+) {
+    val phone by owner.phoneState.collectAsState()
+    VoiceSetupSurface(
+        state, setup, phone,
+        onClose = onClose,
+        onModel = owner::selectModel,
+        onRefresh = owner.controller::refresh,
+        onKey = owner::useKey,
+        onDeleteKey = owner::deleteKey,
+        onDone = onDone,
+        loadProxy = owner::loadProxy,
+        saveProxy = owner::saveProxy,
+        showBackendAnswers = showBackendAnswers,
+        onShowBackendAnswers = onShowBackendAnswers,
+        onVoice = owner::selectVoice,
+        onStandbyEnabled = owner::standbyEnabled,
+        doneEnabled = doneEnabled?.invoke(phone) ?: voiceCanFinishSetup(setup, state, phone),
+        modifier = modifier,
+        showHeader = showHeader,
+        fillHeight = fillHeight,
+        lockConfiguration = lockConfiguration,
+    )
+}
+
 @Composable
 internal fun VoiceSetupSurface(
     state: VoiceUiState, setup: VoiceSetupState, phone: VoicePhoneAccessState,
@@ -34,17 +73,22 @@ internal fun VoiceSetupSurface(
     onStandbyEnabled: (Boolean) -> Unit = {},
     doneEnabled: Boolean = voiceCanFinishSetup(setup, state, phone),
     modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
+    fillHeight: Boolean = false,
+    lockConfiguration: Boolean = false,
 ) {
-    val editable = setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE
+    val editable = !lockConfiguration && setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE
     Column(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(backIcon(), stringResource(R.string.back)) }
-            Text(stringResource(R.string.voice_setup_title), style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f))
+        if (showHeader) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(backIcon(), stringResource(R.string.back)) }
+                Text(stringResource(R.string.voice_setup_title), style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f))
+            }
+            HorizontalDivider()
         }
-        HorizontalDivider()
-        Column(Modifier.weight(1f, fill = false).fillMaxWidth()
+        Column(Modifier.weight(1f, fill = fillHeight).fillMaxWidth()
             .verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (setup.launch != null) Text(setup.sessionTitle?.ifBlank { null } ?: setup.launch.sessionId,
                 style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -47,10 +47,13 @@ import dev.minios.ocremote.data.voice.VoiceEngine
 import dev.minios.ocremote.data.voice.VoiceFailure
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDialogShape
+import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.appDialogElevation
 import kotlinx.coroutines.delay
+
+private enum class VoiceContextSettings { EDITABLE, READ_ONLY }
 
 /** Modal attachment to the retained application assistant; Start remains explicit. */
 @Composable
@@ -60,11 +63,9 @@ fun VoiceScreen(
     viewModel: VoiceViewModel = hiltViewModel(),
     callSnapshot: VoiceCallSnapshot? = null,
     confirmationPending: Boolean = false,
-    settingsOnly: Boolean = false,
 ) {
     val state by viewModel.controller.state.collectAsState()
     val setup by viewModel.setup.collectAsState()
-    val phone by viewModel.phoneState.collectAsState()
     val chatFontSize by viewModel.chatFontSize.collectAsState(initial = "medium")
     val compactMessages by viewModel.compactMessages.collectAsState(initial = false)
     val showVoiceBackendAnswers by viewModel.showVoiceBackendAnswers.collectAsState(initial = false)
@@ -82,6 +83,7 @@ fun VoiceScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var permissionToken by remember { mutableStateOf<Long?>(null) }
     var attempted by rememberSaveable { mutableStateOf(false) }
+    var contextSettings by rememberSaveable { mutableStateOf<VoiceContextSettings?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionToken?.let { token ->
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) viewModel.permissionResult(token, granted)
@@ -122,8 +124,8 @@ fun VoiceScreen(
     fun close() { permissionToken = null; viewModel.close(); onNavigateBack() }
     fun collapse() { permissionToken = null; viewModel.collapsePresentation(); onNavigateBack() }
     fun closeAssistant() { permissionToken = null; viewModel.closePresentation(); onNavigateBack() }
-    BackHandler { if (settingsOnly) close() else collapse() }
-    LaunchedEffect(viewModel, settingsOnly) { viewModel.open(settingsOnly) }
+    BackHandler { if (contextSettings != null) contextSettings = null else collapse() }
+    LaunchedEffect(viewModel) { viewModel.open() }
     DisposableEffect(lifecycle, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) viewModel.foregroundStarted()
@@ -132,27 +134,13 @@ fun VoiceScreen(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); viewModel.foregroundStopped() }
     }
-    // An explicit settings entry never turns into a call panel after Done. Active calls
-    // keep their read-only voice configuration and are not ended by opening this route.
-    val configuring = settingsOnly || voiceShowsSetup(setup, state, attempted)
-    val canFinishSetup = voiceCanFinishSetup(setup, state, phone)
-    val canCloseSettings = setup.preferencesLoaded && !setup.targetLoading && !setup.preferenceError &&
-        !phone.busy && state.phase in setOf(VoicePhase.IDLE, VoicePhase.ACTIVE)
+    val configuring = voiceShowsSetup(setup, state, attempted)
     VoiceModalFrame {
         if (configuring) {
-            VoiceSetupSurface(state, setup, phone,
-                onClose = ::close, onModel = viewModel::selectModel,
-                onRefresh = viewModel.controller::refresh,
-                onVoice = viewModel::selectVoice, onStandbyEnabled = viewModel::standbyEnabled,
-                onKey = viewModel::useKey, onDeleteKey = viewModel::deleteKey,
-                showBackendAnswers = showVoiceBackendAnswers,
-                onShowBackendAnswers = viewModel::setShowVoiceBackendAnswers,
-                loadProxy = viewModel::loadProxy, saveProxy = viewModel::saveProxy,
-                doneEnabled = if (settingsOnly) canCloseSettings else canFinishSetup,
-                onDone = {
-                    if (settingsOnly && !canFinishSetup) close()
-                    else viewModel.finishSetup { if (settingsOnly) close() }
-                })
+            VoiceSetupForm(
+                viewModel.setupOwner, state, setup, showVoiceBackendAnswers, viewModel::setShowVoiceBackendAnswers,
+                onClose = ::close, onDone = { viewModel.finishSetup() },
+            )
         } else {
             VoiceCallSurface(state, setup, permissionToken != null || setup.targetLoading, attempted,
                 canStart = viewModel.canStart() && !setup.targetLoading && permissionToken == null,
@@ -164,7 +152,11 @@ fun VoiceScreen(
                 elapsedSeconds = elapsed,
                 confirmationPending = confirmationPending,
                 onClose = ::closeAssistant, onCollapse = ::collapse,
-                onSetup = { permissionToken = null; viewModel.changeSetup() },
+                onSetup = {
+                    // Leave the same call panel and draft mounted, even before a call.
+                    contextSettings = if (permissionToken == null && viewModel.canEditCallSetup())
+                        VoiceContextSettings.EDITABLE else VoiceContextSettings.READ_ONLY
+                },
                 onMute = viewModel.controller::mute,
                 onSpeaker = viewModel.controller::toggleSpeaker,
                 onTextChanged = viewModel.controller::textDraft,
@@ -179,6 +171,31 @@ fun VoiceScreen(
                         else viewModel.controller.executionProblem(VoiceCodingProblem.UNAVAILABLE)
                     }
                 })
+        }
+    }
+    contextSettings?.let { mode ->
+        val dismiss = { contextSettings = null }
+        var shown by remember { mutableStateOf(true) }
+        DisposableEffect(Unit) { onDispose { shown = false } }
+        AppSettingsDialogLayout(
+            title = stringResource(R.string.voice_setup_title),
+            onDismissRequest = dismiss,
+            modifier = Modifier.testTag("voiceContextSettings"),
+        ) {
+            VoiceSetupForm(
+                viewModel.setupOwner, state, setup, showVoiceBackendAnswers, viewModel::setShowVoiceBackendAnswers,
+                onClose = dismiss,
+                onDone = {
+                    if (mode == VoiceContextSettings.EDITABLE) {
+                        viewModel.finishSetup { if (shown) dismiss() }
+                    } else dismiss()
+                },
+                showHeader = false,
+                lockConfiguration = mode == VoiceContextSettings.READ_ONLY,
+                doneEnabled = { phone ->
+                    mode == VoiceContextSettings.READ_ONLY || voiceCanFinishSetup(setup, state, phone)
+                },
+            )
         }
     }
 }

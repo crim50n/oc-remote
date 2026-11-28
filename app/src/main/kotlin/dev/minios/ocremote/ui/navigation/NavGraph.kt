@@ -207,10 +207,10 @@ internal fun NavGraph(
     val workspace by sessionWorkspace.state.collectAsState()
     val openTabs = workspace.tabs
     val currentEntry by navController.currentBackStackEntryAsState()
-    fun openVoice(launch: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null, settingsOnly: Boolean = false) {
+    fun openVoice(launch: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null) {
         val active = voiceCallRuntime?.state?.value?.takeIf { voiceCallRuntime.isCurrent(it.id) }
         val idle = voiceOwners?.idlePresentation?.value?.takeIf { voiceOwners.isCurrent(it) }
-        navController.navigate(voiceRouteForRequest(active, launch, settingsOnly, idle)) { launchSingleTop = true }
+        navController.navigate(voiceRouteForRequest(active, launch, idle)) { launchSingleTop = true }
     }
     var showTabs by remember { mutableStateOf(false) }
     var openSessionPicker by remember { mutableStateOf(false) }
@@ -655,8 +655,10 @@ internal fun NavGraph(
     }
 
     NavigationWindow { desktopTabs ->
-        LaunchedEffect(currentPage, desktopTabs, sessionFeatures.tabs) {
-            if (desktopTabs && sessionFeatures.tabs && currentPage != null) sessionWorkspace.openPage(currentPage)
+        val hasWorkspaceTabs = desktopTabs && sessionFeatures.tabs
+        val latestHasWorkspaceTabs by rememberUpdatedState(hasWorkspaceTabs)
+        LaunchedEffect(currentPage, hasWorkspaceTabs) {
+            if (hasWorkspaceTabs && currentPage != null) sessionWorkspace.openPage(currentPage)
         }
         val windowTabs = NavigationWindowTabs(
             workspace = workspace,
@@ -675,7 +677,7 @@ internal fun NavGraph(
         VoiceInAppOverlay(
             snapshot = ongoingCall,
             owners = voiceOwners,
-            enabled = currentRoute != Screen.Voice.routePattern,
+            enabled = currentRoute != Screen.Voice.routePattern && currentRoute != Screen.VoiceSettings.route,
             onOpen = { call -> openVoice(call.launch) },
             onOpenIdle = { idle -> openVoice(idle.launch) },
             confirmationPending = approval != null,
@@ -704,9 +706,7 @@ internal fun NavGraph(
                     startDestination = Screen.Home.route,
                 ) {
                     val savedServers = serverRepository.savedServerRegistry
-                    globalSettingsDestinations(navController, showTopBar = { !desktopTabs || !sessionFeatures.tabs }) {
-                        openVoice(settingsOnly = true)
-                    }
+                    globalSettingsDestinations(navController, showTopBar = { !latestHasWorkspaceTabs })
                     composable(Screen.Home.route) {
                         if (registry == SavedServerRegistry.Unavailable) {
                             NavigationUnavailable(R.string.saved_servers_read_unavailable, onRetry = recovery.retryRead)
@@ -738,8 +738,17 @@ internal fun NavGraph(
                         )
                     }
                     voiceDialogDestination { entry ->
+                        if (entry.arguments?.getBoolean("settingsOnly") == true) {
+                            // A restored legacy settings window should become the settings
+                            // page without ever attaching a call presentation.
+                            LaunchedEffect(entry) {
+                                if (navController.currentBackStackEntry == entry) {
+                                    navController.navigate(Screen.VoiceSettings.route) { launchSingleTop = true }
+                                }
+                            }
+                            return@voiceDialogDestination
+                        }
                         dev.minios.ocremote.ui.screens.server.VoiceScreen(
-                            settingsOnly = entry.arguments?.getBoolean("settingsOnly") == true,
                             callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
                             confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
                             onNavigateBack = { navController.popBackStack() },
@@ -773,6 +782,7 @@ internal fun NavGraph(
                         isConnected = { it in currentConnectedServerIds },
                         isConnecting = { it in currentConnectingServerIds },
                         connect = { entry, server -> connectExplicit(entry, server) },
+                        showTopBar = { !latestHasWorkspaceTabs },
                     )
                     sessionDestinations(
                         nav = navController,

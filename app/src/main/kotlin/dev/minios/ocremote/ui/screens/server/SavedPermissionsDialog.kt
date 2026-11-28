@@ -13,6 +13,8 @@ import dev.minios.ocremote.domain.model.SavedPermission
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
+import dev.minios.ocremote.ui.components.HardwareSubmitTextField
+import dev.minios.ocremote.ui.components.LoadingLine
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 
 @Composable
@@ -25,28 +27,36 @@ internal fun SavedPermissionsDialog(state: SavedPermissionsUiState, connected: B
     val editing = state.editing
     val canSave = enabled && state.draftAction.isNotBlank() && state.draftResource.isNotBlank()
     val save = { if (canSave) onSave(state.draftAction, state.draftResource) }
+    val cancelEdit = { if (!state.working) onEdit(null) }
+    val closeManager = { if (!state.working) onClose() }
+    val editorActions: (@Composable () -> Unit)? = if (editing == null) null else {
+        {
+            AppSecondaryButton(onClick = cancelEdit, enabled = !state.working) {
+                Text(stringResource(R.string.cancel))
+            }
+            AppPrimaryButton(onClick = save, enabled = canSave) {
+                Text(stringResource(R.string.workspace_save_file))
+            }
+        }
+    }
     AppSettingsDialog(
         title = stringResource(R.string.saved_permissions_title),
-        onDismissRequest = onClose,
+        onDismissRequest = if (editing == null) closeManager else cancelEdit,
         horizontalContentPadding = 16.dp,
-        actions = {
-            IconButton(onClick = onClose) { Icon(Lucide.X, stringResource(R.string.close)) }
-            if (editing != null) {
-                AppSecondaryButton(onClick = { onEdit(null) }) { Text(stringResource(R.string.cancel)) }
-                AppPrimaryButton(onClick = save, enabled = canSave) { Text(stringResource(R.string.workspace_save_file)) }
-            }
-        },
+        actions = editorActions,
+        modalClose = if (editing == null) closeManager else null,
+        modalCloseEnabled = !state.working,
     ) {
         if (!connected) ServerConnectionBanner(connecting, onConnect)
-        if (state.loading || state.working) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
+        if (state.loading || state.working) LoadingLine(Modifier.fillMaxWidth())
         if (state.error) Text(stringResource(if (state.conflict) R.string.saved_permissions_conflict else R.string.saved_permissions_error),
             color = MaterialTheme.colorScheme.error)
         if (editing != null) {
             ServerSettingNote(editing.projectId)
-            dev.minios.ocremote.ui.components.HardwareSubmitTextField(state.draftAction, onAction, Modifier.fillMaxWidth(), enabled = enabled,
+            HardwareSubmitTextField(state.draftAction, onAction, Modifier.fillMaxWidth(), enabled = enabled,
                 submitEnabled = canSave, onSubmit = save,
                 label = { Text(stringResource(R.string.saved_permissions_action)) })
-            dev.minios.ocremote.ui.components.HardwareSubmitTextField(state.draftResource, onResource, Modifier.fillMaxWidth(), enabled = enabled,
+            HardwareSubmitTextField(state.draftResource, onResource, Modifier.fillMaxWidth(), enabled = enabled,
                 submitEnabled = canSave, onSubmit = save,
                 label = { Text(stringResource(R.string.saved_permissions_resource)) })
         } else {

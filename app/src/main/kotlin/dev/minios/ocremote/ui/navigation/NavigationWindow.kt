@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
@@ -32,6 +33,8 @@ import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
 import dev.minios.ocremote.ui.components.AppSnackbarHost
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
+import dev.minios.ocremote.ui.components.LocalSettingsTabNavigation
 
 /** The desktop Servers menu and fixed Home button share the same single-instance action. */
 internal fun NavHostController.openServersHome() {
@@ -52,7 +55,8 @@ internal data class NavigationWindowTabs(
 internal fun NavigationWindow(content: @Composable BoxScope.(desktopTabs: Boolean) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Width, not height: keep the desktop strip stable when the soft keyboard opens.
-        content(maxWidth >= 840.dp)
+        val desktop = maxWidth >= 840.dp
+        CompositionLocalProvider(LocalSettingsDesktopLayout provides desktop) { content(desktop) }
     }
 }
 
@@ -130,7 +134,9 @@ internal fun NavigationWindowContent(
                     onAddServer = onAddServer,
                 )
             }
-            content(Modifier.weight(1f).fillMaxWidth())
+            CompositionLocalProvider(LocalSettingsTabNavigation provides (desktopTabs && tabsEnabled)) {
+                content(Modifier.weight(1f).fillMaxWidth())
+            }
         }
     }
 }

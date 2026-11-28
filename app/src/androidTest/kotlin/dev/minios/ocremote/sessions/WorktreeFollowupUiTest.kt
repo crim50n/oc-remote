@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
@@ -14,6 +15,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.Project
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.WorkspaceWorktree
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.screens.sessions.WorktreeAction
 import dev.minios.ocremote.ui.screens.sessions.WorktreeDialog
 import dev.minios.ocremote.ui.screens.sessions.WorktreeMoveOutcome
@@ -46,11 +48,12 @@ class WorktreeFollowupUiTest {
     @Test fun listFirstAndMoveDestinationStates() {
         val state = mutableStateOf(loaded)
         var newSessions = 0
+        var dismissals = 0
         var requestedDirectory: String? = null
         compose.setContent {
             MaterialTheme {
                 WorktreeDialog(
-                    state.value, true, onDismiss = {}, onProject = {
+                    state.value, true, onDismiss = { dismissals++ }, onProject = {
                         state.value = state.value.copy(projectId = it.id, projectSelectionRevision = 1)
                     }, onRefresh = {}, onCreate = { _, _, _, _ -> }, onRemove = {}, onReset = {},
                     onNewSession = { newSessions++ }, onMove = { directory, _ ->
@@ -64,6 +67,9 @@ class WorktreeFollowupUiTest {
             }
         }
         compose.onNodeWithText(text(R.string.worktrees_title)).assertIsDisplayed()
+        val close = compose.onNodeWithContentDescription(text(R.string.close))
+        close.assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.back)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.worktree_root)).assertIsDisplayed()
         compose.onNodeWithText(checkout.name!!).assertExists()
         compose.onNodeWithTag("worktreeCreateName").assertDoesNotExist()
@@ -77,6 +83,9 @@ class WorktreeFollowupUiTest {
             state.value = loaded.copy(projects = listOf(first), movingSession = session, openRevision = 1)
         }
         compose.onNodeWithTag("worktreeHeading").assertTextContains(text(R.string.worktree_move_title, session.title!!))
+        compose.onNodeWithContentDescription(text(R.string.back)).assertDoesNotExist()
+        val moveViewport = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+        assertTrue(close.assertIsDisplayed().getUnclippedBoundsInRoot().top >= moveViewport.getUnclippedBoundsInRoot().bottom)
         compose.onNodeWithText(text(R.string.worktree_move_source, first.worktree)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.worktree_current)).assertIsDisplayed()
         compose.onAllNodesWithText(text(R.string.session_move_here)).assertCountEquals(1)
@@ -96,6 +105,37 @@ class WorktreeFollowupUiTest {
         }
         compose.onNodeWithText(text(R.string.worktree_no_move_destination)).performScrollTo().assertIsDisplayed()
         action(R.string.session_move_here).assertDoesNotExist()
+        close.performClick()
+        compose.runOnIdle { assertEquals(1, dismissals) }
+    }
+
+    @Test fun desktopManagerClosesFromTheHeaderButBackFromCreateReturnsToTheList() {
+        val state = mutableStateOf(loaded)
+        var creations = 0
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalSettingsDesktopLayout provides true) {
+                    WorktreeDialog(
+                        state.value, true,
+                        onDismiss = { state.value = state.value.copy(visible = false) },
+                        onProject = {}, onRefresh = {}, onCreate = { _, _, _, _ -> creations++ },
+                        onRemove = {}, onReset = {}, onNewSession = {}, onMove = { _, _ -> },
+                        onUpdateProject = { _, _, _, _ -> }, onInitializeGit = {},
+                    )
+                }
+            }
+        }
+        val closeMatch = hasContentDescription(text(R.string.close))
+        compose.onAllNodes(closeMatch).assertCountEquals(1)
+        val close = compose.onNode(closeMatch)
+        val viewport = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+        assertTrue(close.assertIsDisplayed().getUnclippedBoundsInRoot().bottom <= viewport.getUnclippedBoundsInRoot().top)
+        action(R.string.worktree_create).performClick()
+        close.assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.back)).assertIsDisplayed().performClick()
+        close.assertIsDisplayed().performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, creations) }
     }
 
     @Test fun compactCreateKeepsHeadingAndActionsAboveIme() {

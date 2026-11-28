@@ -17,7 +17,6 @@ import dev.minios.ocremote.ui.screens.server.VoiceIdleInAppPresentation
 internal fun voiceRouteForRequest(
     active: VoiceCallSnapshot?,
     requested: VoiceSessionLaunch? = null,
-    settingsOnly: Boolean = false,
     idle: VoiceIdleInAppPresentation? = null,
 ): String {
     val launch = when {
@@ -25,7 +24,7 @@ internal fun voiceRouteForRequest(
         idle != null -> idle.launch
         else -> requested
     }
-    return if (settingsOnly) Screen.Voice.createSettingsRoute(launch) else Screen.Voice.createRoute(launch)
+    return Screen.Voice.createRoute(launch)
 }
 
 /** A FloatingWindow keeps the current session/home composed beneath the call controls. */

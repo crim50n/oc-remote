@@ -1,9 +1,7 @@
 package dev.minios.ocremote.ui.screens.server
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,10 +21,10 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.IntegrationConnectionStatus
 import dev.minios.ocremote.domain.model.ServerCredential
-import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.getProviderIconRes
 
@@ -325,18 +323,9 @@ private fun ProviderDivider() {
 
 @Composable
 private fun ProviderDetailsDialog(name: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    AppDialog(onDismissRequest = onClose, modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
-        // Keep Close with the heading; long diagnostics must not push it beyond the window.
-        Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp)) {
-            ServerSettingDialogHeader(name, onClose)
-        }
-        Column(
-            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp),
-        ) {
-            SelectionContainer {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-            }
+    AppSettingsDialog(title = name, onDismissRequest = onClose, modalClose = onClose) {
+        SelectionContainer {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         }
     }
 }

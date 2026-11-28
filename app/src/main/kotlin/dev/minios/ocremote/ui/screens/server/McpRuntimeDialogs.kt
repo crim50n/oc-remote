@@ -79,8 +79,8 @@ internal fun McpResourcesDialog(state: ServerMcpUiState, connected: Boolean, onD
             IconButton(onClick = onRefresh, enabled = connected && !state.resourcesLoading) {
                 Icon(Lucide.RefreshCw, stringResource(R.string.usage_refresh))
             }
-            IconButton(onClick = onDismiss) { Icon(Lucide.X, stringResource(R.string.close)) }
         },
+        modalClose = onDismiss,
     ) {
         val resources = state.resources
         LazyColumn(

@@ -59,6 +59,18 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
         }
     }
 
+    /** Finishing first-time setup can accept a catalog default, never replace a saved choice. */
+    internal suspend fun modelIfUnset(value: String): String {
+        require(value.isNotBlank() && value.length <= 256)
+        return requireNotNull(store.edit {
+            if (it[PHONE_MODEL] == null) {
+                it[PHONE_MODEL] = value
+                it.remove(SOURCE)
+                it.remove(SERVER_MODEL)
+            }
+        }[PHONE_MODEL])
+    }
+
     suspend fun options(value: VoiceOptions) {
         store.edit {
             it[VOICE] = value.voice

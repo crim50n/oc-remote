@@ -9,7 +9,6 @@ import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.ApiFeatureMessage
 import dev.minios.ocremote.ui.components.AppPrimaryButton
-import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.screens.chat.TerminalKeyboardInput
 
@@ -27,9 +26,9 @@ internal fun IntegrationSourcesDialog(
         title = stringResource(if (discoveryOnly) R.string.provider_accounts_advanced_sources else R.string.integration_sources_title),
         onDismissRequest = controller::close,
         actions = {
-            AppSecondaryButton(onClick = controller::close) { Text(stringResource(R.string.close)) }
             AppPrimaryButton(onClick = controller::add, enabled = canAdd) { Text(stringResource(R.string.integration_source_add)) }
         },
+        modalClose = controller::close,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.integration_sources_persistence), style = MaterialTheme.typography.bodySmall)

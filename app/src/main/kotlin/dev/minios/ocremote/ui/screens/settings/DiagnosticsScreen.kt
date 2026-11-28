@@ -30,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import dev.minios.ocremote.ui.components.LocalSettingsTabNavigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -143,8 +144,10 @@ fun DiagnosticsScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.diagnostics_title), maxLines = 1) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(backIcon(), contentDescription = stringResource(R.string.back))
+                    if (!LocalSettingsTabNavigation.current) {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(backIcon(), contentDescription = stringResource(R.string.back))
+                        }
                     }
                 },
                 actions = {

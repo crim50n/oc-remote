@@ -9,6 +9,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
+import dev.minios.ocremote.data.voice.VoiceCallSnapshot
 import dev.minios.ocremote.data.voice.VoicePreferences
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -40,11 +41,16 @@ class VoiceViewModel @Inject constructor(
     val connected = owner.connected
     val phoneState = owner.phoneState
     internal val transcriptOrbPlacement = owner.transcriptOrbPlacement
+    internal val setupOwner get() = owner
+    internal val settingsActiveCall get() = owners?.activeCall
+    internal val settingsIdlePresentation get() = owners?.idlePresentation
+    internal fun settingsOwner(active: VoiceCallSnapshot?, idle: VoiceIdleInAppPresentation?) =
+        owners?.settingsOwner(active, idle) ?: owner
     fun setShowVoiceBackendAnswers(enabled: Boolean) {
         viewModelScope.launch { settings?.setShowVoiceBackendAnswers(enabled) }
     }
-    fun open(settingsOnly: Boolean = false) {
-        if (!settingsOnly) owners?.showPresentation(owner)
+    fun open() {
+        owners?.showPresentation(owner)
         owner.open()
     }
     fun collapsePresentation() {
@@ -66,8 +72,9 @@ class VoiceViewModel @Inject constructor(
     fun deleteKey() = owner.deleteKey()
     suspend fun loadProxy() = owner.loadProxy()
     suspend fun saveProxy(config: dev.minios.ocremote.data.voice.VoiceProxyConfiguration) = owner.saveProxy(config)
+    internal fun canEditCallSetup() = owner.canEditCallSetup()
     fun changeSetup() = owner.changeSetup()
-    fun finishSetup(onFinished: () -> Unit = {}) = owner.finishSetup(onFinished)
+    fun finishSetup(onFinished: () -> Unit = {}) = owner.finishSetup(onFinished = onFinished)
     fun end() = owner.end()
     fun requestStart(onPermission: (Long) -> Unit) = owner.requestStart(sendDraft = false, onPermission = onPermission)
     internal fun requestStartWithText(onPermission: (Long) -> Unit) =

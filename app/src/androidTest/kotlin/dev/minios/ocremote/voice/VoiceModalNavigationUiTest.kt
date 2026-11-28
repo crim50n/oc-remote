@@ -106,7 +106,11 @@ class VoiceModalNavigationUiTest {
             host(call, "home")
             compose.onNodeWithTag("openSettings").performClick()
             awaitIdleSettings(call)
-            compose.onNodeWithText(compose.activity.getString(R.string.voice_setup_title)).assertIsDisplayed()
+            assertSettingsPage(showTopBar = true)
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.back)).performClick()
+            compose.onNodeWithTag("home").assertIsDisplayed()
+            compose.onNodeWithTag("openSettings").performClick()
+            awaitIdleSettings(call)
             compose.onNodeWithTag("voiceCompactCallPanel").assertDoesNotExist()
             compose.onNodeWithText(compose.activity.getString(R.string.voice_setup_done))
                 .assertIsEnabled().performClick()
@@ -119,6 +123,20 @@ class VoiceModalNavigationUiTest {
             }
             call.assertNeverStarted()
             screenshot("settings-done-no-assistant.png")
+        } finally { close(call) }
+    }
+
+    @Test fun tabHostedSettingsDoesNotDuplicateBackOrCloseAndSystemBackReturns() {
+        val call = runBlocking {
+            RetainedModalCall.create(compose.activity, linked = false, startCall = false, configured = false)
+        }
+        try {
+            host(call, "home", showSettingsTopBar = false)
+            compose.onNodeWithTag("openSettings").performClick()
+            assertSettingsPage(showTopBar = false)
+            Espresso.pressBack()
+            compose.onNodeWithTag("home").assertIsDisplayed()
+            call.assertNeverStarted()
         } finally { close(call) }
     }
 
@@ -148,7 +166,7 @@ class VoiceModalNavigationUiTest {
             call.assertNeverStarted()
             screenshot("idle-minimized.png")
 
-            // Settings use the existing owner but neither start nor remove its idle presentation.
+            // The page borrows the idle configuration without replacing its presentation.
             compose.onNodeWithTag("openSettings").performClick()
             awaitIdleSettings(call)
             compose.onNodeWithTag("voiceCompactCallPanel").assertDoesNotExist()
@@ -206,9 +224,12 @@ class VoiceModalNavigationUiTest {
     }
 
     private fun awaitIdleSettings(call: RetainedModalCall, requireStartReady: Boolean = false) {
+        fun model() = if (requireStartReady || call.registry.idlePresentation.value != null) {
+            call.attachments.lastOrNull()
+        } else call.settingsAttachment
         try {
             compose.waitUntil(10_000) {
-                call.attachments.lastOrNull()?.let { model ->
+                model()?.let { model ->
                     val setup = model.setup.value
                     val phone = model.phoneState.value
                     setup.preferencesLoaded && !setup.targetLoading && !phone.busy &&
@@ -217,7 +238,7 @@ class VoiceModalNavigationUiTest {
                 } == true
             }
         } catch (error: ComposeTimeoutException) {
-            val model = call.attachments.lastOrNull()
+            val model = model()
                 ?: throw AssertionError("Voice dialog did not attach to the retained owner", error)
             val ui = model.controller.state.value
             val phone = model.phoneState.value
@@ -248,12 +269,14 @@ class VoiceModalNavigationUiTest {
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
             call.assertRetained()
             compose.onNodeWithTag("openSettings").performClick()
+            assertSettingsPage(showTopBar = true)
             compose.onNodeWithTag("voiceCompactCallPanel").assertDoesNotExist()
             compose.onNodeWithTag("voiceOutputVoiceField").assertIsNotEnabled()
             compose.onNodeWithText(compose.activity.getString(R.string.voice_setup_done))
                 .assertIsEnabled().performClick()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
             call.assertRetained()
+            compose.runOnIdle { underlyingDisposals = 0 }
             compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
             assertModalOver("session")
             compose.onNodeWithTag("voiceTextInput").assertTextContains("Retained draft")
@@ -274,6 +297,93 @@ class VoiceModalNavigationUiTest {
                 assertTrue(call.attachments.all { it.controller === call.controller })
             }
             screenshot("session-reopened.png")
+        } finally { close(call) }
+    }
+
+    @Test fun contextualSettingsKeepsCallAndExpandedDraftOnDoneAndBack() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = true) }
+        try {
+            host(call, "session")
+            val original = requireNotNull(call.runtime.state.value)
+            compose.onNodeWithTag("openVoice").performClick()
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            compose.runOnIdle { call.controller.textDraft("Keep this unsent") }
+            val dismissActions: List<() -> Unit> = listOf(
+                { compose.onNodeWithTag("voiceSetupDone").performClick() },
+                { Espresso.pressBack() },
+            )
+            for (dismiss in dismissActions) {
+                compose.onNodeWithTag("voiceCallSettings").performClick()
+                compose.onNodeWithTag("voiceCallFullSetup").performClick()
+                compose.onNodeWithTag("voiceContextSettings").assertIsDisplayed()
+                compose.onNodeWithTag("voiceOutputVoiceField").assertIsNotEnabled()
+                compose.onNode(
+                    hasContentDescription(compose.activity.getString(R.string.close)) and
+                        hasAnyAncestor(hasTestTag("voiceContextSettings")),
+                ).assertDoesNotExist()
+                call.assertRetained()
+                dismiss()
+                compose.onNodeWithTag("voiceContextSettings").assertDoesNotExist()
+                compose.onNodeWithTag("voiceTextInput").assertTextContains("Keep this unsent")
+                compose.runOnIdle {
+                    assertTrue(nav.currentDestination is FloatingWindow)
+                    assertEquals(original.id, call.runtime.state.value?.id)
+                    assertEquals(original.ownerCallId, call.runtime.state.value?.ownerCallId)
+                }
+            }
+            call.assertRetained()
+        } finally { close(call) }
+    }
+
+    @Test fun idleSettingsBackReturnsToSameExpandedCallPanelWithoutStartingAudio() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = true, startCall = false) }
+        try {
+            host(call, "session")
+            compose.onNodeWithTag("openVoice").performClick()
+            awaitIdleSettings(call, requireStartReady = true)
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            compose.runOnIdle { call.controller.textDraft("Retain the idle draft") }
+            val before = compose.runOnIdle { requireNotNull(nav.currentBackStackEntry) }
+            compose.onNodeWithTag("voiceCallSettings").performClick()
+            compose.onNodeWithTag("voiceContextSettings").assertIsDisplayed()
+            compose.onNodeWithTag("voiceOutputVoiceField").assertIsEnabled()
+            Espresso.pressBack()
+            compose.onNodeWithTag("voiceContextSettings").assertDoesNotExist()
+            compose.onNodeWithTag("voiceTextInput").assertTextContains("Retain the idle draft")
+            compose.runOnIdle { assertSame(before, nav.currentBackStackEntry) }
+            call.assertNeverStarted()
+        } finally { close(call) }
+    }
+
+    @Test fun settingsDoneDoesNotOverwriteNewerOutputChoiceMadeInAssistantOverDesktopPage() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = false) }
+        try {
+            host(call, "home", showSettingsTopBar = false)
+            compose.onNodeWithTag("openSettings").performClick()
+            awaitIdleSettings(call)
+            val originalVoice = runBlocking { call.preferences.read().options.voice }
+            val nextVoice = VoiceOptions.SUPPORTED_VOICES.first { it.id != originalVoice }
+            compose.onNodeWithTag("openVoiceFromSettings").performClick()
+            awaitIdleSettings(call, requireStartReady = true)
+            compose.onNodeWithTag("voiceCallSettings").performClick()
+            val inContext = hasAnyAncestor(hasTestTag("voiceContextSettings"))
+            compose.onNode(hasTestTag("voiceOutputVoiceField") and inContext).performScrollTo().performClick()
+            val choiceIndex = VoiceOptions.SUPPORTED_VOICES.indexOf(nextVoice)
+            compose.onNodeWithTag("voiceSettingsChoices").performScrollToIndex(choiceIndex)
+            compose.onNodeWithTag("voiceChoice_${nextVoice.id}").performClick()
+            compose.onNode(hasTestTag("voiceSetupDone") and inContext).performClick()
+            compose.onNodeWithTag("voiceCompactClose").performClick()
+            compose.onNodeWithTag("voiceSettingsPage").assertIsDisplayed()
+            val inPage = hasAnyAncestor(hasTestTag("voiceSettingsPage"))
+            val field = compose.onNode(hasTestTag("voiceOutputVoiceField") and inPage)
+            compose.waitUntil(5_000) {
+                field.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)
+                    ?.any { it.text == nextVoice.label } == true
+            }
+            compose.onNode(hasTestTag("voiceSetupDone") and inPage).assertIsEnabled().performClick()
+            compose.onNodeWithTag("home").assertIsDisplayed()
+            assertEquals(nextVoice.id, runBlocking { call.preferences.read().options.voice })
+            call.assertNeverStarted()
         } finally { close(call) }
     }
 
@@ -389,7 +499,7 @@ class VoiceModalNavigationUiTest {
         screenshot("short-wide-resized.png")
     }
 
-    private fun host(call: RetainedModalCall, base: String) {
+    private fun host(call: RetainedModalCall, base: String, showSettingsTopBar: Boolean = true) {
         underlyingDisposals = 0
         compose.setContent {
             OpenCodeTheme(darkTheme = true) {
@@ -406,20 +516,22 @@ class VoiceModalNavigationUiTest {
                                 Text(if (base == "session") "Current coding session" else "Application home")
                                 Text("The current page remains under the voice card.")
                                 Button(onClick = {
-                                    nav.navigate(voiceRouteForRequest(active, settingsOnly = true, idle = idle)) { launchSingleTop = true }
+                                    nav.navigate(Screen.VoiceSettings.route) { launchSingleTop = true }
                                 }, modifier = Modifier.testTag("openSettings")) { Text("Assistant settings") }
                                 Button(onClick = { nav.navigate(voiceRouteForRequest(active, idle = idle)) { launchSingleTop = true } },
                                     modifier = Modifier.testTag("openVoice")) { Text("Voice") }
                             }
                         }
+                        composable(Screen.VoiceSettings.route) { backStackEntry ->
+                            val model = retainedModel(call, backStackEntry, settingsPage = true)
+                            VoiceSettingsScreen(
+                                onNavigateBack = { nav.popBackStack() },
+                                showTopBar = showSettingsTopBar,
+                                viewModel = model,
+                            )
+                        }
                         voiceDialogDestination { backStackEntry ->
-                            val factory = remember(backStackEntry) {
-                                object : ViewModelProvider.Factory {
-                                    @Suppress("UNCHECKED_CAST")
-                                    override fun <T : ViewModel> create(modelClass: Class<T>): T = call.attach() as T
-                                }
-                            }
-                            val model: VoiceViewModel = viewModel(viewModelStoreOwner = backStackEntry, factory = factory)
+                            val model = retainedModel(call, backStackEntry)
                             val view = LocalView.current
                             val focus = LocalFocusManager.current
                             DisposableEffect(view) {
@@ -428,16 +540,48 @@ class VoiceModalNavigationUiTest {
                                 onDispose { if (dialogView === view) dialogView = null }
                             }
                             VoiceScreen(onNavigateBack = { nav.popBackStack() }, onOpenSession = { nav.popBackStack() },
-                                viewModel = model, callSnapshot = active,
-                                settingsOnly = backStackEntry.arguments?.getBoolean("settingsOnly") == true)
+                                viewModel = model, callSnapshot = active)
                         }
                     }
-                    if (entry?.destination?.route != Screen.Voice.routePattern) VoiceInAppOverlay(
+                    if (entry?.destination?.route !in setOf(Screen.Voice.routePattern, Screen.VoiceSettings.route)) VoiceInAppOverlay(
                         active, call.registry,
                         onOpen = { nav.navigate(voiceRouteForRequest(it)) { launchSingleTop = true } },
                         onOpenIdle = { nav.navigate(voiceRouteForRequest(null, it.launch)) { launchSingleTop = true } })
+                    if (!showSettingsTopBar && entry?.destination?.route == Screen.VoiceSettings.route) {
+                        Button(onClick = { nav.navigate(voiceRouteForRequest(active, idle = idle)) },
+                            modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd)
+                                .testTag("openVoiceFromSettings")) { Text("Voice") }
+                    }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun retainedModel(
+        call: RetainedModalCall,
+        entry: androidx.navigation.NavBackStackEntry,
+        settingsPage: Boolean = false,
+    ): VoiceViewModel {
+        val factory = remember(call, entry, settingsPage) {
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    (if (settingsPage) call.attachSettings() else call.attach()) as T
+            }
+        }
+        return viewModel(viewModelStoreOwner = entry, factory = factory)
+    }
+
+    private fun assertSettingsPage(showTopBar: Boolean) {
+        compose.onNodeWithTag("voiceSettingsPage").assertIsDisplayed()
+        compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.close)).assertDoesNotExist()
+        val back = compose.onNodeWithContentDescription(compose.activity.getString(R.string.back))
+        if (showTopBar) back.assertIsDisplayed() else back.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(Screen.VoiceSettings.route, nav.currentDestination?.route)
+            assertFalse(nav.currentDestination is FloatingWindow)
         }
     }
 
@@ -696,7 +840,8 @@ class VoiceModalNavigationUiTest {
 private class RetainedModalCall private constructor(
     val runtime: VoiceCallRuntime,
     val registry: VoiceSessionOwners,
-    private val factory: () -> VoiceViewModel,
+    val preferences: VoicePreferences,
+    private val factory: (Boolean) -> VoiceViewModel,
     val controller: VoiceController,
     private val promotions: () -> Int,
     private val mediaStarts: () -> Int,
@@ -704,7 +849,10 @@ private class RetainedModalCall private constructor(
 ) {
     @Volatile var attachments = emptyList<VoiceViewModel>()
         private set
-    fun attach(): VoiceViewModel = factory().also { attachments = attachments + it }
+    @Volatile var settingsAttachment: VoiceViewModel? = null
+        private set
+    fun attach(): VoiceViewModel = factory(false).also { attachments = attachments + it }
+    fun attachSettings(): VoiceViewModel = factory(true).also { settingsAttachment = it }
     fun assertRetained() = runBlocking {
         withContext(Dispatchers.Main.immediate) {
             val snapshot = requireNotNull(runtime.state.value)
@@ -769,12 +917,17 @@ private class RetainedModalCall private constructor(
                 "launchProcess" to launch?.processIdentity.orEmpty(),
                 "sessionCreatedAt" to (launch?.sessionCreatedAt ?: -1L), "sessionProjectId" to launch?.sessionProjectId.orEmpty(),
             ))
-            fun attachment() = VoiceViewModel(json, connections, handle(), fixtureContext, servers, events, preferences, registry, settings)
-            val bootstrapStore = ViewModelStore()
-            val original = attachment().also { bootstrapStore.put("voice", it) }
-            withTimeout(2_000) { original.setup.first { it.preferencesLoaded } }
             val model = VoiceModel("gpt-live-1", "openai", listOf("webrtc"), true)
             val models: suspend (() -> Boolean) -> VoiceModels = { VoiceModels(listOf(model), model.model) }
+            fun attachment(settingsPage: Boolean) = VoiceViewModel(
+                json, connections, if (settingsPage) SavedStateHandle() else handle(), fixtureContext,
+                servers, events, preferences, registry, settings,
+            ).also {
+                VoiceController::class.java.getDeclaredField("models").apply { isAccessible = true }.set(it.controller, models)
+            }
+            val bootstrapStore = ViewModelStore()
+            val original = attachment(false).also { bootstrapStore.put("voice", it) }
+            withTimeout(2_000) { original.setup.first { it.preferencesLoaded } }
             val media: suspend (VoiceModel, String, String, Boolean, () -> Boolean, () -> Unit,
                 (VoiceTranscriptUpdate) -> Unit) -> Unit = { _, _, _, _, current, ready, _ ->
                 mediaStarts++
@@ -783,7 +936,6 @@ private class RetainedModalCall private constructor(
                 runtime.run(launch, MutableStateFlow(VoiceCallStatus(VoiceCallPhase.ACTIVE)),
                     original.controller::stop, { true }, ownerCallId = identity.id) { ready(); awaitCancellation() }
             }
-            VoiceController::class.java.getDeclaredField("models").apply { isAccessible = true }.set(original.controller, models)
             VoiceController::class.java.getDeclaredField("call").apply { isAccessible = true }.set(original.controller, media)
             original.controller.executionMode(false)
             original.controller.open()
@@ -802,7 +954,7 @@ private class RetainedModalCall private constructor(
                 original.finishSetup { saved.complete(Unit) }
                 withTimeout(5_000) { saved.await() }
             }
-            RetainedModalCall(runtime, registry, ::attachment, original.controller, { promotions }, { mediaStarts }) {
+            RetainedModalCall(runtime, registry, preferences, ::attachment, original.controller, { promotions }, { mediaStarts }) {
                 withContext(Dispatchers.Main.immediate) {
                     runtime.state.value?.let { runtime.end(it.id) }
                     withTimeout(2_000) { runtime.state.first { it == null } }

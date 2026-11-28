@@ -19,7 +19,6 @@ import dev.minios.ocremote.ui.components.ApiFeatureMessage
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppPrimaryButton
-import dev.minios.ocremote.ui.components.AppSecondaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.isAmoledTheme
@@ -37,7 +36,7 @@ fun WebSearchDialog(state: WebSearchUiState, controller: WebSearchController, co
     AppSettingsDialog(
         title = stringResource(R.string.websearch_title),
         onDismissRequest = controller::close,
-        actions = { AppSecondaryButton(onClick = controller::close) { Text(stringResource(R.string.close)) } },
+        modalClose = controller::close,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.websearch_scope), style = MaterialTheme.typography.bodySmall)

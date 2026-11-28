@@ -67,6 +67,8 @@ internal sealed class Screen(val route: String) {
     data object UpdateDetails : Screen("update_details")
     data object CrossServerSessions : Screen("cross_server_sessions")
     data object Voice : Screen("voice") {
+        // Keep the old destination ID for restored navigation state. The legacy settings
+        // argument is not emitted by any new request and cannot open call controls.
         const val routePattern = "voice?serverId={serverId}&sessionId={sessionId}&directory={directory}&workspaceId={workspaceId}&configurationRevision={configurationRevision}&locationRevision={locationRevision}&launchProcess={launchProcess}&sessionCreatedAt={sessionCreatedAt}&sessionProjectId={sessionProjectId}&settingsOnly={settingsOnly}"
         /** No connection credentials or display labels enter this route. */
         fun createRoute() = "voice"
@@ -80,8 +82,6 @@ internal sealed class Screen(val route: String) {
                 "&launchProcess=${encodeNavigationArgument(target.processIdentity)}" +
                 "&sessionCreatedAt=${target.sessionCreatedAt ?: -1L}" +
                 "&sessionProjectId=${encodeNavigationArgument(target.sessionProjectId.orEmpty())}"
-        fun createSettingsRoute(target: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null): String =
-            createRoute(target).let { it + (if ('?' in it) "&" else "?") + "settingsOnly=true" }
     }
 
     data object WebView : ServerScoped("webview", ServerRouteArgument.INITIAL_PATH) {
@@ -142,8 +142,13 @@ internal sealed class Screen(val route: String) {
     data object ServerMcp : ServerScoped("server_mcp") {
         fun createRoute(serverId: String) = serverRoute(serverId)
     }
+
+    data object ServerExtensions : ServerScoped("server_extensions") {
+        fun createRoute(serverId: String) = serverRoute(serverId)
+    }
     
     data object Settings : Screen("settings")
+    data object VoiceSettings : Screen("voice_settings")
     data object SyncSettings : Screen("sync_settings")
     data object Diagnostics : Screen("diagnostics")
     data object About : Screen("about")

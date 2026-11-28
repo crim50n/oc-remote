@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -33,9 +34,11 @@ internal fun AppSettingsDialog(
     actions: (@Composable () -> Unit)? = null,
     titleModifier: Modifier = Modifier,
     actionsModifier: Modifier = Modifier,
+    modalClose: (() -> Unit)? = null,
+    modalCloseEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    AppSettingsDialogLayout(title, onDismissRequest, modifier, maxHeight, actions, titleModifier, actionsModifier) {
+    AppSettingsDialogLayout(title, onDismissRequest, modifier, maxHeight, actions, titleModifier, actionsModifier, modalClose, modalCloseEnabled) {
         Column(
             Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
                 .padding(horizontal = horizontalContentPadding, vertical = 8.dp),
@@ -56,26 +59,34 @@ internal fun AppSettingsDialogLayout(
     actions: (@Composable () -> Unit)? = null,
     titleModifier: Modifier = Modifier,
     actionsModifier: Modifier = Modifier,
+    modalClose: (() -> Unit)? = null,
+    modalCloseEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val desktop = LocalSettingsDesktopLayout.current
     AppDialog(onDismissRequest, modifier.fillMaxWidth().heightIn(max = maxHeight)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 8.dp)
-                .then(titleModifier).semantics { heading() },
-        )
+        ResizeFloatingDialogForIme()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 8.dp)
+                    .then(titleModifier).semantics { heading() },
+            )
+            if (desktop && modalClose != null) SettingsModalClose(onClose = modalClose, enabled = modalCloseEnabled)
+        }
         content()
-        if (actions != null) {
+        if (actions != null || (!desktop && modalClose != null)) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).then(actionsModifier),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                actions()
+                actions?.invoke()
+                if (!desktop && modalClose != null) SettingsModalClose(onClose = modalClose, enabled = modalCloseEnabled)
             }
         }
     }

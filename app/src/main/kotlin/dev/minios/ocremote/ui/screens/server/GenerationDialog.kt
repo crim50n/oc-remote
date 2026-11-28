@@ -83,7 +83,7 @@ internal fun GenerationDialog(state: GenerationUiState, controller: GenerationCo
     AppSettingsDialogLayout(
         title = stringResource(if (state.mode == GenerationMode.CONTEXT) R.string.generation_context else R.string.generation_title),
         onDismissRequest = controller::close,
-        actions = { AppSecondaryButton(onClick = controller::close) { Text(stringResource(R.string.close)) } },
+        modalClose = controller::close,
     ) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),

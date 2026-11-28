@@ -357,17 +357,18 @@ private fun McpServerCard(
             }
         }
     }
-    if (details) AppSettingsDialog(
-        title = title,
-        onDismissRequest = { details = false },
-        actions = {
-            IconButton(onClick = { details = false }) { Icon(Lucide.X, stringResource(R.string.close)) }
-        },
-    ) {
-        SelectionContainer {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (title != server.name) ServerSettingNote(server.name)
-                server.integrationId?.let { ServerSettingNote(it) }
+    if (details) {
+        val dismiss = { details = false }
+        AppSettingsDialog(
+            title = title,
+            onDismissRequest = dismiss,
+            modalClose = dismiss,
+        ) {
+            SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (title != server.name) ServerSettingNote(server.name)
+                    server.integrationId?.let { ServerSettingNote(it) }
+                }
             }
         }
     }

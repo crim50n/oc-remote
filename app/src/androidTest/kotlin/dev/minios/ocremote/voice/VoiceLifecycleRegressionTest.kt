@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -26,6 +27,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.voice.OPENAI_TEXT_ENDPOINT
 import dev.minios.ocremote.data.voice.PhoneModelDiscovery
@@ -88,7 +90,8 @@ class VoiceLifecycleRegressionTest {
         // The saved ID remains visible on the field, but cannot be picked from this catalog.
         compose.onNode(hasText(SAVED_MODEL) and hasAnyAncestor(hasTestTag("voiceSettingsChoices")))
             .assertDoesNotExist()
-        compose.onNodeWithTag("voiceSettingsDialogClose").performClick()
+        compose.onNode(hasContentDescription(compose.activity.getString(R.string.close)) and
+            hasAnyAncestor(hasTestTag("voiceSettingsDialog"))).performClick()
         compose.runOnIdle {
             fixture.vm.selectModel(SAVED_MODEL)
             fixture.vm.requestStart { throw AssertionError("An unavailable model cannot request microphone permission") }

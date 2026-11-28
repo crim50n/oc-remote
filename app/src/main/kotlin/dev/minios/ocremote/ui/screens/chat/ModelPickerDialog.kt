@@ -32,7 +32,10 @@ import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDropdownMenu as DropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem as DropdownMenuItem
 import dev.minios.ocremote.ui.components.AppPickerItemShape
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.ProviderIcon
+import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
+import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.screens.server.ServerSettingSearch
@@ -52,6 +55,7 @@ internal fun ModelPickerDialog(
     onSelectVariant: ((providerId: String, modelId: String, variant: String?) -> Unit)? = null,
 ) {
     val isAmoled = isAmoledTheme()
+    val desktop = LocalSettingsDesktopLayout.current
     var search by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     fun isModelFree(providerId: String, model: ProviderModel): Boolean {
@@ -103,12 +107,20 @@ internal fun ModelPickerDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
     ) {
-        ServerSettingSearch(
-            query = search,
-            onQueryChange = { search = it },
-            label = stringResource(R.string.server_settings_search_placeholder),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        )
+        ResizeFloatingDialogForIme()
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ServerSettingSearch(
+                query = search,
+                onQueryChange = { search = it },
+                label = stringResource(R.string.server_settings_search_placeholder),
+                modifier = Modifier.weight(1f),
+                clearIcon = Lucide.Eraser,
+            )
+            if (desktop) SettingsModalClose(onClose = onDismiss)
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp),
@@ -234,27 +246,36 @@ internal fun ModelPickerDialog(
                 }
             }
         }
-        if (showManageModels) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onManageModels() }
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Lucide.SlidersHorizontal,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = stringResource(R.string.server_settings_models),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
+        if (showManageModels || !desktop) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(end = if (desktop) 0.dp else 8.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showManageModels) {
+                    Row(
+                        modifier = Modifier.weight(1f)
+                            .clickable(role = Role.Button, onClick = onManageModels)
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Lucide.SlidersHorizontal,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = stringResource(R.string.server_settings_models),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                if (!desktop) SettingsModalClose(onClose = onDismiss)
+            }
         }
     }
 }

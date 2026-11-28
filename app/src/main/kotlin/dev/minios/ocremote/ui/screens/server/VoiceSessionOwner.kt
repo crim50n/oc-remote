@@ -89,6 +89,7 @@ internal class VoiceSessionOwner(
     private var servers = emptyList<ServerConfig>()
     @Volatile private var mediaRevision = 0L
     private var refreshJob: Job? = null
+    private var preferenceWrite: Job? = null
     private var catalogLoadedWithSavedKey = false
     private var pendingGrant: VoiceAssistantGrant? = null
     private val targetGuard = launch?.let(::VoiceSessionGuard)
@@ -124,18 +125,53 @@ internal class VoiceSessionOwner(
         },
         connected = { true },
         revision = { mediaRevision })
-    private val initialization = VoiceForegroundInitialization(viewModelScope,
+    private val initialization = setupInitialization()
+    private val settingsInitialization = setupInitialization()
+
+    private fun setupInitialization() = VoiceForegroundInitialization(viewModelScope,
         awaitReady = {
             setup.first { it.preferencesLoaded }
             controller.state.first { it.phase == VoicePhase.IDLE }
         },
         initialize = {
-            phone.inspect(useSaved = true)
-            if (!controller.state.value.visible) controller.open()
-            else if (!controller.state.value.loaded) controller.refresh()
+            if (!controller.hasPendingPermissionRequest()) {
+                if (!phone.state.value.busy) phone.inspect(useSaved = true)
+                if (!controller.state.value.visible) controller.open()
+                else if (!controller.state.value.loaded) controller.refresh()
+            }
         })
 
     fun open() = initialization.open()
+    // A settings-only attachment may borrow an owner while the call panel is still mounted.
+    // Releasing it must not call foregroundStopped(), which also cancels pending Start/text.
+    fun openSettings() = settingsInitialization.open()
+    fun closeSettings() = settingsInitialization.close()
+    fun startSettings() = settingsInitialization.start()
+    fun stopSettings() = settingsInitialization.stop()
+
+    /** Only the independent page owner uses this; never reload a retained call/draft owner. */
+    suspend fun reloadIdleSettings() {
+        setup.first { it.preferencesLoaded }
+        controller.state.first { it.phase == VoicePhase.IDLE }
+        if (!canEditCallSetup() || _setup.value.targetLoading) return
+        val original = selection
+        try {
+            preferenceWrite?.join()
+            val saved = preferences.read()
+            if (!canEditCallSetup() || _setup.value.targetLoading || selection != original) return
+            if (saved.phoneModel != original.phoneModel) {
+                controller.credentialSource(VoiceCredentialSource.PHONE_OPENAI_KEY, saved.phoneModel)
+            }
+            selection = saved
+            _setup.update { it.copy(preferredModel = saved.phoneModel, voiceOptions = saved.options, preferenceError = false) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Voice", "Unable to refresh voice preferences", e)
+            _setup.update { it.copy(preferenceError = true) }
+        }
+    }
+
     fun close() {
         initialization.close()
         foregroundStopped()
@@ -211,9 +247,12 @@ internal class VoiceSessionOwner(
     }
 
     fun changeSetup() {
-        controller.stop()
+        if (!canEditCallSetup()) return
         _setup.update { it.copy(editing = true, targetLoading = false) }
     }
+
+    fun canEditCallSetup() =
+        controller.state.value.phase == VoicePhase.IDLE && !controller.hasPendingPermissionRequest()
 
     fun finishSetup(onFinished: () -> Unit = {}) {
         if (!voiceCanFinishSetup(_setup.value, controller.state.value, phone.state.value)) return
@@ -221,6 +260,7 @@ internal class VoiceSessionOwner(
         _setup.update { it.copy(targetLoading = true) }
         viewModelScope.launch {
             try {
+                preferenceWrite?.join()
                 if (model != null) preferences.model(model)
                 preferences.options(selection.options)
                 selection = selection.copy(phoneModel = model)
@@ -231,6 +271,39 @@ internal class VoiceSessionOwner(
                 Log.e("Voice", "Unable to save voice preferences", e)
                 _setup.update { it.copy(preferenceError = true) }
             } finally { _setup.update { it.copy(targetLoading = false) } }
+        }
+    }
+
+    /** Settings edits already persist on action. Done does not save a stale page snapshot. */
+    fun finishSettings(onFinished: () -> Unit) {
+        val setup = _setup.value
+        val state = controller.state.value
+        val catalogDefault = state.selected?.takeIf {
+            setup.preferredModel == null && canEditCallSetup() && voiceCanFinishSetup(setup, state, phone.state.value)
+        }
+        val pendingWrite = preferenceWrite?.takeIf { it.isActive }
+        if (catalogDefault == null && pendingWrite == null) {
+            onFinished()
+            return
+        }
+        _setup.update { it.copy(targetLoading = true) }
+        viewModelScope.launch {
+            try {
+                pendingWrite?.join()
+                if (_setup.value.preferenceError) return@launch
+                if (catalogDefault != null && preferences.modelIfUnset(catalogDefault) == catalogDefault) {
+                    selection = selection.copy(phoneModel = catalogDefault)
+                    _setup.update { it.copy(preferredModel = catalogDefault, preferenceError = false) }
+                }
+                onFinished()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Voice", "Unable to save initial voice model", e)
+                _setup.update { it.copy(preferenceError = true) }
+            } finally {
+                _setup.update { it.copy(targetLoading = false) }
+            }
         }
     }
 
@@ -288,7 +361,9 @@ internal class VoiceSessionOwner(
     }
 
     private fun persistPreference(write: suspend () -> Unit) {
-        viewModelScope.launch {
+        val previous = preferenceWrite
+        preferenceWrite = viewModelScope.launch {
+            previous?.join()
             try { write(); _setup.update { it.copy(preferenceError = false) } }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -308,11 +383,12 @@ internal class VoiceSessionOwner(
     }
     private fun refreshAfterChange() {
         refreshJob?.cancel()
-        if (!initialization.opened) return
+        if (!initialization.opened && !settingsInitialization.opened) return
         refreshJob = viewModelScope.launch {
             setup.first { it.preferencesLoaded }
             controller.state.first { it.phase == VoicePhase.IDLE }
-            if (initialization.opened && controller.state.value.visible) controller.refresh()
+            if ((initialization.opened || settingsInitialization.opened) &&
+                controller.state.value.visible && !controller.hasPendingPermissionRequest()) controller.refresh()
         }
     }
 
@@ -581,7 +657,7 @@ internal class VoiceSessionOwner(
     }
 
     fun dispose() {
-        controller.stop(); initialization.close(); refreshJob?.cancel(); phone.close()
+        controller.stop(); initialization.close(); settingsInitialization.close(); refreshJob?.cancel(); phone.close()
         media.close(); coding.close(); phoneApi.close(); modelDiscovery.close()
         viewModelScope.cancel()
     }
