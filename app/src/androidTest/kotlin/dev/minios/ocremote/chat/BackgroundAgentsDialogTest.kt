@@ -100,7 +100,7 @@ class BackgroundAgentsDialogTest {
         compose.onNodeWithTag("background-agents-title")
             .assertTextEquals(context.getString(R.string.chat_background_agents_compact, 0))
         compose.onNodeWithTag("background-commands-activity").assertExists()
-        compose.onNodeWithText(context.getString(R.string.close)).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.close)).performClick()
         compose.onNodeWithTag("background-agents-dialog").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, state.value.activeBackgroundSubagentCount); assertEquals(emptyList<String>(), opened) }
     }
@@ -109,12 +109,14 @@ class BackgroundAgentsDialogTest {
         val state = mutableStateOf(projectState((1..30).map { job("child-$it", start = it.toLong()) }))
         render(state, mutableListOf())
         compose.onNodeWithTag("background-agents-activity").performClick()
-        val footer = compose.onNodeWithTag("background-agents-actions")
-        val before = footer.getUnclippedBoundsInRoot()
+        val header = compose.onNodeWithTag("background-agents-header")
+        val before = header.getUnclippedBoundsInRoot()
+        val list = compose.onNodeWithTag("background-agents-list")
+        org.junit.Assert.assertTrue(before.bottom <= list.getUnclippedBoundsInRoot().top)
         compose.onNodeWithTag("background-agents-list").performScrollToIndex(29)
         compose.onNodeWithTag("background-agent-child-1").assertIsDisplayed()
-        assertEquals(before, footer.getUnclippedBoundsInRoot())
-        compose.onNodeWithText(context.getString(R.string.close)).assertIsDisplayed().performClick()
+        assertEquals(before, header.getUnclippedBoundsInRoot())
+        compose.onNodeWithContentDescription(context.getString(R.string.close)).assertIsDisplayed().performClick()
         compose.onNodeWithTag("background-agents-dialog").assertDoesNotExist()
     }
 }
