@@ -69,6 +69,40 @@ class WorkspaceFileNavigationTest {
         assertFalse(model.navigateUp())
     }
 
+    @Test fun changedFilesBackWhileOfflineRestoresTheFolderBeforeSearch(): Unit = withFixture {
+        searchFromExternalFolder()
+        holdSearchReply = true
+        model.searchFiles("inside")
+        until { searchStarted.isCompleted }
+        model.loadGitStatus()
+        until { model.uiState.value.gitStatuses != null && model.uiState.value.gitBranches == listOf("main") }
+
+        connections.updateConnectedServerIds(emptySet())
+        main.scheduler.runCurrent()
+        assertTrue(model.navigateUp())
+        assertNull(model.uiState.value.gitStatuses)
+        assertExternalListing()
+        releaseSearchReply.complete(Unit)
+        until { searchReplyFinished.isCompleted }
+        main.scheduler.runCurrent()
+        assertExternalListing()
+    }
+
+    @Test fun searchDismissalRestoresTheCacheBeforeARefreshThatDisconnects(): Unit = withFixture {
+        searchFromExternalFolder()
+        holdExternalListing = true
+        model.dismissSearch()
+        assertExternalListing()
+
+        until { externalListingStarted.isCompleted }
+        assertTrue(model.uiState.value.isLoading)
+        assertExternalListing()
+        connections.updateConnectedServerIds(emptySet())
+        main.scheduler.runCurrent()
+        assertFalse(model.uiState.value.isLoading)
+        assertExternalListing()
+    }
+
     @Test fun disconnectedPreviewBackIsNotConsumed(): Unit = withFixture {
         model.openLink("README.md")
         until { !model.uiState.value.isLoading && model.uiState.value.preview != null }
@@ -119,6 +153,12 @@ class WorkspaceFileNavigationTest {
 
     private inner class Fixture {
         val main = StandardTestDispatcher()
+        @Volatile var holdExternalListing = false
+        val externalListingStarted = CompletableDeferred<Unit>()
+        @Volatile var holdSearchReply = false
+        val searchStarted = CompletableDeferred<Unit>()
+        val releaseSearchReply = CompletableDeferred<Unit>()
+        val searchReplyFinished = CompletableDeferred<Unit>()
         private val json = Json { ignoreUnknownKeys = true }
         private val context = object : ContextWrapper(null) { override fun getCacheDir() = temporary.root }
         private val preferences = object : DataStore<Preferences> {
@@ -131,6 +171,10 @@ class WorkspaceFileNavigationTest {
             when (r.url.encodedPath) {
                 "/api/info" -> FixtureResponse("""{"version":"2.2.5"}""")
                 "/api/fs/list" -> {
+                    if (directory == "/external" && holdExternalListing) {
+                        externalListingStarted.complete(Unit)
+                        awaitCancellation()
+                    }
                     val nodes = when (directory to r.url.parameters["path"]) {
                         "/project" to "" -> """[{"path":"README.md","type":"file"},{"path":"docs/","type":"directory"}]"""
                         "/project" to "docs" -> """[{"path":"docs/inside.txt","type":"file"}]"""
@@ -143,8 +187,17 @@ class WorkspaceFileNavigationTest {
                 "/api/fs/find" -> {
                     assertEquals("/project", directory)
                     assertEquals("inside", r.url.parameters["query"])
+                    if (holdSearchReply) {
+                        searchStarted.complete(Unit)
+                        // Let the transport finish even if the Files screen cancelled the search.
+                        withContext(NonCancellable) { releaseSearchReply.await() }
+                        searchReplyFinished.complete(Unit)
+                    }
                     FixtureResponse("""{"data":[{"path":"docs/inside.txt","type":"file"}]}""")
                 }
+                "/api/vcs/status" -> FixtureResponse("""{"data":[]}""")
+                "/api/vcs/base" -> FixtureResponse("""{"data":{"name":"main","ref":"refs/heads/main","source":"reflog"}}""")
+                "/api/vcs/branch" -> FixtureResponse("""{"data":["main"]}""")
                 "/api/fs/read/README.md", "/api/fs/read/guide.md", "/api/fs/read/inside.txt" -> {
                     val name = r.url.encodedPath.substringAfterLast('/')
                     assertEquals(when (name) { "guide.md" -> "/external"; "inside.txt" -> "/project/docs"; else -> "/project" }, directory)
@@ -170,9 +223,29 @@ class WorkspaceFileNavigationTest {
             store.put("files", model)
             until { !model.uiState.value.isLoading && model.uiState.value.entries.isNotEmpty() }
         }
+        suspend fun searchFromExternalFolder() {
+            model.openLink("/external")
+            until { !model.uiState.value.isLoading && model.uiState.value.listedDirectoryPath == "/external" }
+            model.searchFiles("inside")
+            until { !model.uiState.value.isLoading && model.uiState.value.searchQuery == "inside" }
+            assertEquals("docs/inside.txt", model.uiState.value.entries.single().path)
+        }
+        fun assertExternalListing() {
+            val state = model.uiState.value
+            assertEquals("/external", state.currentPath)
+            assertEquals("/external", state.listedDirectoryPath)
+            assertEquals(listOf("guide.md"), state.entries.map { it.name })
+            assertEquals("", state.searchQuery)
+            assertFalse(model.canBrowseDirectoryParent())
+        }
         suspend fun until(condition: () -> Boolean) = withTimeout(5_000) {
             while (!condition()) { main.scheduler.advanceTimeBy(10); main.scheduler.runCurrent(); delay(5) }
         }
-        fun close() { store.clear(); scope.cancel(); client.close() }
+        fun close() {
+            store.clear()
+            releaseSearchReply.complete(Unit)
+            scope.cancel()
+            client.close()
+        }
     }
 }

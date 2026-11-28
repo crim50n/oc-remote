@@ -637,6 +637,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         if (query.isBlank()) { dismissSearch(); return }
         fileEditor.close()
         navigationVersion++
+        val version = navigationVersion
         loadJob?.cancel()
         requestedFile = null
         // Search is project-scoped even when started from an explicitly opened external folder.
@@ -666,15 +667,21 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
                 kotlinx.coroutines.delay(250)
                 if (_uiState.value.searchContents && _uiState.value.capabilities.textSearch) {
                     val matches = api.searchText(connection, query, directory, workspaceId)
+                    ensureActive()
+                    if (version != navigationVersion) return@launch
                     _uiState.update { it.copy(matches = matches, entries = emptyList(), isLoading = false) }
                     return@launch
                 }
                 val paths = api.findFiles(connection, query, type = "file", directory = directory, limit = 100, workspaceId = workspaceId)
+                ensureActive()
+                if (version != navigationVersion) return@launch
                 _uiState.update { it.copy(entries = paths.distinct().map { path ->
                     FileNode(path.replace('\\', '/').substringAfterLast('/'), path, "file")
                 }, isLoading = false) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
+                ensureActive()
+                if (version != navigationVersion) return@launch
                 Log.e(TAG, "Failed to search workspace files", e)
                 _uiState.update { it.copy(isLoading = false, error = e.message, availability = dev.minios.ocremote.data.api.apiFailureAvailability(e)) }
             }
@@ -683,15 +690,18 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
 
     internal fun dismissSearch() {
         val origin = searchOrigin ?: return
-        browseBoundary = origin.boundary
-        if (navigateDirectory(origin.path)) return
-
-        // Dismissing search is still local when offline. Restore the cached folder, not the results.
-        searchOrigin = null
         navigationVersion++
         loadJob?.cancel()
         requestedFile = null
         requestedLink = null
+        restoreSearchOrigin(origin)
+        navigateDirectory(origin.path)
+    }
+
+    private fun restoreSearchOrigin(origin: SearchOrigin) {
+        searchOrigin = null
+        browseBoundary = origin.boundary
+        // Restore the folder before another load so its cached listing survives a disconnect.
         _uiState.update {
             it.copy(
                 currentPath = origin.path,
@@ -1020,7 +1030,7 @@ class WorkspaceFilesViewModel @AssistedInject constructor(
         requestedFile = null
         requestedLink = null
         fileBackStack.clear()
-        searchOrigin = null
+        searchOrigin?.let(::restoreSearchOrigin)
         val base = _uiState.value.gitBase
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, preview = null, error = null, availability = null, searchQuery = "", matches = emptyList(),
