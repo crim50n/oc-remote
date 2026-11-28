@@ -10,8 +10,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -35,14 +37,19 @@ internal fun WorkActivityPulse(modifier: Modifier = Modifier) {
     )
 }
 
+internal val LocalFloatingBadgeBackground = staticCompositionLocalOf<Modifier?> { null }
+
 @Composable
 internal fun WorkActivityBadge(text: String, description: String, icon: ImageVector, active: Boolean,
     modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val amoled = isAmoledTheme()
-    Surface(modifier = modifier.then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+    val background = LocalFloatingBadgeBackground.current
+    val shape = RoundedCornerShape(12.dp)
+    Surface(modifier = modifier.clip(shape).then(background ?: Modifier)
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
         .semantics(mergeDescendants = true) { contentDescription = description },
-        shape = RoundedCornerShape(12.dp),
-        color = if (amoled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+        shape = shape,
+        color = if (background != null) Color.Transparent else if (amoled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
         border = if (amoled) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) else null) {
         Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -3149,9 +3149,11 @@ internal fun ChatSessionBottomBar(
             Box(Modifier.zIndex(1f)) {
                 CollapsingChatPanel(if (foreground) 1f - reading else 0f, top = false) {
                     Box(chatWidthModifier.windowInsetsPadding(horizontalInsets)) {
-                        BackgroundWorkActivityRow(
-                            subagents, commands, commandStrings, showCommands, onOpenCommands, onOpenAgents,
-                        )
+                        androidx.compose.runtime.CompositionLocalProvider(LocalFloatingBadgeBackground provides backgroundModifier) {
+                            BackgroundWorkActivityRow(
+                                subagents, commands, commandStrings, showCommands, onOpenCommands, onOpenAgents,
+                            )
+                        }
                     }
                 }
             }
