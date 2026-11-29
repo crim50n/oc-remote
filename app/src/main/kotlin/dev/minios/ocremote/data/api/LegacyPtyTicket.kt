@@ -1,13 +1,16 @@
 package dev.minios.ocremote.data.api
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.ResponseException
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.*
 import io.ktor.utils.io.jvm.javaio.toInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import java.net.ProtocolException
 
 internal suspend fun legacyPtyTicket(client: HttpClient, json: Json, conn: ServerConnection, ptyId: String,
     directory: String?, workspaceId: String?,
@@ -31,16 +34,37 @@ internal suspend fun legacyPtyTicket(client: HttpClient, json: Json, conn: Serve
     }
 }
 
-internal suspend fun verifyLegacyPtyExists(client: HttpClient, conn: ServerConnection, ptyId: String,
+internal suspend fun isLegacyPtyMissing(client: HttpClient, conn: ServerConnection, ptyId: String,
     directory: String?, workspaceId: String?,
-) {
+): Boolean = try {
     client.prepareGet("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
         conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
         directoryHeader(directory)
         directory?.let { parameter("directory", it) }
         workspaceId?.let { parameter("workspace", it) }
-    }.execute { response ->
-        if (response.status.value == 401) throw ServerAuthenticationException(401)
-        if (!response.status.isSuccess()) throw OpenCodeHttpException(response.status.value)
+    }.execute { response -> response.status == HttpStatusCode.NotFound }
+} catch (e: CancellationException) {
+    throw e
+} catch (e: ResponseException) {
+    e.response.status == HttpStatusCode.NotFound
+} catch (_: Exception) {
+    // A failed probe can't establish that the scoped PTY is gone.
+    false
+}
+
+private val okHttpUpgradeStatus = Regex("""^Expected HTTP 101 response but was '([1-5][0-9]{2}) """)
+
+internal fun legacyPtyHandshakeStatus(error: Exception): Int? {
+    if (error is ResponseException) return error.response.status.value
+    if (error !is ProtocolException) return null
+    // Ktor 2.3.11's OkHttp engine drops the onFailure response. Match only OkHttp's known
+    // upgrade errors and keep the numeric status; never retain the reason phrase or headers.
+    val message = error.message ?: return null
+    return when {
+        message.startsWith("Expected 'Connection' header value 'Upgrade' but was '") ||
+            message.startsWith("Expected 'Upgrade' header value 'websocket' but was '") ||
+            message.startsWith("Expected 'Sec-WebSocket-Accept' header value '") ||
+            message == "Web Socket exchange missing: bad interceptor?" -> 101
+        else -> okHttpUpgradeStatus.find(message)?.groupValues?.get(1)?.toInt()
     }
 }

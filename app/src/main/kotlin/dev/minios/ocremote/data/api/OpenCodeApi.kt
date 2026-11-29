@@ -868,15 +868,27 @@ class OpenCodeApi @Inject constructor(
                 method = HttpMethod.Get
                 url("$wsBase/pty/${ptyId.encodeURLPathPart()}/connect")
                 cursor?.let { parameter("cursor", it) }
-                if (ticket != null) parameter("ticket", ticket) else conn.authHeader?.let { header("Authorization", it) }
+                // A PTY ticket is for OpenCode; a same-origin proxy can still require profile auth.
+                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
+                ticket?.let { parameter("ticket", it) }
                 directoryHeader(directory)
                 directory?.let { parameter("directory", it) }
                 workspaceId?.let { parameter("workspace", it) }
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
-            verifyLegacyPtyExists(httpClient, conn, ptyId, directory, workspaceId)
-            throw java.io.IOException("PTY connection failed: ${e.javaClass.simpleName}")
+            val status = legacyPtyHandshakeStatus(e)
+            val diagnostic = "V1 PTY WebSocket handshake failed: ${e.javaClass.simpleName}; " +
+                "status=${status ?: "unavailable"}; ticketed=${ticket != null}"
+            // The original exception may include the ticket URL or response headers.
+            Log.w(TAG, diagnostic)
+            val failure = java.io.IOException(diagnostic)
+            if ((status == null || status == 404) &&
+                isLegacyPtyMissing(httpClient, conn, ptyId, directory, workspaceId)
+            ) {
+                throw OpenCodeHttpException(404).apply { initCause(failure) }
+            }
+            throw failure
         }
         return PtySocket(session, json)
     }

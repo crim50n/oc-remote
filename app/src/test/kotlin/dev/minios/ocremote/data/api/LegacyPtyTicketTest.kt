@@ -24,9 +24,13 @@ class LegacyPtyTicketTest {
         fixtureClient(FixtureEngine { request -> if (request.url.encodedPath.endsWith("connect-token")) FixtureResponse(status = 404) else FixtureResponse("{}") }, json).use { client ->
             assertNull(legacyPtyTicket(client, json, conn, "pty_1", null, null))
         }
-        fixtureClient(FixtureEngine { FixtureResponse(status = 403) }, json).use { client ->
-            try { legacyPtyTicket(client, json, conn, "pty_1", null, null); fail("Forbidden ticket used fallback") }
-            catch (e: OpenCodeHttpException) { assertEquals(403, e.statusCode) }
+        for (status in listOf(401, 403, 502)) {
+            fixtureClient(FixtureEngine { FixtureResponse(status = status) }, json).use { client ->
+                val failure = runCatching { legacyPtyTicket(client, json, conn, "pty_1", null, null) }.exceptionOrNull()
+                val actual = if (status == 401) (failure as? ServerAuthenticationException)?.statusCode
+                else (failure as? OpenCodeHttpException)?.statusCode
+                assertEquals(status, actual)
+            }
         }
     }
 }
