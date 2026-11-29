@@ -31,7 +31,7 @@ internal fun VoiceSetupForm(
     showBackendAnswers: Boolean,
     onShowBackendAnswers: (Boolean) -> Unit,
     onClose: () -> Unit,
-    onDone: () -> Unit,
+    onDone: (() -> Unit)?,
     modifier: Modifier = Modifier,
     showHeader: Boolean = true,
     fillHeight: Boolean = false,
@@ -67,7 +67,7 @@ internal fun VoiceSetupSurface(
     state: VoiceUiState, setup: VoiceSetupState, phone: VoicePhoneAccessState,
     onClose: () -> Unit, onModel: (String) -> Unit,
     onRefresh: () -> Unit, onKey: (CharArray) -> Unit,
-    onDeleteKey: () -> Unit, onDone: () -> Unit,
+    onDeleteKey: () -> Unit, onDone: (() -> Unit)?,
     loadProxy: suspend () -> dev.minios.ocremote.data.voice.VoiceProxyConfiguration = { dev.minios.ocremote.data.voice.VoiceProxyConfiguration() },
     saveProxy: suspend (dev.minios.ocremote.data.voice.VoiceProxyConfiguration) -> Boolean = { false },
     showBackendAnswers: Boolean = false,
@@ -83,7 +83,7 @@ internal fun VoiceSetupSurface(
     val desktop = LocalSettingsDesktopLayout.current
     val editable = !lockConfiguration && setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE
     val done: @Composable (Modifier) -> Unit = { actionModifier ->
-        AppPrimaryButton(onClick = onDone, enabled = doneEnabled,
+        if (onDone != null) AppPrimaryButton(onClick = onDone, enabled = doneEnabled,
             modifier = actionModifier.heightIn(min = 48.dp).testTag("voiceSetupDone")) {
             Text(stringResource(R.string.voice_setup_done))
         }
@@ -108,7 +108,7 @@ internal fun VoiceSetupSurface(
                 VoiceModelPicker(state, onModel, setup.preferredModel, enabled = editable)
                 VoiceOutputSettings(setup.voiceOptions, editable, onVoice, onStandbyEnabled)
                 if (state.phase == VoicePhase.LOADING) dev.minios.ocremote.ui.components.LoadingLine(Modifier.fillMaxWidth())
-                if (desktop) VoiceSettingsAction(stringResource(R.string.voice_refresh), onRefresh, enabled = editable,
+                if (desktop && onDone != null) VoiceSettingsAction(stringResource(R.string.voice_refresh), onRefresh, enabled = editable,
                     modifier = Modifier.testTag("voiceSetupRefresh"))
             }
             VoiceSettingSection(stringResource(R.string.voice_transcript_assistant), Lucide.Brain) {
@@ -134,6 +134,7 @@ internal fun VoiceSetupSurface(
             state.error?.let { Text(stringResource(voiceErrorString(it, true)), color = MaterialTheme.colorScheme.error) }
             setup.targetProblem?.let { Text(stringResource(codingErrorString(it)), color = MaterialTheme.colorScheme.error) }
         }
+        if (onDone == null) return@Column
         HorizontalDivider()
         if (desktop) done(Modifier.padding(16.dp).fillMaxWidth())
         else {

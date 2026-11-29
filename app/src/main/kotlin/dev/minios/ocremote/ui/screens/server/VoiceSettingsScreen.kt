@@ -1,5 +1,12 @@
 package dev.minios.ocremote.ui.screens.server
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.RefreshCw
+
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -16,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -28,6 +36,7 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.backIcon
 import dev.minios.ocremote.ui.components.readableContentWidth
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 
 /** Global settings are a regular destination, not another attachment to the call UI. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,33 +71,47 @@ internal fun VoiceSettingsScreen(
         }
     }
     val configurationLocked = !hydrated || active != null || owner.controller.hasPendingPermissionRequest()
+    val scope = rememberCoroutineScope()
+    var leaving by remember { mutableStateOf(false) }
+    val back: () -> Unit = {
+        if (!leaving) {
+            leaving = true
+            scope.launch {
+                if (configurationLocked || setup.preferenceError || owner.finishSettings()) onNavigateBack()
+                else leaving = false
+            }
+        }
+    }
+    BackHandler(onBack = back)
+    val refresh: @Composable () -> Unit = {
+        IconButton(
+            onClick = owner.controller::refresh,
+            enabled = !configurationLocked && setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE,
+            modifier = Modifier.testTag("voiceSetupRefresh"),
+        ) { Icon(Lucide.RefreshCw, stringResource(R.string.voice_refresh)) }
+    }
     Scaffold(
         modifier = Modifier.testTag("voiceSettingsPage"),
         topBar = {
             if (showTopBar) TopAppBar(
                 title = { Text(stringResource(R.string.voice_setup_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) { Icon(backIcon(), stringResource(R.string.back)) }
+                    IconButton(onClick = back) { Icon(backIcon(), stringResource(R.string.back)) }
                 },
+                actions = { refresh() },
             )
+            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { refresh() }
         },
     ) { padding ->
         VoiceSetupForm(
             owner, state, setup, showBackendAnswers, viewModel::setShowVoiceBackendAnswers,
             onClose = onNavigateBack,
-            onDone = {
-                if (configurationLocked) onNavigateBack()
-                else owner.finishSettings(onNavigateBack)
-            },
+            onDone = null,
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
                 .readableContentWidth(),
             showHeader = false,
             fillHeight = true,
             lockConfiguration = configurationLocked,
-            doneEnabled = { phone ->
-                hydrated && setup.preferencesLoaded && !setup.targetLoading && !setup.preferenceError &&
-                    !phone.busy && state.phase in setOf(VoicePhase.IDLE, VoicePhase.ACTIVE)
-            },
         )
     }
 }

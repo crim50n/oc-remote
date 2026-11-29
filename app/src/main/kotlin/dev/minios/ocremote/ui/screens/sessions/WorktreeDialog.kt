@@ -20,8 +20,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import dev.minios.ocremote.ui.components.FullScreenAppWindow
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.Project
@@ -174,6 +173,7 @@ internal fun WorktreeDialog(
                 Modifier.weight(1f).testTag("worktreeHeading").semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
             )
+            if (fullScreen && page == WorktreePage.LIST && state.project != null) WorktreeRefreshButton(onRefresh, refreshEnabled)
             if (desktop && page == WorktreePage.LIST) SettingsModalClose(onClose = onDismiss)
         }
         key(page, state.projectSelectionRevision) {
@@ -272,7 +272,7 @@ internal fun WorktreeDialog(
         if (page == WorktreePage.LIST) {
             val createAvailable = movingSession == null && state.project != null
             val closeAvailable = !fullScreen && !desktop
-            val refreshAvailable = !desktop && state.project != null
+            val refreshAvailable = closeAvailable && state.project != null
             if (createAvailable || closeAvailable || refreshAvailable) {
                 FlowRow(
                     Modifier.fillMaxWidth().padding(
@@ -340,14 +340,7 @@ private fun WorktreeWindow(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (fullScreen) {
-        Dialog(
-            onDismissRequest = onBack,
-            properties = DialogProperties(
-                dismissOnClickOutside = false,
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false,
-            ),
-        ) {
+        FullScreenAppWindow(onDismissRequest = onBack) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxSize().systemBarsPadding().imePadding(), content = content)
             }

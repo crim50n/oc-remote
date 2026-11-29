@@ -1,11 +1,5 @@
 package dev.minios.ocremote.ui.screens.chat
 
-import android.view.ContextThemeWrapper
-import android.view.ViewGroup
-import android.view.Window
-import android.view.WindowManager
-import androidx.activity.ComponentDialog
-import androidx.activity.addCallback
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -23,11 +17,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,8 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -53,18 +43,11 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
-import androidx.lifecycle.findViewTreeLifecycleOwner
-import androidx.lifecycle.findViewTreeViewModelStoreOwner
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
-import androidx.savedstate.findViewTreeSavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Maximize
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.components.FullScreenAppWindow
 import dev.minios.ocremote.ui.components.AppSearchShape
 import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.isAmoledTheme
@@ -132,7 +115,7 @@ internal fun FullScreenComposerEditor(
     }
     val editorLabel = stringResource(R.string.composer_editor_title)
     val desktop = LocalSettingsDesktopLayout.current
-    ComposerEditorWindow(
+    FullScreenAppWindow(
         // Android dismisses the IME before delivering the next Back to this dialog.
         onDismissRequest = { requestClose(false) },
     ) {
@@ -259,74 +242,4 @@ internal fun FullScreenComposerEditor(
             keyboard?.show()
         }
     }
-}
-
-/**
- * Compose 1.7's platform-width-disabled Dialog measures to configuration.screenHeightDp and
- * uses a floating theme on API 31+. The floating decor can consume IME insets while that
- * fixed-height content still extends below the keyboard. Use a non-floating window and let
- * its ComposeView receive the actual window constraints and insets instead.
- */
-@Composable
-private fun ComposerEditorWindow(
-    onDismissRequest: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    val parent = LocalView.current
-    val composition = rememberCompositionContext()
-    val currentContent by rememberUpdatedState(content)
-    val currentDismiss by rememberUpdatedState(onDismissRequest)
-    val dialog = remember(parent) {
-        ComponentDialog(
-            ContextThemeWrapper(parent.context, android.R.style.Theme_DeviceDefault_NoActionBar),
-        ).apply {
-            val editorWindow = requireNotNull(window)
-            editorWindow.requestFeature(Window.FEATURE_NO_TITLE)
-            editorWindow.setBackgroundDrawableResource(android.R.color.transparent)
-            // Compose owns both directions of the transition and honors the duration scale.
-            editorWindow.setWindowAnimations(0)
-            editorWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            WindowCompat.setDecorFitsSystemWindows(editorWindow, false)
-            editorWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            val parentFlags = (parent.rootView.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0
-            if (parentFlags and WindowManager.LayoutParams.FLAG_SECURE != 0) {
-                editorWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-            val root = ComposerEditorView(context, editorWindow) {
-                Box(Modifier.semantics { dialog() }) { currentContent() }
-            }.apply {
-                setParentCompositionContext(composition)
-                setViewTreeLifecycleOwner(parent.findViewTreeLifecycleOwner())
-                setViewTreeViewModelStoreOwner(parent.findViewTreeViewModelStoreOwner())
-                setViewTreeSavedStateRegistryOwner(parent.findViewTreeSavedStateRegistryOwner())
-            }
-            setContentView(root, ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ))
-            setCanceledOnTouchOutside(false)
-            onBackPressedDispatcher.addCallback { currentDismiss() }
-        }
-    }
-    DisposableEffect(dialog) {
-        dialog.show()
-        dialog.window?.setLayout(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-        )
-        onDispose {
-            dialog.dismiss()
-            (dialog.window?.decorView?.findViewById<ViewGroup>(android.R.id.content)
-                ?.getChildAt(0) as? ComposerEditorView)?.disposeComposition()
-        }
-    }
-}
-
-private class ComposerEditorView(
-    context: android.content.Context,
-    override val window: Window,
-    private val content: @Composable () -> Unit,
-) : AbstractComposeView(context), DialogWindowProvider {
-    @Composable
-    override fun Content() = content()
 }

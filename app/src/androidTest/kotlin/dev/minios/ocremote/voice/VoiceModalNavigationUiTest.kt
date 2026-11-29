@@ -100,7 +100,7 @@ class VoiceModalNavigationUiTest {
 
     @After fun stopNativeWorker() { nativeWorker.shutdownNow() }
 
-    @Test fun settingsDoneWithoutCredentialsReturnsHomeWithoutCreatingAssistantOrCall() {
+    @Test fun settingsBackWithoutCredentialsReturnsHomeWithoutCreatingAssistantOrCall() {
         val call = runBlocking {
             RetainedModalCall.create(compose.activity, linked = false, startCall = false, configured = false)
         }
@@ -114,8 +114,7 @@ class VoiceModalNavigationUiTest {
             compose.onNodeWithTag("openSettings").performClick()
             awaitIdleSettings(call)
             compose.onNodeWithTag("voiceCompactCallPanel").assertDoesNotExist()
-            compose.onNodeWithText(compose.activity.getString(R.string.voice_setup_done))
-                .assertIsEnabled().performClick()
+            Espresso.pressBack()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
             compose.onNodeWithTag("voiceInAppOverlay").assertDoesNotExist()
             compose.onNodeWithTag("home").assertIsDisplayed()
@@ -124,7 +123,7 @@ class VoiceModalNavigationUiTest {
                 assertNull(call.registry.idlePresentation.value)
             }
             call.assertNeverStarted()
-            screenshot("settings-done-no-assistant.png")
+            screenshot("settings-back-no-assistant.png")
         } finally { close(call) }
     }
 
@@ -173,8 +172,7 @@ class VoiceModalNavigationUiTest {
             awaitIdleSettings(call)
             assertSettingsPage(showTopBar = true)
             compose.onNodeWithTag("voiceCompactCallPanel").assertDoesNotExist()
-            compose.onNodeWithText(compose.activity.getString(R.string.voice_setup_done))
-                .assertIsEnabled().performClick()
+            Espresso.pressBack()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
             compose.onNodeWithTag("voiceInAppOverlay").assertIsDisplayed()
             val disposalsAfterSettings = assertReturnedFromSettings("home")
@@ -276,8 +274,7 @@ class VoiceModalNavigationUiTest {
             assertSettingsPage(showTopBar = true)
             compose.onNodeWithTag("voiceCompactCallPanel").assertDoesNotExist()
             compose.onNodeWithTag("voiceOutputVoiceField").assertIsNotEnabled()
-            compose.onNodeWithText(compose.activity.getString(R.string.voice_setup_done))
-                .assertIsEnabled().performClick()
+            Espresso.pressBack()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
             call.assertRetained()
             val disposalsAfterSettings = assertReturnedFromSettings("session")
@@ -359,7 +356,7 @@ class VoiceModalNavigationUiTest {
         } finally { close(call) }
     }
 
-    @Test fun settingsDoneDoesNotOverwriteNewerOutputChoiceMadeInAssistantOverDesktopPage() {
+    @Test fun leavingSettingsDoesNotOverwriteNewerOutputChoiceMadeInAssistantOverDesktopPage() {
         val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = false) }
         try {
             host(call, "home", showSettingsTopBar = false)
@@ -384,7 +381,8 @@ class VoiceModalNavigationUiTest {
                 field.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)
                     ?.any { it.text == nextVoice.label } == true
             }
-            compose.onNode(hasTestTag("voiceSetupDone") and inPage).assertIsEnabled().performClick()
+            compose.onNode(hasTestTag("voiceSetupDone") and inPage).assertDoesNotExist()
+            Espresso.pressBack()
             compose.onNodeWithTag("home").assertIsDisplayed()
             assertEquals(nextVoice.id, runBlocking { call.preferences.read().options.voice })
             call.assertNeverStarted()
@@ -701,6 +699,10 @@ class VoiceModalNavigationUiTest {
         compose.onNodeWithTag("voiceSettingsPage").assertIsDisplayed()
         compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.close)).assertDoesNotExist()
+        compose.onNodeWithTag("voiceSetupDone").assertDoesNotExist()
+        val refresh = compose.onNodeWithTag("voiceSetupRefresh").assertIsDisplayed()
+        val form = compose.onNode(hasScrollAction() and hasAnyAncestor(hasTestTag("voiceSettingsPage")))
+        assertTrue(refresh.getUnclippedBoundsInRoot().bottom <= form.getUnclippedBoundsInRoot().top)
         val back = compose.onNodeWithContentDescription(compose.activity.getString(R.string.back))
         if (showTopBar) back.assertIsDisplayed() else back.assertDoesNotExist()
         compose.runOnIdle {

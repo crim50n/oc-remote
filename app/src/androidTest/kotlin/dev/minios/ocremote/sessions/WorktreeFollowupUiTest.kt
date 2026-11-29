@@ -77,7 +77,8 @@ class WorktreeFollowupUiTest {
         action(R.string.worktree_create).assertIsDisplayed()
         val refresh = compose.onNodeWithContentDescription(text(R.string.usage_refresh))
         val listViewport = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
-        assertTrue(refresh.assertIsDisplayed().getUnclippedBoundsInRoot().top >= listViewport.getUnclippedBoundsInRoot().bottom)
+        assertTrue(refresh.assertIsDisplayed().getUnclippedBoundsInRoot().bottom <= listViewport.getUnclippedBoundsInRoot().top)
+        assertTrue(action(R.string.worktree_create).getUnclippedBoundsInRoot().top >= listViewport.getUnclippedBoundsInRoot().bottom)
         refresh.assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(1, refreshes)

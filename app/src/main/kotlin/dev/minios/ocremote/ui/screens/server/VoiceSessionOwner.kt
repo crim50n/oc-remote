@@ -274,36 +274,31 @@ internal class VoiceSessionOwner(
         }
     }
 
-    /** Settings edits already persist on action. Done does not save a stale page snapshot. */
-    fun finishSettings(onFinished: () -> Unit) {
+    /** Wait for pending edits without rewriting the page's snapshot on navigation. */
+    suspend fun finishSettings(): Boolean {
         val setup = _setup.value
         val state = controller.state.value
         val catalogDefault = state.selected?.takeIf {
             setup.preferredModel == null && canEditCallSetup() && voiceCanFinishSetup(setup, state, phone.state.value)
         }
         val pendingWrite = preferenceWrite?.takeIf { it.isActive }
-        if (catalogDefault == null && pendingWrite == null) {
-            onFinished()
-            return
-        }
+        if (catalogDefault == null && pendingWrite == null) return true
         _setup.update { it.copy(targetLoading = true) }
-        viewModelScope.launch {
-            try {
-                pendingWrite?.join()
-                if (_setup.value.preferenceError) return@launch
-                if (catalogDefault != null && preferences.modelIfUnset(catalogDefault) == catalogDefault) {
-                    selection = selection.copy(phoneModel = catalogDefault)
-                    _setup.update { it.copy(preferredModel = catalogDefault, preferenceError = false) }
-                }
-                onFinished()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("Voice", "Unable to save initial voice model", e)
-                _setup.update { it.copy(preferenceError = true) }
-            } finally {
-                _setup.update { it.copy(targetLoading = false) }
+        return try {
+            pendingWrite?.join()
+            if (_setup.value.preferenceError) return false
+            if (catalogDefault != null && preferences.modelIfUnset(catalogDefault) == catalogDefault) {
+                selection = selection.copy(phoneModel = catalogDefault)
+                _setup.update { it.copy(preferredModel = catalogDefault, preferenceError = false) }
             }
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.e("Voice", "Unable to save initial voice model", e)
+            _setup.update { it.copy(preferenceError = true) }
+            false
+        } finally {
+            _setup.update { it.copy(targetLoading = false) }
         }
     }
 
