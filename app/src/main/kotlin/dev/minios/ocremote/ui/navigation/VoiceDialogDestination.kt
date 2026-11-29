@@ -17,6 +17,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.dialog
 import androidx.navigation.navArgument
+import dev.minios.ocremote.data.voice.VoiceCallRuntime
 import dev.minios.ocremote.data.voice.VoiceCallSnapshot
 import dev.minios.ocremote.domain.model.VoiceSessionLaunch
 import dev.minios.ocremote.ui.screens.server.VoiceIdleInAppPresentation
@@ -38,11 +39,33 @@ internal fun voiceRouteForRequest(
     return Screen.Voice.createRoute(launch)
 }
 
+internal fun voiceRouteForNotification(
+    id: String,
+    runtime: VoiceCallRuntime?,
+    resolveLegacyLaunch: (String) -> VoiceSessionLaunch?,
+): String? {
+    if (runtime == null) return resolveLegacyLaunch(id)?.let(Screen.Voice::createRoute)
+    // A valid application/server call can have no original session. A stale ID has no snapshot.
+    val active = runtime.state.value?.takeIf { it.id == id && runtime.isCurrent(id) } ?: return null
+    return Screen.Voice.createRoute(active.launch)
+}
+
 /** Screen pixels are a one-shot presentation handoff, never a route argument or saved state. */
 internal class VoiceDialogOpening {
     private var pending: Pair<NavBackStackEntry, VoiceOrbEntrance>? = null
     private var retained by mutableStateOf<Pair<NavBackStackEntry, VoiceOrbEntrance>?>(null)
     private var returning by mutableStateOf<Pair<String, VoiceOrbReturn>?>(null)
+    private var deferredNotification: Pair<String, () -> String?>? = null
+
+    fun openFromNotification(nav: NavController, resolveCurrentRoute: () -> String?) {
+        val route = resolveCurrentRoute() ?: return
+        val entry = nav.currentBackStackEntry
+        if (entry != null && returningToOrb(entry) != null) {
+            // One slot per departing window. Repeated taps do not queue extra dialogs,
+            // and the exact notification ID must still resolve when the window has popped.
+            deferredNotification = entry.id to { resolveCurrentRoute()?.takeIf { it == route } }
+        } else navigate(nav, route)
+    }
 
     fun navigate(nav: NavController, route: String, source: VoiceOrbEntrance? = null) {
         val before = nav.currentBackStackEntry
@@ -66,18 +89,26 @@ internal class VoiceDialogOpening {
     fun minimize(nav: NavController, entry: NavBackStackEntry, placement: VoiceOrbPlacement, onLeaving: () -> Unit) {
         if (nav.currentBackStackEntry?.id != entry.id || returningToOrb(entry) != null) return
         val finish: () -> Unit = {
+            val notification = takeDeferredNotification(entry.id)
             // Never pop a new destination that interrupted this window.
-            if (nav.currentBackStackEntry?.id == entry.id) {
+            val popped = if (nav.currentBackStackEntry?.id == entry.id) {
                 onLeaving()
                 nav.popBackStack()
-            }
+            } else false
             if (returning?.first == entry.id) returning = null
+            if (popped && notification != null) openFromNotification(nav, notification)
         }
         val previous = nav.previousBackStackEntry
         if (previous == null || previous.destination is FloatingWindow ||
             previous.destination.route == Screen.VoiceSettings.route
         ) finish()
         else returning = entry.id to VoiceOrbReturn(placement, finish)
+    }
+
+    private fun takeDeferredNotification(entryId: String): (() -> String?)? {
+        val request = deferredNotification?.takeIf { it.first == entryId } ?: return null
+        deferredNotification = null
+        return request.second
     }
 
     @Composable
@@ -90,6 +121,7 @@ internal class VoiceDialogOpening {
                 // Configuration recreation drops this UI-only request. On an ordinary pop
                 // the animation itself has finished, or was interrupted by another route.
                 if (returning?.first == entry.id) returning = null
+                takeDeferredNotification(entry.id)
             }
         }
         return source

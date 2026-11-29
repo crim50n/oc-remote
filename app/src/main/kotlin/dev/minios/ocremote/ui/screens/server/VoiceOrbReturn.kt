@@ -11,9 +11,10 @@ internal class VoiceOrbReturn(
     val finish: () -> Unit,
 ) {
     var sampleDestination by mutableStateOf<(() -> VoiceOrbEntrance?)?>(null)
-    var showDestination by mutableStateOf(false)
+    var landing by mutableStateOf<VoiceOrbEntrance?>(null)
+    val showDestination get() = landing != null
     var destinationCommitted by mutableStateOf(false)
-    var finalDialogFrameCommitted by mutableStateOf(false)
+    var committedDialogVisual by mutableStateOf<VoiceOrbEntrance?>(null)
 }
 
 internal fun voiceReturnCardFraction(start: Float, progress: Float): Float = start * (1f - progress)

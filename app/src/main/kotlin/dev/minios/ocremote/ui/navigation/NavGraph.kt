@@ -574,17 +574,14 @@ internal fun NavGraph(
         }
     }
 
-    LaunchedEffect(voiceCallFlow) {
+    val latestResolveVoiceCall by rememberUpdatedState(resolveVoiceCall)
+    val latestVoiceCallRuntime by rememberUpdatedState(voiceCallRuntime)
+    LaunchedEffect(voiceCallFlow, voiceOpening) {
         voiceCallFlow?.collect { id ->
             voiceCallFlow.resetReplayCache()
-            val active = voiceCallRuntime?.state?.value?.takeIf {
-                it.id == id && voiceCallRuntime.isCurrent(id)
+            voiceOpening.openFromNotification(navController) {
+                voiceRouteForNotification(id, latestVoiceCallRuntime, latestResolveVoiceCall)
             }
-            // A valid application/server call has no original session. A stale ID has no snapshot.
-            val route = if (active != null) Screen.Voice.createRoute(active.launch)
-                else if (voiceCallRuntime == null) resolveVoiceCall(id)?.let(Screen.Voice::createRoute)
-                else null
-            route?.let { voiceOpening.navigate(navController, it) }
         }
     }
     // A voice navigation action is a request to the existing UI, never a coding prompt.

@@ -77,12 +77,15 @@ import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.ui.navigation.Screen
 import dev.minios.ocremote.ui.navigation.VoiceDialogOpening
 import dev.minios.ocremote.ui.navigation.voiceDialogDestination
+import dev.minios.ocremote.ui.navigation.voiceRouteForNotification
 import dev.minios.ocremote.ui.navigation.voiceRouteForRequest
 import dev.minios.ocremote.ui.screens.server.*
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.After
@@ -106,6 +109,8 @@ class VoiceModalNavigationUiTest {
     private var dialogView: View? = null
     private lateinit var activityView: View
     private var lastOrbEntrance: VoiceOrbEntrance? = null
+    @Volatile private var lastOrbReturn: VoiceOrbReturn? = null
+    @Volatile private var notificationsHandled = 0
     private var legacyKeyboardFreeBottom: Int? = null
     private var themedNavigationColor = Color.Transparent
     private var clearDialogFocus: () -> Unit = {}
@@ -570,6 +575,122 @@ class VoiceModalNavigationUiTest {
     @Test fun chevronShrinksSourceLessIdlePanelIntoItsNewOrbAndKeepsUnsentDraft() =
         assertOrbReturn(startCall = false)
 
+    @Test fun notificationTapsDuringMinimizeReopenTheExactCallOnceAfterPop() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = true) }
+        val notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+        try {
+            host(call, "session", notificationIds = notices)
+            compose.onNodeWithTag("openVoice").performClick()
+            assertModalOver("session")
+            val callSnapshot = requireNotNull(call.runtime.state.value)
+            val launch = requireNotNull(callSnapshot.launch)
+            val leaving = onMainWithin("capture original voice entry") { requireNotNull(nav.currentBackStackEntry) }
+            val originalAttachmentCount = call.attachments.size
+
+            startPausedReturn()
+            onMainWithin("send repeated current and unrelated notification IDs while returning") {
+                assertTrue(notices.tryEmit(callSnapshot.id))
+                assertTrue(notices.tryEmit(callSnapshot.id))
+                assertTrue(notices.tryEmit("not-the-current-call"))
+            }
+            compose.waitUntil(5_000) { notificationsHandled == 3 }
+            onMainWithin("do not push a second window before the first has finished") {
+                assertSame(leaving, nav.currentBackStackEntry)
+            }
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil(5_000) { call.attachments.size > originalAttachmentCount }
+            assertModalOver("session")
+            onMainWithin("one fresh dialog above the same original session and call") {
+                val opened = requireNotNull(nav.currentBackStackEntry)
+                assertNotEquals(leaving.id, opened.id)
+                assertEquals(launch.serverId, opened.arguments?.getString("serverId"))
+                assertEquals(launch.sessionId, opened.arguments?.getString("sessionId"))
+                assertEquals("session", nav.previousBackStackEntry?.destination?.route)
+                assertEquals(originalAttachmentCount + 1, call.attachments.size)
+                assertTrue(call.attachments.all { it.controller === call.controller })
+            }
+            call.assertRetained()
+        } finally {
+            compose.mainClock.autoAdvance = true
+            close(call)
+        }
+    }
+
+    @Test fun deferredNotificationDoesNotReopenAfterItsCallEndsBeforeThePop() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = true) }
+        val notices = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        try {
+            host(call, "session", notificationIds = notices)
+            compose.onNodeWithTag("openVoice").performClick()
+            assertModalOver("session")
+            val callId = requireNotNull(call.runtime.state.value).id
+            val originalAttachmentCount = call.attachments.size
+            startPausedReturn()
+            onMainWithin("submit the current notification") { assertTrue(notices.tryEmit(callId)) }
+            compose.waitUntil(5_000) { notificationsHandled == 1 }
+            onMainWithin("retire the notified call before the dialog pops") {
+                assertTrue(call.runtime.end(callId))
+                assertFalse(call.runtime.isCurrent(callId))
+            }
+            compose.mainClock.autoAdvance = true
+            assertMinimized()
+            onMainWithin("ended call must not reopen an idle or uncoupled assistant") {
+                assertEquals("session", nav.currentDestination?.route)
+                assertEquals(originalAttachmentCount, call.attachments.size)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            close(call)
+        }
+    }
+
+    @Test fun returnCommitsTheConfirmingGlyphThatArrivedDuringTheShrink() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false) }
+        val approval = mutableStateOf(false)
+        try {
+            host(call, "home", markEntrance = true, markPanel = true, confirmation = { approval.value })
+            compose.onNodeWithTag("openVoice").performClick()
+            assertModalOver("home")
+            val full = requireNotNull(motionPaint().returnShell)
+            val request = startPausedReturn()
+            var shrinking = false
+            for (frame in 0 until 16) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                val width = motionPaint().returnShell?.width() ?: continue
+                if (width in (full.width() / 3)..(full.width() * 0.85f).toInt()) {
+                    shrinking = true
+                    break
+                }
+            }
+            assertTrue("The dial must change while the card is visibly shrinking", shrinking)
+            onMainWithin("switch the still-retained dial to confirmation") {
+                assertEquals(VoiceOrbMode.LISTENING, request.sampleDestination?.invoke()?.glyph?.mode)
+                assertNull(request.landing)
+                approval.value = true
+            }
+            compose.mainClock.autoAdvance = true
+            assertMinimized()
+            onMainWithin("the committing modal renderer used the new complete visual") {
+                val actual = requireNotNull(request.committedDialogVisual)
+                assertSame(request.landing, actual)
+                assertEquals(VoiceOrbMode.CONFIRMING, actual.glyph.mode)
+                assertTrue("The final paint also uses the updated ring", actual.ringSweep > 86f)
+            }
+            call.assertRetained()
+        } finally {
+            compose.mainClock.autoAdvance = true
+            close(call)
+        }
+    }
+
+    private fun startPausedReturn(): VoiceOrbReturn {
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("voiceCompactCollapse").performTouchInput { click() }
+        repeat(3) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+        return requireNotNull(lastOrbReturn)
+    }
+
     @Test fun chevronWhileNativeKeyboardIsVisibleMinimizesWithoutLosingTheIdleDraft() {
         val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = false) }
         try {
@@ -839,13 +960,23 @@ class VoiceModalNavigationUiTest {
         darkTheme: Boolean = true,
         markEntrance: Boolean = false,
         markPanel: Boolean = false,
+        notificationIds: MutableSharedFlow<String>? = null,
+        confirmation: () -> Boolean = { false },
     ) {
         underlyingDisposals = 0
         legacyKeyboardFreeBottom = null
+        lastOrbReturn = null
+        notificationsHandled = 0
         compose.setContent {
             OpenCodeTheme(darkTheme = darkTheme) {
                 nav = rememberNavController()
                 val opening = remember(nav) { VoiceDialogOpening() }
+                LaunchedEffect(notificationIds, opening) {
+                    notificationIds?.collect { id ->
+                        opening.openFromNotification(nav) { voiceRouteForNotification(id, call.runtime) { null } }
+                        notificationsHandled++
+                    }
+                }
                 val active by call.runtime.state.collectAsState()
                 val idle by call.registry.idlePresentation.collectAsState()
                 val entry by nav.currentBackStackEntryAsState()
@@ -892,12 +1023,14 @@ class VoiceModalNavigationUiTest {
                                 onDispose { if (dialogView === view) dialogView = null }
                             }
                             val colors = MaterialTheme.colorScheme
+                            val returning = opening.returningToOrb(backStackEntry)
+                            SideEffect { if (returning != null) lastOrbReturn = returning }
                             MaterialTheme(colorScheme = if (markPanel) colors.copy(surfaceContainerHigh = Color.Blue)
                                 else colors) {
                                 VoiceScreen(
                                     onNavigateBack = { nav.popBackStack() }, onOpenSession = { nav.popBackStack() },
                                     viewModel = model, callSnapshot = active, entrance = opening.takeFor(backStackEntry),
-                                    returning = opening.returningToOrb(backStackEntry),
+                                    confirmationPending = confirmation(), returning = returning,
                                     onMinimize = { placement, onLeaving ->
                                         opening.minimize(nav, backStackEntry, placement, onLeaving)
                                     },
@@ -913,6 +1046,7 @@ class VoiceModalNavigationUiTest {
                             onOpen = { call, source -> openFromOrb(voiceRouteForRequest(call), source) },
                             onOpenIdle = { idle, source -> openFromOrb(voiceRouteForRequest(null, idle.launch), source) },
                             enabled = entry?.destination?.route !in setOf(Screen.Voice.routePattern, Screen.VoiceSettings.route),
+                            confirmationPending = confirmation(),
                             retainSource = opening.retainsSource(entry),
                             returning = opening.returningToOrb(entry),
                         )

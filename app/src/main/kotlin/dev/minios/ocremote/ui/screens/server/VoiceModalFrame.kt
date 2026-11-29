@@ -192,7 +192,8 @@ internal fun VoiceModalFrame(
     var stage by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var card by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val source = entrance?.takeIf { it.displayId == view.display?.displayId }
-    val orb = retreatOrb ?: source
+    val landing = returning?.landing
+    val orb = landing ?: retreatOrb ?: source
     val glyph = orb?.glyph
     val glyphPainter = if (glyph != null && glyph.mode != VoiceOrbMode.SPEAKING) {
         rememberVectorPainter(voiceOrbGlyph(glyph.mode))
@@ -200,8 +201,9 @@ internal fun VoiceModalFrame(
     val firstPaint = remember(view, entrance) {
         entrance?.let { VoiceFrameCommit(view, it.handoff::releaseSource) }
     }
-    val finalPaint = remember(view, returning) {
-        returning?.let { request -> VoiceFrameCommit(view) { request.finalDialogFrameCommitted = true } }
+    val finalPaint = remember(view, returning, landing) {
+        if (returning == null || landing == null) null
+        else VoiceFrameCommit(view) { returning.committedDialogVisual = landing }
     }
     DisposableEffect(firstPaint) { onDispose { firstPaint?.dispose() } }
     DisposableEffect(finalPaint) { onDispose { finalPaint?.dispose() } }
@@ -318,12 +320,13 @@ internal fun VoiceModalFrame(
         }
         val landed = sampleReturn()
         if (landed != null) {
-            retreatOrb = retreatOrb?.copy(boundsOnScreen = landed.boundsOnScreen)
-            request.showDestination = true
+            // Use the complete latest visual, not the old icon/ring copied onto the
+            // final bounds. The committed frame must be of this snapshot.
+            request.landing = landed
             // Keep the modal's final circle over the activity until that activity has
             // submitted the real orb. If it stopped drawing, do not strand the modal.
             withTimeoutOrNull(350L) {
-                snapshotFlow { request.destinationCommitted && request.finalDialogFrameCommitted }.first { it }
+                snapshotFlow { request.destinationCommitted && request.committedDialogVisual === landed }.first { it }
             }
         }
         request.finish()
@@ -425,7 +428,7 @@ internal fun VoiceModalFrame(
                     }
                 }
                 firstPaint?.afterDrawing()
-                if (retreatOrb != null && fraction == 0f && frame != null) finalPaint?.afterDrawing()
+                if (landing != null && orb === landing && fraction == 0f && frame != null) finalPaint?.afterDrawing()
             },
     ) {
         val area = viewport ?: VoiceModalInsets()
