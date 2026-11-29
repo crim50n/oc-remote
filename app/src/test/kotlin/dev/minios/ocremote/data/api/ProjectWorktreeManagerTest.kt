@@ -11,6 +11,7 @@ import dev.minios.ocremote.domain.model.WorkspaceWorktree
 import dev.minios.ocremote.domain.model.sameWorktreeDirectory
 import dev.minios.ocremote.ui.screens.sessions.WorktreeManager
 import dev.minios.ocremote.ui.screens.sessions.WorktreeUiState
+import dev.minios.ocremote.ui.screens.sessions.WorktreeDraftBook
 import dev.minios.ocremote.ui.screens.sessions.WorktreeFormDraft
 import dev.minios.ocremote.ui.screens.sessions.WorktreeAction
 import dev.minios.ocremote.ui.screens.sessions.WorktreeMoveOutcome
@@ -387,7 +388,8 @@ class ProjectWorktreeManagerTest {
         var refreshed = false
         var rejectSave = true
         var patched = false
-        val remote = """{"id":"p","canonical":"/new","name":"Remote","icon":{"url":"new-url","override":"new-icon","color":"red","future":8},"commands":{"start":"new start","future":false}}"""
+        // Metadata changes in the same repository; a different root is a different draft scope.
+        val remote = """{"id":"p","canonical":"/old","name":"Remote","icon":{"url":"new-url","override":"new-icon","color":"red","future":8},"commands":{"start":"new start","future":false}}"""
         withManager(handler = { request ->
             when {
                 request.method == HttpMethod.Patch -> {
@@ -401,13 +403,16 @@ class ProjectWorktreeManagerTest {
             }
         }) { manager, engine, _ ->
             manager.open()
-            var draft = WorktreeFormDraft.from(manager.idle()).let {
+            val initial = manager.idle()
+            var draft = WorktreeFormDraft.from(initial).let {
                 it.copy(metadata = it.metadata.copy(name = "Local name"), name = "keep checkout")
             }
             refreshed = true
             manager.refresh()
-            draft = draft.reconcile(manager.idle())
-            assertEquals("/new", draft.metadata.canonical)
+            val latest = manager.idle()
+            assertEquals(initial.projectSelectionRevision, latest.projectSelectionRevision)
+            draft = draft.reconcile(latest)
+            assertEquals("/old", draft.metadata.canonical)
             assertEquals("new start", draft.metadata.start)
             assertEquals("new-icon", draft.metadata.icon)
             assertEquals("red", draft.metadata.color)
@@ -425,8 +430,49 @@ class ProjectWorktreeManagerTest {
             assertEquals(draft.baseline, draft.metadata)
             assertEquals("keep checkout", draft.name)
             assertEquals(JsonPrimitive(8), failedDependentRead.project?.icon?.get("future"))
-            assertEquals("/new", failedDependentRead.project?.worktree)
+            assertEquals("/old", failedDependentRead.project?.worktree)
             assertEquals(2, engine.requests.count { it.method == HttpMethod.Patch })
+        }
+    }
+
+    @Test fun refreshedRootWithReusedIdDoesNotInheritUnsavedEdits() = runBlocking {
+        var projectPayload = original
+        withManager(handler = { request ->
+            assertEquals(HttpMethod.Get, request.method)
+            when (request.url.encodedPath) {
+                "/api/project" -> FixtureResponse("[$projectPayload]")
+                "/api/worktree" -> FixtureResponse("[]")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }) { manager, _, _ ->
+            manager.open()
+            val before = manager.idle()
+            var drafts = WorktreeDraftBook().reconcile(before)
+            drafts = drafts.edit(requireNotNull(drafts.active).let {
+                it.copy(name = "private checkout", metadata = it.metadata.copy(name = "Local name"))
+            })
+
+            projectPayload = original.replace("/old", "/new").replace("\"Keep\"", "\"Replacement repo\"")
+            manager.refresh()
+            val changed = manager.idle()
+            assertNull(changed.error)
+            assertEquals(before.projectId, changed.projectId)
+            assertEquals("/new", changed.project?.worktree)
+            assertEquals(before.projectSelectionRevision + 1, changed.projectSelectionRevision)
+            drafts = drafts.reconcile(changed)
+            val fresh = requireNotNull(drafts.active)
+            assertEquals("", fresh.name)
+            assertEquals("Replacement repo", fresh.metadata.name)
+            assertEquals("/new", fresh.metadata.canonical)
+
+            projectPayload = original
+            manager.refresh()
+            val returned = manager.idle()
+            assertNull(returned.error)
+            val recovered = requireNotNull(drafts.reconcile(returned).active)
+            assertEquals("private checkout", recovered.name)
+            assertEquals("Local name", recovered.metadata.name)
+            assertEquals("/old", recovered.metadata.canonical)
         }
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -117,6 +118,11 @@ class WorktreeFollowupUiTest {
     private val captureEnabled get() = InstrumentationRegistry.getArguments().getString("captureFollowupUi") == "true"
     private fun text(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
     private fun action(id: Int) = compose.onNode(hasText(text(id)) and hasClickAction())
+
+    // A focused IME can underline its composing span in EditableText. Drafts persist only the text.
+    private fun hasEditableValue(expected: String) = SemanticsMatcher("Editable text exactly '$expected'") {
+        it.config.getOrNull(SemanticsProperties.EditableText)?.text == expected
+    }
 
     @Test fun phoneSessionListNavigatesToAWorktreePageAndRetainsDraftAcrossBackAndReopen() =
         withSessionNavigation(desktop = false) { nav, fixture ->
@@ -224,9 +230,9 @@ class WorktreeFollowupUiTest {
             val name = compose.onNodeWithTag("worktreeCreateName")
             val branch = compose.onNode(hasSetTextAction() and hasText(text(R.string.worktree_branch)))
             val create = hasText(text(R.string.worktree_create)) and hasClickAction() and isEnabled()
-            val savedName = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("second-checkout"))
-            val savedBranch = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("feature/second"))
-            val blank = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
+            val savedName = hasEditableValue("second-checkout")
+            val savedBranch = hasEditableValue("feature/second")
+            val blank = hasEditableValue("")
 
             fun chooseProject(project: Project) {
                 compose.onNode(hasText(project.displayName) and hasClickAction() and page).performClick()
