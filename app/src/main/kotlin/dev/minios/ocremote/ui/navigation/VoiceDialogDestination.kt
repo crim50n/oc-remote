@@ -3,8 +3,12 @@ package dev.minios.ocremote.ui.navigation
 import android.os.Build
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
@@ -34,21 +38,30 @@ internal fun voiceRouteForRequest(
 /** Screen pixels are a one-shot presentation handoff, never a route argument or saved state. */
 internal class VoiceDialogOpening {
     private var pending: Pair<NavBackStackEntry, VoiceOrbEntrance>? = null
+    private var retained by mutableStateOf<Pair<NavBackStackEntry, VoiceOrbEntrance>?>(null)
 
     fun navigate(nav: NavController, route: String, source: VoiceOrbEntrance? = null) {
         val before = nav.currentBackStackEntry
-        pending = null
         nav.navigate(route) { launchSingleTop = true }
         val opened = nav.currentBackStackEntry
-        if (source != null && opened != null && opened.id != before?.id &&
-            opened.destination.route == Screen.Voice.routePattern
-        ) pending = opened to source
+        if (opened?.id == before?.id) return
+        val request = if (source != null && opened != null && opened.destination.route == Screen.Voice.routePattern) {
+            opened to source
+        } else null
+        pending = request
+        retained = request
     }
+
+    fun retainsSource(entry: NavBackStackEntry?): Boolean =
+        retained?.takeIf { it.first.id == entry?.id }?.second?.handoff?.retainingSource == true
 
     @Composable
     fun takeFor(entry: NavBackStackEntry): VoiceOrbEntrance? {
-        val source = remember(entry) { pending?.takeIf { it.first === entry }?.second }
-        SideEffect { if (pending?.first === entry) pending = null }
+        val source = remember(entry.id) { pending?.takeIf { it.first.id == entry.id }?.second }
+        SideEffect { if (pending?.first?.id == entry.id) pending = null }
+        DisposableEffect(source) {
+            onDispose { if (source != null && retained?.second === source) retained = null }
+        }
         return source
     }
 }

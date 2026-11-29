@@ -691,6 +691,7 @@ internal fun NavGraph(
             snapshot = ongoingCall,
             owners = voiceOwners,
             enabled = currentRoute != Screen.Voice.routePattern && currentRoute != Screen.VoiceSettings.route,
+            retainSource = voiceOpening.retainsSource(currentEntry),
             onOpen = { call, entrance -> openVoice(call.launch, entrance) },
             onOpenIdle = { idle, entrance -> openVoice(idle.launch, entrance) },
             confirmationPending = approval != null,

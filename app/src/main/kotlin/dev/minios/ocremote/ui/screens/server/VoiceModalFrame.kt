@@ -13,13 +13,14 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.MaterialTheme
@@ -39,14 +40,19 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -62,9 +68,12 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.minios.ocremote.ui.components.AppDialogShape
+import dev.minios.ocremote.ui.components.VoiceActivityPalette
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.appDialogElevation
+import dev.minios.ocremote.ui.components.drawVoiceActivityWaveform
+import kotlinx.coroutines.flow.first
 
 internal data class VoiceOrbEntrance(
     val boundsOnScreen: Rect,
@@ -74,7 +83,52 @@ internal data class VoiceOrbEntrance(
     val ringColor: Color,
     val ringStart: Float,
     val ringSweep: Float,
+    val glyph: VoiceOrbEntranceGlyph,
+    val handoff: VoiceOrbHandoff = VoiceOrbHandoff(),
 )
+
+internal data class VoiceOrbEntranceGlyph(
+    val mode: VoiceOrbMode,
+    val sidePx: Float,
+    val phase: Float,
+    val waveLevel: Float,
+    val palette: VoiceActivityPalette,
+)
+
+/** Navigation keeps the activity's orb paint through the first committed dialog frame. */
+internal class VoiceOrbHandoff {
+    var retainingSource by mutableStateOf(true)
+        private set
+
+    fun releaseSource() { retainingSource = false }
+}
+
+private class VoiceModalFirstPaint(private val view: View, private val handoff: VoiceOrbHandoff) {
+    private var requested = false
+    @Volatile private var disposed = false
+    private val release = Runnable { if (!disposed) handoff.releaseSource() }
+    private val commit = Runnable { if (!disposed) view.post(release) }
+
+    fun afterDrawing() {
+        if (requested || !handoff.retainingSource || !view.isAttachedToWindow) return
+        requested = true
+        if (Build.VERSION.SDK_INT >= 29 && view.isHardwareAccelerated) {
+            view.viewTreeObserver.registerFrameCommitCallback(commit)
+            // If this traversal has already collected frame callbacks, commit on the next one.
+            view.postInvalidateOnAnimation()
+        } else {
+            view.postOnAnimation(release)
+        }
+    }
+
+    fun dispose() {
+        disposed = true
+        view.removeCallbacks(release)
+        if (Build.VERSION.SDK_INT >= 29 && view.viewTreeObserver.isAlive) {
+            view.viewTreeObserver.unregisterFrameCommitCallback(commit)
+        }
+    }
+}
 
 /** The renderer supplies a reader so a tap samples the dial, not a previous recomposition. */
 internal class VoiceOrbEntranceSnapshot {
@@ -129,6 +183,12 @@ internal fun VoiceModalFrame(
     var stage by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var card by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val source = entrance?.takeIf { it.displayId == view.display?.displayId }
+    val glyph = source?.glyph
+    val glyphPainter = if (glyph != null && glyph.mode != VoiceOrbMode.SPEAKING) {
+        rememberVectorPainter(voiceOrbGlyph(glyph.mode))
+    } else null
+    val firstPaint = remember(view, entrance) { entrance?.let { VoiceModalFirstPaint(view, it.handoff) } }
+    DisposableEffect(firstPaint) { onDispose { firstPaint?.dispose() } }
     val laidOut = viewport != null && stage != null && card != null
     var ready by remember(entrance) { mutableStateOf(false) }
     val settled by remember(progress, animate) { derivedStateOf { ready && (!animate || progress.value == 1f) } }
@@ -152,13 +212,15 @@ internal fun VoiceModalFrame(
     val hitTest by rememberUpdatedState<(Offset) -> Boolean>({ point ->
         targetBounds()?.let { (travelingFrame(it, readProgress())?.bounds ?: it).contains(point) } == true
     })
-    LaunchedEffect(laidOut, entrance, animate) {
+    LaunchedEffect(laidOut, entrance, animate, source) {
         if (!laidOut) return@LaunchedEffect
         // Wait for the real native viewport layout after MATCH_PARENT and fit/resize are
         // applied, not the platform dialog's initial centered pre-measure.
         if (!ready) withFrameNanos { }
         if (!animate) progress.snapTo(1f)
         ready = true
+        // Keep our first shell at the exact source until the dialog has covered the old orb.
+        if (source != null) snapshotFlow { source.handoff.retainingSource }.first { !it }
         if (animate && progress.value < 1f) {
             progress.animateTo(1f, tween(if (source != null) 320 else 140, easing = FastOutSlowInEasing))
         }
@@ -172,10 +234,23 @@ internal fun VoiceModalFrame(
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val inCard = hitTest(down.position)
                     if (!inCard && dismiss != null) {
+                        var isTap = !down.isConsumed
                         down.consume()
-                        waitForUpOrCancellation(PointerEventPass.Initial)?.let { up ->
-                            up.consume()
-                            dismiss?.invoke()
+                        val slopSquared = viewConfiguration.touchSlop * viewConfiguration.touchSlop
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val up = change.changedToUp()
+                            val point = change.position
+                            if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed } ||
+                                (point - down.position).getDistanceSquared() > slopSquared ||
+                                point.x < 0f || point.y < 0f || point.x >= size.width || point.y >= size.height
+                            ) isTap = false
+                            change.consume()
+                            if (!change.pressed) {
+                                if (up && isTap && !hitTest(point)) dismiss?.invoke()
+                                break
+                            }
                         }
                     } else if (readProgress() < 1f) {
                         // Do not dispatch controls before the card they belong to is visible.
@@ -217,11 +292,32 @@ internal fun VoiceModalFrame(
                             topLeft = bounds.center - ringExtent, size = Size(ringRadius * 2f, ringRadius * 2f),
                             style = Stroke(2.dp.toPx()),
                         )
+                        if (glyph != null && glyph.sidePx > 0f) {
+                            val glyphSize = Size(glyph.sidePx, glyph.sidePx)
+                            val topLeft = bounds.center - Offset(glyph.sidePx / 2f, glyph.sidePx / 2f)
+                            if (glyphPainter != null) {
+                                translate(topLeft.x, topLeft.y) {
+                                    with(glyphPainter) {
+                                        draw(glyphSize, alpha = fading, colorFilter = ColorFilter.tint(source.ringColor))
+                                    }
+                                }
+                            } else {
+                                val palette = glyph.palette.copy(
+                                    iris = glyph.palette.iris.copy(alpha = fading),
+                                    aqua = glyph.palette.aqua.copy(alpha = fading),
+                                )
+                                inset(topLeft.x, topLeft.y,
+                                    size.width - topLeft.x - glyph.sidePx, size.height - topLeft.y - glyph.sidePx) {
+                                    drawVoiceActivityWaveform(palette, bars = 5, level = glyph.waveLevel, phase = glyph.phase)
+                                }
+                            }
+                        }
                     }
                     stagePath.rewind()
                     stagePath.addRoundRect(roundRect)
                     clipPath(stagePath) { this@drawWithContent.drawContent() }
                 }
+                firstPaint?.afterDrawing()
             },
     ) {
         val area = viewport ?: VoiceModalInsets()
@@ -264,7 +360,9 @@ internal fun voiceModalInsets(
 private fun rememberVoiceModalViewport(view: View, navColor: Color, statusColor: Color): VoiceModalInsets? {
     val nav by rememberUpdatedState(navColor)
     val status by rememberUpdatedState(statusColor)
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     var viewport by remember(view) { mutableStateOf<VoiceModalInsets?>(null) }
+    var refresh by remember(view) { mutableStateOf<(() -> Unit)?>(null) }
     DisposableEffect(view) {
         val window = generateSequence(view) { it.parent as? View }
             .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
@@ -316,8 +414,6 @@ private fun rememberVoiceModalViewport(view: View, navColor: Color, statusColor:
                 visible = IntRect(visibleFrame.left, visibleFrame.top, visibleFrame.right, visibleFrame.bottom),
                 modernInsets = if (Build.VERSION.SDK_INT >= 30) view.rootWindowInsets else null,
             )
-            // The ongoing call's visualizer also causes pre-draws. Do not query WindowMetrics
-            // on those frames unless a native viewport observation changed.
             if (lastObservation != observation) {
                 lastObservation = observation
                 viewport = voiceModalInsets(root, voiceModalVisibleBounds(window, observation))
@@ -325,22 +421,23 @@ private fun rememberVoiceModalViewport(view: View, navColor: Color, statusColor:
         }
         val observer = view.viewTreeObserver
         val layoutListener = ViewTreeObserver.OnGlobalLayoutListener(::update)
-        val drawListener = ViewTreeObserver.OnPreDrawListener { update(); true }
         val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { if (it) update() }
         observer.addOnGlobalLayoutListener(layoutListener)
-        observer.addOnPreDrawListener(drawListener)
         observer.addOnWindowFocusChangeListener(focusListener)
+        refresh = ::update
         update()
         onDispose {
+            refresh = null
             // A pre-attach observer can be merged into the original view root's observer.
             val attached = view.viewTreeObserver
             for (registered in setOf(observer, attached)) if (registered.isAlive) {
                 registered.removeOnGlobalLayoutListener(layoutListener)
-                registered.removeOnPreDrawListener(drawListener)
                 registered.removeOnWindowFocusChangeListener(focusListener)
             }
         }
     }
+    // Use actual layout, focus and IME insets events, not per-frame visible-frame IPC.
+    LaunchedEffect(imeBottom, navColor, statusColor, refresh) { refresh?.invoke() }
     return viewport
 }
 

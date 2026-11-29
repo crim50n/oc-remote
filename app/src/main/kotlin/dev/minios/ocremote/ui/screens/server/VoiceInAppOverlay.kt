@@ -48,13 +48,15 @@ internal fun VoiceInAppOverlay(
     confirmationPending: Boolean = false,
     onOpenIdle: (VoiceIdleInAppPresentation, VoiceOrbEntrance?) -> Unit = { _, _ -> },
     enabled: Boolean = true,
+    retainSource: Boolean = false,
     backdropContent: (@Composable () -> Unit)? = null,
 ) {
-    val retained = if (enabled && snapshot == null && owners != null) {
+    val showOrb = enabled || retainSource
+    val retained = if (showOrb && snapshot == null && owners != null) {
         owners.idlePresentation.collectAsState().value?.takeIf(owners::isCurrent)
     } else null
     val presentation = when {
-        !enabled -> null
+        !showOrb -> null
         snapshot != null -> owners?.presentation(snapshot)
         else -> retained?.presentation
     }
@@ -89,6 +91,7 @@ internal fun VoiceInAppOverlay(
             confirmationPending = snapshot != null && confirmationPending,
             backdrop = backdrop,
             onFitsChanged = { fits = it },
+            interactive = enabled,
         )
     }
 }
@@ -124,6 +127,7 @@ internal fun VoiceFloatingOrb(
     confirmationPending: Boolean = false,
     backdrop: HazeState? = null,
     onFitsChanged: ((Boolean) -> Unit)? = null,
+    interactive: Boolean = true,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -157,43 +161,43 @@ internal fun VoiceFloatingOrb(
         val bounds = VoiceOrbDragBounds.inside(widthPx, heightPx, sidePx)
         val center = placement.center(bounds, Offset(widthPx - sidePx / 2f, heightPx - sidePx / 2f))
         val currentBounds by rememberUpdatedState(bounds)
+        val interaction = if (!interactive) Modifier else Modifier.pointerInput(placement) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val orb = orbCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                val surface = surfaceCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                val radius = orb.size.width / 2f
+                val grab = down.position - Offset(radius, radius)
+                if (grab.getDistance() > radius) return@awaitEachGesture
+                val first = surface.localPositionOf(orb, down.position)
+                down.consume()
+                var dragging = false
+                var released = false
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val currentOrb = orbCoordinates?.takeIf { it.isAttached } ?: break
+                    val currentSurface = surfaceCoordinates?.takeIf { it.isAttached } ?: break
+                    // The node moves during the gesture; local deltas would otherwise
+                    // alternate between following and undoing the previous displacement.
+                    val point = currentSurface.localPositionOf(currentOrb, change.position)
+                    if (!dragging && (point - first).getDistance() > viewConfiguration.touchSlop) dragging = true
+                    if (dragging) placement.moveTo(point - grab, currentBounds)
+                    change.consume()
+                    if (!change.pressed) { released = true; break }
+                } while (true)
+                // A completed drag or cancelled pointer never opens the call panel.
+                if (released && !dragging) activate()
+            }
+        }.testTag("voiceInAppOverlay").semantics {
+            role = Role.Button
+            contentDescription = label
+            stateDescription = status
+            onClick(label = label) { activate(); true }
+        }
         Box(Modifier.offset {
             IntOffset((center.x - sidePx / 2f).roundToInt(), (center.y - sidePx / 2f).roundToInt())
-        }.size(side).clip(CircleShape).onGloballyPositioned { orbCoordinates = it }
-            .pointerInput(placement) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val orb = orbCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                    val surface = surfaceCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
-                    val radius = orb.size.width / 2f
-                    val grab = down.position - Offset(radius, radius)
-                    if (grab.getDistance() > radius) return@awaitEachGesture
-                    val first = surface.localPositionOf(orb, down.position)
-                    down.consume()
-                    var dragging = false
-                    var released = false
-                    do {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val currentOrb = orbCoordinates?.takeIf { it.isAttached } ?: break
-                        val currentSurface = surfaceCoordinates?.takeIf { it.isAttached } ?: break
-                        // The node moves during the gesture; local deltas would otherwise
-                        // alternate between following and undoing the previous displacement.
-                        val point = currentSurface.localPositionOf(currentOrb, change.position)
-                        if (!dragging && (point - first).getDistance() > viewConfiguration.touchSlop) dragging = true
-                        if (dragging) placement.moveTo(point - grab, currentBounds)
-                        change.consume()
-                        if (!change.pressed) { released = true; break }
-                    } while (true)
-                    // A completed drag or cancelled pointer never opens the call panel.
-                     if (released && !dragging) activate()
-                }
-            }.testTag("voiceInAppOverlay").semantics {
-                role = Role.Button
-                contentDescription = label
-                stateDescription = status
-                 onClick(label = label) { activate(); true }
-            }) {
+        }.size(side).clip(CircleShape).onGloballyPositioned { orbCoordinates = it }.then(interaction)) {
             VoiceCallOrb(
                 state.phase, state.muted, Modifier.fillMaxSize(), levels, working, confirming, state.liveStandby,
                 backdrop = backdrop, entranceSnapshot = entranceSnapshot,

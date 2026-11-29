@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -427,6 +428,7 @@ class VoiceModalNavigationUiTest {
             }
             stage("post-IME Compose assertions: after")
             assertNavigationBar(dark = true)
+            assertBackdropDragsDoNotDismiss()
             // A native touch outside the painted card, not a direct dismiss callback.
             tapOutsideDialog()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
@@ -451,7 +453,7 @@ class VoiceModalNavigationUiTest {
     private fun assertOrbEntrance(startCall: Boolean, accessible: Boolean) {
         val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = startCall) }
         try {
-            host(call, "home", markEntrance = true)
+            host(call, "home", markEntrance = true, markPanel = true)
             if (!startCall) {
                 compose.onNodeWithTag("openVoice").performClick()
                 awaitIdleSettings(call, requireStartReady = true)
@@ -462,33 +464,49 @@ class VoiceModalNavigationUiTest {
             compose.mainClock.autoAdvance = false
             val orb = compose.onNodeWithTag("voiceInAppOverlay")
             if (accessible) orb.performClick() else orb.performTouchInput { click(center) }
-            val captured = onMainWithin("read captured orb") { requireNotNull(lastOrbEntrance).boundsOnScreen }
+            val source = onMainWithin("read captured orb") { requireNotNull(lastOrbEntrance) }
+            val captured = source.boundsOnScreen
             assertEquals(position.center.x, captured.center.x, 1.5f)
             assertEquals(position.center.y, captured.center.y, 1.5f)
             assertTrue("The animated source is the circle inside the touch target", captured.width < position.width)
 
-            val frames = buildList {
-                repeat(14) {
+            // Sample every frame from the tap through the settled card. Green = original
+            // activity orb; magenta/blue = dialog paint. A frame with no paint fails.
+            val frames = List(30) { index ->
+                if (index > 0) {
                     compose.mainClock.advanceTimeByFrame()
                     compose.waitForIdle()
-                    markerPaint()?.let { add(it) }
+                }
+                motionPaint(source).also { frame ->
+                    assertTrue("Frame $index lost both the source orb and the incoming card: $frame",
+                        frame.orb?.contains(captured.center.x.toInt(), captured.center.y.toInt()) == true ||
+                            (frame.dialog?.height() ?: 0) > captured.height / 2f)
+                    if (onMainWithin("check modal composition") { dialogView != null }) orb.assertDoesNotExist()
                 }
             }
-            assertTrue("The morph must paint multiple intermediate outlines", frames.size >= 3)
-            val first = frames.first()
+            assertNotNull("The activity orb also has to paint before the dialog is ready", frames.first().orb)
+            assertTrue("The morph must paint multiple intermediate outlines", frames.count { it.circle != null } >= 3)
+            val firstMotion = frames.first { it.circle != null }
+            val first = requireNotNull(firstMotion.circle)
             assertEquals("First paint stays at the dragged orb", captured.center.x, first.exactCenterX(), 4f)
             assertEquals(captured.center.y, first.exactCenterY(), 4f)
             assertEquals(captured.width, first.width().toFloat(), 6f)
             assertEquals(captured.height, first.height().toFloat(), 6f)
+            assertTrue("The captured glyph must still be painted on the incoming circle", firstMotion.glyph)
             assertTrue("Paint must grow and move down before the final card is revealed",
-                frames.any { it.width() > first.width() * 1.35f && it.exactCenterY() > first.exactCenterY() + 10 })
+                frames.any { it.circle?.let { rect ->
+                    rect.width() > first.width() * 1.35f && rect.exactCenterY() > first.exactCenterY() + 10
+                } == true })
             compose.mainClock.advanceTimeBy(340L)
             compose.waitForIdle()
             assertModalOver("home")
             onMainWithin("check platform motion is disabled") {
                 assertEquals(0, requireNotNull(dialogWindow()).attributes.windowAnimations)
             }
-            assertNull(markerPaint())
+            val settled = motionPaint()
+            assertNull(settled.circle)
+            assertNull("The original orb must be removed after handoff", settled.orb)
+            assertNotNull(settled.dialog)
             if (startCall) call.assertRetained() else call.assertNeverStarted()
 
             // A later toolbar request attaches to a new modal but must not replay the orb.
@@ -499,7 +517,7 @@ class VoiceModalNavigationUiTest {
             repeat(8) {
                 compose.mainClock.advanceTimeByFrame()
                 compose.waitForIdle()
-                assertNull(markerPaint())
+                assertNull(motionPaint().circle)
             }
         } finally {
             compose.mainClock.autoAdvance = true
@@ -518,7 +536,7 @@ class VoiceModalNavigationUiTest {
             repeat(8) {
                 compose.mainClock.advanceTimeByFrame()
                 compose.waitForIdle()
-                assertNull("Reduced motion must not paint a traveling circle", markerPaint())
+                assertNull("Reduced motion must not paint a traveling circle", motionPaint().circle)
             }
             assertModalOver("home")
             assertNavigationBar(dark = false)
@@ -695,6 +713,7 @@ class VoiceModalNavigationUiTest {
         showSettingsTopBar: Boolean = true,
         darkTheme: Boolean = true,
         markEntrance: Boolean = false,
+        markPanel: Boolean = false,
     ) {
         underlyingDisposals = 0
         legacyKeyboardFreeBottom = null
@@ -747,14 +766,25 @@ class VoiceModalNavigationUiTest {
                                 clearDialogFocus = { focus.clearFocus() }
                                 onDispose { if (dialogView === view) dialogView = null }
                             }
-                            VoiceScreen(onNavigateBack = { nav.popBackStack() }, onOpenSession = { nav.popBackStack() },
-                                viewModel = model, callSnapshot = active, entrance = opening.takeFor(backStackEntry))
+                            val colors = MaterialTheme.colorScheme
+                            MaterialTheme(colorScheme = if (markPanel) colors.copy(surfaceContainerHigh = Color.Blue)
+                                else colors) {
+                                VoiceScreen(onNavigateBack = { nav.popBackStack() }, onOpenSession = { nav.popBackStack() },
+                                    viewModel = model, callSnapshot = active, entrance = opening.takeFor(backStackEntry))
+                            }
                         }
                     }
-                    if (entry?.destination?.route !in setOf(Screen.Voice.routePattern, Screen.VoiceSettings.route)) VoiceInAppOverlay(
-                        active, call.registry,
-                        onOpen = { call, source -> openFromOrb(voiceRouteForRequest(call), source) },
-                        onOpenIdle = { idle, source -> openFromOrb(voiceRouteForRequest(null, idle.launch), source) })
+                    val orbColors = MaterialTheme.colorScheme
+                    MaterialTheme(colorScheme = if (markEntrance) orbColors.copy(primaryContainer = Color.Green,
+                        surfaceContainer = Color.Green) else orbColors) {
+                        VoiceInAppOverlay(
+                            active, call.registry,
+                            onOpen = { call, source -> openFromOrb(voiceRouteForRequest(call), source) },
+                            onOpenIdle = { idle, source -> openFromOrb(voiceRouteForRequest(null, idle.launch), source) },
+                            enabled = entry?.destination?.route !in setOf(Screen.Voice.routePattern, Screen.VoiceSettings.route),
+                            retainSource = opening.retainsSource(entry),
+                        )
+                    }
                     if (!showSettingsTopBar && entry?.destination?.route == Screen.VoiceSettings.route) {
                         Button(onClick = { nav.navigate(voiceRouteForRequest(active, idle = idle)) },
                             modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd)
@@ -782,27 +812,55 @@ class VoiceModalNavigationUiTest {
         }
     }
 
-    /** Probe only the transition fill, so a layout bound or a blank native window cannot pass. */
-    private fun markerPaint(): Rect? = bounded("read entrance pixels") {
-        val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-        try {
-            val bitmapWidth = bitmap.width
-            val row = IntArray(bitmapWidth)
-            val found = Rect(bitmapWidth, bitmap.height, 0, 0)
-            for (y in 0 until bitmap.height step 2) {
-                bitmap.getPixels(row, 0, bitmapWidth, 0, y, bitmapWidth, 1)
-                for (x in 0 until bitmapWidth step 2) {
-                    val pixel = row[x]
-                    val red = (pixel shr 16) and 0xff
-                    val green = (pixel shr 8) and 0xff
-                    val blue = pixel and 0xff
-                    if (red - green <= 65 || blue - green <= 65) continue
-                    found.set(minOf(found.left, x), minOf(found.top, y),
-                        maxOf(found.right, x + 1), maxOf(found.bottom, y + 1))
+    private data class MotionPaint(val orb: Rect?, val circle: Rect?, val dialog: Rect?, val glyph: Boolean)
+
+    /** Compare actual compositor output, including the activity window before the modal commits. */
+    private fun motionPaint(source: VoiceOrbEntrance? = null): MotionPaint {
+        val area = onMainWithin("read probe viewport") { Rect().also(activityView::getWindowVisibleDisplayFrame) }
+        return bounded("read entrance pixels") {
+            val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            try {
+                val bitmapWidth = bitmap.width
+                val row = IntArray(bitmapWidth)
+                val orb = Rect(bitmapWidth, bitmap.height, 0, 0)
+                val circle = Rect(orb)
+                val dialog = Rect(orb)
+                var glyph = false
+                val glyphCenter = source?.boundsOnScreen?.center
+                val glyphExtent = (source?.glyph?.sidePx ?: 0f) * 0.35f
+                val tint = source?.ringColor?.toArgb()
+                // The system's navigation bar may also be blue; only count the viewport.
+                val end = minOf(area.bottom - 4, bitmap.height)
+                for (y in area.top.coerceAtLeast(0) until end step 2) {
+                    bitmap.getPixels(row, 0, bitmapWidth, 0, y, bitmapWidth, 1)
+                    for (x in area.left.coerceAtLeast(0) until minOf(area.right, bitmapWidth) step 2) {
+                        val pixel = row[x]
+                        val red = (pixel shr 16) and 0xff
+                        val green = (pixel shr 8) and 0xff
+                        val blue = pixel and 0xff
+                        if (green - red > 32 && green - blue > 32) orb.include(x, y)
+                        if (blue - green > 100 && blue >= 145) {
+                            dialog.include(x, y)
+                            if (red - green > 100) circle.include(x, y)
+                        }
+                        if (!glyph && glyphCenter != null && tint != null &&
+                            kotlin.math.abs(x - glyphCenter.x) < glyphExtent &&
+                            kotlin.math.abs(y - glyphCenter.y) < glyphExtent
+                        ) {
+                            glyph = kotlin.math.abs(red - ((tint shr 16) and 0xff)) <= 18 &&
+                                kotlin.math.abs(green - ((tint shr 8) and 0xff)) <= 18 &&
+                                kotlin.math.abs(blue - (tint and 0xff)) <= 18
+                        }
+                    }
                 }
-            }
-            found.takeUnless { it.isEmpty }
-        } finally { bitmap.recycle() }
+                MotionPaint(orb.takeUnless { it.isEmpty }, circle.takeUnless { it.isEmpty },
+                    dialog.takeUnless { it.isEmpty }, glyph)
+            } finally { bitmap.recycle() }
+        }
+    }
+
+    private fun Rect.include(x: Int, y: Int) {
+        set(minOf(left, x), minOf(top, y), maxOf(right, x + 1), maxOf(bottom, y + 1))
     }
 
     private fun dialogWindow() = generateSequence(dialogView) { it.parent as? View }
@@ -1048,6 +1106,25 @@ class VoiceModalNavigationUiTest {
         }
         awaitNativeLayout("Back must hide only the IME") { !it.imeVisible && it.imeBottom == 0 }
         compose.onNodeWithTag("voiceModalPanel").assertIsDisplayed()
+    }
+
+    private fun assertBackdropDragsDoNotDismiss() {
+        val viewport = compose.onNodeWithTag("voiceModalViewport")
+        val root = viewport.fetchSemanticsNode().boundsInRoot
+        val panel = compose.onNodeWithTag("voiceModalPanel")
+        val card = panel.fetchSemanticsNode().boundsInRoot.translate(-root.topLeft)
+        assertTrue("The test needs exposed backdrop above the card", card.top > 12f)
+        val above = Offset(card.center.x, card.top / 2f)
+        viewport.performTouchInput { swipe(above, card.center, 300) }
+        panel.assertIsDisplayed()
+        viewport.performTouchInput {
+            down(Offset(card.center.x, card.top - 1f))
+            moveBy(Offset(0f, 2f), 100)
+            up()
+        }
+        panel.assertIsDisplayed()
+        viewport.performTouchInput { swipe(above, above + Offset(root.width * 0.25f, 0f), 300) }
+        panel.assertIsDisplayed()
     }
 
     private fun stage(message: String) {

@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -108,6 +109,10 @@ internal fun VoiceCallOrb(
                     ringColor = ink.value,
                     ringStart = clock.value * (180f / kotlin.math.PI.toFloat()) - 90f,
                     ringSweep = sweep.value,
+                    glyph = VoiceOrbEntranceGlyph(
+                        mode, minOf(touchBounds.width, touchBounds.height) * 0.43f,
+                        phase = clock.value, waveLevel = reply.value, palette = palette,
+                    ),
                 )
             }
         }
@@ -127,15 +132,16 @@ internal fun VoiceCallOrb(
                     drawVoiceActivityWaveform(palette, bars = 5, level = reply.value, phase = clock.value)
                 }
             } else {
-                val glyph = when (current) {
-                    VoiceOrbMode.CONNECTING -> Lucide.Phone
-                    VoiceOrbMode.THINKING -> Lucide.Ellipsis
-                    VoiceOrbMode.CONFIRMING -> Lucide.CircleAlert
-                    VoiceOrbMode.MUTED -> Lucide.MicOff
-                    else -> Lucide.Mic
-                }
-                Icon(glyph, contentDescription = null, modifier = Modifier.fillMaxSize(), tint = ink.value)
+                Icon(voiceOrbGlyph(current), contentDescription = null, modifier = Modifier.fillMaxSize(), tint = ink.value)
             }
         }
     }
+}
+
+internal fun voiceOrbGlyph(mode: VoiceOrbMode): ImageVector = when (mode) {
+    VoiceOrbMode.CONNECTING -> Lucide.Phone
+    VoiceOrbMode.THINKING -> Lucide.Ellipsis
+    VoiceOrbMode.CONFIRMING -> Lucide.CircleAlert
+    VoiceOrbMode.MUTED -> Lucide.MicOff
+    else -> Lucide.Mic
 }
