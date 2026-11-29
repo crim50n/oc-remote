@@ -98,6 +98,7 @@ internal fun WorktreeDialog(
     val latestState = rememberUpdatedState(state)
     val form = drafts.active ?: WorktreeFormDraft.from(state)
     val visit = editor.visitFor(state)
+    val editCanonical = state.v2 && visit.advancedProjectEdit && additionalFeatures
     fun updateVisit(transform: (WorktreeVisit) -> WorktreeVisit) {
         editor.visit = transform(editor.visitFor(state))
     }
@@ -158,7 +159,7 @@ internal fun WorktreeDialog(
         val saveMetadata = {
             if (mutationsEnabled) {
                 focus.clearFocus()
-                if (state.v2 && visit.advancedProjectEdit) {
+                if (editCanonical) {
                     onUpdateCanonicalProject(metadata.name, metadata.icon, metadata.color, metadata.start, metadata.canonical)
                 } else {
                     onUpdateProject(metadata.name, metadata.icon, metadata.color, metadata.start)
@@ -246,7 +247,7 @@ internal fun WorktreeDialog(
                         )
                     }
                     WorktreePage.PROJECT -> WorktreeProjectForm(
-                        metadata, { edit(form.copy(metadata = it)) }, state.v2 && visit.advancedProjectEdit,
+                        metadata, { edit(form.copy(metadata = it)) }, editCanonical,
                         enabled, mutationsEnabled, saveMetadata,
                     )
                     WorktreePage.INITIALIZE -> {

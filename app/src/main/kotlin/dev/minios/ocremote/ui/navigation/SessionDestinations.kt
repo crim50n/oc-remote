@@ -28,6 +28,7 @@ import dev.minios.ocremote.ui.screens.chat.ChatSharedAttachmentDelivery
 import dev.minios.ocremote.ui.screens.files.WorkspaceFilesScreen
 import dev.minios.ocremote.ui.screens.sessions.CrossServerSessionsScreen
 import dev.minios.ocremote.ui.screens.sessions.ObserveCreatedSession
+import dev.minios.ocremote.ui.screens.sessions.SessionCreationRequest
 import dev.minios.ocremote.ui.screens.sessions.SessionListScreen
 import dev.minios.ocremote.ui.screens.sessions.SessionListViewModel
 import dev.minios.ocremote.ui.screens.sessions.SessionListWorktrees
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private const val WORKTREE_PAGE_ENTRY = "worktreePageEntry"
+private const val SESSION_CREATION_GENERATION = "sessionCreationGeneration"
 
 /** Chat's view of window chrome; the app shell still owns tab and terminal-focus state. */
 internal class SessionChatChrome(
@@ -85,6 +87,26 @@ internal fun NavHostController.worktreeSessionListEntry(page: NavBackStackEntry)
         it.destination.route == Screen.SessionList.routePattern &&
             it.arguments?.getString(ServerRouteArgument.SERVER_ID.key) == serverId
     }
+}
+
+private val NavBackStackEntry.sessionCreationGeneration
+    get() = savedStateHandle.get<Long>(SESSION_CREATION_GENERATION) ?: 0L
+
+private fun NavBackStackEntry.creationRequest(serverId: String, shares: SharedDraftNavigation) =
+    SessionCreationRequest(id, sessionCreationGeneration, shares.creationDeliveryId(serverId, id))
+
+private fun NavBackStackEntry.accepts(request: SessionCreationRequest?) =
+    request == null || request.ownerEntryId == id && request.generation == sessionCreationGeneration
+
+/** A new external share cannot reuse an owner with a prior create already in flight. */
+internal fun NavHostController.openSharedSessionCreation(serverId: String, shares: SharedDraftNavigation) {
+    currentBackStackEntry?.let { current ->
+        (worktreeSessionListEntry(current) ?: current)
+            .takeIf { it.destination.route == Screen.SessionList.routePattern }
+            ?.let { it.savedStateHandle[SESSION_CREATION_GENERATION] = it.sessionCreationGeneration + 1L }
+    }
+    navigate(Screen.SessionList.createRoute(serverId))
+    currentBackStackEntry?.let { shares.select(serverId, creationEntryId = it.id) }
 }
 
 /** Session lists, their Worktrees page, and chat routes share the caller's stack. */
@@ -159,7 +181,7 @@ internal fun NavGraphBuilder.sessionDestinations(
             if (nav.currentBackStackEntry?.id != entry.id) return@LaunchedEffect
             if (entry.savedStateHandle.get<String>(WORKTREE_PAGE_ENTRY) != null) {
                 // A Back/pop that did not request a presentation handoff ends the visit.
-                viewModel.worktrees.close()
+                viewModel.closeWorktrees()
                 entry.savedStateHandle[WORKTREE_PAGE_ENTRY] = null
             } else if (!desktop && viewModel.worktrees.state.value.let { it.visible && it.movingSession == null }) {
                 nav.navigate(Screen.Worktrees.createRoute(serverId))
@@ -178,10 +200,13 @@ internal fun NavGraphBuilder.sessionDestinations(
             onNavigateToChat = { sessionId, openTerminal ->
                 nav.navigate(Screen.Chat.createRoute(serverId, sessionId, openTerminal))
             },
-            onSessionCreated = { sessionId ->
-                if (viewModel.worktrees.state.value.movingSession == null) viewModel.worktrees.close()
-                shares.sessionCreated(serverId, sessionId, entry.id)
-                nav.navigate(Screen.Chat.createRoute(serverId, sessionId))
+            creationRequest = { entry.creationRequest(serverId, shares) },
+            onSessionCreated = { result ->
+                if (entry.accepts(result.request)) {
+                    if (viewModel.worktrees.state.value.movingSession == null) viewModel.closeWorktrees()
+                    shares.sessionCreated(serverId, result.sessionId, entry.id, result.request?.shareDeliveryId)
+                    nav.navigate(Screen.Chat.createRoute(serverId, result.sessionId))
+                }
             },
             onNavigateBack = back,
         )
@@ -224,12 +249,14 @@ internal fun NavGraphBuilder.sessionDestinations(
             }
 
             if (active) {
-                ObserveCreatedSession(viewModel) { sessionId ->
+                ObserveCreatedSession(viewModel) { result ->
                     if (nav.currentBackStackEntry?.id != entry.id) false else {
-                        viewModel.worktrees.close()
-                        shares.sessionCreated(server.id, sessionId, origin.id)
-                        nav.popBackStack()
-                        nav.navigate(Screen.Chat.createRoute(server.id, sessionId))
+                        if (origin.accepts(result.request)) {
+                            viewModel.closeWorktrees()
+                            shares.sessionCreated(server.id, result.sessionId, origin.id, result.request?.shareDeliveryId)
+                            nav.popBackStack()
+                            nav.navigate(Screen.Chat.createRoute(server.id, result.sessionId))
+                        }
                         true
                     }
                 }
@@ -241,10 +268,11 @@ internal fun NavGraphBuilder.sessionDestinations(
                 connecting = isConnecting(server.id),
                 asPage = true,
                 active = active,
+                creationRequest = { origin.creationRequest(server.id, shares) },
                 onConnect = { connect(entry, server) },
                 onDismiss = {
                     if (nav.currentBackStackEntry?.id == entry.id) {
-                        viewModel.worktrees.close()
+                        viewModel.closeWorktrees()
                         nav.popBackStack()
                     }
                 },

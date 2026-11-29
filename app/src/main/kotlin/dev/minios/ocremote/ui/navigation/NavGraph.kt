@@ -644,20 +644,8 @@ internal fun NavGraph(
                 onNewSession = { server ->
                     showSharePicker = false
                     reopenSharePickerAfterConnect = false
-                    val current = navController.currentBackStackEntry
-                    val owner = current?.let { navController.worktreeSessionListEntry(it) ?: it }
-                        ?.takeIf {
-                            it.destination.route == Screen.SessionList.routePattern &&
-                                it.arguments?.getString(ServerRouteArgument.SERVER_ID.key) == server.id
-                        }
-                    if (owner != null) {
-                        shares.select(server.id, creationEntryId = owner.id)
-                    } else {
-                        Log.i(TAG, "Share → navigating to session list on ${server.displayName}")
-                        // Different server IDs must not reuse the binding of a singleTop list entry.
-                        navController.navigate(Screen.SessionList.createRoute(server.id))
-                        navController.currentBackStackEntry?.let { shares.select(server.id, creationEntryId = it.id) }
-                    }
+                    Log.i(TAG, "Share → navigating to session list on ${server.displayName}")
+                    navController.openSharedSessionCreation(server.id, shares)
                 },
                 onManageServers = {
                     showSharePicker = false

@@ -5,17 +5,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 
+/** Captured when the user starts a create, before its server call. */
+internal data class SessionCreationRequest(val ownerEntryId: String, val generation: Long, val shareDeliveryId: String?)
+
+internal data class SessionCreationResult(val sessionId: String, val request: SessionCreationRequest?)
+
 /** Only the currently shown presentation may consume an owner's retained navigation result. */
 @Composable
-internal fun ObserveCreatedSession(viewModel: SessionListViewModel, onCreated: (String) -> Boolean) {
+internal fun ObserveCreatedSession(viewModel: SessionListViewModel, onCreated: (SessionCreationResult) -> Boolean) {
     val handle by rememberUpdatedState(onCreated)
     LaunchedEffect(viewModel) {
-        viewModel.createdSessions.map { it.firstOrNull() }.distinctUntilChanged().filterNotNull().collect { sessionId ->
-            if (handle(sessionId)) viewModel.acknowledgeSessionNavigation(sessionId)
+        viewModel.createdSessions.map { it.firstOrNull() }.filterNotNull().collect { result ->
+            if (handle(result)) viewModel.acknowledgeSessionNavigation(result)
         }
     }
 }
@@ -30,6 +34,7 @@ internal fun SessionListWorktrees(
     onConnect: () -> Unit,
     onDismiss: () -> Unit,
     active: Boolean = true,
+    creationRequest: () -> SessionCreationRequest? = { null },
 ) {
     val additionalFeatures by viewModel.additionalApiFeatures.collectAsState()
     val creation by viewModel.worktreeSessionCreation.collectAsState()
@@ -43,7 +48,7 @@ internal fun SessionListWorktrees(
         onCreate = worktrees::create,
         onRemove = worktrees::remove,
         onReset = worktrees::reset,
-        onNewSession = viewModel::createWorktreeSession,
+        onNewSession = { viewModel.createWorktreeSession(it, creationRequest()) },
         onMove = worktrees::move,
         onUpdateProject = { name, icon, color, start -> worktrees.updateProject(name, icon, color, start) },
         onInitializeGit = worktrees::initializeGit,

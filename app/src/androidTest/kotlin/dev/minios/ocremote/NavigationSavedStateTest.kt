@@ -125,4 +125,33 @@ class NavigationSavedStateTest {
             assertNull(shares.delivery)
         }
     }
+
+    @Test
+    fun shareCreationOnlyBindsTheDeliveryCapturedByTheAdmittedRequest() {
+        lateinit var shares: SharedDraftNavigation
+        val first = Uri.parse("content://fixture/first")
+        val latest = Uri.parse("content://fixture/latest")
+        val serverId = "profile"
+        val entryId = "sessions-entry"
+        compose.setContent { shares = SharedDraftNavigation.remember() }
+        compose.runOnIdle {
+            shares.receive(listOf(first), id = "previous-delivery")
+            shares.select(serverId, creationEntryId = entryId)
+            val earlierRequest = requireNotNull(shares.creationDeliveryId(serverId, entryId))
+
+            shares.receive(listOf(latest), id = "replacement-delivery")
+            shares.select(serverId, creationEntryId = entryId)
+            shares.sessionCreated(serverId, "old-request", entryId, earlierRequest)
+            shares.sessionCreated(serverId, "unshared-request", entryId)
+            assertNull(shares.forSession(serverId, "old-request"))
+            assertNull(shares.forSession(serverId, "unshared-request"))
+            assertNull(shares.delivery?.sessionId)
+            assertEquals("replacement-delivery", shares.creationDeliveryId(serverId, entryId))
+
+            shares.sessionCreated(serverId, "intended-request", entryId, "replacement-delivery")
+            val delivery = requireNotNull(shares.forSession(serverId, "intended-request"))
+            assertEquals("replacement-delivery", delivery.id)
+            assertEquals(listOf(latest), delivery.uris)
+        }
+    }
 }

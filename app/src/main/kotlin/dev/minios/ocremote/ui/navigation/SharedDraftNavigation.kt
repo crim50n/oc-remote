@@ -34,9 +34,14 @@ internal class SharedDraftNavigation private constructor(saved: Delivery? = null
         }
     }
 
-    fun sessionCreated(serverId: String, sessionId: String, entryId: String? = null) {
+    fun creationDeliveryId(serverId: String, entryId: String): String? =
+        delivery?.takeIf { it.serverId == serverId && it.sessionId == null && it.creationEntryId == entryId }?.id
+
+    fun sessionCreated(serverId: String, sessionId: String, entryId: String? = null, deliveryId: String? = null) {
         val current = delivery
-        if (current?.serverId == serverId && current.sessionId == null && current.creationEntryId == entryId) {
+        if (current?.serverId == serverId && current.sessionId == null && current.creationEntryId == entryId &&
+            (if (entryId == null) deliveryId == null else current.id == deliveryId)
+        ) {
             select(serverId, sessionId)
         }
     }

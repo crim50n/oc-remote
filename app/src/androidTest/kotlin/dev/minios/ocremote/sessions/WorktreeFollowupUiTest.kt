@@ -1,6 +1,9 @@
 package dev.minios.ocremote.sessions
 
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.EnterTransition
@@ -9,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
@@ -47,6 +51,7 @@ import dev.minios.ocremote.ui.navigation.Screen
 import dev.minios.ocremote.ui.navigation.ServerRouteArgument
 import dev.minios.ocremote.ui.navigation.SessionChatChrome
 import dev.minios.ocremote.ui.navigation.SharedDraftNavigation
+import dev.minios.ocremote.ui.navigation.openSharedSessionCreation
 import dev.minios.ocremote.ui.navigation.serverViewModelKey
 import dev.minios.ocremote.ui.navigation.sessionDestinations
 import dev.minios.ocremote.ui.screens.sessions.SessionListViewModel
@@ -60,16 +65,20 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineConfig
 import io.ktor.client.engine.callContext
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
 import io.ktor.util.InternalAPI
 import io.ktor.util.date.GMTDate
 import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -78,10 +87,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -204,6 +216,133 @@ class WorktreeFollowupUiTest {
             compose.onNodeWithText(session.title!!).assertIsDisplayed()
             compose.runOnIdle { assertEquals(sessionEntryId, nav.currentBackStackEntry?.id) }
         }
+
+    @Test fun restoredOwnerReopensExactProjectAndFormButNeverCopiesDraftToRecycledProjectId() =
+        withSessionNavigation(desktop = false, projects = listOf(first, second)) { nav, fixture ->
+            val page = hasAnyAncestor(hasTestTag("worktreePage"))
+            val heading = compose.onNodeWithTag("worktreeHeading")
+            val name = compose.onNodeWithTag("worktreeCreateName")
+            val branch = compose.onNode(hasSetTextAction() and hasText(text(R.string.worktree_branch)))
+            val create = hasText(text(R.string.worktree_create)) and hasClickAction() and isEnabled()
+            val savedName = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("second-checkout"))
+            val savedBranch = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("feature/second"))
+            val blank = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
+
+            fun chooseProject(project: Project) {
+                compose.onNode(hasText(project.displayName) and hasClickAction() and page).performClick()
+                compose.onNode(hasText(project.worktree) and hasClickAction() and hasAnyAncestor(isPopup())).performClick()
+                awaitOne(hasText(project.worktree) and page)
+                awaitOne(create)
+            }
+
+            compose.onNodeWithContentDescription(text(R.string.worktrees_title)).performClick()
+            awaitOne(create)
+            chooseProject(second)
+            action(R.string.worktree_create).performClick()
+            name.performTextReplacement("second-checkout")
+            action(R.string.schedule_advanced_show).performScrollTo().performClick()
+            branch.performScrollTo().performTextReplacement("feature/second")
+            name.assert(savedName)
+            branch.assert(savedBranch)
+
+            val entryId = compose.runOnIdle { requireNotNull(nav.currentBackStackEntry).id }
+            val initialModels = compose.runOnIdle { fixture.modelsCreated }
+            compose.runOnIdle { fixture.recreateOwner() }
+            awaitOne(hasTestTag("worktreeCreateName") and savedName)
+            heading.assertTextContains(text(R.string.worktree_create))
+            compose.onNode(hasText(second.worktree) and page).assertExists()
+            branch.assert(savedBranch)
+            compose.runOnIdle {
+                assertEquals(entryId, fixture.nav.currentBackStackEntry?.id)
+                assertEquals(initialModels + 1, fixture.modelsCreated)
+            }
+
+            // The saved ID and label are not enough to identify a repository.
+            val recycled = second.copy(worktree = "/repos/different-repository")
+            compose.runOnIdle { fixture.recreateOwner(listOf(first, recycled)) }
+            awaitOne(create)
+            heading.assertTextContains(text(R.string.worktrees_title))
+            name.assertDoesNotExist()
+            compose.onNode(hasText(first.worktree) and page).assertExists()
+            chooseProject(recycled)
+            action(R.string.worktree_create).performClick()
+            name.assert(blank)
+            action(R.string.schedule_advanced_show).performScrollTo().performClick()
+            branch.assert(blank)
+            compose.runOnIdle {
+                assertEquals(entryId, fixture.nav.currentBackStackEntry?.id)
+                assertEquals(initialModels + 2, fixture.modelsCreated)
+            }
+        }
+
+    @Test fun lateWorktreeSessionCannotClaimAnIncomingSharedNewSessionOnTheSameServer() =
+        withSessionNavigation(desktop = false, raceSessionCreates = true) { nav, fixture ->
+            val race = requireNotNull(fixture.createRace)
+            val oldOwner = compose.runOnIdle { requireNotNull(nav.currentBackStackEntry) }
+            val oldModel = compose.runOnIdle { requireNotNull(fixture.latestSessionListModel) }
+            val worktreePage = hasAnyAncestor(hasTestTag("worktreePage"))
+            val newSessions = hasText(text(R.string.sessions_new)) and hasClickAction() and worktreePage and isEnabled()
+            compose.onNodeWithContentDescription(text(R.string.worktrees_title)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(newSessions).fetchSemanticsNodes().size == 2 }
+            // The root row comes first; use the checked-out branch for the already admitted POST.
+            compose.onAllNodes(newSessions)[1].performScrollTo().performClick()
+            compose.waitUntil(10_000) { race.requestDirectories.isNotEmpty() }
+            assertEquals(listOf(checkout.directory), race.requestDirectories.toList())
+            val worktreeEntry = compose.runOnIdle { requireNotNull(nav.currentBackStackEntry) }
+
+            val attachment = Uri.parse("content://fixture/new-attachment")
+            val shareOwnerId = compose.runOnIdle {
+                fixture.shares.receive(listOf(attachment), id = "incoming-share")
+                nav.openSharedSessionCreation(fixture.server.id, fixture.shares)
+                val freshOwner = requireNotNull(nav.currentBackStackEntry)
+                assertEquals(Screen.SessionList.routePattern, freshOwner.destination.route)
+                assertNotEquals(oldOwner.id, freshOwner.id)
+                assertEquals(freshOwner.id, fixture.shares.delivery?.creationEntryId)
+                assertNull(fixture.shares.delivery?.sessionId)
+                freshOwner.id
+            }
+
+            awaitOne(hasText(session.title!!))
+            compose.onNodeWithContentDescription(text(R.string.sessions_new)).performClick()
+            compose.onNode(hasText(first.worktree) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(10_000) { race.requestDirectories.size == 2 }
+            assertEquals(listOf(checkout.directory, first.worktree), race.requestDirectories.toList())
+
+            race.releaseEarlier.complete(Unit)
+            compose.waitUntil(10_000) {
+                !oldModel.worktreeSessionCreation.value.inProgress &&
+                    fixture.events.sessions.value.any { it.id == race.earlier.id }
+            }
+            compose.runOnIdle {
+                assertEquals(shareOwnerId, nav.currentBackStackEntry?.id)
+                assertNull(fixture.shares.forSession(fixture.server.id, race.earlier.id))
+                assertEquals("incoming-share", fixture.shares.delivery?.id)
+                assertEquals(listOf(attachment), fixture.shares.delivery?.uris)
+                assertNull(fixture.shares.delivery?.sessionId)
+            }
+
+            race.releaseIntended.complete(Unit)
+            awaitOne(hasText(fixtureChat(race.intended.id)))
+            compose.runOnIdle {
+                val delivery = requireNotNull(fixture.shares.forSession(fixture.server.id, race.intended.id))
+                assertEquals("incoming-share", delivery.id)
+                assertEquals(listOf(attachment), delivery.uris)
+                assertNull(fixture.shares.forSession(fixture.server.id, race.earlier.id))
+                assertEquals(listOf(checkout.directory, first.worktree), race.requestDirectories.toList())
+                assertTrue(nav.popBackStack())
+                assertEquals(shareOwnerId, nav.currentBackStackEntry?.id)
+                assertTrue(nav.popBackStack())
+            }
+
+            compose.onNodeWithTag("worktreePage").assertIsDisplayed()
+            compose.waitUntil(10_000) { oldModel.createdSessions.value.isEmpty() }
+            compose.runOnIdle {
+                assertEquals(worktreeEntry.id, nav.currentBackStackEntry?.id)
+                assertNull(fixture.shares.forSession(fixture.server.id, race.earlier.id))
+            }
+        }
+
+    private fun fixtureChat(sessionId: String) = "Fixture chat $sessionId"
 
     @Test fun listFirstAndMoveDestinationStates() {
         val state = mutableStateOf(loaded)
@@ -444,75 +583,124 @@ class WorktreeFollowupUiTest {
 
     private fun withSessionNavigation(
         desktop: Boolean,
+        projects: List<Project> = listOf(first),
+        raceSessionCreates: Boolean = false,
         verify: (NavHostController, NavigationFixture) -> Unit,
     ) {
-        val fixture = NavigationFixture()
+        val fixture = NavigationFixture(projects, raceSessionCreates)
         val render = mutableStateOf(true)
-        lateinit var nav: NavHostController
         try {
             compose.setContent {
-                if (render.value) {
-                    nav = rememberNavController()
-                    val shares = SharedDraftNavigation.remember()
-                    MaterialTheme {
-                        CompositionLocalProvider(
-                            LocalSettingsDesktopLayout provides desktop,
-                            LocalViewModelStoreOwner provides fixture,
-                        ) {
-                            NavHost(
-                                nav,
-                                startDestination = "worktree-fixture-home",
-                                enterTransition = { EnterTransition.None },
-                                exitTransition = { ExitTransition.None },
-                            ) {
-                                composable("worktree-fixture-home") { Text("Fixture home") }
-                                sessionDestinations(
-                                    nav = nav,
-                                    savedServers = fixture.savedServers,
-                                    recovery = fixture.recovery,
-                                    isConnected = { it == fixture.server.id },
-                                    isConnecting = { false },
-                                    connect = { _, _ -> error("Fixture is already connected") },
-                                    shares = shares,
-                                    settings = fixture.settings,
-                                    sessions = { fixture.events.sessions.value },
-                                    isForeground = { true },
-                                    currentEntryId = { nav.currentBackStackEntry?.id },
-                                    ownerTabKey = { null },
-                                    voiceCallRuntime = null,
-                                    voiceAssistantConfigured = null,
-                                    openVoice = { error("No voice in the worktree fixture") },
-                                    chrome = SessionChatChrome(
-                                        desktopTabs = false,
-                                        tabsOverlayVisible = { false },
-                                        openTabCount = { 0 },
-                                        requestedTabAction = { null },
-                                        onTabActionHandled = {},
-                                        onTerminalFocusChange = {},
-                                        onOpenTabs = {},
-                                        onAddServer = {},
-                                    ),
-                                    onWebOpeningFailed = { error("No web navigation in the worktree fixture") },
-                                    sessionListViewModel = { fixture.model() },
-                                )
-                            }
-                        }
-                    }
-                }
+                if (render.value) fixture.Host(desktop)
             }
-            compose.runOnIdle { nav.navigate(Screen.SessionList.createRoute(fixture.server.id)) }
+            compose.runOnIdle { fixture.nav.navigate(Screen.SessionList.createRoute(fixture.server.id)) }
             awaitOne(hasText(session.title!!))
-            verify(nav, fixture)
-            fixture.assertReadOnly()
+            verify(fixture.nav, fixture)
+            fixture.assertExpectedRequests()
         } finally {
             compose.runOnIdle { render.value = false }
             compose.runOnIdle { fixture.close() }
         }
     }
 
-    /** Shares the production destinations' saved-server binding; no sockets or mutations. */
-    private inner class NavigationFixture : ViewModelStoreOwner {
+    private class NavigationOwner(val restoredState: Bundle? = null) : ViewModelStoreOwner {
         override val viewModelStore = ViewModelStore()
+    }
+
+    /** Shares the production destinations' saved-server binding; no sockets. */
+    private inner class NavigationFixture(initialProjects: List<Project>, raceSessionCreates: Boolean) {
+        private val owner = mutableStateOf(NavigationOwner())
+        lateinit var nav: NavHostController
+            private set
+        lateinit var shares: SharedDraftNavigation
+            private set
+        var modelsCreated = 0
+            private set
+        var latestSessionListModel: SessionListViewModel? = null
+            private set
+        @Volatile private var projects = initialProjects
+        val createRace = if (raceSessionCreates) SessionCreateRace() else null
+
+        @Composable
+        fun Host(desktop: Boolean) {
+            val generation = owner.value
+            key(generation) {
+                val controller = rememberNavController()
+                nav = controller
+                if (runCatching { controller.graph }.isFailure) generation.restoredState?.let(controller::restoreState)
+                val shareState = SharedDraftNavigation.remember()
+                shares = shareState
+                MaterialTheme {
+                    CompositionLocalProvider(
+                        LocalSettingsDesktopLayout provides desktop,
+                        LocalViewModelStoreOwner provides generation,
+                    ) {
+                        NavHost(
+                            controller,
+                            startDestination = "worktree-fixture-home",
+                            enterTransition = { EnterTransition.None },
+                            exitTransition = { ExitTransition.None },
+                        ) {
+                            composable("worktree-fixture-home") { Text("Fixture home") }
+                            sessionDestinations(
+                                nav = controller,
+                                savedServers = savedServers,
+                                recovery = recovery,
+                                isConnected = { it == server.id },
+                                isConnecting = { false },
+                                connect = { _, _ -> error("Fixture is already connected") },
+                                shares = shareState,
+                                settings = settings,
+                                sessions = { events.sessions.value },
+                                isForeground = { true },
+                                currentEntryId = { controller.currentBackStackEntry?.id },
+                                ownerTabKey = { null },
+                                voiceCallRuntime = null,
+                                voiceAssistantConfigured = null,
+                                openVoice = { error("No voice in the worktree fixture") },
+                                chrome = SessionChatChrome(
+                                    desktopTabs = false,
+                                    tabsOverlayVisible = { false },
+                                    openTabCount = { 0 },
+                                    requestedTabAction = { null },
+                                    onTabActionHandled = {},
+                                    onTerminalFocusChange = {},
+                                    onOpenTabs = {},
+                                    onAddServer = {},
+                                ),
+                                onWebOpeningFailed = { error("No web navigation in the worktree fixture") },
+                                sessionListViewModel = { model() },
+                            )
+                            if (createRace != null) {
+                                // The production callbacks still navigate using the real Chat route.
+                                // Don't mount the unrelated Chat/Hilt stack or consume the tested share.
+                                composable(Screen.Chat.routePattern, Screen.Chat.arguments) { entry ->
+                                    val sessionId = requireNotNull(entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key))
+                                    Text(fixtureChat(sessionId))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // A fresh controller/store with only parcelled nav and SavedStateHandle data retained.
+        fun recreateOwner(newProjects: List<Project> = projects) {
+            val snapshot = requireNotNull(nav.saveState())
+            val parcel = Parcel.obtain()
+            val restored = try {
+                parcel.writeBundle(snapshot)
+                parcel.setDataPosition(0)
+                requireNotNull(parcel.readBundle(javaClass.classLoader))
+            } finally {
+                parcel.recycle()
+            }
+            owner.value.viewModelStore.clear()
+            projects = newProjects
+            owner.value = NavigationOwner(restored)
+        }
+
         private val context = instrumentation.targetContext
         private val json = NetworkModule.provideJson()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -521,6 +709,7 @@ class WorktreeFollowupUiTest {
             id = "worktree-${UUID.randomUUID()}",
             url = "https://${UUID.randomUUID()}.invalid",
             name = "Worktree fixture server",
+            localConnectionRevision = UUID.randomUUID().toString(),
         )
         val savedServers = MutableStateFlow<SavedServerRegistry>(SavedServerRegistry.Available(listOf(server)))
         val events = ServerEventStore(scope)
@@ -540,22 +729,15 @@ class WorktreeFollowupUiTest {
                 transform(data.value).also { data.value = it }
         }, json, context)
 
-        private val projectPayload = JsonArray(listOf(buildJsonObject {
-            put("id", first.id)
-            put("canonical", first.worktree)
-            put("name", first.name)
-            put("vcs", "git")
-        })).toString()
+        private fun projectPayload() = JsonArray(projects.map { project ->
+            buildJsonObject {
+                put("id", project.id)
+                put("canonical", project.worktree)
+                put("name", project.name)
+                put("vcs", "git")
+            }
+        }).toString()
         private val sessionPayload = """{"data":[${json.encodeToJsonElement(session)}]}"""
-        private val worktreePayload = """[${json.encodeToJsonElement(checkout)}]"""
-        private val readResponses = mapOf(
-            "/api/info" to """{"version":"2.2.5"}""",
-            "/api/location" to """{"home":"/repos","directory":"${first.worktree}"}""",
-            "/api/project" to projectPayload,
-            "/api/session" to sessionPayload,
-            "/api/session/active" to """{"data":{}}""",
-            "/api/worktree" to worktreePayload,
-        )
         private val engine = object : HttpClientEngineBase("worktree-navigation-fixture") {
             override val config = HttpClientEngineConfig()
             override val dispatcher = Dispatchers.IO
@@ -564,36 +746,84 @@ class WorktreeFollowupUiTest {
             override suspend fun execute(data: HttpRequestData): HttpResponseData {
                 val path = data.url.encodedPath
                 requests += data.method to path
-                check(data.method == HttpMethod.Get) { "No mutation expected: ${data.method.value} $path" }
-                val body = checkNotNull(readResponses[path]) { "Unexpected fixture request: $path" }
+                val body = if (data.method == HttpMethod.Post && path == "/api/session" && createRace != null) {
+                    createdSessionPayload(data, createRace)
+                } else {
+                    check(data.method == HttpMethod.Get) { "Unexpected mutation: ${data.method.value} $path" }
+                    when (path) {
+                        "/api/info" -> """{"version":"2.2.5"}"""
+                        "/api/location" -> """{"home":"/repos","directory":"${first.worktree}"}"""
+                        "/api/project" -> projectPayload()
+                        "/api/session" -> sessionPayload
+                        "/api/session/active" -> """{"data":{}}"""
+                        "/api/worktree" -> if (data.url.parameters["projectID"] == first.id) {
+                            """[${json.encodeToJsonElement(checkout)}]"""
+                        } else {
+                            "[]"
+                        }
+                        else -> error("Unexpected fixture request: $path")
+                    }
+                }
                 return HttpResponseData(
                     HttpStatusCode.OK, GMTDate(), headersOf(HttpHeaders.ContentType, "application/json"),
                     HttpProtocolVersion.HTTP_1_1, ByteReadChannel(body), callContext(),
                 )
             }
         }
-        private val client = HttpClient(engine)
+        private val client = HttpClient(engine) { install(ContentNegotiation) { json(json) } }
         private val api = OpenCodeApi(client, json, settings, MessageImageCache(context))
+
+        private suspend fun createdSessionPayload(request: HttpRequestData, race: SessionCreateRace): String {
+            val body = String((request.body as OutgoingContent.ByteArrayContent).bytes(), Charsets.UTF_8)
+            val directory = requireNotNull(json.parseToJsonElement(body).jsonObject["location"]
+                ?.jsonObject?.get("directory")?.jsonPrimitive?.content)
+            race.requestDirectories += directory
+            val result = when (directory) {
+                checkout.directory -> {
+                    race.releaseEarlier.await()
+                    race.earlier
+                }
+                first.worktree -> {
+                    race.releaseIntended.await()
+                    race.intended
+                }
+                else -> error("Unexpected session directory: $directory")
+            }
+            return """{"data":${json.encodeToJsonElement(result)}}"""
+        }
 
         // Use exactly the destination-provided owner/key, replacing only Hilt construction.
         @Composable
         fun model(): SessionListViewModel = viewModel<SessionListViewModel>(key = serverViewModelKey<SessionListViewModel>()) {
+            modelsCreated++
             SessionListViewModel(createSavedStateHandle(), events, api, settings, connection, context, json, server)
+                .also { latestSessionListModel = it }
         }
 
-        fun assertReadOnly() {
+        fun assertExpectedRequests() {
             assertTrue("Expected the real worktree API to load: $requests", (HttpMethod.Get to "/api/worktree") in requests)
             assertTrue("Unexpected fixture requests: $requests", requests.all { (method, path) ->
-                method == HttpMethod.Get && path in readResponses
+                if (method == HttpMethod.Post) createRace != null && path == "/api/session"
+                else method == HttpMethod.Get && path in setOf(
+                    "/api/info", "/api/location", "/api/project", "/api/session", "/api/session/active", "/api/worktree",
+                )
             })
         }
 
         fun close() {
-            viewModelStore.clear()
+            owner.value.viewModelStore.clear()
             scope.cancel()
             client.close()
             engine.close()
         }
+    }
+
+    private inner class SessionCreateRace {
+        val earlier = session.copy(id = "earlier-worktree-session", directory = checkout.directory)
+        val intended = session.copy(id = "intended-shared-session")
+        val requestDirectories = CopyOnWriteArrayList<String>()
+        val releaseEarlier = CompletableDeferred<Unit>()
+        val releaseIntended = CompletableDeferred<Unit>()
     }
 
     private fun imeVisible(): Boolean = ParcelFileDescriptor.AutoCloseInputStream(

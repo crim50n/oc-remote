@@ -218,11 +218,19 @@ internal data class WorktreeVisit(
 internal class WorktreeEditorState(
     initialDrafts: WorktreeDraftBook = WorktreeDraftBook(),
     private val saveDrafts: (WorktreeDraftBook) -> Unit = {},
+    private val onVisitChanged: () -> Unit = {},
 ) {
     var drafts by mutableStateOf(initialDrafts)
         private set
 
-    var visit by mutableStateOf<WorktreeVisit?>(null)
+    private var currentVisit by mutableStateOf<WorktreeVisit?>(null)
+    var visit: WorktreeVisit?
+        get() = currentVisit
+        set(value) {
+            if (currentVisit == value) return
+            currentVisit = value
+            onVisitChanged()
+        }
     private var lastObserved: WorktreeUiState? = null
 
     fun visitFor(state: WorktreeUiState): WorktreeVisit =

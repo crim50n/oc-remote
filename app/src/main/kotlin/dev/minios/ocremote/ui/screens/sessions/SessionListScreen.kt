@@ -161,17 +161,18 @@ private fun ServerRefreshEdge(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SessionListScreen(
+internal fun SessionListScreen(
     onNavigateToChat: (sessionId: String, openTerminal: Boolean) -> Unit,
     onNavigateBack: () -> Unit,
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
     viewModel: SessionListViewModel = serverViewModel(SessionListViewModel.Factory::create),
-    onSessionCreated: (String) -> Unit = { onNavigateToChat(it, false) },
+    onSessionCreated: (SessionCreationResult) -> Unit = { onNavigateToChat(it.sessionId, false) },
     active: Boolean = true,
     worktreePageOwnsPresentation: Boolean = false,
     isCurrentEntry: () -> Boolean = { true },
+    creationRequest: () -> SessionCreationRequest? = { null },
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val groupByProject by viewModel.groupSessionsByProject.collectAsState()
@@ -179,9 +180,9 @@ fun SessionListScreen(
     val isAmoled = isAmoledTheme()
     val newSessionEnabled = canCreateSession(isServerConnected, uiState.showingArchived, uiState.isSelectionMode)
     if (active) {
-        ObserveCreatedSession(viewModel) { sessionId ->
+        ObserveCreatedSession(viewModel) { result ->
             if (!isCurrentEntry()) false else {
-                onSessionCreated(sessionId)
+                onSessionCreated(result)
                 true
             }
         }
@@ -194,7 +195,11 @@ fun SessionListScreen(
     val importState by viewModel.sessionImport.state.collectAsState()
     val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
     val legacyWorkspaceState by viewModel.legacyWorkspaces.state.collectAsState()
-    if (legacyWorkspaceState.visible) LegacyWorkspaceDialog(legacyWorkspaceState, isServerConnected, viewModel.legacyWorkspaces, viewModel::createWorkspaceSession)
+    if (legacyWorkspaceState.visible) {
+        LegacyWorkspaceDialog(legacyWorkspaceState, isServerConnected, viewModel.legacyWorkspaces) { workspace ->
+            viewModel.createWorkspaceSession(workspace, creationRequest())
+        }
+    }
     if (importState.visible) SessionImportDialog(importState, isServerConnected, viewModel.sessionImport)
     var serverActions by remember { mutableStateOf(false) }
     fun changeArchive(session: dev.minios.ocremote.domain.model.Session) {
@@ -563,7 +568,7 @@ fun SessionListScreen(
                                             collapsedProjects + group.projectId
                                         }
                                     },
-                                    onNewSession = { viewModel.createNewSession(group.directory) },
+                                     onNewSession = { viewModel.createNewSession(group.directory, creationRequest()) },
                                      newSessionEnabled = newSessionEnabled,
                                 )
                             }
@@ -626,7 +631,7 @@ fun SessionListScreen(
             limit = recentDirectoryCount,
             onSelectDirectory = { directory ->
                 showQuickNewSession = false
-                viewModel.createNewSession(directory = directory)
+                 viewModel.createNewSession(directory, creationRequest())
             },
             onBrowse = {
                 showQuickNewSession = false
@@ -643,7 +648,7 @@ fun SessionListScreen(
             projects = uiState.projects,
             onSelect = { directory ->
                 showOpenProject = false
-                viewModel.createNewSession(directory = directory)
+                 viewModel.createNewSession(directory, creationRequest())
             },
             onDismiss = { showOpenProject = false }
         )
@@ -686,7 +691,8 @@ fun SessionListScreen(
     ) {
         SessionListWorktrees(
             viewModel, worktreeState, isServerConnected, isServerConnecting,
-            asPage = false, onConnect = onConnectServer, onDismiss = viewModel.worktrees::close,
+            asPage = false, onConnect = onConnectServer, onDismiss = viewModel::closeWorktrees,
+            creationRequest = creationRequest,
         )
     }
 

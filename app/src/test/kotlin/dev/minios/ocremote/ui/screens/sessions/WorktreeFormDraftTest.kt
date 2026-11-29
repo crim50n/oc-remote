@@ -219,4 +219,25 @@ class WorktreeFormDraftTest {
         assertEquals("existing", book.active?.name)
         assertEquals("migrated", book.alternatives.single().name)
     }
+
+    @Test fun savedVisitOnlyRebindsAnExactProfileAndFreshUnambiguousRepository() {
+        val repository = project(id = "last-project", canonical = "/saved/checkout")
+        val form = WorktreeVisit(7, 5, step = WorktreePage.CREATE, advancedCreate = true)
+        val saved = WorktreeVisitSnapshot(repository.worktreeDraftScope(), includeArchived = true, form = form)
+            .savedValues("profile", "revision")
+        assertNull(WorktreeVisitSnapshot.restore(saved, "other-profile", "revision"))
+        assertNull(WorktreeVisitSnapshot.restore(saved, "profile", "other-revision"))
+        val restored = requireNotNull(WorktreeVisitSnapshot.restore(saved, "profile", "revision"))
+        assertTrue(restored.includeArchived)
+
+        val live = state(repository).copy(
+            v2 = true, catalogLoaded = true, entriesLoaded = true, openRevision = 1, projectSelectionRevision = 0,
+        )
+        assertEquals(form.copy(openRevision = 1, projectSelectionRevision = 0), restored.validatedForm(live))
+        val fallback = WorktreeVisit(openRevision = 1, projectSelectionRevision = 0)
+        assertEquals(fallback, restored.validatedForm(live.copy(entriesLoaded = false)))
+        val recycled = repository.copy(worktree = "/different/checkout")
+        assertEquals(fallback, restored.validatedForm(live.copy(projects = listOf(recycled))))
+        assertEquals(fallback, restored.validatedForm(live.copy(projects = listOf(repository, recycled))))
+    }
 }

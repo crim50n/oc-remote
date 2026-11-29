@@ -90,10 +90,18 @@ class WorktreeManager(private val scope: CoroutineScope, private val api: OpenCo
     private var loadJob: Job? = null
     private var loadGeneration = 0
     private var canonicalEditProject: String? = null
+    private var restoredProject: WorktreeDraftScope? = null
     private val outstandingMoves = mutableMapOf<String, WorktreeUiState>()
 
     fun beginProjectEdit() {
         canonicalEditProject = _state.value.projectId.takeIf { canEditCanonical() }
+    }
+
+    /** Restore visibility without authorizing a target until its project catalog is read. */
+    internal fun restoreManagementVisit(project: WorktreeDraftScope?, includeArchived: Boolean) {
+        if (_state.value.openRevision != 0) return
+        restoredProject = project
+        _state.value = WorktreeUiState(visible = true, includeArchived = includeArchived, openRevision = 1)
     }
 
     fun open(session: Session? = null) {
@@ -126,6 +134,7 @@ class WorktreeManager(private val scope: CoroutineScope, private val api: OpenCo
             outstandingMoves.remove(session.id)
         }
         loadJob?.cancel()
+        restoredProject = null
         _state.value = WorktreeUiState(visible = true, movingSession = session, openRevision = previous.openRevision + 1)
         refresh()
     }
@@ -170,6 +179,7 @@ class WorktreeManager(private val scope: CoroutineScope, private val api: OpenCo
     fun refresh(discover: Boolean = false) {
         if (_state.value.working || !connected()) return
         val snapshot = _state.value
+        val preferredProject = restoredProject
         loadJob?.cancel()
         val generation = ++loadGeneration
         val verifyDirectory = snapshot.moveVerificationDirectory
@@ -192,12 +202,17 @@ class WorktreeManager(private val scope: CoroutineScope, private val api: OpenCo
                     val v2 = api.serverProtocol(connection) == ServerProtocol.V2
                     val canMove = api.supportsSessionMove(connection)
                     val session = snapshot.movingSession
-                    val projects = api.listProjects(connection, archived = v2 && session != null).let { all ->
+                    val projects = api.listProjects(connection, archived = v2 && (session != null || snapshot.includeArchived)).let { all ->
                         if (session?.projectId?.isNotBlank() == true) all.filter { it.id == session.projectId } else all
                     }
-                    val selected = projects.firstOrNull { it.id == session?.projectId } ?: projects.firstOrNull()
                     if (generation != loadGeneration) return@launch
-                    _state.update { it.copy(v2 = v2, canMove = canMove, projects = projects, projectId = selected?.id,
+                    val catalog = if (preferredProject != null && projects.count { it.id == preferredProject.projectId } > 1) {
+                        projects.filterNot { it.id == preferredProject.projectId }
+                    } else projects
+                    val selected = preferredProject?.resolve(catalog)
+                        ?: catalog.firstOrNull { it.id == session?.projectId } ?: catalog.firstOrNull()
+                    restoredProject = null
+                    _state.update { it.copy(v2 = v2, canMove = canMove, projects = catalog, projectId = selected?.id,
                         catalogLoaded = true, operationDirectory = selected?.worktree?.ifBlank { selected.path }) }
                     val entries = selected?.let { api.listWorktrees(connection, it) }.orEmpty()
                     if (generation == loadGeneration) _state.update { it.copy(worktrees = entries, entriesLoaded = true) }
@@ -216,11 +231,12 @@ class WorktreeManager(private val scope: CoroutineScope, private val api: OpenCo
                 if (generation != loadGeneration) return@launch
                 // Keep the acknowledged init's directory until its new identity is readable.
                 check(project != null || initializedId == null) { "Initialized OpenCode project is unavailable" }
-                val selectionChanged = initializedId == null && project?.id != snapshot.projectId
                 val rootChanged = snapshot.project?.let { previous ->
                     project == null || !sameWorktreeDirectory(previous.worktree.ifBlank { previous.path },
                         project.worktree.ifBlank { project.path })
                 } ?: (project != null)
+                val projectIdChanged = initializedId == null && project?.id != snapshot.projectId
+                val selectionChanged = projectIdChanged || initializedId == null && rootChanged
                 val clearEntries = selectionChanged || rootChanged || project?.id != snapshot.projectId
                 _state.update { it.copy(projects = projects, projectId = project?.id,
                     worktrees = if (clearEntries) emptyList() else it.worktrees,
@@ -243,7 +259,7 @@ class WorktreeManager(private val scope: CoroutineScope, private val api: OpenCo
                     },
                     operationDirectory = if (initializedId != null) snapshot.operationDirectory
                         else project?.worktree?.ifBlank { project.path }) }
-                if (!selectionChanged && project != null && snapshot.project != null) onProjectUpdated(snapshot.project!!, project)
+                if (!projectIdChanged && project != null && snapshot.project != null) onProjectUpdated(snapshot.project!!, project)
                 if (discover && project != null) {
                     api.refreshWorktrees(connection, project)
                     failedPhase = WorktreeRead.REFRESH
