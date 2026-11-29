@@ -211,8 +211,8 @@ class WorkspaceFolderLinkNavigationTest {
         }
     }
 
-    @Test fun v1SystemBackNavigatesUntilRootAndToolbarBackExits() = browserBack(false)
-    @Test fun v2SystemBackNavigatesUntilRootAndToolbarBackExits() = browserBack(true)
+    @Test fun v1ToolbarAndSystemBackNavigateUntilRoot() = browserBack(false)
+    @Test fun v2ToolbarAndSystemBackNavigateUntilRoot() = browserBack(true)
 
     private fun browserBack(v2: Boolean) {
         val fixture = Fixture(v2, nestedFixtures = true)
@@ -248,13 +248,16 @@ class WorkspaceFolderLinkNavigationTest {
             compose.onNodeWithText("docs.v2").performClick()
             compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.currentPath == "docs.v2" }
             compose.onNodeWithContentDescription(back).performClick()
+            compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.currentPath.isEmpty() }
             compose.runOnIdle {
-                assertEquals("Toolbar Back must leave Files even inside a folder", 1, exits)
-                assertEquals("docs.v2", model.uiState.value.currentPath)
-                assertNull(model.uiState.value.preview)
+                assertEquals("Toolbar Back inside a folder stays in Files", 0, exits)
             }
+            compose.onNodeWithContentDescription(back).performClick()
+            compose.runOnIdle { assertEquals("Toolbar Back at the root leaves Files", 1, exits) }
 
             // The callback is observed without removing this fixture's Files page.
+            compose.onNodeWithText("docs.v2").performClick()
+            compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.currentPath == "docs.v2" }
             compose.onNodeWithText("deeper").performClick()
             compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.currentPath == "docs.v2/deeper" }
             compose.runOnIdle { backDispatcher.onBackPressed() }
@@ -276,9 +279,9 @@ class WorkspaceFolderLinkNavigationTest {
             compose.onNodeWithText("External fixture guide", substring = true).assertIsDisplayed()
             assertNoViewerPath(FolderLinkHttpEndpoint.EXTERNAL, "${FolderLinkHttpEndpoint.EXTERNAL}/guide.md")
             copyAndAssertServerPath(fixture, "${FolderLinkHttpEndpoint.EXTERNAL}/guide.md")
-            compose.runOnIdle { backDispatcher.onBackPressed() }
+            compose.onNodeWithContentDescription(back).performClick()
             compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "README.md" && !model.uiState.value.isLoading }
-            compose.runOnIdle { assertEquals("System Back should restore a previous preview", 2, exits) }
+            compose.runOnIdle { assertEquals("Toolbar Back should restore a previous preview", 2, exits) }
             compose.onNodeWithText("Open external guide").performClick()
             compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "guide.md" && !model.uiState.value.isLoading }
             browseViewerParent(fixture.context)

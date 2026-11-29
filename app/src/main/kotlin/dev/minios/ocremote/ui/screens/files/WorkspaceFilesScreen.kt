@@ -194,7 +194,7 @@ fun WorkspaceFilesScreen(
         viewModel.dismissSearch()
     }
 
-    BackHandler {
+    val navigateBack: () -> Unit = {
         when {
             editorState.editor != null -> viewModel.closeEditor()
             showingSearch -> closeSearch()
@@ -202,6 +202,7 @@ fun WorkspaceFilesScreen(
             else -> onNavigateBack()
         }
     }
+    BackHandler(onBack = navigateBack)
     val fileLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(viewModel, fileLifecycle) {
         fun updateVisibility() = viewModel.setVisible(fileLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
@@ -269,7 +270,7 @@ fun WorkspaceFilesScreen(
                     wordWrap = wordWrap,
                     onWordWrap = if (isTextPreview || diff != null) ({ viewModel.setWordWrap(!wordWrap) }) else null,
                     onMode = { requestedMode = it },
-                    onBack = onNavigateBack,
+                    onBack = navigateBack,
                     onFolder = if (isServerConnected) ({ searchVisible = false; viewModel.browseParent() }) else null,
                     onEdit = editPreview,
                     onOpenExternally = openPreview,
@@ -337,7 +338,7 @@ fun WorkspaceFilesScreen(
                     gridView = gridView,
                     connected = isServerConnected,
                     canBrowseParent = viewModel.canBrowseDirectoryParent(),
-                    onBack = onNavigateBack,
+                    onBack = navigateBack,
                     onParent = { searchVisible = false; viewModel.browseParent() },
                     onBreadcrumb = { if (viewModel.browseBreadcrumb(it)) searchVisible = false },
                     onSearch = {
