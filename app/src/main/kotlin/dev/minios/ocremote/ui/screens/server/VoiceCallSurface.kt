@@ -11,6 +11,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -56,6 +58,7 @@ internal fun VoiceCallSurface(
     confirmationPending: Boolean = false,
     modifier: Modifier = Modifier,
     onStartWithText: () -> Unit = {},
+    onCompactOrbPlaced: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     key(setup.launch, state.callGeneration) {
         val placement = orbPlacement ?: rememberSaveable(saver = VoiceOrbPlacement.Saver) { VoiceOrbPlacement() }
@@ -111,6 +114,7 @@ internal fun VoiceCallSurface(
                     VoiceCallSettings(state, showBackendAnswers, onShowBackendAnswers, onSetup)
                 },
                 shortViewport = shortViewport,
+                onCompactOrbPlaced = onCompactOrbPlaced,
                 scrollWindowActions = maxHeight < minHeightForFooter,
                 composer = {
                     if (textMode && canComposeBeforeCall) {
@@ -164,6 +168,7 @@ internal fun VoiceCompactCallPanel(
     headerActions: @Composable RowScope.() -> Unit = {},
     shortViewport: Boolean = false,
     scrollWindowActions: Boolean = false,
+    onCompactOrbPlaced: ((LayoutCoordinates) -> Unit)? = null,
     composer: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -216,7 +221,8 @@ internal fun VoiceCompactCallPanel(
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("voiceCallControls"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.size(56.dp).clip(CircleShape).testTag("voiceCompactOrb")) {
+                Box(Modifier.size(56.dp).clip(CircleShape).testTag("voiceCompactOrb")
+                    .then(if (onCompactOrbPlaced == null) Modifier else Modifier.onGloballyPositioned(onCompactOrbPlaced))) {
                     VoiceCallOrb(state.phase, state.muted, Modifier.fillMaxSize().testTag("voiceCallOrb"),
                         audioLevels, state.assistantWorking || state.textSending,
                         confirming = confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),

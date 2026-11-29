@@ -179,8 +179,7 @@ class VoiceModalNavigationUiTest {
             compose.onNodeWithTag("voiceCompactOpenConversation").assertIsEnabled()
             compose.onNodeWithTag("voiceCompactClose").assertIsDisplayed()
             compose.onNodeWithTag("voiceCompactCollapse").performClick()
-            compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
-            compose.onNodeWithTag("voiceInAppOverlay").assertIsDisplayed()
+            assertMinimized()
             val retainedId = call.registry.idlePresentation.value?.id
             assertNotNull(retainedId)
             call.assertNeverStarted()
@@ -292,7 +291,7 @@ class VoiceModalNavigationUiTest {
             hideKeyboard()
             screenshot("session-expanded.png")
             compose.onNodeWithTag("voiceCompactCollapse").performClick()
-            compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
+            assertMinimized()
             call.assertRetained()
             compose.onNodeWithTag("openSettings").performClick()
             assertSettingsPage(showTopBar = true)
@@ -308,7 +307,7 @@ class VoiceModalNavigationUiTest {
             // Dialog has its own dispatcher. The Activity's dispatcher would bypass the
             // focused dialog and can finish this one-destination test Activity instead.
             Espresso.pressBack()
-            compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
+            assertMinimized()
             compose.onNodeWithTag("session").assertIsDisplayed()
             compose.runOnUiThread { assertFalse(compose.activity.isFinishing) }
             call.assertRetained()
@@ -466,6 +465,7 @@ class VoiceModalNavigationUiTest {
                 compose.onNodeWithTag("openVoice").performClick()
                 awaitIdleSettings(call, requireStartReady = true)
                 compose.onNodeWithTag("voiceCompactCollapse").performClick()
+                assertMinimized()
             }
             compose.onNodeWithTag("voiceInAppOverlay").assertIsDisplayed()
             val position = dragOrbToUpperLeft()
@@ -525,6 +525,7 @@ class VoiceModalNavigationUiTest {
             // A later toolbar request attaches to a new modal but must not replay the orb.
             compose.mainClock.autoAdvance = true
             compose.onNodeWithTag("voiceCompactCollapse").performClick()
+            assertMinimized()
             compose.mainClock.autoAdvance = false
             compose.onNodeWithTag("openVoice").performClick()
             repeat(8) {
@@ -553,7 +554,101 @@ class VoiceModalNavigationUiTest {
             }
             assertModalOver("home")
             assertNavigationBar(dark = false)
+            compose.onNodeWithTag("voiceCompactCollapse").performTouchInput { click() }
+            repeat(4) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+            assertMinimized()
             call.assertRetained()
+        } finally {
+            compose.mainClock.autoAdvance = true
+            close(call)
+        }
+    }
+
+    @Test fun systemBackShrinksIntoTheDraggedOrbWithoutDroppingTheRetainedCall() =
+        assertOrbReturn(startCall = true)
+
+    @Test fun chevronShrinksSourceLessIdlePanelIntoItsNewOrbAndKeepsUnsentDraft() =
+        assertOrbReturn(startCall = false)
+
+    @Test fun chevronWhileNativeKeyboardIsVisibleMinimizesWithoutLosingTheIdleDraft() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = false) }
+        try {
+            host(call, "home")
+            compose.onNodeWithTag("openVoice").performClick()
+            awaitIdleSettings(call, requireStartReady = true)
+            assertModalOver("home")
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            val draft = "Draft with the keyboard showing"
+            showKeyboardAndEnterDraft(draft)
+            val owner = requireNotNull(compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().root).semanticsOwner
+            val hide = onMainWithin("locate the minimize chevron with the native IME visible") {
+                val layout = nativeLayout(owner)
+                assertTrue(layout.imeVisible && layout.imeBottom > 0)
+                layout.nodes.getValue("voiceCompactCollapse").also {
+                    assertTrue("Chevron must be touchable above the keyboard: $layout",
+                        it.width() > 0 && it.height() > 0 && it.bottom <= layout.viewport.bottom + 1f)
+                }
+            }
+            nativeTap(hide.centerX(), hide.centerY(), "tap the minimize chevron with IME showing")
+            assertMinimized()
+            compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
+            awaitIdleSettings(call, requireStartReady = true)
+            assertModalOver("home")
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            compose.onNodeWithTag("voiceTextInput").assertTextContains(draft)
+            call.assertNeverStarted()
+        } finally { close(call) }
+    }
+
+    private fun assertOrbReturn(startCall: Boolean) {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = startCall) }
+        try {
+            host(call, "home", markEntrance = true, markPanel = true)
+            val dragged = if (startCall) dragOrbToUpperLeft() else null
+            if (startCall) compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
+            else compose.onNodeWithTag("openVoice").performClick()
+            if (!startCall) awaitIdleSettings(call, requireStartReady = true)
+            assertModalOver("home")
+            val draft = "Keep the text while minimizing"
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            compose.runOnIdle { call.controller.textDraft(draft) }
+            compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertTextContains(draft)
+            val original = requireNotNull(motionPaint().returnShell)
+
+            compose.mainClock.autoAdvance = false
+            if (startCall) injectBack("minimize with system Back")
+            else compose.onNodeWithTag("voiceCompactCollapse").performTouchInput { click() }
+            val frames = List(30) { index ->
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                if (startCall && index == 6 && onMainWithin("check shrinking modal") { dialogView != null }) {
+                    injectBack("ignore a second Back while the modal is shrinking")
+                }
+                motionPaint().also { frame ->
+                    assertNotNull("Neither the shrinking panel nor the destination orb painted in frame $index",
+                        frame.returnShell)
+                    if (frame.orb != null && onMainWithin("check visual handoff") { dialogView != null }) {
+                        compose.onNodeWithTag("voiceInAppOverlay").assertDoesNotExist()
+                        compose.onNodeWithTag("voiceCompactCollapse").assertDoesNotExist()
+                    }
+                }
+            }
+            compose.mainClock.autoAdvance = true
+            assertMinimized()
+            val landed = requireNotNull(motionPaint().orb)
+            assertTrue("The interval must contain intermediate painted sizes between card and orb",
+                frames.count { frame ->
+                    frame.returnShell!!.width() in (landed.width() + 5)..(original.width() - 5)
+                } >= 2)
+            if (dragged != null) {
+                assertEquals(dragged.center.x, landed.exactCenterX(), 4f)
+                assertEquals(dragged.center.y, landed.exactCenterY(), 4f)
+            }
+            compose.onNodeWithTag("voiceInAppOverlay").assertHasClickAction().performTouchInput { click(center) }
+            assertModalOver("home")
+            if (!startCall) compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            compose.onNodeWithTag("voiceTextInput").assertTextContains(draft)
+            if (startCall) call.assertRetained() else call.assertNeverStarted()
         } finally {
             compose.mainClock.autoAdvance = true
             close(call)
@@ -799,8 +894,14 @@ class VoiceModalNavigationUiTest {
                             val colors = MaterialTheme.colorScheme
                             MaterialTheme(colorScheme = if (markPanel) colors.copy(surfaceContainerHigh = Color.Blue)
                                 else colors) {
-                                VoiceScreen(onNavigateBack = { nav.popBackStack() }, onOpenSession = { nav.popBackStack() },
-                                    viewModel = model, callSnapshot = active, entrance = opening.takeFor(backStackEntry))
+                                VoiceScreen(
+                                    onNavigateBack = { nav.popBackStack() }, onOpenSession = { nav.popBackStack() },
+                                    viewModel = model, callSnapshot = active, entrance = opening.takeFor(backStackEntry),
+                                    returning = opening.returningToOrb(backStackEntry),
+                                    onMinimize = { placement, onLeaving ->
+                                        opening.minimize(nav, backStackEntry, placement, onLeaving)
+                                    },
+                                )
                             }
                         }
                     }
@@ -813,6 +914,7 @@ class VoiceModalNavigationUiTest {
                             onOpenIdle = { idle, source -> openFromOrb(voiceRouteForRequest(null, idle.launch), source) },
                             enabled = entry?.destination?.route !in setOf(Screen.Voice.routePattern, Screen.VoiceSettings.route),
                             retainSource = opening.retainsSource(entry),
+                            returning = opening.returningToOrb(entry),
                         )
                     }
                     if (!showSettingsTopBar && entry?.destination?.route == Screen.VoiceSettings.route) {
@@ -842,7 +944,9 @@ class VoiceModalNavigationUiTest {
         }
     }
 
-    private data class MotionPaint(val orb: Rect?, val circle: Rect?, val dialog: Rect?, val glyph: Boolean)
+    private data class MotionPaint(
+        val orb: Rect?, val circle: Rect?, val dialog: Rect?, val glyph: Boolean, val returnShell: Rect?,
+    )
 
     /** Compare actual compositor output, including the activity window before the modal commits. */
     private fun motionPaint(source: VoiceOrbEntrance? = null): MotionPaint {
@@ -855,6 +959,7 @@ class VoiceModalNavigationUiTest {
                 val orb = Rect(bitmapWidth, bitmap.height, 0, 0)
                 val circle = Rect(orb)
                 val dialog = Rect(orb)
+                val returnShell = Rect(orb)
                 var glyph = false
                 val glyphCenter = source?.boundsOnScreen?.center
                 val glyphExtent = (source?.glyph?.sidePx ?: 0f) * 0.35f
@@ -868,6 +973,7 @@ class VoiceModalNavigationUiTest {
                         val red = (pixel shr 16) and 0xff
                         val green = (pixel shr 8) and 0xff
                         val blue = pixel and 0xff
+                        if (maxOf(green, blue) - red > 105) returnShell.include(x, y)
                         if (green - red > 32 && green - blue > 32) orb.include(x, y)
                         if (blue - green > 100 && blue >= 145) {
                             dialog.include(x, y)
@@ -884,7 +990,7 @@ class VoiceModalNavigationUiTest {
                     }
                 }
                 MotionPaint(orb.takeUnless { it.isEmpty }, circle.takeUnless { it.isEmpty },
-                    dialog.takeUnless { it.isEmpty }, glyph)
+                    dialog.takeUnless { it.isEmpty }, glyph, returnShell.takeUnless { it.isEmpty })
             } finally { bitmap.recycle() }
         }
     }
@@ -966,6 +1072,12 @@ class VoiceModalNavigationUiTest {
         assertTrue("The session must remain visible around the card", panel.bottom - panel.top < (page.bottom - page.top) * 0.96f)
         val owner = requireNotNull(compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().root).semanticsOwner
         assertBottomAnchored(onMainWithin("read compact bottom alignment") { nativeLayout(owner) })
+    }
+
+    private fun assertMinimized() {
+        compose.waitUntilAtLeastOneExists(hasTestTag("voiceInAppOverlay"), timeoutMillis = 5_000)
+        compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
+        compose.onNodeWithTag("voiceInAppOverlay").assertIsDisplayed().assertHasClickAction()
     }
 
     private fun showKeyboardAndEnterDraft(draft: String) {
@@ -1132,14 +1244,7 @@ class VoiceModalNavigationUiTest {
         val entry = onMainWithin("capture the entry that owns the visible keyboard") {
             requireNotNull(nav.currentBackStackEntry)
         }
-        bounded("Android Back dismisses the focused IME") {
-            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-            val downTime = SystemClock.uptimeMillis()
-            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-                assertTrue(automation.injectInputEvent(
-                    KeyEvent(downTime, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_BACK, 0), true))
-            }
-        }
+        injectBack("Android Back dismisses the focused IME")
         awaitNativeLayout("Back must hide only the IME") {
             it.imeBottom == 0 && !it.imeVisible
         }
@@ -1147,6 +1252,17 @@ class VoiceModalNavigationUiTest {
             assertSame(entry, nav.currentBackStackEntry)
         }
         compose.onNodeWithTag("voiceModalPanel").assertIsDisplayed()
+    }
+
+    private fun injectBack(label: String) {
+        bounded(label) {
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            val downTime = SystemClock.uptimeMillis()
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                assertTrue(automation.injectInputEvent(
+                    KeyEvent(downTime, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_BACK, 0), true))
+            }
+        }
     }
 
     private fun assertBackdropDragsDoNotDismiss() {

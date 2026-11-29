@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.translate
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,6 +76,7 @@ import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.components.appDialogElevation
 import dev.minios.ocremote.ui.components.drawVoiceActivityWaveform
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class VoiceOrbEntrance(
     val boundsOnScreen: Rect,
@@ -103,14 +106,14 @@ internal class VoiceOrbHandoff {
     fun releaseSource() { retainingSource = false }
 }
 
-private class VoiceModalFirstPaint(private val view: View, private val handoff: VoiceOrbHandoff) {
+internal class VoiceFrameCommit(private val view: View, onCommit: () -> Unit) {
     private var requested = false
     @Volatile private var disposed = false
-    private val release = Runnable { if (!disposed) handoff.releaseSource() }
+    private val release = Runnable { if (!disposed) onCommit() }
     private val commit = Runnable { if (!disposed) view.post(release) }
 
     fun afterDrawing() {
-        if (requested || !handoff.retainingSource || !view.isAttachedToWindow) return
+        if (requested || !view.isAttachedToWindow) return
         requested = true
         if (Build.VERSION.SDK_INT >= 29 && view.isHardwareAccelerated) {
             view.viewTreeObserver.registerFrameCommitCallback(commit)
@@ -164,7 +167,9 @@ internal fun voiceEntranceFrame(
 @Composable
 internal fun VoiceModalFrame(
     entrance: VoiceOrbEntrance? = null,
+    returning: VoiceOrbReturn? = null,
     onDismissRequest: (() -> Unit)? = null,
+    compactOrbOnScreen: () -> Rect? = { null },
     content: @Composable () -> Unit,
 ) {
     val view = LocalView.current
@@ -179,21 +184,40 @@ internal fun VoiceModalFrame(
     val duration = rememberCoroutineScope().coroutineContext[MotionDurationScale]
     val animate = duration?.let { it.scaleFactor > 0f } ?: ValueAnimator.areAnimatorsEnabled()
     val progress = remember(entrance) { Animatable(0f) }
+    val retreat = remember(returning) { Animatable(0f) }
+    var retreatOrb by remember(returning) { mutableStateOf<VoiceOrbEntrance?>(null) }
+    var retreatFrom by remember(returning) { mutableStateOf(1f) }
+    var interruptedFrameOnScreen by remember(returning) { mutableStateOf<VoiceEntranceFrame?>(null) }
     val stagePath = remember { Path() }
     var stage by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var card by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val source = entrance?.takeIf { it.displayId == view.display?.displayId }
-    val glyph = source?.glyph
+    val orb = retreatOrb ?: source
+    val glyph = orb?.glyph
     val glyphPainter = if (glyph != null && glyph.mode != VoiceOrbMode.SPEAKING) {
         rememberVectorPainter(voiceOrbGlyph(glyph.mode))
     } else null
-    val firstPaint = remember(view, entrance) { entrance?.let { VoiceModalFirstPaint(view, it.handoff) } }
+    val firstPaint = remember(view, entrance) {
+        entrance?.let { VoiceFrameCommit(view, it.handoff::releaseSource) }
+    }
+    val finalPaint = remember(view, returning) {
+        returning?.let { request -> VoiceFrameCommit(view) { request.finalDialogFrameCommitted = true } }
+    }
     DisposableEffect(firstPaint) { onDispose { firstPaint?.dispose() } }
+    DisposableEffect(finalPaint) { onDispose { finalPaint?.dispose() } }
     val laidOut = viewport != null && stage != null && card != null
     var ready by remember(entrance) { mutableStateOf(false) }
-    val settled by remember(progress, animate) { derivedStateOf { ready && (!animate || progress.value == 1f) } }
+    val settled by remember(progress, animate, returning) {
+        derivedStateOf { returning == null && ready && (!animate || progress.value == 1f) }
+    }
     val dismiss by rememberUpdatedState(onDismissRequest)
-    val readProgress by rememberUpdatedState<() -> Float>({ if (animate) progress.value else 1f })
+    val readProgress by rememberUpdatedState<() -> Float>({
+        when {
+            retreatOrb != null -> voiceReturnCardFraction(retreatFrom, retreat.value)
+            animate -> progress.value
+            else -> 1f
+        }
+    })
     val canUseControls by rememberUpdatedState<() -> Boolean>({ settled })
     val cardCorner = with(density) { 20.dp.toPx() }
 
@@ -204,17 +228,42 @@ internal fun VoiceModalFrame(
     }
 
     fun travelingFrame(target: Rect, fraction: Float): VoiceEntranceFrame? {
-        val orb = source ?: return null
+        val dial = orb ?: return null
         val origin = stage?.takeIf { it.isAttached }?.localToScreen(Offset.Zero) ?: return null
         if (!origin.isSpecified) return null
-        return voiceEntranceFrame(orb.boundsOnScreen, origin, target, cardCorner, fraction)
+        val interrupted = interruptedFrameOnScreen
+        if (interrupted != null) {
+            // When the orb moved during entry (for example, when an existing IME went
+            // away), reverse the painted shell, not a different interpolation endpoint.
+            val start = interrupted.bounds.translate(-origin)
+            val end = dial.boundsOnScreen.translate(-origin)
+            val amount = retreat.value
+            val endCorner = minOf(end.width, end.height) / 2f
+            return VoiceEntranceFrame(lerp(start, end, amount),
+                interrupted.corner + (endCorner - interrupted.corner) * amount)
+        }
+        return voiceEntranceFrame(dial.boundsOnScreen, origin, target, cardCorner, fraction)
     }
+
+    fun sampleReturnOrb(): VoiceOrbEntrance? {
+        val request = returning ?: return null
+        val bounds = stage?.voiceBoundsOnScreen() ?: return null
+        val insets = viewport ?: return null
+        val visible = Rect(bounds.left + insets.left, bounds.top + insets.top,
+            bounds.right - insets.right, bounds.bottom - insets.bottom)
+        val dial = request.sampleDestination?.invoke() ?: return null
+        // A legacy dialog can still be shrinking/undocking while the keyboard closes.
+        // Do not animate toward a circle the modal window would clip.
+        return dial.takeIf { it.displayId == view.display?.displayId && voiceOrbFitsStage(it.boundsOnScreen, visible) }
+    }
+    val sampleReturn by rememberUpdatedState(::sampleReturnOrb)
 
     val hitTest by rememberUpdatedState<(Offset) -> Boolean>({ point ->
         targetBounds()?.let { (travelingFrame(it, readProgress())?.bounds ?: it).contains(point) } == true
     })
-    LaunchedEffect(laidOut, entrance, animate, source) {
-        if (!laidOut) return@LaunchedEffect
+    val retreatStarted = retreatOrb != null
+    LaunchedEffect(laidOut, entrance, animate, source, retreatStarted) {
+        if (!laidOut || retreatStarted) return@LaunchedEffect
         // Wait for the real native viewport layout after MATCH_PARENT and fit/resize are
         // applied, not the platform dialog's initial centered pre-measure.
         if (!ready) withFrameNanos { }
@@ -227,12 +276,69 @@ internal fun VoiceModalFrame(
         }
     }
 
+    LaunchedEffect(returning, animate) {
+        val request = returning ?: return@LaunchedEffect
+        if (!animate) {
+            request.finish()
+            return@LaunchedEffect
+        }
+        // A toolbar/notification open may never have drawn the activity orb. Ask its
+        // real overlay to measure, rather than using a cached tap or an estimated anchor.
+        val target = withTimeoutOrNull(550L) {
+            var result: VoiceOrbEntrance? = null
+            while (result == null) {
+                withFrameNanos { }
+                if (ready && (source != null || progress.value == 1f)) result = sampleReturn()
+            }
+            result
+        }
+        if (target == null) {
+            request.finish()
+            return@LaunchedEffect
+        }
+
+        // Back while an orb-open is animating reverses the current visible extent.
+        retreatFrom = progress.value
+        if (retreatFrom < 1f && source != null) {
+            val origin = stage?.localToScreen(Offset.Zero)?.takeIf { it.isSpecified }
+            val cardBounds = targetBounds()
+            if (origin != null && cardBounds != null) {
+                val frame = voiceEntranceFrame(source.boundsOnScreen, origin, cardBounds, cardCorner, retreatFrom)
+                interruptedFrameOnScreen = frame.copy(bounds = frame.bounds.translate(origin))
+            }
+        }
+        retreatOrb = target
+        retreat.animateTo(1f, tween((280 * retreatFrom).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) {
+            // Keep following the placed orb if insets or the window change mid-motion.
+            sampleReturn()?.boundsOnScreen?.let { bounds ->
+                retreatOrb?.takeIf { it.boundsOnScreen != bounds }?.let {
+                    retreatOrb = it.copy(boundsOnScreen = bounds)
+                }
+            }
+        }
+        val landed = sampleReturn()
+        if (landed != null) {
+            retreatOrb = retreatOrb?.copy(boundsOnScreen = landed.boundsOnScreen)
+            request.showDestination = true
+            // Keep the modal's final circle over the activity until that activity has
+            // submitted the real orb. If it stopped drawing, do not strand the modal.
+            withTimeoutOrNull(350L) {
+                snapshotFlow { request.destinationCommitted && request.finalDialogFrameCommitted }.first { it }
+            }
+        }
+        request.finish()
+    }
+
     Box(
         Modifier.fillMaxSize().testTag("voiceModalViewport")
             .onGloballyPositioned { stage = it }
-            .pointerInput(Unit) {
+            .pointerInput(returning) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (returning != null) {
+                        down.consume()
+                        return@awaitEachGesture
+                    }
                     val inCard = hitTest(down.position)
                     if (!inCard && dismiss != null) {
                         var isTap = !down.isConsumed
@@ -264,7 +370,7 @@ internal fun VoiceModalFrame(
                 val fraction = readProgress()
                 val target = targetBounds() ?: return@drawWithContent
                 val frame = if (fraction < 1f) travelingFrame(target, fraction) else null
-                if (frame == null || source == null) {
+                if (frame == null || orb == null) {
                     drawContent()
                 } else {
                     val (bounds, radius) = frame
@@ -273,8 +379,8 @@ internal fun VoiceModalFrame(
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             listOf(
-                                lerp(source.startColor, paintedContainer, fraction),
-                                lerp(source.endColor, paintedContainer, fraction),
+                                lerp(orb.startColor, paintedContainer, fraction),
+                                lerp(orb.endColor, paintedContainer, fraction),
                             ),
                             start = bounds.topLeft, end = bounds.bottomRight,
                         ),
@@ -284,41 +390,42 @@ internal fun VoiceModalFrame(
                     // the actual card. Layout and text do not stretch with the growing outline.
                     if (fraction < 0.45f) {
                         val fading = 1f - fraction / 0.45f
-                        val ringRadius = minOf(source.boundsOnScreen.width, source.boundsOnScreen.height) *
+                        val ringRadius = minOf(orb.boundsOnScreen.width, orb.boundsOnScreen.height) *
                             (0.77f / 2f)
                         val ringExtent = Offset(ringRadius, ringRadius)
                         drawArc(
-                            color = source.ringColor.copy(alpha = 0.84f * fading),
-                            startAngle = source.ringStart, sweepAngle = source.ringSweep, useCenter = false,
+                            color = orb.ringColor.copy(alpha = 0.84f * fading),
+                            startAngle = orb.ringStart, sweepAngle = orb.ringSweep, useCenter = false,
                             topLeft = bounds.center - ringExtent, size = Size(ringRadius * 2f, ringRadius * 2f),
                             style = Stroke(2.dp.toPx()),
                         )
-                        if (glyph != null && glyph.sidePx > 0f) {
-                            val glyphSize = Size(glyph.sidePx, glyph.sidePx)
-                            val topLeft = bounds.center - Offset(glyph.sidePx / 2f, glyph.sidePx / 2f)
-                            if (glyphPainter != null) {
-                                translate(topLeft.x, topLeft.y) {
-                                    with(glyphPainter) {
-                                        draw(glyphSize, alpha = fading, colorFilter = ColorFilter.tint(source.ringColor))
-                                    }
-                                }
-                            } else {
-                                val palette = glyph.palette.copy(
-                                    iris = glyph.palette.iris.copy(alpha = fading),
-                                    aqua = glyph.palette.aqua.copy(alpha = fading),
-                                )
-                                inset(topLeft.x, topLeft.y,
-                                    size.width - topLeft.x - glyph.sidePx, size.height - topLeft.y - glyph.sidePx) {
-                                    drawVoiceActivityWaveform(palette, bars = 5, level = glyph.waveLevel, phase = glyph.phase)
-                                }
-                            }
-                        }
                     }
                     stagePath.rewind()
                     stagePath.addRoundRect(roundRect)
-                    clipPath(stagePath) { this@drawWithContent.drawContent() }
+                    clipPath(stagePath) {
+                        this@drawWithContent.drawContent()
+                        if (glyph != null) {
+                            val origin = stage?.localToScreen(Offset.Zero)
+                            val compact = if (retreatOrb != null && retreatFrom >= 0.999f && origin != null && origin.isSpecified)
+                                compactOrbOnScreen()?.translate(-origin)?.takeIf { target.contains(it.center) } else null
+                            if (compact != null) {
+                                // Continue the glyph from its visible place in the real panel as
+                                // the controls fade; the last frame uses the floating dial size.
+                                val emerge = (1f - fraction) * (1f - fraction)
+                                val side = glyph.sidePx + (minOf(compact.width, compact.height) * 0.43f - glyph.sidePx) *
+                                    (1f - emerge)
+                                val center = lerp(compact.center, bounds.center, emerge)
+                                drawVoiceTransitionGlyph(glyph, glyphPainter, orb.ringColor, center, side,
+                                    1f - voiceCardAlpha(fraction))
+                            } else if (fraction < 0.45f) {
+                                drawVoiceTransitionGlyph(glyph, glyphPainter, orb.ringColor, bounds.center, glyph.sidePx,
+                                    1f - fraction / 0.45f)
+                            }
+                        }
+                    }
                 }
                 firstPaint?.afterDrawing()
+                if (retreatOrb != null && fraction == 0f && frame != null) finalPaint?.afterDrawing()
             },
     ) {
         val area = viewport ?: VoiceModalInsets()
@@ -335,10 +442,35 @@ internal fun VoiceModalFrame(
                     .then(if (settled) Modifier else Modifier.clearAndSetSemantics { invisibleToUser() })
                     .graphicsLayer {
                         val fraction = readProgress()
-                        alpha = if (source == null) fraction else ((fraction - 0.58f) / 0.42f).coerceIn(0f, 1f)
+                        alpha = if (orb == null) fraction else voiceCardAlpha(fraction)
                     },
                 shape = AppDialogShape, color = container, tonalElevation = elevation, border = appAmoledBorder(),
             ) { content() }
+        }
+    }
+}
+
+private fun voiceCardAlpha(fraction: Float) = ((fraction - 0.58f) / 0.42f).coerceIn(0f, 1f)
+
+private fun DrawScope.drawVoiceTransitionGlyph(
+    glyph: VoiceOrbEntranceGlyph,
+    painter: Painter?,
+    tint: Color,
+    center: Offset,
+    side: Float,
+    alpha: Float,
+) {
+    if (side <= 0f || alpha <= 0f) return
+    val topLeft = center - Offset(side / 2f, side / 2f)
+    if (painter != null) {
+        translate(topLeft.x, topLeft.y) {
+            with(painter) { draw(Size(side, side), alpha = alpha, colorFilter = ColorFilter.tint(tint)) }
+        }
+    } else {
+        val palette = glyph.palette.copy(iris = glyph.palette.iris.copy(alpha = alpha),
+            aqua = glyph.palette.aqua.copy(alpha = alpha))
+        inset(topLeft.x, topLeft.y, size.width - topLeft.x - side, size.height - topLeft.y - side) {
+            drawVoiceActivityWaveform(palette, bars = 5, level = glyph.waveLevel, phase = glyph.phase)
         }
     }
 }

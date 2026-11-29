@@ -57,6 +57,13 @@ class VoiceViewModel @Inject constructor(
         owners?.showPresentation(owner)
         owner.close()
     }
+
+    internal fun prepareMinimize() {
+        owners?.showPresentation(owner)
+        owner.prepareMinimize()
+    }
+
+    internal val overlayOrbPlacement get() = owner.overlayOrbPlacement
     fun closePresentation() {
         owners?.dismissPresentation(owner)
         owner.close()

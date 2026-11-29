@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -49,9 +50,10 @@ internal fun VoiceInAppOverlay(
     onOpenIdle: (VoiceIdleInAppPresentation, VoiceOrbEntrance?) -> Unit = { _, _ -> },
     enabled: Boolean = true,
     retainSource: Boolean = false,
+    returning: VoiceOrbReturn? = null,
     backdropContent: (@Composable () -> Unit)? = null,
 ) {
-    val showOrb = enabled || retainSource
+    val showOrb = enabled || retainSource || returning != null
     val retained = if (showOrb && snapshot == null && owners != null) {
         owners.idlePresentation.collectAsState().value?.takeIf(owners::isCurrent)
     } else null
@@ -81,6 +83,7 @@ internal fun VoiceInAppOverlay(
                 presentation.orbPlacement.bind(snapshot.ownerCallId)
             }
         }
+        val returnToOrb = returning?.takeIf { it.placement === presentation.orbPlacement }
         // Retaining the assistant's UI never creates a call, notification or microphone lease.
         VoiceFloatingOrb(
             state.value, presentation.orbPlacement, presentation.audioLevels,
@@ -92,6 +95,8 @@ internal fun VoiceInAppOverlay(
             backdrop = backdrop,
             onFitsChanged = { fits = it },
             interactive = enabled,
+            returning = returnToOrb,
+            paint = enabled || retainSource || returnToOrb?.showDestination == true,
         )
     }
 }
@@ -128,6 +133,8 @@ internal fun VoiceFloatingOrb(
     backdrop: HazeState? = null,
     onFitsChanged: ((Boolean) -> Unit)? = null,
     interactive: Boolean = true,
+    returning: VoiceOrbReturn? = null,
+    paint: Boolean = true,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -141,12 +148,24 @@ internal fun VoiceFloatingOrb(
     val entranceSnapshot = remember { VoiceOrbEntranceSnapshot() }
     var surfaceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var orbCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    fun activate() {
+    fun sample(): VoiceOrbEntrance? {
         // The node can be dragged, resized or moved with its native window between frames.
-        // Read its current screen position and currently painted radius only on activation.
+        // Read its current screen position and radius on activation or during a return.
         val bounds = orbCoordinates?.voiceBoundsOnScreen()
         val display = view.display?.displayId
-        openControls(if (bounds != null && display != null) entranceSnapshot.read?.invoke(bounds, display) else null)
+        return if (bounds != null && display != null) entranceSnapshot.read?.invoke(bounds, display) else null
+    }
+    fun activate() = openControls(sample())
+    val destinationCommit = remember(view, returning) {
+        returning?.let { request -> VoiceFrameCommit(view) { request.destinationCommitted = true } }
+    }
+    DisposableEffect(returning, destinationCommit) {
+        val reader = ::sample
+        returning?.sampleDestination = reader
+        onDispose {
+            if (returning != null && returning.sampleDestination === reader) returning.sampleDestination = null
+            destinationCommit?.dispose()
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
         .padding(start = 14.dp, end = 14.dp, top = 56.dp, bottom = 112.dp)
@@ -197,7 +216,13 @@ internal fun VoiceFloatingOrb(
         }
         Box(Modifier.offset {
             IntOffset((center.x - sidePx / 2f).roundToInt(), (center.y - sidePx / 2f).roundToInt())
-        }.size(side).clip(CircleShape).onGloballyPositioned { orbCoordinates = it }.then(interaction)) {
+        }.size(side).clip(CircleShape).onGloballyPositioned { orbCoordinates = it }
+            .drawWithContent {
+                if (paint) {
+                    drawContent()
+                    if (returning?.showDestination == true) destinationCommit?.afterDrawing()
+                }
+            }.then(interaction)) {
             VoiceCallOrb(
                 state.phase, state.muted, Modifier.fillMaxSize(), levels, working, confirming, state.liveStandby,
                 backdrop = backdrop, entranceSnapshot = entranceSnapshot,

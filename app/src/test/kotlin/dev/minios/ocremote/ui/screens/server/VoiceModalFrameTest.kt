@@ -4,10 +4,28 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntRect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceModalFrameTest {
+    @Test fun returnStartsAtCurrentOpeningExtentAndEndsAtTheOrb() {
+        assertEquals(1f, voiceReturnCardFraction(1f, 0f), 0.0001f)
+        assertEquals(0.6f, voiceReturnCardFraction(0.6f, 0f), 0.0001f)
+        assertEquals(0.3f, voiceReturnCardFraction(0.6f, 0.5f), 0.0001f)
+        assertEquals(0f, voiceReturnCardFraction(0.6f, 1f), 0.0001f)
+    }
+
+    @Test fun returnRejectsAnOrbClippedByTheCurrentKeyboardStage() {
+        val resized = Rect(50f, 70f, 750f, 500f)
+        val full = resized.copy(bottom = 1050f)
+        val orb = Rect(600f, 495f, 680f, 575f)
+        assertFalse(voiceOrbFitsStage(orb, resized))
+        assertTrue(voiceOrbFitsStage(orb, full))
+        assertFalse(voiceOrbFitsStage(Rect.Zero, full))
+    }
+
     @Test fun startsAtTheDraggedScreenCircleEvenWhenTheDialogHasADifferentOrigin() {
         val source = Rect(158f, 244f, 238f, 324f)
         val stage = Offset(120f, 200f)

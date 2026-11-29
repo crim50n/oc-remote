@@ -177,6 +177,14 @@ internal class VoiceSessionOwner(
         foregroundStopped()
         if (!admittedCall()) controller.close()
     }
+
+    internal fun prepareMinimize() {
+        // Preserve the painted panel until it shrinks, but don't leave a permission-gated
+        // or not-yet-admitted start alive during that visual delay.
+        if (!admittedCall() && (controller.hasPendingPermissionRequest() ||
+                !controller.state.value.isPreCall)) foregroundStopped()
+    }
+
     fun foregroundStopped() {
         initialization.stop()
         refreshJob?.cancel()

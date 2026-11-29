@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.DialogProperties
+import androidx.navigation.FloatingWindow
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
@@ -20,6 +21,8 @@ import dev.minios.ocremote.data.voice.VoiceCallSnapshot
 import dev.minios.ocremote.domain.model.VoiceSessionLaunch
 import dev.minios.ocremote.ui.screens.server.VoiceIdleInAppPresentation
 import dev.minios.ocremote.ui.screens.server.VoiceOrbEntrance
+import dev.minios.ocremote.ui.screens.server.VoiceOrbPlacement
+import dev.minios.ocremote.ui.screens.server.VoiceOrbReturn
 
 /** Existing calls and minimized drafts reopen their captured launch, including a global null launch. */
 internal fun voiceRouteForRequest(
@@ -39,9 +42,11 @@ internal fun voiceRouteForRequest(
 internal class VoiceDialogOpening {
     private var pending: Pair<NavBackStackEntry, VoiceOrbEntrance>? = null
     private var retained by mutableStateOf<Pair<NavBackStackEntry, VoiceOrbEntrance>?>(null)
+    private var returning by mutableStateOf<Pair<String, VoiceOrbReturn>?>(null)
 
     fun navigate(nav: NavController, route: String, source: VoiceOrbEntrance? = null) {
         val before = nav.currentBackStackEntry
+        if (returningToOrb(before) != null) return
         nav.navigate(route) { launchSingleTop = true }
         val opened = nav.currentBackStackEntry
         if (opened?.id == before?.id) return
@@ -55,12 +60,37 @@ internal class VoiceDialogOpening {
     fun retainsSource(entry: NavBackStackEntry?): Boolean =
         retained?.takeIf { it.first.id == entry?.id }?.second?.handoff?.retainingSource == true
 
+    fun returningToOrb(entry: NavBackStackEntry?): VoiceOrbReturn? =
+        returning?.takeIf { it.first == entry?.id }?.second
+
+    fun minimize(nav: NavController, entry: NavBackStackEntry, placement: VoiceOrbPlacement, onLeaving: () -> Unit) {
+        if (nav.currentBackStackEntry?.id != entry.id || returningToOrb(entry) != null) return
+        val finish: () -> Unit = {
+            // Never pop a new destination that interrupted this window.
+            if (nav.currentBackStackEntry?.id == entry.id) {
+                onLeaving()
+                nav.popBackStack()
+            }
+            if (returning?.first == entry.id) returning = null
+        }
+        val previous = nav.previousBackStackEntry
+        if (previous == null || previous.destination is FloatingWindow ||
+            previous.destination.route == Screen.VoiceSettings.route
+        ) finish()
+        else returning = entry.id to VoiceOrbReturn(placement, finish)
+    }
+
     @Composable
     fun takeFor(entry: NavBackStackEntry): VoiceOrbEntrance? {
         val source = remember(entry.id) { pending?.takeIf { it.first.id == entry.id }?.second }
         SideEffect { if (pending?.first?.id == entry.id) pending = null }
-        DisposableEffect(source) {
-            onDispose { if (source != null && retained?.second === source) retained = null }
+        DisposableEffect(entry.id, source) {
+            onDispose {
+                if (source != null && retained?.second === source) retained = null
+                // Configuration recreation drops this UI-only request. On an ordinary pop
+                // the animation itself has finished, or was interrupted by another route.
+                if (returning?.first == entry.id) returning = null
+            }
         }
         return source
     }

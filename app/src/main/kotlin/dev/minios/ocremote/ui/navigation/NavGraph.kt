@@ -692,6 +692,7 @@ internal fun NavGraph(
             owners = voiceOwners,
             enabled = currentRoute != Screen.Voice.routePattern && currentRoute != Screen.VoiceSettings.route,
             retainSource = voiceOpening.retainsSource(currentEntry),
+            returning = voiceOpening.returningToOrb(currentEntry),
             onOpen = { call, entrance -> openVoice(call.launch, entrance) },
             onOpenIdle = { idle, entrance -> openVoice(idle.launch, entrance) },
             confirmationPending = approval != null,
@@ -774,10 +775,16 @@ internal fun NavGraph(
                             return@voiceDialogDestination
                         }
                         dev.minios.ocremote.ui.screens.server.VoiceScreen(
-                             callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
-                             confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
-                             entrance = voiceOpening.takeFor(entry),
-                            onNavigateBack = { navController.popBackStack() },
+                            callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
+                            confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
+                            entrance = voiceOpening.takeFor(entry),
+                            returning = voiceOpening.returningToOrb(entry),
+                            onMinimize = { placement, onLeaving ->
+                                voiceOpening.minimize(navController, entry, placement, onLeaving)
+                            },
+                            onNavigateBack = {
+                                if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack()
+                            },
                             onOpenSession = { launch ->
                                 val previous = navController.previousBackStackEntry
                                 val matchingChat = previous?.destination?.route == Screen.Chat.routePattern &&

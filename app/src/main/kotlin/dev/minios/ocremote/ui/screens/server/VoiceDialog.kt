@@ -14,6 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -43,6 +46,8 @@ internal fun VoiceScreen(
     callSnapshot: VoiceCallSnapshot? = null,
     confirmationPending: Boolean = false,
     entrance: VoiceOrbEntrance? = null,
+    returning: VoiceOrbReturn? = null,
+    onMinimize: ((VoiceOrbPlacement, () -> Unit) -> Unit)? = null,
 ) {
     val state by viewModel.controller.state.collectAsState()
     val setup by viewModel.setup.collectAsState()
@@ -60,10 +65,15 @@ internal fun VoiceScreen(
         }
     }
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var permissionToken by remember { mutableStateOf<Long?>(null) }
     var attempted by rememberSaveable { mutableStateOf(false) }
+    var minimizing by rememberSaveable { mutableStateOf(false) }
+    val completeRestoredMinimize = remember { minimizing }
     var contextSettings by rememberSaveable { mutableStateOf<VoiceContextSettings?>(null) }
+    var compactOrb by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionToken?.let { token ->
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) viewModel.permissionResult(token, granted)
@@ -86,7 +96,7 @@ internal fun VoiceScreen(
         }
     }
     fun startCall(sendDraft: Boolean) {
-        if (permissionToken != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        if (minimizing || permissionToken != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         val onPermission: (Long) -> Unit = { token ->
             if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 viewModel.foregroundStopped()
@@ -101,11 +111,42 @@ internal fun VoiceScreen(
         }
         if (sendDraft) viewModel.requestStartWithText(onPermission) else viewModel.requestStart(onPermission)
     }
-    fun close() { permissionToken = null; viewModel.close(); onNavigateBack() }
-    fun collapse() { permissionToken = null; viewModel.collapsePresentation(); onNavigateBack() }
-    fun closeAssistant() { permissionToken = null; viewModel.closePresentation(); onNavigateBack() }
+    fun close() {
+        if (minimizing) return
+        permissionToken = null
+        viewModel.close()
+        onNavigateBack()
+    }
+    fun collapse() {
+        if (minimizing) return
+        minimizing = true
+        permissionToken = null
+        // An explicit chevron may be pressed with the keyboard shown. Back still goes
+        // through the native IME before this handler is called.
+        keyboard?.hide()
+        focus.clearFocus()
+        if (onMinimize != null) {
+            viewModel.prepareMinimize()
+            onMinimize(viewModel.overlayOrbPlacement, viewModel::close)
+        } else {
+            viewModel.collapsePresentation()
+            onNavigateBack()
+        }
+    }
+    fun closeAssistant() {
+        if (minimizing) return
+        permissionToken = null
+        viewModel.closePresentation()
+        onNavigateBack()
+    }
     BackHandler { if (contextSettings != null) contextSettings = null else collapse() }
-    LaunchedEffect(viewModel) { viewModel.open() }
+    LaunchedEffect(viewModel) {
+        if (completeRestoredMinimize) {
+            // Rotation invalidates screen coordinates, not the user's minimize intent.
+            viewModel.collapsePresentation()
+            onNavigateBack()
+        } else viewModel.open()
+    }
     DisposableEffect(lifecycle, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) viewModel.foregroundStarted()
@@ -117,7 +158,10 @@ internal fun VoiceScreen(
     val configuring = voiceShowsSetup(setup, state, attempted)
     // Outside taps used to be handled by Navigation's dialog and simply popped the entry.
     // Its full-size window now delegates that same action to the backdrop.
-    VoiceModalFrame(entrance = entrance, onDismissRequest = onNavigateBack) {
+    VoiceModalFrame(
+        entrance = entrance, returning = returning, onDismissRequest = { if (!minimizing) onNavigateBack() },
+        compactOrbOnScreen = { compactOrb?.voiceBoundsOnScreen() },
+    ) {
         if (configuring) {
             VoiceSetupForm(
                 viewModel.setupOwner, state, setup, showVoiceBackendAnswers, viewModel::setShowVoiceBackendAnswers,
@@ -133,6 +177,7 @@ internal fun VoiceScreen(
                 orbPlacement = orbPlacement,
                 elapsedSeconds = elapsed,
                 confirmationPending = confirmationPending,
+                onCompactOrbPlaced = { compactOrb = it },
                 onClose = ::closeAssistant, onCollapse = ::collapse,
                 onSetup = {
                     // Leave the same call panel and draft mounted, even before a call.
@@ -144,7 +189,13 @@ internal fun VoiceScreen(
                 onTextChanged = viewModel.controller::textDraft,
                 onSendText = { viewModel.controller.sendText() },
                 onStartWithText = { startCall(sendDraft = true) },
-                onEnd = { permissionToken = null; attempted = true; viewModel.end() },
+                onEnd = {
+                    if (!minimizing) {
+                        permissionToken = null
+                        attempted = true
+                        viewModel.end()
+                    }
+                },
                 onStart = { startCall(sendDraft = false) },
                 onOpenSession = {
                     viewModel.requestSessionLaunch()?.let { launch ->
