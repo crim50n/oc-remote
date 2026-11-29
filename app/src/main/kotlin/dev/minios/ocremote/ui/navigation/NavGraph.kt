@@ -74,6 +74,7 @@ import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
 import dev.minios.ocremote.ui.screens.server.VoiceInAppOverlay
+import dev.minios.ocremote.ui.screens.server.VoiceOrbEntrance
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.combine
@@ -218,10 +219,14 @@ internal fun NavGraph(
     val workspace by sessionWorkspace.state.collectAsState()
     val openTabs = workspace.tabs
     val currentEntry by navController.currentBackStackEntryAsState()
-    fun openVoice(launch: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null) {
+    val voiceOpening = remember(navController) { VoiceDialogOpening() }
+    fun openVoice(
+        launch: dev.minios.ocremote.ui.screens.server.VoiceSessionLaunch? = null,
+        entrance: VoiceOrbEntrance? = null,
+    ) {
         val active = voiceCallRuntime?.state?.value?.takeIf { voiceCallRuntime.isCurrent(it.id) }
         val idle = voiceOwners?.idlePresentation?.value?.takeIf { voiceOwners.isCurrent(it) }
-        navController.navigate(voiceRouteForRequest(active, launch, idle)) { launchSingleTop = true }
+        voiceOpening.navigate(navController, voiceRouteForRequest(active, launch, idle), entrance)
     }
     var showTabs by remember { mutableStateOf(false) }
     var openSessionPicker by remember { mutableStateOf(false) }
@@ -579,7 +584,7 @@ internal fun NavGraph(
             val route = if (active != null) Screen.Voice.createRoute(active.launch)
                 else if (voiceCallRuntime == null) resolveVoiceCall(id)?.let(Screen.Voice::createRoute)
                 else null
-            route?.let { navController.navigate(it) { launchSingleTop = true } }
+            route?.let { voiceOpening.navigate(navController, it) }
         }
     }
     // A voice navigation action is a request to the existing UI, never a coding prompt.
@@ -686,8 +691,8 @@ internal fun NavGraph(
             snapshot = ongoingCall,
             owners = voiceOwners,
             enabled = currentRoute != Screen.Voice.routePattern && currentRoute != Screen.VoiceSettings.route,
-            onOpen = { call -> openVoice(call.launch) },
-            onOpenIdle = { idle -> openVoice(idle.launch) },
+            onOpen = { call, entrance -> openVoice(call.launch, entrance) },
+            onOpenIdle = { idle, entrance -> openVoice(idle.launch, entrance) },
             confirmationPending = approval != null,
         ) {
             NavigationWindowContent(
@@ -768,8 +773,9 @@ internal fun NavGraph(
                             return@voiceDialogDestination
                         }
                         dev.minios.ocremote.ui.screens.server.VoiceScreen(
-                            callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
-                            confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
+                             callSnapshot = voiceCallRuntime?.state?.collectAsState()?.value,
+                             confirmationPending = voiceUserApproval?.pending?.collectAsState()?.value != null,
+                             entrance = voiceOpening.takeFor(entry),
                             onNavigateBack = { navController.popBackStack() },
                             onOpenSession = { launch ->
                                 val previous = navController.previousBackStackEntry

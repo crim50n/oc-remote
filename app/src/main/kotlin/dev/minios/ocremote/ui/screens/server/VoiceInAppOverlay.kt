@@ -13,6 +13,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,9 +44,9 @@ internal fun voiceCallElapsedSeconds(call: VoiceCallSnapshot, nowMonotonicMs: Lo
 internal fun VoiceInAppOverlay(
     snapshot: VoiceCallSnapshot?,
     owners: VoiceSessionOwners?,
-    onOpen: (VoiceCallSnapshot) -> Unit,
+    onOpen: (VoiceCallSnapshot, VoiceOrbEntrance?) -> Unit,
     confirmationPending: Boolean = false,
-    onOpenIdle: (VoiceIdleInAppPresentation) -> Unit = {},
+    onOpenIdle: (VoiceIdleInAppPresentation, VoiceOrbEntrance?) -> Unit = { _, _ -> },
     enabled: Boolean = true,
     backdropContent: (@Composable () -> Unit)? = null,
 ) {
@@ -81,9 +82,9 @@ internal fun VoiceInAppOverlay(
         // Retaining the assistant's UI never creates a call, notification or microphone lease.
         VoiceFloatingOrb(
             state.value, presentation.orbPlacement, presentation.audioLevels,
-            onOpenControls = {
-                if (snapshot != null) onOpen(snapshot)
-                else if (retained != null && owners?.isCurrent(retained) == true) onOpenIdle(retained)
+            onOpenControls = { entrance ->
+                if (snapshot != null) onOpen(snapshot, entrance)
+                else if (retained != null && owners?.isCurrent(retained) == true) onOpenIdle(retained, entrance)
             },
             confirmationPending = snapshot != null && confirmationPending,
             backdrop = backdrop,
@@ -119,12 +120,13 @@ internal fun VoiceFloatingOrb(
     state: VoiceUiState,
     placement: VoiceOrbPlacement,
     audioLevels: StateFlow<VoiceAudioLevels>?,
-    onOpenControls: () -> Unit,
+    onOpenControls: (VoiceOrbEntrance?) -> Unit,
     confirmationPending: Boolean = false,
     backdrop: HazeState? = null,
     onFitsChanged: ((Boolean) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
+    val view = LocalView.current
     val label = stringResource(R.string.voice_control)
     val levels = audioLevels?.collectAsState()?.value ?: VoiceAudioLevels()
     val working = state.assistantWorking || state.textSending
@@ -132,8 +134,16 @@ internal fun VoiceFloatingOrb(
     val mode = voiceOrbMode(state.phase, state.muted, levels, working, confirming, state.liveStandby)
     val status = stringResource(mode.statusLabel(state.phase))
     val openControls by rememberUpdatedState(onOpenControls)
+    val entranceSnapshot = remember { VoiceOrbEntranceSnapshot() }
     var surfaceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var orbCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    fun activate() {
+        // The node can be dragged, resized or moved with its native window between frames.
+        // Read its current screen position and currently painted radius only on activation.
+        val bounds = orbCoordinates?.voiceBoundsOnScreen()
+        val display = view.display?.displayId
+        openControls(if (bounds != null && display != null) entranceSnapshot.read?.invoke(bounds, display) else null)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
         .padding(start = 14.dp, end = 14.dp, top = 56.dp, bottom = 112.dp)
         .testTag("voiceFloatingOrbSurface").onGloballyPositioned { surfaceCoordinates = it }) {
@@ -176,17 +186,17 @@ internal fun VoiceFloatingOrb(
                         if (!change.pressed) { released = true; break }
                     } while (true)
                     // A completed drag or cancelled pointer never opens the call panel.
-                    if (released && !dragging) openControls()
+                     if (released && !dragging) activate()
                 }
             }.testTag("voiceInAppOverlay").semantics {
                 role = Role.Button
                 contentDescription = label
                 stateDescription = status
-                onClick(label = label) { openControls(); true }
+                 onClick(label = label) { activate(); true }
             }) {
             VoiceCallOrb(
                 state.phase, state.muted, Modifier.fillMaxSize(), levels, working, confirming, state.liveStandby,
-                backdrop = backdrop,
+                backdrop = backdrop, entranceSnapshot = entranceSnapshot,
             )
         }
 

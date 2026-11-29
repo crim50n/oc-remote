@@ -3,8 +3,11 @@ package dev.minios.ocremote.ui.navigation
 import android.os.Build
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.dialog
@@ -12,6 +15,7 @@ import androidx.navigation.navArgument
 import dev.minios.ocremote.data.voice.VoiceCallSnapshot
 import dev.minios.ocremote.domain.model.VoiceSessionLaunch
 import dev.minios.ocremote.ui.screens.server.VoiceIdleInAppPresentation
+import dev.minios.ocremote.ui.screens.server.VoiceOrbEntrance
 
 /** Existing calls and minimized drafts reopen their captured launch, including a global null launch. */
 internal fun voiceRouteForRequest(
@@ -25,6 +29,28 @@ internal fun voiceRouteForRequest(
         else -> requested
     }
     return Screen.Voice.createRoute(launch)
+}
+
+/** Screen pixels are a one-shot presentation handoff, never a route argument or saved state. */
+internal class VoiceDialogOpening {
+    private var pending: Pair<NavBackStackEntry, VoiceOrbEntrance>? = null
+
+    fun navigate(nav: NavController, route: String, source: VoiceOrbEntrance? = null) {
+        val before = nav.currentBackStackEntry
+        pending = null
+        nav.navigate(route) { launchSingleTop = true }
+        val opened = nav.currentBackStackEntry
+        if (source != null && opened != null && opened.id != before?.id &&
+            opened.destination.route == Screen.Voice.routePattern
+        ) pending = opened to source
+    }
+
+    @Composable
+    fun takeFor(entry: NavBackStackEntry): VoiceOrbEntrance? {
+        val source = remember(entry) { pending?.takeIf { it.first === entry }?.second }
+        SideEffect { if (pending?.first === entry) pending = null }
+        return source
+    }
 }
 
 /** A FloatingWindow keeps the current session/home composed beneath the call controls. */
@@ -44,9 +70,12 @@ internal fun NavGraphBuilder.voiceDialogDestination(content: @Composable (NavBac
             navArgument("settingsOnly") { type = NavType.BoolType; defaultValue = false },
         ),
         dialogProperties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            // Compose 1.7 resets the soft-input mode on every update below API 31.
-            // This makes those updates keep RESIZE; VoiceModalFrame sets it explicitly on 31+.
+            // Do not let Compose 1.7 replace native MATCH_PARENT with an exact measured size.
+            // The actual card and outside-dismiss region are laid out inside this modal window.
+            usePlatformDefaultWidth = true,
+            dismissOnClickOutside = false,
+            // On <31 this selects Compose's non-floating window theme and keeps ADJUST_RESIZE
+            // on parameter updates. The frame handles its actual safe/IME viewport.
             decorFitsSystemWindows = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
         ),
         content = content,

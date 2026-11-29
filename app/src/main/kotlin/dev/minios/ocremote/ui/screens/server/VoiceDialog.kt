@@ -2,17 +2,10 @@ package dev.minios.ocremote.ui.screens.server
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Rect
 import android.os.Build
-import android.view.Gravity
-import android.view.View
-import android.view.ViewTreeObserver
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -21,22 +14,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -46,23 +29,20 @@ import dev.minios.ocremote.data.voice.VoiceCallSnapshot
 import dev.minios.ocremote.data.voice.VoiceEngine
 import dev.minios.ocremote.data.voice.VoiceFailure
 import dev.minios.ocremote.ui.components.AppDialog
-import dev.minios.ocremote.ui.components.AppDialogShape
 import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
-import dev.minios.ocremote.ui.components.appAmoledBorder
-import dev.minios.ocremote.ui.components.appDialogContainerColor
-import dev.minios.ocremote.ui.components.appDialogElevation
 import kotlinx.coroutines.delay
 
 private enum class VoiceContextSettings { EDITABLE, READ_ONLY }
 
 /** Modal attachment to the retained application assistant; Start remains explicit. */
 @Composable
-fun VoiceScreen(
+internal fun VoiceScreen(
     onNavigateBack: () -> Unit,
     onOpenSession: (VoiceSessionLaunch) -> Boolean,
     viewModel: VoiceViewModel = hiltViewModel(),
     callSnapshot: VoiceCallSnapshot? = null,
     confirmationPending: Boolean = false,
+    entrance: VoiceOrbEntrance? = null,
 ) {
     val state by viewModel.controller.state.collectAsState()
     val setup by viewModel.setup.collectAsState()
@@ -135,7 +115,9 @@ fun VoiceScreen(
         onDispose { lifecycle.removeObserver(observer); viewModel.foregroundStopped() }
     }
     val configuring = voiceShowsSetup(setup, state, attempted)
-    VoiceModalFrame {
+    // Outside taps used to be handled by Navigation's dialog and simply popped the entry.
+    // Its full-size window now delegates that same action to the backdrop.
+    VoiceModalFrame(entrance = entrance, onDismissRequest = onNavigateBack) {
         if (configuring) {
             VoiceSetupForm(
                 viewModel.setupOwner, state, setup, showVoiceBackendAnswers, viewModel::setShowVoiceBackendAnswers,
@@ -198,92 +180,6 @@ fun VoiceScreen(
             )
         }
     }
-}
-
-/** Sized content for Navigation's FloatingWindow. The dialog itself handles outside dismissal. */
-@Composable
-internal fun VoiceModalFrame(content: @Composable () -> Unit) {
-    val visibleWindow = rememberVoiceModalViewport()
-    val opacity = remember { Animatable(0f) }
-    var placed by remember { mutableStateOf(false) }
-    LaunchedEffect(placed) { if (placed) opacity.animateTo(1f, tween(160)) }
-    // Wrap the actual card instead of filling the dialog window: a press on the exposed
-    // session stays outside this content and reaches Navigation's normal dismiss handler.
-    BoxWithConstraints(Modifier.widthIn(max = minOf(560.dp, visibleWindow.width)).fillMaxWidth(0.94f)) {
-        val availableHeight = minOf(maxHeight, visibleWindow.height)
-        // Keep the outside-dismiss strip, but use more of a short IME-resized viewport.
-        val panelHeight = maxOf(availableHeight * 0.86f, minOf(224.dp, availableHeight - 8.dp))
-            .coerceIn(0.dp, 720.dp)
-        Surface(Modifier.fillMaxWidth().heightIn(max = panelHeight).testTag("voiceModalPanel")
-            .onGloballyPositioned { placed = true }
-            .graphicsLayer { alpha = opacity.value },
-            shape = AppDialogShape, color = appDialogContainerColor(), border = appAmoledBorder(),
-            tonalElevation = appDialogElevation()) {
-            content()
-        }
-    }
-}
-
-
-/** Native task bounds stay independent of this wrap-content card's last measured height. */
-@Composable
-private fun rememberVoiceModalViewport(): DpSize {
-    val view = LocalView.current
-    val density = LocalDensity.current
-    var size by remember(view) { mutableStateOf(voiceModalViewport(view)) }
-    DisposableEffect(view) {
-        val window = view.voiceDialogWindow()
-        val previousMode = window?.attributes?.softInputMode
-        val previousGravity = window?.attributes?.gravity
-        // Compose Dialog otherwise inherits the OEM's window entrance, which can slide in from
-        // above even for a bottom-aligned card. This window uses the in-place fade instead.
-        window?.setWindowAnimations(0)
-        // Keep the wrap-content native window anchored to the resized viewport bottom.
-        // A full-height Compose wrapper would steal the native outside-dismiss region.
-        window?.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        if (window != null && previousMode != null) {
-            // Compose 1.7 keeps a floating window on API 31+ and otherwise defaults to pan.
-            // Its platform-width-disabled layout still measures configuration.screenHeightDp,
-            // so resize alone also needs the independent native viewport cap below.
-            window.setSoftInputMode((previousMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        }
-        val observer = view.viewTreeObserver
-        val listener = ViewTreeObserver.OnGlobalLayoutListener { size = voiceModalViewport(view) }
-        observer.addOnGlobalLayoutListener(listener)
-        size = voiceModalViewport(view)
-        onDispose {
-            if (observer.isAlive) observer.removeOnGlobalLayoutListener(listener)
-            if (window != null && previousMode != null) window.setSoftInputMode(previousMode)
-            if (window != null && previousGravity != null) window.setGravity(previousGravity)
-        }
-    }
-    return with(density) { DpSize(size.width.toDp(), size.height.toDp()) }
-}
-
-private fun View.voiceDialogWindow() = generateSequence(this) { it.parent as? View }
-    .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
-
-private fun voiceModalViewport(view: View): IntSize {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val manager = view.voiceDialogWindow()?.windowManager ?: view.context.getSystemService(WindowManager::class.java)
-        val metrics = manager.currentWindowMetrics
-        val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
-            WindowInsetsCompat.Type.ime()
-        val nativeInsets = WindowInsetsCompat.toWindowInsetsCompat(metrics.windowInsets).getInsets(types)
-        val rootInsets = ViewCompat.getRootWindowInsets(view)?.getInsets(types)
-        // Insets overlap: IME already covers the bottom navigation bar. Never add both.
-        val left = maxOf(nativeInsets.left, rootInsets?.left ?: 0)
-        val top = maxOf(nativeInsets.top, rootInsets?.top ?: 0)
-        val right = maxOf(nativeInsets.right, rootInsets?.right ?: 0)
-        val bottom = maxOf(nativeInsets.bottom, rootInsets?.bottom ?: 0)
-        return IntSize((metrics.bounds.width() - left - right).coerceAtLeast(1),
-            (metrics.bounds.height() - top - bottom).coerceAtLeast(1))
-    }
-    // Older Android supplies the resized display frame once ADJUST_RESIZE is enabled.
-    val frame = Rect().also(view::getWindowVisibleDisplayFrame)
-    return IntSize(frame.width().takeIf { it > 0 } ?: view.resources.displayMetrics.widthPixels,
-        frame.height().takeIf { it > 0 } ?: view.resources.displayMetrics.heightPixels)
 }
 
 internal fun voiceShowsSetup(setup: VoiceSetupState, state: VoiceUiState, attempted: Boolean): Boolean =

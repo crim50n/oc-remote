@@ -7,13 +7,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -29,6 +33,8 @@ import dev.minios.ocremote.ui.components.VoiceActivityDial
 import dev.minios.ocremote.ui.components.drawVoiceActivityWaveform
 import dev.minios.ocremote.ui.components.rememberActivityPhase
 import dev.minios.ocremote.ui.components.voiceActivityPalette
+import dev.minios.ocremote.ui.components.voiceDialRadius
+import dev.minios.ocremote.ui.components.voiceDialScale
 import dev.minios.ocremote.ui.components.voiceVisualLevel
 import kotlinx.coroutines.delay
 
@@ -45,6 +51,7 @@ internal fun VoiceCallOrb(
     confirming: Boolean = false,
     standby: Boolean = false,
     backdrop: HazeState? = null,
+    entranceSnapshot: VoiceOrbEntranceSnapshot? = null,
 ) {
     var visible by remember { mutableStateOf(false) }
     val currentMode = voiceOrbMode(phase, muted, levels, working, confirming, standby)
@@ -87,6 +94,24 @@ internal fun VoiceCallOrb(
         if (mode == VoiceOrbMode.SPEAKING) voiceVisualLevel(levels.assistant) else 0f,
         tween(110), label = "voice orb response",
     )
+    if (entranceSnapshot != null) {
+        val acrylicColor = if (backdrop == null) null else MaterialTheme.colorScheme.surface
+        SideEffect {
+            entranceSnapshot.read = { touchBounds, displayId ->
+                val radius = voiceDialRadius(minOf(touchBounds.width, touchBounds.height)) * voiceDialScale(user.value)
+                val extent = Offset(radius, radius)
+                VoiceOrbEntrance(
+                    boundsOnScreen = Rect(touchBounds.center - extent, touchBounds.center + extent),
+                    displayId = displayId,
+                    startColor = acrylicColor ?: palette.bodyStart,
+                    endColor = acrylicColor ?: palette.bodyEnd,
+                    ringColor = ink.value,
+                    ringStart = clock.value * (180f / kotlin.math.PI.toFloat()) - 90f,
+                    ringSweep = sweep.value,
+                )
+            }
+        }
+    }
 
     VoiceActivityDial(
         palette, ink, sweep, clock,

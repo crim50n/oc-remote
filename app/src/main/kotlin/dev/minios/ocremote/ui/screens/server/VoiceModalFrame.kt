@@ -1,0 +1,375 @@
+package dev.minios.ocremote.ui.screens.server
+
+import android.animation.ValueAnimator
+import android.graphics.Rect as AndroidRect
+import android.os.Build
+import android.view.Gravity
+import android.view.View
+import android.view.ViewTreeObserver
+import android.view.Window
+import android.view.WindowManager.LayoutParams
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.absolutePadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.LocalAbsoluteTonalElevation
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import dev.minios.ocremote.ui.components.AppDialogShape
+import dev.minios.ocremote.ui.components.appAmoledBorder
+import dev.minios.ocremote.ui.components.appDialogContainerColor
+import dev.minios.ocremote.ui.components.appDialogElevation
+
+internal data class VoiceOrbEntrance(
+    val boundsOnScreen: Rect,
+    val displayId: Int,
+    val startColor: Color,
+    val endColor: Color,
+    val ringColor: Color,
+    val ringStart: Float,
+    val ringSweep: Float,
+)
+
+/** The renderer supplies a reader so a tap samples the dial, not a previous recomposition. */
+internal class VoiceOrbEntranceSnapshot {
+    var read: ((Rect, Int) -> VoiceOrbEntrance)? = null
+}
+
+internal fun LayoutCoordinates.voiceBoundsOnScreen(): Rect? {
+    if (!isAttached || size.width <= 0 || size.height <= 0) return null
+    val near = localToScreen(Offset.Zero)
+    val far = localToScreen(Offset(size.width.toFloat(), size.height.toFloat()))
+    if (!near.isSpecified || !far.isSpecified ||
+        !near.x.isFinite() || !near.y.isFinite() || !far.x.isFinite() || !far.y.isFinite()) return null
+    return Rect(near, far).takeUnless { it.isEmpty }
+}
+
+internal data class VoiceEntranceFrame(val bounds: Rect, val corner: Float)
+
+internal fun voiceEntranceFrame(
+    sourceOnScreen: Rect,
+    stageOnScreen: Offset,
+    cardInStage: Rect,
+    cardCorner: Float,
+    progress: Float,
+): VoiceEntranceFrame {
+    val source = sourceOnScreen.translate(-stageOnScreen)
+    val bounds = lerp(source, cardInStage, progress)
+    val sourceCorner = minOf(source.width, source.height) / 2f
+    val corner = sourceCorner + (cardCorner - sourceCorner) * progress
+    return VoiceEntranceFrame(bounds, corner.coerceAtMost(minOf(bounds.width, bounds.height) / 2f))
+}
+
+/** Full native modal input window; a separately measured, bottom-anchored card inside it. */
+@Composable
+internal fun VoiceModalFrame(
+    entrance: VoiceOrbEntrance? = null,
+    onDismissRequest: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val theme = MaterialTheme.colorScheme
+    val container = appDialogContainerColor()
+    val elevation = appDialogElevation()
+    val paintedContainer = if (container == theme.surface) {
+        theme.surfaceColorAtElevation(LocalAbsoluteTonalElevation.current + elevation)
+    } else container
+    val viewport = rememberVoiceModalViewport(view, paintedContainer, theme.surface)
+    val duration = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val animate = duration?.let { it.scaleFactor > 0f } ?: ValueAnimator.areAnimatorsEnabled()
+    val progress = remember(entrance) { Animatable(0f) }
+    val stagePath = remember { Path() }
+    var stage by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var card by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val source = entrance?.takeIf { it.displayId == view.display?.displayId }
+    val laidOut = viewport != null && stage != null && card != null
+    var ready by remember(entrance) { mutableStateOf(false) }
+    val settled by remember(progress, animate) { derivedStateOf { ready && (!animate || progress.value == 1f) } }
+    val dismiss by rememberUpdatedState(onDismissRequest)
+    val readProgress by rememberUpdatedState<() -> Float>({ if (animate) progress.value else 1f })
+    val cardCorner = with(density) { 20.dp.toPx() }
+
+    fun targetBounds(): Rect? {
+        val outer = stage?.takeIf { it.isAttached } ?: return null
+        val inner = card?.takeIf { it.isAttached && it.size.width > 0 && it.size.height > 0 } ?: return null
+        return Rect(outer.localPositionOf(inner, Offset.Zero), inner.size.toSize())
+    }
+
+    fun travelingFrame(target: Rect, fraction: Float): VoiceEntranceFrame? {
+        val orb = source ?: return null
+        val origin = stage?.takeIf { it.isAttached }?.localToScreen(Offset.Zero) ?: return null
+        if (!origin.isSpecified) return null
+        return voiceEntranceFrame(orb.boundsOnScreen, origin, target, cardCorner, fraction)
+    }
+
+    val hitTest by rememberUpdatedState<(Offset) -> Boolean>({ point ->
+        targetBounds()?.let { (travelingFrame(it, readProgress())?.bounds ?: it).contains(point) } == true
+    })
+    LaunchedEffect(laidOut, entrance, animate) {
+        if (!laidOut) return@LaunchedEffect
+        // Wait for the real native viewport layout after MATCH_PARENT and fit/resize are
+        // applied, not the platform dialog's initial centered pre-measure.
+        if (!ready) withFrameNanos { }
+        if (!animate) progress.snapTo(1f)
+        ready = true
+        if (animate && progress.value < 1f) {
+            progress.animateTo(1f, tween(if (source != null) 320 else 140, easing = FastOutSlowInEasing))
+        }
+    }
+
+    Box(
+        Modifier.fillMaxSize().testTag("voiceModalViewport")
+            .onGloballyPositioned { stage = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val inCard = hitTest(down.position)
+                    if (!inCard && dismiss != null) {
+                        down.consume()
+                        waitForUpOrCancellation(PointerEventPass.Initial)?.let { up ->
+                            up.consume()
+                            dismiss?.invoke()
+                        }
+                    } else if (readProgress() < 1f) {
+                        // Do not dispatch controls before the card they belong to is visible.
+                        down.consume()
+                    }
+                }
+            }
+            .drawWithContent {
+                if (!laidOut || !ready) return@drawWithContent
+                val fraction = readProgress()
+                val target = targetBounds() ?: return@drawWithContent
+                val frame = if (fraction < 1f) travelingFrame(target, fraction) else null
+                if (frame == null || source == null) {
+                    drawContent()
+                } else {
+                    val (bounds, radius) = frame
+                    val corners = CornerRadius(radius)
+                    val roundRect = RoundRect(bounds, corners)
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            listOf(
+                                lerp(source.startColor, paintedContainer, fraction),
+                                lerp(source.endColor, paintedContainer, fraction),
+                            ),
+                            start = bounds.topLeft, end = bounds.bottomRight,
+                        ),
+                        topLeft = bounds.topLeft, size = bounds.size, cornerRadius = corners,
+                    )
+                    // The orb's accent survives the first part of the expansion and yields to
+                    // the actual card. Layout and text do not stretch with the growing outline.
+                    if (fraction < 0.45f) {
+                        val fading = 1f - fraction / 0.45f
+                        val ringRadius = minOf(source.boundsOnScreen.width, source.boundsOnScreen.height) *
+                            (0.77f / 2f)
+                        val ringExtent = Offset(ringRadius, ringRadius)
+                        drawArc(
+                            color = source.ringColor.copy(alpha = 0.84f * fading),
+                            startAngle = source.ringStart, sweepAngle = source.ringSweep, useCenter = false,
+                            topLeft = bounds.center - ringExtent, size = Size(ringRadius * 2f, ringRadius * 2f),
+                            style = Stroke(2.dp.toPx()),
+                        )
+                    }
+                    stagePath.rewind()
+                    stagePath.addRoundRect(roundRect)
+                    clipPath(stagePath) { this@drawWithContent.drawContent() }
+                }
+            },
+    ) {
+        val area = viewport ?: VoiceModalInsets()
+        val padding = with(density) {
+            Modifier.absolutePadding(area.left.toDp(), area.top.toDp(), area.right.toDp(), area.bottom.toDp())
+        }
+        BoxWithConstraints(Modifier.matchParentSize().then(padding), contentAlignment = Alignment.BottomCenter) {
+            val panelHeight = maxOf(maxHeight * 0.86f, minOf(224.dp, maxHeight - 8.dp)).coerceIn(0.dp, 720.dp)
+            Surface(
+                Modifier.widthIn(max = 560.dp).fillMaxWidth(0.94f).heightIn(max = panelHeight)
+                    .testTag("voiceModalPanel").onGloballyPositioned { card = it }
+                    .then(if (settled) Modifier else Modifier.semantics { invisibleToUser() })
+                    .graphicsLayer {
+                        val fraction = readProgress()
+                        alpha = if (source == null) fraction else ((fraction - 0.58f) / 0.42f).coerceIn(0f, 1f)
+                    },
+                shape = AppDialogShape, color = container, tonalElevation = elevation, border = appAmoledBorder(),
+            ) { content() }
+        }
+    }
+}
+
+internal data class VoiceModalInsets(val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0)
+
+/** Both rectangles are physical screen pixels; a legacy root already resized by IME gets no second inset. */
+internal fun voiceModalInsets(
+    root: IntRect,
+    visible: IntRect,
+): VoiceModalInsets? {
+    val left = maxOf(root.left, visible.left)
+    val top = maxOf(root.top, visible.top)
+    val right = minOf(root.right, visible.right)
+    val bottom = minOf(root.bottom, visible.bottom)
+    if (left >= right || top >= bottom) return null
+    return VoiceModalInsets(left - root.left, top - root.top, root.right - right, root.bottom - bottom)
+}
+
+@Composable
+@Suppress("DEPRECATION")
+private fun rememberVoiceModalViewport(view: View, navColor: Color, statusColor: Color): VoiceModalInsets? {
+    val nav by rememberUpdatedState(navColor)
+    val status by rememberUpdatedState(statusColor)
+    var viewport by remember(view) { mutableStateOf<VoiceModalInsets?>(null) }
+    DisposableEffect(view) {
+        val window = generateSequence(view) { it.parent as? View }
+            .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
+        if (window != null) {
+            window.setWindowAnimations(0)
+            window.setGravity(Gravity.CENTER)
+            window.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            window.clearFlags(LayoutParams.FLAG_FULLSCREEN or LayoutParams.FLAG_TRANSLUCENT_NAVIGATION or
+                LayoutParams.FLAG_TRANSLUCENT_STATUS)
+            window.addFlags(LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.navigationBarColor = nav.toArgb()
+            window.statusBarColor = status.toArgb()
+            // Below 30, let the non-floating decor fit the stable bars/keyboard normally. Our
+            // visible-frame fallback intersects the already-resized root rather than adding insets.
+            if (Build.VERSION.SDK_INT < 30) WindowCompat.setDecorFitsSystemWindows(window, true)
+            window.setSoftInputMode(LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+
+        val location = IntArray(2)
+        val visibleFrame = AndroidRect()
+        var lastObservation: VoiceViewportObservation? = null
+        fun update() {
+            if (!view.isAttachedToWindow || view.width == 0 || view.height == 0) return
+            if (window != null) {
+                // Reapply after focus on devices that restore platform dialog bar defaults.
+                if (window.navigationBarColor != nav.toArgb()) window.navigationBarColor = nav.toArgb()
+                if (Build.VERSION.SDK_INT >= 28 && window.navigationBarDividerColor != nav.toArgb()) {
+                    window.navigationBarDividerColor = nav.toArgb()
+                }
+                if (window.statusBarColor != status.toArgb()) window.statusBarColor = status.toArgb()
+                if (Build.VERSION.SDK_INT >= 29 && window.isNavigationBarContrastEnforced) {
+                    window.isNavigationBarContrastEnforced = false
+                }
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                val lightNavigation = nav.luminance() > 0.5f
+                val lightStatus = status.luminance() > 0.5f
+                if (controller.isAppearanceLightNavigationBars != lightNavigation) {
+                    controller.isAppearanceLightNavigationBars = lightNavigation
+                }
+                if (controller.isAppearanceLightStatusBars != lightStatus) {
+                    controller.isAppearanceLightStatusBars = lightStatus
+                }
+            }
+            view.getLocationOnScreen(location)
+            view.getWindowVisibleDisplayFrame(visibleFrame)
+            val root = IntRect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+            val observation = VoiceViewportObservation(
+                root = root,
+                visible = IntRect(visibleFrame.left, visibleFrame.top, visibleFrame.right, visibleFrame.bottom),
+                modernInsets = if (Build.VERSION.SDK_INT >= 30) view.rootWindowInsets else null,
+            )
+            // The ongoing call's visualizer also causes pre-draws. Do not query WindowMetrics
+            // on those frames unless a native viewport observation changed.
+            if (lastObservation != observation) {
+                lastObservation = observation
+                viewport = voiceModalInsets(root, voiceModalVisibleBounds(window, observation))
+            }
+        }
+        val observer = view.viewTreeObserver
+        val layoutListener = ViewTreeObserver.OnGlobalLayoutListener(::update)
+        val drawListener = ViewTreeObserver.OnPreDrawListener { update(); true }
+        val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { if (it) update() }
+        observer.addOnGlobalLayoutListener(layoutListener)
+        observer.addOnPreDrawListener(drawListener)
+        observer.addOnWindowFocusChangeListener(focusListener)
+        update()
+        onDispose {
+            // A pre-attach observer can be merged into the original view root's observer.
+            val attached = view.viewTreeObserver
+            for (registered in setOf(observer, attached)) if (registered.isAlive) {
+                registered.removeOnGlobalLayoutListener(layoutListener)
+                registered.removeOnPreDrawListener(drawListener)
+                registered.removeOnWindowFocusChangeListener(focusListener)
+            }
+        }
+    }
+    return viewport
+}
+
+private data class VoiceViewportObservation(
+    val root: IntRect,
+    val visible: IntRect,
+    val modernInsets: android.view.WindowInsets?,
+)
+
+private fun voiceModalVisibleBounds(window: Window?, observation: VoiceViewportObservation): IntRect {
+    if (Build.VERSION.SDK_INT >= 30 && window != null) {
+        val metrics = window.windowManager.currentWindowMetrics
+        val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+            WindowInsetsCompat.Type.ime()
+        val native = WindowInsetsCompat.toWindowInsetsCompat(metrics.windowInsets).getInsets(types)
+        val root = observation.modernInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it).getInsets(types) }
+        val safe = IntRect(
+            metrics.bounds.left + maxOf(native.left, root?.left ?: 0),
+            metrics.bounds.top + maxOf(native.top, root?.top ?: 0),
+            metrics.bounds.right - maxOf(native.right, root?.right ?: 0),
+            metrics.bounds.bottom - maxOf(native.bottom, root?.bottom ?: 0),
+        )
+        // A few insets dispatches can lag the native resize. Intersect when the actual visible
+        // frame is meaningful rather than counting navigation bars and IME height twice.
+        val frame = observation.visible
+        val overlap = IntRect(maxOf(safe.left, frame.left), maxOf(safe.top, frame.top),
+            minOf(safe.right, frame.right), minOf(safe.bottom, frame.bottom))
+        return if (overlap.width > 0 && overlap.height > 0) overlap else safe
+    }
+    // Unlike root stable insets, this API includes the actually visible keyboard on Android 10.
+    return observation.visible
+}

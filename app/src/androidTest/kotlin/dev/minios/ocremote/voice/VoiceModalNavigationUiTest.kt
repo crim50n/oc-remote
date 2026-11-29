@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -22,7 +23,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -40,6 +46,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -65,9 +72,11 @@ import dev.minios.ocremote.data.voice.*
 import dev.minios.ocremote.di.NetworkModule
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.ui.navigation.Screen
+import dev.minios.ocremote.ui.navigation.VoiceDialogOpening
 import dev.minios.ocremote.ui.navigation.voiceDialogDestination
 import dev.minios.ocremote.ui.navigation.voiceRouteForRequest
 import dev.minios.ocremote.ui.screens.server.*
+import dev.minios.ocremote.ui.components.appDialogContainerColor
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,10 +95,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /** Real navigation dialogs + retained registry/controller; only FGS and media I/O are fakes. */
+@OptIn(ExperimentalTestApi::class)
 class VoiceModalNavigationUiTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val motion = object : MotionDurationScale { override var scaleFactor = 1f }
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = motion)
     private lateinit var nav: NavHostController
     private var dialogView: View? = null
+    private lateinit var activityView: View
+    private var lastOrbEntrance: VoiceOrbEntrance? = null
+    private var legacyKeyboardFreeBottom: Int? = null
+    private var themedNavigationColor = Color.Transparent
     private var clearDialogFocus: () -> Unit = {}
     private var underlyingDisposals = 0
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -403,7 +418,7 @@ class VoiceModalNavigationUiTest {
             assertTrue(expandedHeight >= compactHeight)
             showKeyboardAndEnterDraft("A global draft")
             screenshot("home-text-keyboard.png")
-            hideKeyboard()
+            dismissKeyboardWithBack()
             stage("post-IME Compose assertions: before")
             bounded("post-IME Compose assertions", 10_000) {
                 compose.onNodeWithTag("voiceTextInput").assertTextContains("A global draft")
@@ -411,7 +426,8 @@ class VoiceModalNavigationUiTest {
                 compose.onNodeWithTag("voiceTextSend").assertIsDisplayed().assertIsEnabled()
             }
             stage("post-IME Compose assertions: after")
-            // A native touch outside the actual dialog content, not a direct dismiss callback.
+            assertNavigationBar(dark = true)
+            // A native touch outside the painted card, not a direct dismiss callback.
             tapOutsideDialog()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
             compose.onNodeWithTag("home").assertIsDisplayed()
@@ -426,34 +442,86 @@ class VoiceModalNavigationUiTest {
         } finally { close(call) }
     }
 
-    @Test fun reopeningTheBubbleKeepsTheBottomAnchorAndDisablesTheNativeEntrance() {
-        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false) }
+    @Test fun draggedActiveOrbPaintsACircleAtTheSourceBeforeGrowingIntoTheDockedCard() =
+        assertOrbEntrance(startCall = true, accessible = false)
+
+    @Test fun draggedIdleOrbAccessibilityActionUsesTheSameMeasuredEntranceWithoutStartingAudio() =
+        assertOrbEntrance(startCall = false, accessible = true)
+
+    private fun assertOrbEntrance(startCall: Boolean, accessible: Boolean) {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = startCall) }
         try {
-            host(call, "home")
+            host(call, "home", markEntrance = true)
+            if (!startCall) {
+                compose.onNodeWithTag("openVoice").performClick()
+                awaitIdleSettings(call, requireStartReady = true)
+                compose.onNodeWithTag("voiceCompactCollapse").performClick()
+            }
             compose.onNodeWithTag("voiceInAppOverlay").assertIsDisplayed()
+            val position = dragOrbToUpperLeft()
             compose.mainClock.autoAdvance = false
-            compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
-            compose.mainClock.advanceTimeBy(64L)
-            compose.waitForIdle()
-            val entrance = onMainWithin("read native entrance window") {
-                val window = requireNotNull(generateSequence(dialogView) { it.parent as? View }
-                    .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window)
-                assertEquals("The OS must not translate this dialog on entry", 0, window.attributes.windowAnimations)
-                nativeLayout().also {
-                    assertTrue("The target of the in-place fade is already docked",
-                        kotlin.math.abs(it.window.bottom - it.viewport.bottom) <= 2)
+            val orb = compose.onNodeWithTag("voiceInAppOverlay")
+            if (accessible) orb.performClick() else orb.performTouchInput { click(center) }
+            val captured = onMainWithin("read captured orb") { requireNotNull(lastOrbEntrance).boundsOnScreen }
+            assertEquals(position.center.x, captured.center.x, 1.5f)
+            assertEquals(position.center.y, captured.center.y, 1.5f)
+            assertTrue("The animated source is the circle inside the touch target", captured.width < position.width)
+
+            val frames = buildList {
+                repeat(14) {
+                    compose.mainClock.advanceTimeByFrame()
+                    compose.waitForIdle()
+                    markerPaint()?.let { add(it) }
                 }
             }
-            val entrancePanel = compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().boundsInRoot
-            screenshot("bubble-entry-fade.png")
-            compose.mainClock.advanceTimeBy(220L)
+            assertTrue("The morph must paint multiple intermediate outlines", frames.size >= 3)
+            val first = frames.first()
+            assertEquals("First paint stays at the dragged orb", captured.center.x, first.exactCenterX(), 4f)
+            assertEquals(captured.center.y, first.exactCenterY(), 4f)
+            assertEquals(captured.width, first.width().toFloat(), 6f)
+            assertEquals(captured.height, first.height().toFloat(), 6f)
+            assertTrue("Paint must grow and move down before the final card is revealed",
+                frames.any { it.width() > first.width() * 1.35f && it.exactCenterY() > first.exactCenterY() + 10 })
+            compose.mainClock.advanceTimeBy(340L)
             compose.waitForIdle()
             assertModalOver("home")
-            assertEquals(entrance.window, onMainWithin("read settled entrance window") { nativeLayout().window })
-            val settledPanel = compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().boundsInRoot
-            assertEquals("The visible panel must not slide while its opacity changes",
-                settledPanel.top, entrancePanel.top, 1f)
-            screenshot("bubble-entry-settled.png")
+            onMainWithin("check platform motion is disabled") {
+                assertEquals(0, requireNotNull(dialogWindow()).attributes.windowAnimations)
+            }
+            assertNull(markerPaint())
+            if (startCall) call.assertRetained() else call.assertNeverStarted()
+
+            // A later toolbar request attaches to a new modal but must not replay the orb.
+            compose.mainClock.autoAdvance = true
+            compose.onNodeWithTag("voiceCompactCollapse").performClick()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithTag("openVoice").performClick()
+            repeat(8) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                assertNull(markerPaint())
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            close(call)
+        }
+    }
+
+    @Test fun disabledMotionSkipsTheOrbMorphAndLightPanelUsesDarkNavigationIcons() {
+        motion.scaleFactor = 0f
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false) }
+        try {
+            host(call, "home", darkTheme = false, markEntrance = true)
+            dragOrbToUpperLeft()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithTag("voiceInAppOverlay").performClick()
+            repeat(8) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                assertNull("Reduced motion must not paint a traveling circle", markerPaint())
+            }
+            assertModalOver("home")
+            assertNavigationBar(dark = false)
             call.assertRetained()
         } finally {
             compose.mainClock.autoAdvance = true
@@ -621,14 +689,30 @@ class VoiceModalNavigationUiTest {
         }
     }
 
-    private fun host(call: RetainedModalCall, base: String, showSettingsTopBar: Boolean = true) {
+    private fun host(
+        call: RetainedModalCall,
+        base: String,
+        showSettingsTopBar: Boolean = true,
+        darkTheme: Boolean = true,
+        markEntrance: Boolean = false,
+    ) {
         underlyingDisposals = 0
+        legacyKeyboardFreeBottom = null
         compose.setContent {
-            OpenCodeTheme(darkTheme = true) {
+            OpenCodeTheme(darkTheme = darkTheme) {
                 nav = rememberNavController()
+                val opening = remember(nav) { VoiceDialogOpening() }
                 val active by call.runtime.state.collectAsState()
                 val idle by call.registry.idlePresentation.collectAsState()
                 val entry by nav.currentBackStackEntryAsState()
+                val hostView = LocalView.current
+                SideEffect { activityView = hostView }
+                fun openFromOrb(route: String, source: VoiceOrbEntrance?) {
+                    lastOrbEntrance = source
+                    val marked = if (markEntrance) source?.copy(startColor = Color.Magenta, endColor = Color.Magenta)
+                        else source
+                    opening.navigate(nav, route, marked)
+                }
                 Box(Modifier.fillMaxSize()) {
                     NavHost(nav, startDestination = base) {
                         composable(base) {
@@ -640,7 +724,7 @@ class VoiceModalNavigationUiTest {
                                 Button(onClick = {
                                     nav.navigate(Screen.VoiceSettings.route) { launchSingleTop = true }
                                 }, modifier = Modifier.testTag("openSettings")) { Text("Assistant settings") }
-                                Button(onClick = { nav.navigate(voiceRouteForRequest(active, idle = idle)) { launchSingleTop = true } },
+                                Button(onClick = { opening.navigate(nav, voiceRouteForRequest(active, idle = idle)) },
                                     modifier = Modifier.testTag("openVoice")) { Text("Voice") }
                             }
                         }
@@ -656,19 +740,21 @@ class VoiceModalNavigationUiTest {
                             val model = retainedModel(call, backStackEntry)
                             val view = LocalView.current
                             val focus = LocalFocusManager.current
+                            val color = appDialogContainerColor()
+                            SideEffect { themedNavigationColor = color }
                             DisposableEffect(view) {
                                 dialogView = view
                                 clearDialogFocus = { focus.clearFocus() }
                                 onDispose { if (dialogView === view) dialogView = null }
                             }
                             VoiceScreen(onNavigateBack = { nav.popBackStack() }, onOpenSession = { nav.popBackStack() },
-                                viewModel = model, callSnapshot = active)
+                                viewModel = model, callSnapshot = active, entrance = opening.takeFor(backStackEntry))
                         }
                     }
                     if (entry?.destination?.route !in setOf(Screen.Voice.routePattern, Screen.VoiceSettings.route)) VoiceInAppOverlay(
                         active, call.registry,
-                        onOpen = { nav.navigate(voiceRouteForRequest(it)) { launchSingleTop = true } },
-                        onOpenIdle = { nav.navigate(voiceRouteForRequest(null, it.launch)) { launchSingleTop = true } })
+                        onOpen = { call, source -> openFromOrb(voiceRouteForRequest(call), source) },
+                        onOpenIdle = { idle, source -> openFromOrb(voiceRouteForRequest(null, idle.launch), source) })
                     if (!showSettingsTopBar && entry?.destination?.route == Screen.VoiceSettings.route) {
                         Button(onClick = { nav.navigate(voiceRouteForRequest(active, idle = idle)) },
                             modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd)
@@ -677,6 +763,58 @@ class VoiceModalNavigationUiTest {
                 }
             }
         }
+    }
+
+    private fun dragOrbToUpperLeft(): ComposeRect {
+        val orb = compose.onNodeWithTag("voiceInAppOverlay")
+        val before = orb.fetchSemanticsNode().boundsInRoot
+        orb.performTouchInput {
+            down(center)
+            moveBy(Offset(-width * 1.5f, -height * 2f), 300)
+            up()
+        }
+        val after = orb.fetchSemanticsNode().boundsInRoot
+        assertTrue("The fixture must move the orb before opening it", after.center.y < before.center.y - 20f)
+        assertNull("A drag must not activate the orb", lastOrbEntrance)
+        return onMainWithin("convert tapped activity orb to screen pixels") {
+            val location = IntArray(2).also(activityView::getLocationOnScreen)
+            after.translate(Offset(location[0].toFloat(), location[1].toFloat()))
+        }
+    }
+
+    /** Probe only the transition fill, so a layout bound or a blank native window cannot pass. */
+    private fun markerPaint(): Rect? = bounded("read entrance pixels") {
+        val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        try {
+            val bitmapWidth = bitmap.width
+            val row = IntArray(bitmapWidth)
+            val found = Rect(bitmapWidth, bitmap.height, 0, 0)
+            for (y in 0 until bitmap.height step 2) {
+                bitmap.getPixels(row, 0, bitmapWidth, 0, y, bitmapWidth, 1)
+                for (x in 0 until bitmapWidth step 2) {
+                    val pixel = row[x]
+                    val red = (pixel shr 16) and 0xff
+                    val green = (pixel shr 8) and 0xff
+                    val blue = pixel and 0xff
+                    if (red - green <= 65 || blue - green <= 65) continue
+                    found.set(minOf(found.left, x), minOf(found.top, y),
+                        maxOf(found.right, x + 1), maxOf(found.bottom, y + 1))
+                }
+            }
+            found.takeUnless { it.isEmpty }
+        } finally { bitmap.recycle() }
+    }
+
+    private fun dialogWindow() = generateSequence(dialogView) { it.parent as? View }
+        .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
+
+    @Suppress("DEPRECATION")
+    private fun assertNavigationBar(dark: Boolean) = onMainWithin("check themed navigation bar") {
+        val window = requireNotNull(dialogWindow())
+        assertEquals(themedNavigationColor.toArgb(), window.navigationBarColor)
+        assertEquals(!dark, Color(window.navigationBarColor).luminance() > 0.5f)
+        assertEquals(!dark, WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars)
+        if (Build.VERSION.SDK_INT >= 29) assertFalse(window.isNavigationBarContrastEnforced)
     }
 
     @Composable
@@ -747,12 +885,9 @@ class VoiceModalNavigationUiTest {
         }
         try {
             val initial = onMainWithin("read editor touch point") { nativeLayout(owner) }
+            legacyKeyboardFreeBottom = initial.viewport.bottom
             val editor = initial.nodes.getValue("voiceTextInput")
             nativeTap(editor.centerX(), editor.centerY(), "focus editor")
-            onMainWithin("request native IME") {
-                requireNotNull(ViewCompat.getWindowInsetsController(requireNotNull(dialogView)))
-                    .show(WindowInsetsCompat.Type.ime())
-            }
             val opened = awaitNativeLayout("IME visible and focused", owner) {
                 it.imeVisible && it.imeBottom > 0 && it.editorFocused
             }
@@ -791,24 +926,28 @@ class VoiceModalNavigationUiTest {
     /** Runs on main; all coordinates are physical screen pixels, including native window pan. */
     private fun nativeLayout(owner: SemanticsOwner? = null): NativeLayout {
         val view = requireNotNull(dialogView)
-        val window = requireNotNull(generateSequence(view as View?) { it.parent as? View }
-            .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window)
+        val window = requireNotNull(dialogWindow())
         val rootInsets = ViewCompat.getRootWindowInsets(view)
-        val bounds: Rect
-        val insets: WindowInsetsCompat
+        val viewport: Rect
+        val imeVisible: Boolean
+        val imeBottom: Int
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val metrics = window.windowManager.currentWindowMetrics
-            bounds = Rect(metrics.bounds)
-            insets = WindowInsetsCompat.toWindowInsetsCompat(metrics.windowInsets)
+            val bounds = metrics.bounds
+            val insets = WindowInsetsCompat.toWindowInsetsCompat(metrics.windowInsets)
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = WindowInsetsCompat.Type.ime()
+            imeBottom = maxOf(insets.getInsets(ime).bottom, rootInsets?.getInsets(ime)?.bottom ?: 0)
+            imeVisible = insets.isVisible(ime) || rootInsets?.isVisible(ime) == true
+            viewport = Rect(bounds.left + bars.left, bounds.top + bars.top,
+                bounds.right - bars.right, bounds.bottom - maxOf(bars.bottom, imeBottom))
         } else {
-            bounds = Rect(0, 0, view.resources.displayMetrics.widthPixels, view.resources.displayMetrics.heightPixels)
-            insets = requireNotNull(rootInsets)
+            viewport = Rect().also(view::getWindowVisibleDisplayFrame)
+            // Android 10 provides no platform IME Insets type. Compare with this actual
+            // dialog's pre-focus visible frame, not display height (which includes nav bars).
+            imeBottom = ((legacyKeyboardFreeBottom ?: viewport.bottom) - viewport.bottom).coerceAtLeast(0)
+            imeVisible = imeBottom > 0
         }
-        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-        val ime = WindowInsetsCompat.Type.ime()
-        val imeBottom = maxOf(insets.getInsets(ime).bottom, rootInsets?.getInsets(ime)?.bottom ?: 0)
-        val viewport = Rect(bounds.left + bars.left, bounds.top + bars.top,
-            bounds.right - bars.right, bounds.bottom - maxOf(bars.bottom, imeBottom))
         val decor = window.decorView
         val location = IntArray(2).also { decor.getLocationOnScreen(it) }
         val nativeWindow = Rect(location[0], location[1], location[0] + decor.width, location[1] + decor.height)
@@ -825,8 +964,8 @@ class VoiceModalNavigationUiTest {
         val mergedNodes = owner?.getAllSemanticsNodes(mergingEnabled = true).orEmpty()
         val input = mergedNodes.singleOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "voiceTextInput" }
         val send = mergedNodes.singleOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "voiceTextSend" }
-        return NativeLayout(viewport, nativeWindow, insets.isVisible(ime) || rootInsets?.isVisible(ime) == true,
-            imeBottom, nodes, input?.config?.getOrNull(SemanticsProperties.Focused) == true,
+        return NativeLayout(viewport, nativeWindow, imeVisible, imeBottom, nodes,
+            input?.config?.getOrNull(SemanticsProperties.Focused) == true,
             input?.config?.getOrNull(SemanticsProperties.EditableText)?.text,
             send != null && !send.config.contains(SemanticsProperties.Disabled))
     }
@@ -840,7 +979,6 @@ class VoiceModalNavigationUiTest {
                 rect.left >= viewport.left - 1f && rect.top >= viewport.top - 1f &&
                     rect.right <= viewport.right + 1f && rect.bottom <= viewport.bottom + 1f)
         }
-        inside("native dialog window", RectF(layout.window))
         val scrollsChrome = "voiceCallChromeScroll" in layout.nodes
         val chromeTags = if (scrollsChrome) listOf("voiceCallChromeScroll")
             else listOf("voiceTopPanel", "voiceCallControls", "voiceCompactEnd", "voiceCompactCollapse")
@@ -858,10 +996,10 @@ class VoiceModalNavigationUiTest {
 
     private fun assertBottomAnchored(layout: NativeLayout) {
         val panel = layout.nodes.getValue("voiceModalPanel")
-        assertTrue("Native dialog must end at the available viewport bottom: $layout",
-            kotlin.math.abs(layout.window.bottom - layout.viewport.bottom) <= 2)
-        assertTrue("Card must occupy the bottom of its native window: $layout",
-            kotlin.math.abs(panel.bottom - layout.window.bottom) <= 2f)
+        assertTrue("The modal's native drawing area must extend above the card: $layout",
+            layout.window.top < panel.top)
+        assertTrue("Card must dock at the visible viewport bottom without double insets: $layout",
+            kotlin.math.abs(panel.bottom - layout.viewport.bottom) <= 2f)
     }
 
     private fun awaitNativeLayout(
@@ -897,6 +1035,19 @@ class VoiceModalNavigationUiTest {
             dialogView?.let { ViewCompat.getWindowInsetsController(it)?.hide(WindowInsetsCompat.Type.ime()) }
         }
         awaitNativeLayout("IME hidden and window settled") { !it.imeVisible && it.imeBottom == 0 }
+    }
+
+    private fun dismissKeyboardWithBack() {
+        bounded("Android Back dismisses the focused IME") {
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            val downTime = SystemClock.uptimeMillis()
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                assertTrue(automation.injectInputEvent(
+                    KeyEvent(downTime, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_BACK, 0), true))
+            }
+        }
+        awaitNativeLayout("Back must hide only the IME") { !it.imeVisible && it.imeBottom == 0 }
+        compose.onNodeWithTag("voiceModalPanel").assertIsDisplayed()
     }
 
     private fun stage(message: String) {
@@ -941,21 +1092,14 @@ class VoiceModalNavigationUiTest {
     }
 
     private fun tapOutsideDialog() {
+        val owner = requireNotNull(compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().root).semanticsOwner
         val point = onMainWithin("outside dismiss point") {
             val view = requireNotNull(dialogView)
-            val window = requireNotNull(generateSequence(view as View?) { it.parent as? View }
-                .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window)
-            val decor = window.decorView
-            val location = IntArray(2).also { decor.getLocationOnScreen(it) }
-            val left = location[0].toFloat()
-            val top = location[1].toFloat()
-            val right = left + decor.width
-            val bottom = top + decor.height
+            val card = nativeLayout(owner).nodes.getValue("voiceModalPanel")
+            val (left, top, right, bottom) = listOf(card.left, card.top, card.right, card.bottom)
             val visible = Rect().also { compose.activity.window.decorView.getWindowVisibleDisplayFrame(it) }
-            val slop = ViewConfiguration.get(decor.context).scaledWindowTouchSlop.toFloat()
-            // A point just outside the card can still be inside Android's native window
-            // touch slop. Choose exposed app content beyond the actual dialog window + slop,
-            // away from the system's edge gesture region and outside the status/navigation bars.
+            val slop = ViewConfiguration.get(view.context).scaledWindowTouchSlop.toFloat()
+            // Choose visible app content outside the actual card, away from system bars.
             val candidates = listOf(
                 (left + right) / 2f to top - slop - 8f,
                 (left + right) / 2f to bottom + slop + 8f,
