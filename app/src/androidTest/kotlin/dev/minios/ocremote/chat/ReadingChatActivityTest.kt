@@ -70,6 +70,25 @@ class ReadingChatActivityTest {
     private val canvasColor = Color(0xFF0D5163)
     private val composerColor = Color(0xFF88222F)
 
+    @Test fun newlyLoadedSessionSlidesBottomPanelUpFromTheScreenEdge() {
+        conversation.value = conversation.value.copy(sessionLoaded = false)
+        show()
+        compose.onNodeWithTag("fixture-composer").assertDoesNotExist()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { conversation.value = conversation.value.copy(sessionLoaded = true) }
+            compose.mainClock.advanceTimeBy(96)
+            val during = bounds("fixture-bottom-bar")
+            compose.mainClock.advanceTimeBy(400)
+            val settled = bounds("fixture-bottom-bar")
+            assertTrue(during.height > 0f && during.top > settled.top)
+            assertEquals(settled.bottom, during.bottom, 1f)
+            compose.onNodeWithTag("fixture-composer").assertIsDisplayed()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun rootStatusAndConcurrentBadgesStayVisibleThroughCollapseAndExpansion() {
         var agentsOpened = 0
         var commandsOpened = 0

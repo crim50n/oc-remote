@@ -13,6 +13,9 @@ import dev.minios.ocremote.ui.screens.server.hideInAppScreenshots
 import dev.minios.ocremote.ui.components.undoIcon
 
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -126,6 +129,7 @@ import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
 import dev.minios.ocremote.ui.components.appAmoledBorder
+import dev.minios.ocremote.ui.components.appPopupBorder
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.appPopupContainerColor
 import dev.minios.ocremote.ui.components.isAmoledTheme
@@ -2238,7 +2242,7 @@ internal fun ChatScreen(
 
                     // Scroll-to-bottom FAB
                     if (historyReveal == null && !isAtBottom && !autoScrollEnabled) {
-                        SmallFloatingActionButton(
+                        ChatScrollToBottomButton(
                             onClick = {
                                 coroutineScope.launch {
                                     val lastIndex = listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1
@@ -2249,15 +2253,7 @@ internal fun ChatScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = padding.calculateBottomPadding() + 8.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ) {
-                            Icon(
-                                Lucide.ChevronDown,
-                                contentDescription = stringResource(R.string.chat_scroll_bottom),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -2492,6 +2488,26 @@ internal fun ChatScreen(
         }
     }
     } // CompositionLocalProvider
+}
+
+@Composable
+internal fun ChatScrollToBottomButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val amoled = isAmoledTheme()
+    val shape = FloatingActionButtonDefaults.smallShape
+    SmallFloatingActionButton(
+        onClick = onClick,
+        modifier = modifier,
+        shape = shape,
+        containerColor = if (amoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        elevation = if (amoled) FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)
+            else FloatingActionButtonDefaults.elevation(),
+    ) {
+        // Outline the 40dp painted face, not the FAB's larger minimum touch target.
+        Box(Modifier.size(40.dp).appPopupBorder(shape), contentAlignment = Alignment.Center) {
+            Icon(Lucide.ChevronDown, stringResource(R.string.chat_scroll_bottom), Modifier.size(20.dp))
+        }
+    }
 }
 
 @Composable
@@ -3126,7 +3142,7 @@ internal fun ChatSessionBottomBar(
     modifier: Modifier = Modifier,
     composer: @Composable (working: Boolean) -> Unit,
 ) {
-    if (terminalMode || !conversation.sessionLoaded) return
+    if (terminalMode) return
     val showComposer = conversation.parentSessionId == null
     val runningTool = remember(conversation.messages) {
         conversation.messages.any { message ->
@@ -3152,47 +3168,55 @@ internal fun ChatSessionBottomBar(
     // The safe space stays stable when immersive mode hides or transiently shows navigation.
     val insetFraction = if (showComposer) reading else 1f
     val bottomInset = with(density) { (navigationBars.getBottom(this) * insetFraction).toDp() }
-    Column(modifier) {
-        if (showBadges) {
-            // Measure the floating row for Scaffold's history padding, but give it no background
-            // or touch handler. Only the chips intercept touches over the conversation.
-            Box(Modifier.zIndex(1f).then(chatWidthModifier).windowInsetsPadding(horizontalInsets)) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalFloatingBadgeBackground provides backgroundModifier) {
-                    BackgroundWorkActivityRow(
-                        subagents, commands, commandStrings, showCommands, onOpenCommands, onOpenAgents,
-                    )
+    // Scaffold anchors this slot to the bottom. Reveal the full-size content from its
+    // top edge so it travels upwards and history gains its bottom inset on the same frames.
+    AnimatedVisibility(
+        visible = conversation.sessionLoaded,
+        enter = expandVertically(animationSpec = tween(240), expandFrom = Alignment.Top),
+        exit = ExitTransition.None,
+    ) {
+        Column(modifier) {
+            if (showBadges) {
+                // Measure the floating row for Scaffold's history padding, but give it no background
+                // or touch handler. Only the chips intercept touches over the conversation.
+                Box(Modifier.zIndex(1f).then(chatWidthModifier).windowInsetsPadding(horizontalInsets)) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalFloatingBadgeBackground provides backgroundModifier) {
+                        BackgroundWorkActivityRow(
+                            subagents, commands, commandStrings, showCommands, onOpenCommands, onOpenAgents,
+                        )
+                    }
                 }
             }
-        }
-        if (showComposer || foreground) {
-            ChatBottomPanel(
-                collapse = reading,
-                elevated = showComposer,
-                backgroundModifier = backgroundModifier,
-                persistentBottomPadding = if (foreground) bottomInset else 0.dp,
-                persistentContent = {
-                    if (foreground) {
-                        Column(chatWidthModifier.windowInsetsPadding(horizontalInsets)) {
-                            val foregroundStatus: @Composable () -> Unit = {
-                                val retry = conversation.sessionStatus as? SessionStatus.Retry
-                                if (retry != null) RetryStatusBanner(retry) else SessionActivityRow(conversation.messages)
+            if (showComposer || foreground) {
+                ChatBottomPanel(
+                    collapse = reading,
+                    elevated = showComposer,
+                    backgroundModifier = backgroundModifier,
+                    persistentBottomPadding = if (foreground) bottomInset else 0.dp,
+                    persistentContent = {
+                        if (foreground) {
+                            Column(chatWidthModifier.windowInsetsPadding(horizontalInsets)) {
+                                val foregroundStatus: @Composable () -> Unit = {
+                                    val retry = conversation.sessionStatus as? SessionStatus.Retry
+                                    if (retry != null) RetryStatusBanner(retry) else SessionActivityRow(conversation.messages)
+                                }
+                                if (showComposer) ComposerStatusFrame(status = foregroundStatus) {}
+                                else foregroundStatus()
                             }
-                            if (showComposer) ComposerStatusFrame(status = foregroundStatus) {}
-                            else foregroundStatus()
+                        }
+                    },
+                ) {
+                    if (showComposer) {
+                        Column(chatWidthModifier) {
+                            // In idle/background-only chat the reserve still belongs to the composer.
+                            if (!foreground) ComposerStatusFrame(status = null) {}
+                            composer(working)
                         }
                     }
-                },
-            ) {
-                if (showComposer) {
-                    Column(chatWidthModifier) {
-                        // In idle/background-only chat the reserve still belongs to the composer.
-                        if (!foreground) ComposerStatusFrame(status = null) {}
-                        composer(working)
-                    }
                 }
             }
+            if (showBadges && !foreground) Spacer(Modifier.height(bottomInset))
         }
-        if (showBadges && !foreground) Spacer(Modifier.height(bottomInset))
     }
 }
 
