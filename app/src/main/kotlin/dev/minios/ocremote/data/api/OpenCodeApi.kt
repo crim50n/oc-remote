@@ -692,9 +692,7 @@ class OpenCodeApi @Inject constructor(
         }
         val response = httpClient.post("${conn.baseUrl}/pty") {
             conn.authHeader?.let { header("Authorization", it) }
-            directoryHeader(directory)
-            directory?.let { parameter("directory", it) }
-            workspaceId?.let { parameter("workspace", it) }
+            legacyPtyScope(directory, workspaceId)
             contentType(ContentType.Application.Json)
             setBody(PtyCreateRequest(title = title, cwd = cwd, command = command, args = args))
         }
@@ -780,9 +778,7 @@ class OpenCodeApi @Inject constructor(
             } else {
                 httpClient.prepareGet("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
                     conn.authHeader?.let { header("Authorization", it) }
-                    directoryHeader(directory)
-                    directory?.let { parameter("directory", it) }
-                    workspaceId?.let { parameter("workspace", it) }
+                    legacyPtyScope(directory, workspaceId)
                 }.execute { response ->
                     requireOpenCodeResponse(response, json)
                     json.decodeFromString<PtyInfo>(response.bodyAsText()).also { check(it.id == ptyId) }
@@ -803,9 +799,7 @@ class OpenCodeApi @Inject constructor(
             } else {
                 httpClient.prepareDelete("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
                     conn.authHeader?.let { header("Authorization", it) }
-                    directoryHeader(directory)
-                    directory?.let { parameter("directory", it) }
-                    workspaceId?.let { parameter("workspace", it) }
+                    legacyPtyScope(directory, workspaceId)
                 }.execute { response -> requireOpenCodeResponse(response, json) }
             }
             true
@@ -829,9 +823,7 @@ class OpenCodeApi @Inject constructor(
         }
         val response = httpClient.put("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
             conn.authHeader?.let { header("Authorization", it) }
-            directoryHeader(directory)
-            directory?.let { parameter("directory", it) }
-            workspaceId?.let { parameter("workspace", it) }
+            legacyPtyScope(directory, workspaceId)
             contentType(ContentType.Application.Json)
             setBody(body)
         }
@@ -871,9 +863,7 @@ class OpenCodeApi @Inject constructor(
                 // A PTY ticket is for OpenCode; a same-origin proxy can still require profile auth.
                 conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
                 ticket?.let { parameter("ticket", it) }
-                directoryHeader(directory)
-                directory?.let { parameter("directory", it) }
-                workspaceId?.let { parameter("workspace", it) }
+                legacyPtyScope(directory, workspaceId)
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {

@@ -12,12 +12,15 @@ class LegacyPtyTicketTest {
     @Test fun ticketIsIssuedInTheSameDirectoryAndWorkspaceAsTheSocket(): Unit = runBlocking {
         fixtureClient(FixtureEngine { request ->
             assertEquals("/pty/pty_1/connect-token", request.url.encodedPath)
-            assertEquals("/project", request.url.parameters["directory"])
+            assertEquals("%2Fproject%2Freports%252Fraw", request.headers["x-opencode-directory"])
+            assertNull(request.url.parameters["directory"])
             assertEquals("wrk_1", request.url.parameters["workspace"])
             assertEquals("1", request.headers["x-opencode-ticket"])
             assertEquals("Bearer fixture", request.headers["Authorization"])
             FixtureResponse("""{"ticket":"one-use","expires_in":30}""")
-        }, json).use { client -> assertEquals("one-use", legacyPtyTicket(client, json, conn, "pty_1", "/project", "wrk_1")) }
+        }, json).use { client ->
+            assertEquals("one-use", legacyPtyTicket(client, json, conn, "pty_1", "/project/reports%2Fraw", "wrk_1"))
+        }
     }
 
     @Test fun olderServersMayFallbackButAuthorizationFailureCannot(): Unit = runBlocking {

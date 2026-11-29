@@ -12,14 +12,24 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.net.ProtocolException
 
+internal fun HttpRequestBuilder.legacyPtyScope(directory: String?, workspaceId: String?) {
+    // V1 accepts x-opencode-directory when the query field is absent. Use the same source
+    // for REST and upgrade: URLSearchParams decodes the query before V1 also decodes the
+    // selected directory, which could resolve literal percent escapes differently.
+    directory?.let {
+        val value = if (it != it.trim() || it.any(Char::isISOControl)) it.encodeURLParameter()
+        else directoryHeaderValue(it)
+        header("x-opencode-directory", value)
+    }
+    workspaceId?.let { parameter("workspace", it) }
+}
+
 internal suspend fun legacyPtyTicket(client: HttpClient, json: Json, conn: ServerConnection, ptyId: String,
     directory: String?, workspaceId: String?,
 ): String? = client.preparePost("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}/connect-token") {
     conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
     header("x-opencode-ticket", "1")
-    directoryHeader(directory)
-    directory?.let { parameter("directory", it) }
-    workspaceId?.let { parameter("workspace", it) }
+    legacyPtyScope(directory, workspaceId)
 }.execute { response ->
     if (response.status.value in setOf(404, 405)) return@execute null
     if (response.status.value == 401) throw ServerAuthenticationException(401)
@@ -39,9 +49,7 @@ internal suspend fun isLegacyPtyMissing(client: HttpClient, conn: ServerConnecti
 ): Boolean = try {
     client.prepareGet("${conn.baseUrl}/pty/${ptyId.encodeURLPathPart()}") {
         conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
-        directoryHeader(directory)
-        directory?.let { parameter("directory", it) }
-        workspaceId?.let { parameter("workspace", it) }
+        legacyPtyScope(directory, workspaceId)
     }.execute { response -> response.status == HttpStatusCode.NotFound }
 } catch (e: CancellationException) {
     throw e

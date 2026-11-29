@@ -19,6 +19,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLProtocol
+import io.ktor.http.decodeURLPart
 import io.ktor.http.headersOf
 import io.ktor.util.InternalAPI
 import io.ktor.util.date.GMTDate
@@ -41,6 +42,8 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ProtocolException
 import java.net.ServerSocket
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -186,18 +189,18 @@ class OrdinaryPtyApiTest {
 
     @Test
     fun `real OkHttp V1 handshake reports numeric status without forwarding redirect or peer details`() = runBlocking {
-        for ((status, lookupStatus) in listOf(401 to null, 307 to null, 101 to null, 404 to 200, 404 to 404)) {
+        for ((status, lookupStatus) in listOf(401 to null, 308 to null, 101 to null, 404 to 200, 404 to 404)) {
             val worker = Executors.newSingleThreadExecutor()
             try {
                 ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { listener ->
                     listener.soTimeout = 5_000
                     val conn = ServerConnection.from("http://127.0.0.1:${listener.localPort}/prefix", password = "fixture-only")
                     val requests = worker.submit<Unit> {
-                        serveLegacyHandshakeFailure(listener, conn, status, lookupStatus)
+                        serveLegacyHandshake(listener, conn, status, lookupStatus)
                     }
                     NetworkModule.provideHttpClient(json).use { client ->
                         val error = withTimeout(5_000) {
-                            runCatching { api(client).openPtySocket(conn, ptyId, cursor = 0) }.exceptionOrNull()
+                            runCatching { openLegacyLoopbackSocket(client, conn) }.exceptionOrNull()
                         }
                         requests.get(5, TimeUnit.SECONDS)
                         val diagnostic = if (lookupStatus == 404) {
@@ -220,22 +223,50 @@ class OrdinaryPtyApiTest {
     }
 
     @Test
+    fun `real OkHttp V1 preserves scoped terminal attach through a proxy sensitive to directory query`() = runBlocking {
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { listener ->
+                listener.soTimeout = 5_000
+                val conn = ServerConnection.from("http://127.0.0.1:${listener.localPort}/prefix///", password = "fixture-only")
+                val requests = worker.submit<Unit> {
+                    serveLegacyHandshake(listener, conn, status = 101, canonicalizingProxy = true)
+                }
+                val output = StringBuilder()
+                NetworkModule.provideHttpClient(json).use { client ->
+                    withTimeout(5_000) {
+                        val socket = openLegacyLoopbackSocket(client, conn)
+                        assertEquals(1000, socket.readLoop(onText = { output.append(it) }, onCursor = {})?.code?.toInt())
+                    }
+                    requests.get(5, TimeUnit.SECONDS)
+                }
+                assertEquals("ok", output.toString())
+            }
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    @Test
     fun `unrelated protocol exception does not invent a handshake response`() {
         assertNull(legacyPtyHandshakeStatus(ProtocolException("Invalid data; HTTP 401")))
     }
 
-    private fun serveLegacyHandshakeFailure(
+    private suspend fun openLegacyLoopbackSocket(client: HttpClient, conn: ServerConnection): PtySocket =
+        api(client).openPtySocket(conn, ptyId, cursor = 0, directory = LOOPBACK_DIRECTORY, workspaceId = "wrk_1")
+
+    private fun serveLegacyHandshake(
         listener: ServerSocket,
         conn: ServerConnection,
         status: Int,
-        lookupStatus: Int?,
+        lookupStatus: Int? = null,
+        canonicalizingProxy: Boolean = false,
     ) {
-        fun reply(method: String, path: String, code: Int, body: String = "", upgrade: Boolean = false) {
+        fun reply(method: String, path: String, code: Int, body: String = "", scoped: Boolean = false, upgrade: Boolean = false) {
             listener.accept().use { socket ->
                 socket.soTimeout = 5_000
                 val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
-                val line = checkNotNull(input.readLine())
-                assertEquals("$method /prefix$path HTTP/1.1", line)
+                val request = checkNotNull(input.readLine())
                 val headers = buildMap {
                     while (true) {
                         val header = checkNotNull(input.readLine())
@@ -246,22 +277,51 @@ class OrdinaryPtyApiTest {
                 assertEquals(conn.authHeader, headers["authorization"])
                 if (method == "POST") assertEquals("1", headers["x-opencode-ticket"])
                 if (upgrade) assertEquals("websocket", headers["upgrade"])
-                val response = if (code == 101) {
+                if (scoped) {
+                    assertEquals("%2Fwork%20tree%2Freports%252Fraw%20", headers["x-opencode-directory"])
+                    // v1.19.6 resolves this header via one decodeURIComponent, preserving the literal %2F.
+                    assertEquals(LOOPBACK_DIRECTORY, headers["x-opencode-directory"]?.decodeURLPart())
+                }
+                // Fixture models a possible intermediary policy, not Caddy's default behavior.
+                val queryRedirect = canonicalizingProxy && upgrade && request.contains("&directory=")
+                val previousTicketTarget = canonicalizingProxy && method == "POST" && request ==
+                    "$method /prefix/pty/$ptyId/connect-token?directory=%2Fwork+tree%2Freports%252Fraw+&workspace=wrk_1 HTTP/1.1"
+                if (!queryRedirect && !previousTicketTarget) assertEquals("$method /prefix$path HTTP/1.1", request)
+                val actualCode = if (queryRedirect) 308 else code
+                val accepted = canonicalizingProxy && actualCode == 101
+                val response = if (actualCode == 101) {
+                    val accept = if (accepted) {
+                        val key = checkNotNull(headers["sec-websocket-key"]) + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                        Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest(key.toByteArray()))
+                    } else "invalid-fixture-accept"
                     "HTTP/1.1 101 fixture-reason\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
-                        "Sec-WebSocket-Accept: invalid-fixture-accept\r\n\r\n"
+                        "Sec-WebSocket-Accept: $accept\r\n\r\n"
                 } else {
-                    val location = if (code == 307) "Location: /must-not-follow\r\n" else ""
-                    "HTTP/1.1 $code fixture-reason\r\n${location}Content-Type: application/json\r\n" +
+                    val location = if (actualCode == 308) "Location: /must-not-follow\r\n" else ""
+                    "HTTP/1.1 $actualCode fixture-reason\r\n${location}Content-Type: application/json\r\n" +
                         "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
                 }
-                socket.getOutputStream().apply { write(response.toByteArray(Charsets.US_ASCII)); flush() }
+                val output = socket.getOutputStream()
+                output.write(response.toByteArray(Charsets.US_ASCII))
+                if (accepted) {
+                    // Unmasked server text and close frames.
+                    output.write(byteArrayOf(0x81.toByte(), 2, 'o'.code.toByte(), 'k'.code.toByte(),
+                        0x88.toByte(), 2, 3, 0xe8.toByte()))
+                }
+                output.flush()
+                if (accepted) {
+                    // Keep the connection alive until the client's masked close acknowledgement.
+                    assertEquals(8, socket.getInputStream().readNBytes(8).size)
+                }
             }
         }
         reply("GET", "/api/info", 404)
         reply("GET", "/global/health", 200, """{"healthy":true,"version":"1.19.6"}""")
-        reply("POST", "/pty/$ptyId/connect-token", 200, """{"ticket":"fixture-ticket","expires_in":30}""")
-        reply("GET", "/pty/$ptyId/connect?cursor=0&ticket=fixture-ticket", status, """{"fixtureBody":true}""", upgrade = true)
-        lookupStatus?.let { reply("GET", "/pty/$ptyId", it) }
+        reply("POST", "/pty/$ptyId/connect-token?workspace=wrk_1", 200,
+            """{"ticket":"fixture-ticket","expires_in":30}""", scoped = true)
+        reply("GET", "/pty/$ptyId/connect?cursor=0&ticket=fixture-ticket&workspace=wrk_1", status,
+            """{"fixtureBody":true}""", scoped = true, upgrade = true)
+        lookupStatus?.let { reply("GET", "/pty/$ptyId?workspace=wrk_1", it, scoped = true) }
     }
 
     private inner class ProtocolFixture(private val modern: Boolean) {
@@ -278,7 +338,7 @@ class OrdinaryPtyApiTest {
         fun assertScope(request: HttpRequestData, authenticated: Boolean) {
             assertEquals(directoryHeaderValue(directory), request.headers["x-opencode-directory"])
             assertEquals(workspace, request.url.parameters["workspace"])
-            assertEquals(if (modern) null else directory, request.url.parameters["directory"])
+            assertNull(request.url.parameters["directory"])
             assertEquals(if (authenticated) conn.authHeader else null, request.headers[HttpHeaders.Authorization])
         }
     }
@@ -309,5 +369,9 @@ class OrdinaryPtyApiTest {
             )
             else -> error("Unexpected fixture response")
         }
+    }
+
+    private companion object {
+        const val LOOPBACK_DIRECTORY = "/work tree/reports%2Fraw "
     }
 }
