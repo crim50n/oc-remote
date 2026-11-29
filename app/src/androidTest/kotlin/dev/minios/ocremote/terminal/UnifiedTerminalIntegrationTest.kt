@@ -348,7 +348,7 @@ class UnifiedTerminalIntegrationTest {
             assertEquals("controller", f.peer.attachments.last()["role"])
             assertNotEquals("true", f.peer.attachments.last()["takeover"])
             compose.runOnIdle { f.vm.openTerminalSession() }
-            await { !f.vm.terminal.busy.value && !f.vm.persistentTerminals.state.value.loading }
+            await { !f.vm.terminal.openPhase.value.busy && !f.vm.persistentTerminals.state.value.loading }
             assertEquals(1, f.vm.terminalTabs.value.size)
             assertEquals(1, f.peer.requests.count { it.method == "POST" && it.uri.path.endsWith("/terminal") })
             assertTrue(f.peer.inputs.isEmpty())
@@ -366,7 +366,7 @@ class UnifiedTerminalIntegrationTest {
             assertFalse(ordinary.persistent)
             f.peer.capability = true
             compose.runOnIdle { f.vm.openTerminalSession() }
-            await { f.vm.persistentTerminals.state.value.visible && !f.vm.persistentTerminals.state.value.loading && !f.vm.terminal.busy.value }
+            await { f.vm.persistentTerminals.state.value.visible && !f.vm.persistentTerminals.state.value.loading && !f.vm.terminal.openPhase.value.busy }
             assertEquals(ordinary.id, f.vm.activeTerminalTabId.value)
             assertTrue(f.vm.persistentTerminals.state.value.terminals.isEmpty())
             assertFalse(f.peer.requests.any { it.method == "POST" && it.uri.path.endsWith("/terminal") })
@@ -594,7 +594,7 @@ class UnifiedTerminalIntegrationTest {
             // New now asks for a type. Merely opening the picker must not create anything.
             assertFalse(f.peer.requests.any { it.method == "POST" })
             compose.onAllNodesWithText(label(R.string.terminal_scope_session)).onLast().performClick()
-            await { !f.vm.terminal.busy.value }
+            await { !f.vm.terminal.openPhase.value.busy }
             // An explicit session choice cannot fall back to an ordinary PTY on unsupported.
             assertTrue(f.vm.terminalTabs.value.isEmpty())
             assertFalse(f.peer.requests.any { it.method == "POST" })
@@ -622,6 +622,49 @@ class UnifiedTerminalIntegrationTest {
             compose.onNodeWithText(label(R.string.chat_terminal_new_tab)).assertExists()
             screenshot("ordinary-phone-drawer")
         } finally { compose.runOnIdle { visible.value = false }; f.close() }
+    }
+
+    @Test fun v1TerminalOpensBeforeChildScanFinishesAndShowsCreationThenConnection() {
+        val peer = UnifiedTerminalPeer(v1 = true).apply {
+            childrenGate = CountDownLatch(1)
+            createGate = CountDownLatch(1)
+            ticketGate = CountDownLatch(1)
+        }
+        val f = Fixture(peer)
+        val visible = mutableStateOf(true)
+        fun status(id: Int) {
+            compose.onNodeWithTag("terminalViewerStatus").assertTextEquals(label(id)).assertIsDisplayed()
+            compose.onNodeWithText(label(R.string.terminal_checking_support)).assertDoesNotExist()
+        }
+        try {
+            show(f, visible, desktop = false)
+            await { peer.requests.any { it.uri.path == "/session/ses_a/children" } }
+            await { peer.requests.any { it.method == "POST" && it.uri.path == "/pty" } }
+            status(R.string.chat_terminal_starting)
+            assertFalse(peer.requests.any { it.uri.path == "/session/ses_a/message" })
+            peer.createGate!!.countDown()
+            await { peer.requests.any { it.uri.path.endsWith("/connect-token") } }
+            status(R.string.home_connecting)
+            assertFalse(f.vm.terminalConnected.value)
+            peer.ticketGate!!.countDown()
+            await { f.vm.terminalConnected.value }
+            val existing = f.vm.activeTerminalTabId.value
+            val reopened = CompletableDeferred<Boolean>()
+            compose.runOnIdle { f.vm.closeTerminalSession(); f.vm.openTerminalSession { reopened.complete(it) } }
+            assertTrue(runBlocking { withTimeout(5000) { reopened.await() } })
+            assertEquals(existing, f.vm.activeTerminalTabId.value)
+            assertEquals(1, peer.requests.count { it.uri.path == "/api/info" })
+            assertEquals(1, peer.requests.count { it.uri.path == "/global/health" })
+            assertEquals(1, peer.requests.count { it.method == "POST" && it.uri.path == "/pty" })
+            assertEquals(1, peer.requests.count { it.uri.path.endsWith("/connect-token") })
+            assertEquals(1, peer.requests.count { it.headers["upgrade"].equals("websocket", true) })
+        } finally {
+            peer.createGate?.countDown()
+            peer.ticketGate?.countDown()
+            peer.childrenGate?.countDown()
+            compose.runOnIdle { visible.value = false }
+            f.close()
+        }
     }
 
     @Test fun persistentPhoneUsesTheSameDrawerExtraKeysAndKeyboard() {

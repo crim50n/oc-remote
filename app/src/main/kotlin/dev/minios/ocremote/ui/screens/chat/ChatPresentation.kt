@@ -145,10 +145,10 @@ internal data class ChatTerminalState(
     val fontSizeSp: Float,
     val isPersistent: Boolean,
     val persistent: PersistentTerminalUiState,
-    val busy: Boolean,
+    val openPhase: TerminalOpenPhase,
     val error: Boolean,
     val contextRevision: Long,
-    val ready: Boolean,
+    val scopeReady: Boolean?,
 )
 
 @Composable
@@ -160,10 +160,10 @@ internal fun collectChatTerminalState(viewModel: ChatViewModel): ChatTerminalSta
     fontSizeSp = viewModel.terminalFontSizeSp.collectAsState().value,
     isPersistent = viewModel.terminal.isPersistent.collectAsState().value,
     persistent = viewModel.persistentTerminals.state.collectAsState().value,
-    busy = viewModel.terminal.busy.collectAsState().value,
+    openPhase = viewModel.terminal.openPhase.collectAsState().value,
     error = viewModel.terminal.error.collectAsState().value,
     contextRevision = viewModel.terminal.contextRevision.collectAsState().value,
-    ready = viewModel.terminalReady.collectAsState().value,
+    scopeReady = viewModel.terminalScopeReady.collectAsState().value,
 )
 
 /** Context-checked commands remain on the existing terminal owner. */

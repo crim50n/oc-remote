@@ -54,7 +54,9 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
     @Volatile var omitAttachedIds = false
     @Volatile var replayOffsetsOverride: JsonObject? = null
     @Volatile var listGate: CountDownLatch? = null
+    @Volatile var childrenGate: CountDownLatch? = null
     @Volatile var createGate: CountDownLatch? = null
+    @Volatile var ticketGate: CountDownLatch? = null
     @Volatile var snapshotGate: CountDownLatch? = null
     @Volatile var handshakeGate: CountDownLatch? = null
     @Volatile var attachedGate: CountDownLatch? = null
@@ -128,10 +130,12 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
         }
         if (path.endsWith("/connect-token")) {
             check(r.method == "POST")
+            hold(ticketGate)
             val token = """{"ticket":"fixture-ticket-${ticketSequence.incrementAndGet()}"}"""
             return 200 to if (v1) token else envelope(token)
         }
         if (path == ordinary && r.method == "POST") {
+            hold(createGate)
             val id = "ordinary-${sequence.incrementAndGet()}"
             val value = """{"id":"$id","title":"[1]","cwd":"/fixture/ses_a","command":"fixture","args":[],"pid":1,"status":"running"}"""
             return 200 to if (v1) value else envelope(value)
@@ -172,6 +176,7 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
                 else """{"id":"$id","location":{"directory":"/fixture/$id"},"title":"Fixture $id","time":{"created":1,"updated":1}}"""
             return 200 to if (v1) value else envelope(value)
         }
+        if (path.endsWith("/children")) hold(childrenGate)
         val objectPaths = listOf("/session/status", "/config", "/api/session/active")
         if (path == "/config/providers") return 200 to """{"providers":[],"default":{}}"""
         if (path == "/provider") return 200 to """{"all":[],"connected":[],"default":{}}"""
@@ -287,7 +292,8 @@ internal class UnifiedTerminalPeer(val v1: Boolean = false, @Volatile var capabi
         return bytes
     }
     override fun close() {
-        listOf(listGate, createGate, snapshotGate, handshakeGate, attachedGate, replayGate).forEach { it?.countDown() }
+        listOf(listGate, childrenGate, createGate, ticketGate, snapshotGate, handshakeGate, attachedGate, replayGate)
+            .forEach { it?.countDown() }
         closed = true; listener.close(); sockets.forEach { it.close() }; workers.shutdownNow()
     }
 }

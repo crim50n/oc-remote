@@ -613,12 +613,18 @@ internal fun ChatScreen(
     val terminalFontSizeSp = state.terminal.fontSizeSp
     val terminalIsPersistent = state.terminal.isPersistent
     val persistentState = state.terminal.persistent
-    val terminalBusy = state.terminal.busy
+    val terminalOpenPhase = state.terminal.openPhase
+    val terminalBusy = terminalOpenPhase.busy
     val terminalError = state.terminal.error
     val terminalContextRevision = state.terminal.contextRevision
-    val terminalReady = state.terminal.ready
+    val terminalReady = state.terminal.scopeReady == true
     val terminalStatus = when {
-        terminalBusy -> stringResource(R.string.terminal_checking_support)
+        terminalOpenPhase == TerminalOpenPhase.CheckingSupport -> stringResource(R.string.terminal_checking_support)
+        terminalOpenPhase == TerminalOpenPhase.OpeningWorkspace -> stringResource(
+            terminalTabStateLabel(activeTerminalTab?.takeIf { it.connectionBusy }?.state ?: TerminalTabState.Connecting),
+        )
+        isServerConnected && state.terminal.scopeReady == null -> stringResource(R.string.loading)
+        isServerConnected && !terminalReady -> stringResource(R.string.chat_terminal_connect_failed)
         terminalError -> stringResource(R.string.terminal_support_unknown)
         terminalIsPersistent -> terminalViewerStatus(persistentState)
         activeTerminalTab?.showConnectionStatus == true -> stringResource(terminalTabStateLabel(activeTerminalTab.state))
@@ -635,14 +641,14 @@ internal fun ChatScreen(
         }
     }
     fun requestNewTerminal() {
-        if (!isServerConnected || terminalBusy || persistentState.working) return
+        if (!isServerConnected || !terminalReady || terminalBusy || persistentState.working) return
         if (state.supportsV2) showNewTerminal = true else createTerminal()
     }
     if (showNewTerminal) NewTerminalDialog(
         sessionAvailable = state.supportsPersistentTerminals,
         onChoose = { kind ->
             showNewTerminal = false
-            if (isServerConnected) {
+            if (isServerConnected && terminalReady && !terminalBusy && !persistentState.working) {
                 createTerminal(kind)
                 coroutineScope.launch { terminalDrawerState.close() }
             }
@@ -685,18 +691,18 @@ internal fun ChatScreen(
     LaunchedEffect(isTerminalMode, showDockedTerminal, isServerConnected, terminalContextRevision, terminalReady) {
         if ((isTerminalMode || showDockedTerminal) && isServerConnected) {
             if (!terminalReady) return@LaunchedEffect
-            if (!desktopTerminalControls && terminal.shouldShowHint() && TerminalPanelHintCoordinator.tryShow()) {
-                showTerminalPanelHintOverlay = true
-                launch {
-                    delay(8_000)
-                    showTerminalPanelHintOverlay = false
-                }
-            }
             terminal.open { ok ->
                 if (!ok) {
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed))
                     }
+                }
+            }
+            if (!desktopTerminalControls && terminal.shouldShowHint() && TerminalPanelHintCoordinator.tryShow()) {
+                showTerminalPanelHintOverlay = true
+                launch {
+                    delay(8_000)
+                    showTerminalPanelHintOverlay = false
                 }
             }
         } else {
@@ -1076,7 +1082,8 @@ internal fun ChatScreen(
         val renderedTerminalId = activeTerminalTabId
         Column(modifier.background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))) {
             DesktopTerminalToolbar(
-                tabs = terminalTabs, activeId = activeTerminalTabId, connected = isServerConnected && !terminalBusy && !persistentState.working,
+                tabs = terminalTabs, activeId = activeTerminalTabId,
+                connected = isServerConnected && terminalReady && !terminalBusy && !persistentState.working,
                 canDock = desktopTabsVisible, docked = showDockedTerminal,
                 amoled = isAmoled,
                 pickerOpen = desktopTerminalPicker, onPicker = { desktopTerminalPicker = it },
@@ -1100,7 +1107,7 @@ internal fun ChatScreen(
                 onKeyboard = { terminalFocusRequester.requestFocus(); keyboardController?.show() },
                 onResetFont = { terminal.controller.setFont(DEFAULT_TERMINAL_FONT_SIZE_SP); terminalFocusRequester.requestFocus() },
             )
-            TerminalConnectionStatus(terminalStatus, activeTerminalTab, isServerConnected,
+            TerminalConnectionStatus(terminalStatus, activeTerminalTab, isServerConnected && terminalReady && !terminalBusy,
                 onRecover = { id -> terminal.recover(id) { if (!it) sessionNotice(context.getString(R.string.chat_terminal_connect_failed)) } })
             key(activeTerminalTabId) {
                 SessionTerminalInline(
@@ -1770,7 +1777,7 @@ internal fun ChatScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                          AppSecondaryButton(
-                                            enabled = isServerConnected && !terminalBusy && !persistentState.working,
+                                            enabled = isServerConnected && terminalReady && !terminalBusy && !persistentState.working,
                                              onClick = ::requestNewTerminal,
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1826,7 +1833,7 @@ internal fun ChatScreen(
                                  ),
                          ) {
                             Column(Modifier.fillMaxSize()) {
-                                TerminalConnectionStatus(terminalStatus, activeTerminalTab, isServerConnected,
+                                TerminalConnectionStatus(terminalStatus, activeTerminalTab, isServerConnected && terminalReady && !terminalBusy,
                                     onRecover = { id -> terminal.recover(id) { ok ->
                                         if (!ok) coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.chat_terminal_connect_failed)) }
                                     } },

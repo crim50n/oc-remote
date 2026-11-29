@@ -79,13 +79,14 @@ class UnifiedTerminalControllerTest {
             f.controller.setForeground(true)
             f.controller.open()
             withTimeout(5000) { listStarted.await() }
-            assertTrue(f.controller.busy.value)
+            assertEquals(TerminalOpenPhase.CheckingSupport, f.controller.openPhase.value)
             assertFalse(f.manager.state.value.error)
             assertTrue(f.controller.tabs.value.isEmpty())
             releaseList.complete(Unit)
             withTimeout(5000) { createStarted.await() }
             assertTrue(f.manager.state.value.working)
             assertFalse(f.manager.state.value.error)
+            assertEquals(1, engine.requests.count { it.url.encodedPath == "/api/info" })
             releaseCreate.complete(Unit)
             withTimeout(5000) { snapshotStarted.await() }
             val tab = withTimeout(5000) { f.controller.tabs.first { it.singleOrNull()?.state == TerminalTabState.Connecting } }.single()
@@ -142,7 +143,95 @@ class UnifiedTerminalControllerTest {
     private val session = Session("session", directory = "/repo", time = Session.Time(1, 1))
     private fun wire(id: String = "one") = """{"id":"$id","sessionID":"session","title":"[$id]","cwd":"/repo","status":"running","pid":12,"size":{"cols":80,"rows":24},"output":{"head":0,"tail":0}}"""
 
-    private inner class Fixture(val scope: CoroutineScope, val engine: FixtureEngine) : AutoCloseable {
+    @Test fun v1DiscoveryHandsOffToWorkspaceCreationAndReopenReusesItsAttachedPty() = runBlocking {
+        ServerProtocolRegistry.clear()
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val discoveryStarted = CompletableDeferred<Unit>()
+        val releaseDiscovery = CompletableDeferred<Unit>()
+        val createStarted = CompletableDeferred<Unit>()
+        val releaseCreate = CompletableDeferred<Unit>()
+        val socketStarted = CompletableDeferred<Unit>()
+        val releaseSocket = CompletableDeferred<Unit>()
+        val connects = java.util.concurrent.atomic.AtomicInteger()
+        val engine = FixtureEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/info" -> {
+                    discoveryStarted.complete(Unit)
+                    releaseDiscovery.await()
+                    FixtureResponse(status = 404)
+                }
+                "/global/health" -> FixtureResponse("""{"healthy":true,"version":"1.19.5"}""")
+                "/pty" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertEquals("legacy-workspace", request.url.parameters["workspace"])
+                    assertEquals("/repo", request.headers["x-opencode-directory"])
+                    createStarted.complete(Unit)
+                    releaseCreate.await()
+                    FixtureResponse("\"pty_created\"")
+                }
+                else -> error("Unexpected request: ${request.method} ${request.url.encodedPath}")
+            }
+        }
+        try {
+            Fixture(scope, engine) { api ->
+                ServerTerminalWorkspace(object : ServerTerminalWorkspace.Transport {
+                    override suspend fun create(title: String, cwd: String?, directory: String?) =
+                        api.createPty(conn, title, cwd, directory, workspaceId = "legacy-workspace").id
+
+                    override suspend fun connect(pty: ServerTerminalWorkspace.PtyHandle, cursor: Long): ServerTerminalWorkspace.Socket {
+                        assertEquals(ServerTerminalWorkspace.PtyHandle("pty_created", "/repo"), pty)
+                        assertEquals(0L, cursor)
+                        connects.incrementAndGet()
+                        socketStarted.complete(Unit)
+                        releaseSocket.await()
+                        return object : ServerTerminalWorkspace.Socket {
+                            override suspend fun read(onCursor: suspend (Long) -> Unit, onText: suspend (String) -> Unit): Int? =
+                                awaitCancellation()
+                            override suspend fun send(input: String) = Unit
+                            override suspend fun close() = Unit
+                        }
+                    }
+
+                    override suspend fun resize(pty: ServerTerminalWorkspace.PtyHandle, cols: Int, rows: Int) = true
+                    override suspend fun delete(pty: ServerTerminalWorkspace.PtyHandle) = Unit
+                })
+            }.use { f ->
+                val result = async { f.open() }
+                withTimeout(5000) { discoveryStarted.await() }
+                assertEquals(TerminalOpenPhase.CheckingSupport, f.controller.openPhase.value)
+                assertTrue(f.workspace.tabList.value.isEmpty())
+                releaseDiscovery.complete(Unit)
+                withTimeout(5000) { createStarted.await() }
+                assertEquals(TerminalOpenPhase.OpeningWorkspace, f.controller.openPhase.value)
+                assertEquals(TerminalTabState.Starting, f.workspace.tabList.value.single().state)
+                val tabId = f.workspace.activeTabId.value
+                f.controller.open(newTab = true) { fail("Duplicate request was admitted") }
+                releaseCreate.complete(Unit)
+                withTimeout(5000) { socketStarted.await() }
+                assertFalse(result.isCompleted)
+                assertEquals(TerminalOpenPhase.OpeningWorkspace, f.controller.openPhase.value)
+                assertEquals(TerminalTabState.Connecting, f.workspace.tabList.value.single().state)
+                f.controller.open(newTab = true) { fail("Duplicate request was admitted") }
+                releaseSocket.complete(Unit)
+                assertTrue(result.await())
+                f.controller.hide()
+                assertTrue(f.open())
+                assertEquals(tabId, f.workspace.activeTabId.value)
+                assertEquals(TerminalTabState.Connected, f.workspace.tabList.value.single().state)
+                assertEquals(1, connects.get())
+                assertEquals(listOf("/api/info", "/global/health", "/pty"), engine.requests.map { it.url.encodedPath })
+            }
+        } finally {
+            releaseDiscovery.complete(Unit); releaseCreate.complete(Unit); releaseSocket.complete(Unit)
+            scope.cancel(); ServerProtocolRegistry.clear()
+        }
+    }
+
+    private inner class Fixture(
+        val scope: CoroutineScope,
+        val engine: FixtureEngine,
+        workspaceFor: (OpenCodeApi) -> ServerTerminalWorkspace = { ServerTerminalWorkspace(it, conn) },
+    ) : AutoCloseable {
         val client = fixtureClient(engine, json)
         private val context = object : ContextWrapper(null) { override fun getCacheDir() = temporary.root }
         private val store = object : DataStore<Preferences> {
@@ -152,7 +241,7 @@ class UnifiedTerminalControllerTest {
         val api = OpenCodeApi(client, json, SettingsRepository(store, json, context), MessageImageCache(context))
         var target = UnifiedTerminalController.TerminalTarget(session, 1, 1, 1)
         var managerConnected = true
-        val workspace = ServerTerminalWorkspace(api, conn).apply { setServerAvailable(true) }
+        val workspace = workspaceFor(api).apply { setServerAvailable(true) }
         val manager = PersistentTerminalManager(scope, api, conn, { managerConnected }, emptyFlow(), "server",
             configurationRevision = { target.configuration }, locationRevision = { target.location }, connectionRevision = { target.connection })
         val controller = UnifiedTerminalController(scope, api, conn, MutableStateFlow(workspace), manager) { target }
@@ -275,7 +364,7 @@ class UnifiedTerminalControllerTest {
                 val results = mutableListOf<Boolean>()
                 f.controller.open(newTab = true, kind = TerminalKind.WORKSPACE, onResult = results::add)
                 withTimeout(5000) { started.await() }
-                assertTrue("Creation must remain guarded while the POST is pending", f.controller.busy.value)
+                assertEquals(TerminalOpenPhase.OpeningWorkspace, f.controller.openPhase.value)
                 f.controller.open(newTab = true, kind = TerminalKind.WORKSPACE, onResult = results::add)
                 f.controller.open(newTab = true, kind = TerminalKind.SESSION, onResult = results::add)
                 assertEquals(1, f.workspace.tabList.value.size)
@@ -284,7 +373,7 @@ class UnifiedTerminalControllerTest {
                 if (completion == "context") f.target = f.target.copy(location = 3)
                 if (completion == "remove") f.controller.remove(f.workspace.tabList.value.single().id)
                 release.complete(Unit)
-                withTimeout(5000) { f.controller.busy.first { !it } }
+                withTimeout(5000) { f.controller.openPhase.first { !it.busy } }
                 assertEquals(if (completion == "context") emptyList<Boolean>() else listOf(false), results)
                 assertFalse(f.controller.isPersistent.value)
                 assertFalse(engine.requests.any { it.url.encodedPath.endsWith("/terminal") })
@@ -332,10 +421,10 @@ class UnifiedTerminalControllerTest {
             assertEquals(b, workspace.activeTabId.value)
             workspace.closeTab(b)
             yield()
-            assertTrue("Closing B must not settle A's pending open", controller.busy.value)
+            assertTrue("Closing B must not settle A's pending open", controller.openPhase.value.busy)
             assertTrue(results.isEmpty())
             releaseA.complete(Unit)
-            withTimeout(5000) { controller.busy.first { !it } }
+            withTimeout(5000) { controller.openPhase.first { !it.busy } }
             assertEquals(listOf(true), results)
             controller.hide()
         } } finally {
@@ -394,7 +483,7 @@ class UnifiedTerminalControllerTest {
             f.controller.select(persistentId)
             assertFalse("Selection must not reattach a persistent viewer during workspace creation", f.controller.isPersistent.value)
             release.complete(Unit)
-            withTimeout(5000) { f.controller.busy.first { !it } }
+            withTimeout(5000) { f.controller.openPhase.first { !it.busy } }
             f.controller.select(persistentId)
             assertTrue(f.controller.isPersistent.value)
             assertEquals(1, engine.requests.count { it.method == HttpMethod.Post })
@@ -451,11 +540,11 @@ class UnifiedTerminalControllerTest {
             withTimeout(5000) { listStarted.await() }
             f.controller.open(newTab = true, onResult = results::add)
             assertTrue(results.isEmpty())
-            assertTrue(f.controller.busy.value)
+            assertEquals(TerminalOpenPhase.CheckingSupport, f.controller.openPhase.value)
             assertFalse(engine.requests.any { it.method == HttpMethod.Post && it.url.encodedPath.endsWith("/terminal") })
             releaseList.complete(Unit)
             withTimeout(5000) { createStarted.await() }
-            withTimeout(5000) { f.controller.busy.first { !it } }
+            withTimeout(5000) { f.controller.openPhase.first { !it.busy } }
             assertEquals(listOf(true), results) // Success means mutation admission, not POST completion.
             assertTrue(f.manager.state.value.working)
             assertFalse(f.manager.state.value.loading)
@@ -523,7 +612,7 @@ class UnifiedTerminalControllerTest {
                     else -> f.target.copy(location = 3)
                 }
                 release.complete(Unit)
-                withTimeout(5000) { f.controller.busy.first { !it } }
+                withTimeout(5000) { f.controller.openPhase.first { !it.busy } }
                 assertTrue(f.manager.state.value.terminals.isEmpty())
                 assertTrue(engine.requests.all { it.method == HttpMethod.Get })
             } } finally { scope.cancel(); ServerProtocolRegistry.clear() }

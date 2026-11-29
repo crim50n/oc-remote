@@ -115,7 +115,9 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         }
     }
 
-    fun open(session: Session) {
+    fun open(session: Session) = open(session, supportChecked = false)
+
+    internal fun open(session: Session, supportChecked: Boolean) {
         val selected = _state.value.takeIf { isConnected() && it.session?.id == session.id &&
             it.session.directory == session.directory && it.session.workspaceId == session.workspaceId }?.selectedId
         close()
@@ -127,7 +129,7 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         logStarts.clear(); logStarts.add(null)
         liveLogCursor = null; liveLogAttempts = 0
         _state.value = PersistentTerminalUiState(visible = true, session = session, selectedId = selected)
-        refresh()
+        refresh(supportChecked = supportChecked)
     }
 
     fun close() {
@@ -175,7 +177,9 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
         connectStream(desiredControl, false)
     }
 
-    fun refresh(logIndex: Int = _state.value.logPage) {
+    fun refresh(logIndex: Int = _state.value.logPage) = refresh(logIndex, supportChecked = false)
+
+    internal fun refresh(logIndex: Int = _state.value.logPage, supportChecked: Boolean) {
         val state = _state.value
         val session = state.session ?: return
         if (!isConnected() || !state.visible || state.working) return
@@ -188,7 +192,11 @@ class PersistentTerminalManager(private val scope: CoroutineScope, private val a
             try {
                 when (state.mode) {
                     PersistentPanel.TERMINALS -> {
-                        if (api.persistentTerminalCapability(conn) == false) throw UnsupportedOperationException("Persistent terminal service disabled")
+                        // The unified opener already read the capability for this operation.
+                        // Regardless of that result, always validate the exact session list.
+                        if (!supportChecked && api.persistentTerminalCapability(conn) == false) {
+                            throw UnsupportedOperationException("Persistent terminal service disabled")
+                        }
                         val terminals = api.persistentTerminals(conn, session.id)
                         check(terminals.all { it.sessionId == session.id }) { "Terminal session mismatch" }
                         if (generation == loadGeneration && isConnected()) {

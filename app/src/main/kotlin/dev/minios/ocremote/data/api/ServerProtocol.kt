@@ -23,28 +23,45 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class ServerProtocol { V1, V2 }
 
+internal data class ServerProtocolMetadata(val protocol: ServerProtocol, val persistentPty: Boolean?)
+
 internal fun JsonObject.persistentPtyCapability(): Boolean? =
     ((get("capabilities") as? JsonObject)?.get("persistentPty") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 
 /** Negotiate per connection, including credentials, without persisting authentication data. */
 object ServerProtocolRegistry {
-    private data class Entry(val protocol: ServerProtocol, val expiresAt: Long, val persistentPty: Boolean? = null)
+    private data class Entry(val metadata: ServerProtocolMetadata, val expiresAt: Long)
     private val entries = ConcurrentHashMap<ServerConnection, Entry>()
     private val locks = ConcurrentHashMap<ServerConnection, Mutex>()
     private val _confirmedProtocols = MutableStateFlow<Map<ServerConnection, ServerProtocol>>(emptyMap())
     val confirmedProtocols = _confirmedProtocols.asStateFlow()
     private const val CACHE_TTL_MS = 60_000L
 
-    fun knownProtocol(conn: ServerConnection): ServerProtocol? = entries[conn]?.protocol
-    fun knownPersistentPty(conn: ServerConnection): Boolean? = entries[conn]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.persistentPty
+    fun knownProtocol(conn: ServerConnection): ServerProtocol? = entries[conn]?.metadata?.protocol
+    internal fun freshMetadata(conn: ServerConnection): ServerProtocolMetadata? =
+        entries[conn]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.metadata
+
+    fun knownPersistentPty(conn: ServerConnection): Boolean? = freshMetadata(conn)?.persistentPty
     internal fun observePersistentPty(conn: ServerConnection, available: Boolean?) {
-        entries.computeIfPresent(conn) { _, entry -> entry.copy(persistentPty = available) }
+        entries.computeIfPresent(conn) { _, entry ->
+            if (entry.metadata.protocol != ServerProtocol.V2) entry
+            else entry.copy(metadata = entry.metadata.copy(persistentPty = available))
+        }
     }
 
-    suspend fun resolve(httpClient: HttpClient, json: Json, conn: ServerConnection, refresh: Boolean = false, current: () -> Boolean = { true }): ServerProtocol {
-        if (!refresh) entries[conn]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return it.protocol }
+    suspend fun resolve(httpClient: HttpClient, json: Json, conn: ServerConnection, refresh: Boolean = false, current: () -> Boolean = { true }): ServerProtocol =
+        resolveMetadata(httpClient, json, conn, refresh, current).protocol
+
+    internal suspend fun resolveMetadata(
+        httpClient: HttpClient,
+        json: Json,
+        conn: ServerConnection,
+        refresh: Boolean = false,
+        current: () -> Boolean = { true },
+    ): ServerProtocolMetadata {
+        if (!refresh) freshMetadata(conn)?.let { return it }
         return locks.getOrPut(conn) { Mutex() }.withLock {
-            if (!refresh) entries[conn]?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return@withLock it.protocol }
+            if (!refresh) freshMetadata(conn)?.let { return@withLock it }
             val (status, info) = probe(httpClient, json, conn, "/api/info")
             if (status.value == 401) {
                 throw ServerAuthenticationException(status.value)
@@ -74,9 +91,10 @@ object ServerProtocolRegistry {
             val persistentPty = if (protocol == ServerProtocol.V2) info?.persistentPtyCapability() else null
             currentCoroutineContext().ensureActive()
             if (!current()) throw CancellationException("Server connection changed during protocol resolution")
-            entries[conn] = Entry(protocol, System.currentTimeMillis() + CACHE_TTL_MS, persistentPty)
+            val metadata = ServerProtocolMetadata(protocol, persistentPty)
+            entries[conn] = Entry(metadata, System.currentTimeMillis() + CACHE_TTL_MS)
             _confirmedProtocols.update { it + (conn to protocol) }
-            protocol
+            metadata
         }
     }
 

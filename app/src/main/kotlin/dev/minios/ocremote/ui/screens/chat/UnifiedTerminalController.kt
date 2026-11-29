@@ -2,6 +2,8 @@ package dev.minios.ocremote.ui.screens.chat
 
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.ServerProtocol
+import dev.minios.ocremote.data.api.ServerProtocolRegistry
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.ui.screens.terminal.PersistentPanel
 import dev.minios.ocremote.ui.screens.terminal.PersistentTerminalManager
@@ -13,6 +15,14 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 internal enum class TerminalKind { SESSION, WORKSPACE }
+
+internal enum class TerminalOpenPhase {
+    Idle,
+    CheckingSupport,
+    OpeningWorkspace;
+
+    val busy: Boolean get() = this != Idle
+}
 
 /** A viewer adapter only. Each transport retains its original ownership and lifetime. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -34,8 +44,8 @@ internal class UnifiedTerminalController(
     private var openedTarget: TerminalTarget? = null
     private var operation: Job? = null
     private var generation = 0L
-    private val _busy = MutableStateFlow(false)
-    val busy = _busy.asStateFlow()
+    private val _openPhase = MutableStateFlow(TerminalOpenPhase.Idle)
+    val openPhase = _openPhase.asStateFlow()
     private val _error = MutableStateFlow(false)
     val error = _error.asStateFlow()
     private val _contextRevision = MutableStateFlow(0L)
@@ -96,36 +106,56 @@ internal class UnifiedTerminalController(
 
     fun open(newTab: Boolean = false, kind: TerminalKind? = null, onResult: (Boolean) -> Unit = {}) {
         val expected = target() ?: run { onResult(false); return }
-        if (operation?.isActive == true || persistent.state.value.working) return
+        if (_openPhase.value.busy || persistent.state.value.working) return
         visible = true
         openedTarget = expected
         val token = ++generation
-        _busy.value = true
         _error.value = false
+        val workspace = workspaces.value
+        val freshV1 = ServerProtocolRegistry.freshMetadata(conn)?.protocol == ServerProtocol.V1
+        fun canReuseV1Viewer() = kind == null && !newTab && !persistentSelected.value &&
+            ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V1 && workspace.hasConnectedActiveTab()
+        val reuseV1Viewer = canReuseV1Viewer()
+        _openPhase.value = if (kind == TerminalKind.WORKSPACE || kind == null && (freshV1 || reuseV1Viewer)) {
+            TerminalOpenPhase.OpeningWorkspace
+        } else {
+            TerminalOpenPhase.CheckingSupport
+        }
         operation = scope.launch {
             try {
+                if (token != generation || !current(expected) || workspaces.value !== workspace) return@launch
                 if (kind == TerminalKind.WORKSPACE) {
-                    if (!current(expected)) { onResult(false); return@launch }
-                    openWorkspace(expected, token, newTab = true, onResult)
+                    openWorkspace(workspace, expected, token, newTab = true, onResult)
+                    return@launch
+                }
+                if (reuseV1Viewer && canReuseV1Viewer()) {
+                    // Only show the retained V1 viewer. Never use expired protocol knowledge to
+                    // create/reconnect a socket, or bypass the V2 session-list safety check.
+                    onResult(true)
                     return@launch
                 }
                 // Missing capability metadata is not permission to create. A successful read-only
                 // session list can confirm older V2 services that predate the advertised field.
+                if (!freshV1) _openPhase.value = TerminalOpenPhase.CheckingSupport
                 val supported = api.persistentTerminalCapability(conn)
-                if (token != generation || !current(expected)) return@launch
+                if (token != generation || !current(expected) || workspaces.value !== workspace) return@launch
                 when (supported) {
                     false -> {
                         if (kind == TerminalKind.SESSION) { onResult(false); return@launch }
-                        openWorkspace(expected, token, newTab, onResult)
+                        openWorkspace(workspace, expected, token, newTab, onResult)
                     }
                     true, null -> {
-                        if (!persistent.state.value.visible || persistent.state.value.session != expected.session) persistent.open(expected.session)
-                        else persistent.refresh()
+                        _openPhase.value = TerminalOpenPhase.CheckingSupport
+                        if (!persistent.state.value.visible || persistent.state.value.session != expected.session) {
+                            persistent.open(expected.session, supportChecked = true)
+                        } else {
+                            persistent.refresh(supportChecked = true)
+                        }
                         val loaded = persistent.state.first { !it.loading }
-                        if (token != generation || !current(expected)) return@launch
+                        if (token != generation || !current(expected) || workspaces.value !== workspace) return@launch
                         if (loaded.unsupported) {
                             if (kind == TerminalKind.SESSION) { onResult(false); return@launch }
-                            openWorkspace(expected, token, newTab, onResult)
+                            openWorkspace(workspace, expected, token, newTab, onResult)
                             return@launch
                         }
                         if (loaded.error || loaded.unavailable) {
@@ -153,27 +183,36 @@ internal class UnifiedTerminalController(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 dev.minios.ocremote.logging.AppLogger.e("UnifiedTerminal", "Unable to resolve terminal backend", java.io.IOException(e.javaClass.simpleName))
-                if (token == generation && current(expected)) { _error.value = true; onResult(workspaces.value.tabList.value.isNotEmpty()) }
-            } finally { if (token == generation) _busy.value = false }
+                if (token == generation && current(expected) && workspaces.value === workspace) {
+                    _error.value = true
+                    onResult(workspace.tabList.value.isNotEmpty())
+                }
+            } finally { if (token == generation) _openPhase.value = TerminalOpenPhase.Idle }
         }
     }
 
-    private suspend fun openWorkspace(expected: TerminalTarget, token: Long, newTab: Boolean, onResult: (Boolean) -> Unit) {
+    private suspend fun openWorkspace(
+        workspace: ServerTerminalWorkspace,
+        expected: TerminalTarget,
+        token: Long,
+        newTab: Boolean,
+        onResult: (Boolean) -> Unit,
+    ) {
+        _openPhase.value = TerminalOpenPhase.OpeningWorkspace
         persistentSelected.value = false
         updateForeground()
         // Workspace creation/connect outlives createTab's return. Keep New and selection guarded
         // until its callback, and publish the result only to the original viewer context.
-        val workspace = workspaces.value
         val result = CompletableDeferred<Boolean>()
         val completed: (Boolean) -> Unit = { result.complete(it) }
         if (newTab) workspace.createTab(expected.session.directory, expected.session.directory, completed)
         else workspace.ensureActiveTab(expected.session.directory, expected.session.directory, completed)
         val success = result.await()
-        if (token == generation && current(expected)) onResult(success)
+        if (token == generation && current(expected) && workspaces.value === workspace) onResult(success)
     }
 
     fun select(key: String) {
-        if (!current(openedTarget) || _busy.value) return
+        if (!current(openedTarget) || _openPhase.value.busy) return
         val id = persistentId(key)
         if (id != null) {
             persistentSelected.value = true
@@ -212,7 +251,7 @@ internal class UnifiedTerminalController(
         val expected = openedTarget
         val token = generation
         val tab = tabs.value.firstOrNull { it.id == key } ?: run { result(false); return }
-        if (_busy.value || tab.recoveryAction == TerminalRecoveryAction.None) { result(true); return }
+        if (_openPhase.value.busy || tab.recoveryAction == TerminalRecoveryAction.None) { result(true); return }
         if (persistentId(key) != null) {
             if (persistent.state.value.connectionBusy) { result(true); return }
             select(key); persistent.reconnect(); result(true)
@@ -250,7 +289,7 @@ internal class UnifiedTerminalController(
         visible = false
         generation++
         operation?.cancel(); operation = null
-        _busy.value = false
+        _openPhase.value = TerminalOpenPhase.Idle
         persistent.close()
         updateForeground()
     }

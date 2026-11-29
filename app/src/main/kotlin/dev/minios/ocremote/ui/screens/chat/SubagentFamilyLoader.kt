@@ -17,6 +17,7 @@ internal suspend fun loadScopedSessionFamily(
     fetchChildren: suspend (Session, String, Int) -> List<Session>,
     requireCurrent: suspend () -> Unit,
     onChildError: (String, Exception) -> Unit,
+    onParentScopeResolved: (Session, String) -> Unit = { _, _ -> },
 ): ScopedSessionFamily {
     require(maxSessions in 1..100)
     val fetched = fetchParent()
@@ -29,6 +30,7 @@ internal suspend fun loadScopedSessionFamily(
     val directory = resolveDirectory(session)
     requireCurrent()
     require(directory.isNotBlank()) { "Session directory is unavailable" }
+    onParentScopeResolved(session, directory)
     val queue = ArrayDeque<Session>().apply { add(session) }
     val visited = mutableSetOf(session.id)
     while (queue.isNotEmpty() && visited.size < maxSessions) {

@@ -258,6 +258,7 @@ private fun PendingPromptRecord.toLocalParts(): List<Part> =
 
 private data class ChatSessionContext(val directory: String, val workspaceId: String?)
 private data class ChatContextReadiness(val context: ChatSessionContext?, val directory: String? = null, val ready: Boolean? = null)
+private data class LegacyTerminalScope(val context: ChatSessionContext, val target: UnifiedTerminalController.TerminalTarget)
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel(assistedFactory = ChatViewModel.Factory::class)
@@ -604,33 +605,63 @@ class ChatViewModel @AssistedInject constructor(
     private var sessionDirectory: String? = eventReducer.subagentEvidence.value[serverId]?.sessions?.get(sessionId)
         ?.directory
         ?.takeIf { it.isNotBlank() }
-    /** Signals when [loadSession] has finished (successfully or with error), so that terminal
-     *  creation can wait for [sessionDirectory] to be populated. */
     private val _agents = MutableStateFlow<List<AgentInfo>>(emptyList())
     /** Pair(agentName, explicitlySelected) — using a single flow avoids race between flag and value */
     private val _selectedAgent = MutableStateFlow("build" to false)
     private val _commands = MutableStateFlow<List<CommandInfo>>(emptyList())
-    private val terminalWorkspaceFlow = _sessionWorkspaceId.map { workspaceId ->
-        ServerTerminalRegistry.workspaceFor(server, api, workspaceId)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, ServerTerminalRegistry.workspaceFor(server, api, _sessionWorkspaceId.value))
-    private val terminalWorkspace: ServerTerminalWorkspace get() = terminalWorkspaceFlow.value
-    internal val terminal = UnifiedTerminalController(viewModelScope, api, conn, terminalWorkspaceFlow, persistentTerminals, serverId = serverId) {
+    private val terminalWorkspaceFlow = MutableStateFlow(ServerTerminalRegistry.workspaceFor(server, api, _sessionWorkspaceId.value))
+    private val legacyTerminalScope = MutableStateFlow<LegacyTerminalScope?>(null)
+    private val sessionLoadEpochs = combine(connectionStateRepository.connectionChanges, eventReducer.sessionLocationRevisions) { _, locations ->
         val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
-        val session = eventReducer.sessions.value.firstOrNull { it.id == sessionId }
-        val directory = getSessionDirectory()
-        if (!connection.matchesConfiguration || !connection.connected || session == null || directory == null) null
-        else UnifiedTerminalController.TerminalTarget(session.copy(directory = directory), connection.configurationRevision,
-            connection.connectionRevision, eventReducer.sessionLocationRevisions.value[sessionId] ?: 0L)
+        Triple(connection.configurationRevision, connection.connectionRevision, locations[sessionId] ?: 0L)
+    }.distinctUntilChanged()
+    private val terminalTargetChanges = combine(
+        sessionLoadEpochs, ServerProtocolRegistry.confirmedProtocols.map { it[conn] }.distinctUntilChanged(),
+    ) { _, _ -> Unit }
+
+    private fun updateSessionWorkspace(workspaceId: String?) {
+        if (_sessionWorkspaceId.value == workspaceId) return
+        terminalWorkspaceFlow.value = ServerTerminalRegistry.workspaceFor(server, api, workspaceId)
+        _sessionWorkspaceId.value = workspaceId
     }
+
+    private fun currentTerminalTarget(): UnifiedTerminalController.TerminalTarget? {
+        val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
+        if (!_screenActive.value || !connection.matchesConfiguration || !connection.connected) return null
+        val session = eventReducer.subagentEvidence.value[serverId]?.sessions?.get(sessionId) ?: return null
+        val location = eventReducer.sessionLocationRevisions.value[sessionId] ?: 0L
+        val directory = if (ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V1) {
+            val scoped = legacyTerminalScope.value ?: return null
+            scoped.target.takeIf {
+                scoped.context == ChatSessionContext(session.directory, session.workspaceId) &&
+                    it.configuration == connection.configurationRevision && it.connection == connection.connectionRevision &&
+                    it.location == location
+            }?.session?.directory ?: return null
+        } else getSessionDirectory() ?: return null
+        return UnifiedTerminalController.TerminalTarget(session.copy(directory = directory), connection.configurationRevision,
+            connection.connectionRevision, location)
+    }
+
+    internal val terminal = UnifiedTerminalController(
+        viewModelScope, api, conn, terminalWorkspaceFlow, persistentTerminals, serverId = serverId, target = ::currentTerminalTarget,
+    )
     val terminalTabs = terminal.tabs
     val activeTerminalTabId = terminal.activeId
     val terminalVersion = terminal.version
     val terminalConnected = terminal.inputEnabled
     val terminalFontSizeSp = terminal.fontSize
     val terminalEmulator: TerminalEmulator get() = terminal.emulator
-    internal val terminalReady = combine(contextReadiness, _screenActive, scopedConnectedIds) { ready, active, ids ->
-        active && serverId in ids && ready.ready == true && ready.context == currentSessionContext() && ready.directory != null
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    internal val terminalScopeReady = combine(
+        legacyTerminalScope, contextReadiness, _screenActive, scopedConnectedIds, terminalTargetChanges,
+    ) { _, readiness, active, ids, _ ->
+        when {
+            !active -> null
+            serverId !in ids -> false
+            currentTerminalTarget() != null -> true
+            readiness.context == currentSessionContext() && readiness.ready != null -> false
+            else -> null
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // ============ Draft Persistence ============
     /** Draft text for the input field — survives navigation / app restart. */
@@ -949,8 +980,8 @@ class ChatViewModel @AssistedInject constructor(
 
     init {
         viewModelScope.launch {
-            combine(connectionStateRepository.connectionChanges, eventReducer.sessionLocationRevisions,
-                contextReadiness) { _, _, _ -> Unit }.collect { terminal.contextChanged() }
+            combine(terminalTargetChanges, contextReadiness, legacyTerminalScope, _screenActive) { _, _, _, _ -> Unit }
+                .collect { terminal.contextChanged() }
         }
         viewModelScope.launch {
             combine(connectionStateRepository.configurationRevisions, eventReducer.sessionLocationRevisions,
@@ -1046,7 +1077,10 @@ class ChatViewModel @AssistedInject constructor(
 
         viewModelScope.launch {
             currentMessageLimit = settingsRepository.initialMessageCount.first()
-            combine(scopedConnectedIds, combine(_screenActive, reloadRevision) { active, revision -> active to revision }, eventReducer.subagentEvidence.map { evidence ->
+            val screen = combine(_screenActive, reloadRevision, sessionLoadEpochs) { active, revision, epochs ->
+                Triple(active, revision, epochs)
+            }
+            combine(scopedConnectedIds, screen, eventReducer.subagentEvidence.map { evidence ->
                 evidence[serverId]?.sessions?.get(sessionId)?.let { ChatSessionContext(it.directory, it.workspaceId) }
             }.distinctUntilChanged()) { ids, active, context ->
                 Triple(active, serverId in ids, context)
@@ -1056,7 +1090,8 @@ class ChatViewModel @AssistedInject constructor(
                     val active = screen.first
                     invalidateHistoryLoad()
                     _subagentJobs.value = null
-                    _sessionWorkspaceId.value = context?.workspaceId
+                    legacyTerminalScope.value = null
+                    updateSessionWorkspace(context?.workspaceId)
                     contextReadiness.value = ChatContextReadiness(context)
                     sessionPromptable = false
                     fileSearchJob?.cancel()
@@ -1348,16 +1383,17 @@ class ChatViewModel @AssistedInject constructor(
 
     /** Load the session info to get its directory for correct project context. */
     private suspend fun loadSession(): Boolean {
-        val configuration = connectionStateRepository.configurationRevision(serverId)
+        val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
         suspend fun requireCurrentConnection() {
             kotlin.coroutines.coroutineContext.ensureActive()
-            if (!isServerConnected() || configuration != connectionStateRepository.configurationRevision(serverId))
+            if (!connection.connected || connection != connectionStateRepository.connectionSnapshot(serverId, conn))
                 throw CancellationException("Session connection changed")
         }
         val requestedContext = currentSessionContext()
         var resolvedContext = requestedContext
         var resolvedDirectory: String? = null
         var resolved = false
+        var parentLocation = 0L
         try {
             val family = loadScopedSessionFamily(
                 reducer = eventReducer,
@@ -1366,6 +1402,7 @@ class ChatViewModel @AssistedInject constructor(
                 maxSessions = MAX_CHILD_SESSIONS,
                 fetchParent = { api.getSession(conn, sessionId, directory = sessionDirectory) },
                 resolveDirectory = { session ->
+                    parentLocation = eventReducer.sessionLocationRevisions.value[sessionId] ?: 0L
                     if (session.workspaceId != null && !isV2Connection())
                         api.getServerPaths(conn, session.directory, session.workspaceId).directory else session.directory
                 },
@@ -1374,13 +1411,30 @@ class ChatViewModel @AssistedInject constructor(
                 },
                 requireCurrent = ::requireCurrentConnection,
                 onChildError = { parent, error -> Log.e(TAG, "Failed to load children for session $parent", error) },
+                onParentScopeResolved = { session, directory ->
+                    val context = ChatSessionContext(session.directory, session.workspaceId)
+                    if (ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V1 &&
+                        currentSessionContext() == context && parentLocation == (eventReducer.sessionLocationRevisions.value[sessionId] ?: 0L)
+                    ) {
+                        // Ordinary terminals only need the authoritative parent/workspace path.
+                        // Child enumeration, inbox and message history are unrelated to PTY scope.
+                        updateSessionWorkspace(session.workspaceId)
+                        legacyTerminalScope.value = LegacyTerminalScope(context, UnifiedTerminalController.TerminalTarget(
+                            session.copy(directory = directory), connection.configurationRevision, connection.connectionRevision, parentLocation,
+                        ))
+                    }
+                },
             )
             val session = family.session
-            _sessionWorkspaceId.value = session.workspaceId
+            val context = ChatSessionContext(session.directory, session.workspaceId)
+            if (currentSessionContext() != context || parentLocation != (eventReducer.sessionLocationRevisions.value[sessionId] ?: 0L)) {
+                return false
+            }
+            updateSessionWorkspace(session.workspaceId)
             val directory = family.directory
             sessionDirectory = directory
             resolvedDirectory = directory
-            resolvedContext = ChatSessionContext(session.directory, session.workspaceId)
+            resolvedContext = context
             sessionPromptable = sessionAcceptsPrompts(session)
             resolved = true
         } catch (e: Exception) {
@@ -1551,6 +1605,7 @@ class ChatViewModel @AssistedInject constructor(
         _isLoading.value = true
         _historyError.value = null
 
+        legacyTerminalScope.value = null
         contextReadiness.value = ChatContextReadiness(currentSessionContext())
         reloadRevision.update { it + 1 }
     }
@@ -2469,25 +2524,11 @@ class ChatViewModel @AssistedInject constructor(
     }
 
     fun openTerminalSession(onResult: (Boolean) -> Unit = {}) {
-        if (!isServerConnected()) {
-            onResult(false)
-            return
-        }
-        viewModelScope.launch {
-            val context = resolvedSessionContext() ?: run { onResult(false); return@launch }
-            terminal.open(onResult = onResult)
-        }
+        terminal.open(onResult = onResult)
     }
 
     internal fun createTerminalTab(kind: TerminalKind? = null, onResult: (Boolean) -> Unit = {}) {
-        if (!isServerConnected()) {
-            onResult(false)
-            return
-        }
-        viewModelScope.launch {
-            val context = resolvedSessionContext() ?: run { onResult(false); return@launch }
-            terminal.open(newTab = true, kind = kind, onResult = onResult)
-        }
+        terminal.open(newTab = true, kind = kind, onResult = onResult)
     }
 
     fun switchTerminalTab(tabId: String) {

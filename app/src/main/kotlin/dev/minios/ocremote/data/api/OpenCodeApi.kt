@@ -287,8 +287,18 @@ class OpenCodeApi @Inject constructor(
     suspend fun persistentTerminals(conn: ServerConnection, sessionId: String): List<dev.minios.ocremote.domain.model.PersistentTerminal> {
         requirePersistentApi(conn); return v2.persistentTerminals(conn, sessionId)
     }
-    suspend fun persistentTerminalCapability(conn: ServerConnection): Boolean? =
-        if (isV2(conn)) v2.persistentTerminalCapability(conn) else false
+    suspend fun persistentTerminalCapability(conn: ServerConnection): Boolean? {
+        val cached = ServerProtocolRegistry.freshMetadata(conn)
+        if (cached != null) {
+            // Refresh V2 on a new user operation: the server can enable or disable its
+            // persistent service without a reconnect or a change to the API version.
+            return if (cached.protocol == ServerProtocol.V1) false else v2.persistentTerminalCapability(conn)
+        }
+        // The negotiation read already checked /api/info. Missing capability remains unknown
+        // and must be validated by the scoped session terminal list before any creation.
+        val metadata = ServerProtocolRegistry.resolveMetadata(httpClient, json, conn)
+        return if (metadata.protocol == ServerProtocol.V1) false else metadata.persistentPty
+    }
 
     suspend fun renamePersistentTerminal(conn: ServerConnection, ptyId: String, title: String?): dev.minios.ocremote.domain.model.PersistentTerminal {
         requirePersistentApi(conn)

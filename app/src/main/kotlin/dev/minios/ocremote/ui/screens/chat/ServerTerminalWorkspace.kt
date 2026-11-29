@@ -212,6 +212,11 @@ internal class ServerTerminalWorkspace(
         }
     }
 
+    /** A viewer may reuse a socket without resolving capabilities or touching the server. */
+    fun hasConnectedActiveTab(): Boolean = synchronized(lock) {
+        serverAvailable && activeTabLocked()?.state == TerminalTabState.Connected
+    }
+
     fun ensureActiveTab(cwd: String?, directory: String?, onResult: (Boolean) -> Unit = {}) {
         val result = synchronized(lock) {
             val tab = activeTabLocked()
@@ -285,7 +290,11 @@ internal class ServerTerminalWorkspace(
                     }
                 }
                 currentCoroutineContext().ensureActive()
-                if (!synchronized(lock) { isCurrentLocked(tab, generation) }) return@launch
+                synchronized(lock) {
+                    if (!isCurrentLocked(tab, generation)) return@launch
+                    tab.state = TerminalTabState.Connecting
+                    publishStateLocked()
+                }
                 val socket = transport.connect(pty, cursor = 0L)
                 unbound = socket
                 currentCoroutineContext().ensureActive()
@@ -557,7 +566,6 @@ internal class ServerTerminalWorkspace(
         tab.connectionJob = null
         tab.removeIfInterrupted = false
         val callbacks = if (socket.confirmsAttachment) {
-            if (tab.state == TerminalTabState.Starting) tab.state = TerminalTabState.Connecting
             attachment.confirmationJob = scope.launch {
                 delay(10_000)
                 onSocketClosed(tab, generation, attachment, code = null, onlyIfUnconfirmed = true)
