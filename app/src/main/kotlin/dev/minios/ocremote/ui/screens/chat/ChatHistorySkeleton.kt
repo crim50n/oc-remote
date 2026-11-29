@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.progressSemantics
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.key
@@ -16,6 +15,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -38,6 +41,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import dev.minios.ocremote.R
+import dev.minios.ocremote.ui.components.chatSkeletonInk
 import kotlin.math.cos
 import kotlin.math.roundToInt
 
@@ -56,7 +60,7 @@ internal fun ChatHistoryOverlay(
     modifier: Modifier = Modifier,
     emptyExit: Boolean = false,
 ) {
-    val color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    val ink = chatSkeletonInk()
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val slots = handoff.frozen?.slots
@@ -118,11 +122,10 @@ internal fun ChatHistoryOverlay(
                                 (14.dp.toPx() + (target.toPx() - 14.dp.toPx()) * stretch)
                                     .coerceAtMost(bounds.minDimension / 2f),
                             )
-                            val brushColor = color.copy(alpha = color.alpha * alpha)
                             val radius = corner(12.dp)
-                            if (slot.target?.userBubble == true && stretch > 0f) {
+                            val path = if (slot.target?.userBubble == true && stretch > 0f) {
                                 val end = corner(4.dp)
-                                drawPath(Path().apply {
+                                Path().apply {
                                     addRoundRect(RoundRect(
                                         rect = bounds,
                                         topLeft = if (rtl) end else radius,
@@ -130,12 +133,20 @@ internal fun ChatHistoryOverlay(
                                         bottomRight = radius,
                                         bottomLeft = radius,
                                     ))
-                                }, brushColor)
-                            } else if (slot.exitBounds != null) {
-                                clipRect(top = sources.viewport.top, bottom = sources.viewport.bottom) {
-                                    drawRoundRect(brushColor, bounds.topLeft, bounds.size, radius)
                                 }
-                            } else drawRoundRect(brushColor, bounds.topLeft, bounds.size, radius)
+                            } else null
+                            fun paint(color: Color, style: DrawStyle) {
+                                val tint = color.copy(alpha = color.alpha * alpha)
+                                if (path != null) drawPath(path, tint, style = style)
+                                else drawRoundRect(tint, bounds.topLeft, bounds.size, radius, style = style)
+                            }
+                            fun paintSlot() {
+                                paint(ink.fill, Fill)
+                                ink.edge?.let { paint(it, Stroke(1.dp.toPx())) }
+                            }
+                            if (slot.exitBounds != null) {
+                                clipRect(top = sources.viewport.top, bottom = sources.viewport.bottom) { paintSlot() }
+                            } else paintSlot()
                             if (stillDrawingSource && bounds.overlaps(canvasBounds)) paintedSource = true
                         }
                     }

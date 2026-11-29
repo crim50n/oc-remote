@@ -1593,8 +1593,15 @@ class NativeChatPathRegressionTest {
                     try {
                         val y = (source.center.y - viewport.top).roundToInt()
                         val x = (source.center.x - viewport.left).roundToInt()
-                        assertTrue("Expected a painted generic skeleton before page 1",
-                            image.getPixel(x, y) != image.getPixel(2, y))
+                        val background = image.getPixel(2, y)
+                        val fill = android.graphics.Color.red(image.getPixel(x, y))
+                        val left = (source.left - viewport.left).roundToInt()
+                        val edge = (left - 2..left + 2).maxOf {
+                            android.graphics.Color.red(image.getPixel(it.coerceIn(0, image.width - 1), y))
+                        }
+                        assertEquals(android.graphics.Color.BLACK, background)
+                        assertTrue("Expected a dim AMOLED fill and a distinct edge: $fill / $edge",
+                            fill in 1..30 && edge > fill)
                     } finally {
                         image.recycle()
                     }
