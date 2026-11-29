@@ -1,7 +1,8 @@
 package dev.minios.ocremote.files
 
-import android.content.Intent
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.text.format.Formatter
@@ -26,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.*
@@ -279,7 +281,7 @@ class WorkspaceFolderLinkNavigationTest {
             compose.runOnIdle { assertEquals("System Back should restore a previous preview", 2, exits) }
             compose.onNodeWithText("Open external guide").performClick()
             compose.waitUntil(10_000) { model.uiState.value.preview?.node?.name == "guide.md" && !model.uiState.value.isLoading }
-            compose.onNodeWithContentDescription(parent).performClick()
+            browseViewerParent(fixture.context)
             compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null &&
                 model.uiState.value.currentPath == FolderLinkHttpEndpoint.EXTERNAL }
             compose.onNodeWithText("guide.md").performClick()
@@ -405,45 +407,37 @@ class WorkspaceFolderLinkNavigationTest {
                     }
                 }
             }
-            val folder = button(fixture, R.string.workspace_parent_directory)
-            val mode = button(fixture, R.string.workspace_view_mode)
             val edit = button(fixture, R.string.workspace_edit_file)
             val external = button(fixture, R.string.workspace_open_in_another_app)
             val download = button(fixture, R.string.workspace_download_file)
-            val slots = listOf(folder, mode, edit, external, download)
             fun open(name: String) {
                 compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null }
                 compose.onNodeWithText(name).performClick()
                 compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview?.node?.name == name }
             }
-            fun positions() = slots.map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
-
             open("LICENSE")
             val content = compose.onNodeWithText("Folder fixture contents", substring = true).assertIsDisplayed()
             edit.assertIsNotEnabled()
-            mode.assertIsEnabled()
             external.assertIsEnabled()
-            val licensePositions = positions()
+            val licensePositions = phoneViewerFixedBounds(fixture.context, hasViewOptions = true)
             val contentBounds = content.getUnclippedBoundsInRoot()
-            assertTrue(licensePositions.take(2).all { it.bottom <= contentBounds.top })
-            assertTrue(licensePositions.drop(2).all { it.top >= contentBounds.bottom })
-            folder.performClick()
+            assertTrue(licensePositions.overflow.bottom <= contentBounds.top)
+            assertTrue(licensePositions.bottomActions.all { it.top >= contentBounds.bottom })
+            browseViewerParent(fixture.context)
             open("image.png")
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("image.png").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("image.png").assertIsDisplayed()
             edit.assertIsNotEnabled()
-            mode.assertIsNotEnabled()
             external.assertIsEnabled()
-            assertEquals(licensePositions, positions())
-            folder.performClick()
+            assertEquals(licensePositions, phoneViewerFixedBounds(fixture.context, hasViewOptions = false))
+            browseViewerParent(fixture.context)
             open("sample-build.apk")
             compose.onAllNodesWithText("sample-build.apk").assertCountEquals(1)
             compose.onNodeWithText(Formatter.formatShortFileSize(fixture.context, 5_242_880)).assertIsDisplayed()
             compose.onNodeWithText(fixture.context.getString(R.string.workspace_preview_unavailable)).assertIsDisplayed()
             edit.assertIsNotEnabled()
-            mode.assertIsNotEnabled()
             if (DistributionPolicy.APK_INSTALL) external.assertIsEnabled() else external.assertIsNotEnabled()
-            assertEquals(licensePositions, positions())
+            assertEquals(licensePositions, phoneViewerFixedBounds(fixture.context, hasViewOptions = false))
             download.assertIsEnabled().performClick()
             compose.runOnIdle {
                 val intent = requireNotNull(documentIntent)
@@ -452,10 +446,18 @@ class WorkspaceFolderLinkNavigationTest {
                 assertEquals("sample-build.apk", intent.getStringExtra(Intent.EXTRA_TITLE))
                 assertNull(model.uiState.value.transfer)
             }
-            compose.runOnIdle { connected.value = false }
+            compose.runOnIdle {
+                fixture.connections.updateConnectedServerIds(emptySet())
+                connected.value = false
+            }
             val root = FolderLinkHttpEndpoint.ROOT
             assertNoViewerPath(root, "$root/sample-build.apk")
-            copyAndAssertServerPath(fixture, "$root/sample-build.apk")
+            copyAndAssertServerPath(fixture, "$root/sample-build.apk") {
+                compose.onNodeWithText(fixture.context.getString(R.string.workspace_parent_directory))
+                    .assertIsDisplayed().assertIsNotEnabled()
+                    .performTouchInput { click() }
+                compose.runOnIdle { assertEquals("sample-build.apk", model.uiState.value.preview?.node?.name) }
+            }
             fixture.endpoint.assertHealthy()
         } finally {
             compose.runOnIdle { fixture.stores.forEach(ViewModelStore::clear) }
@@ -466,6 +468,38 @@ class WorkspaceFolderLinkNavigationTest {
     private fun button(fixture: Fixture, resource: Int) =
         compose.onNodeWithContentDescription(fixture.context.getString(resource))
 
+    private fun browseViewerParent(labels: Context) {
+        val parent = labels.getString(R.string.workspace_parent_directory)
+        compose.onNodeWithContentDescription(parent).assertDoesNotExist()
+        compose.onNodeWithText(parent).assertDoesNotExist()
+        compose.onNodeWithContentDescription(labels.getString(R.string.more_options)).performClick()
+        compose.onNodeWithText(parent).assertIsDisplayed().assertIsEnabled().performClick()
+    }
+
+    private data class PhoneViewerFixedBounds(val back: DpRect, val overflow: DpRect, val bottomActions: List<DpRect>)
+
+    private fun phoneViewerFixedBounds(labels: Context, hasViewOptions: Boolean): PhoneViewerFixedBounds {
+        fun action(id: Int) = compose.onNodeWithContentDescription(labels.getString(id))
+
+        action(R.string.workspace_parent_directory).assertDoesNotExist()
+        val back = action(R.string.back).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val overflow = action(R.string.more_options).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals(back.top, overflow.top)
+        val eye = action(R.string.workspace_view_mode)
+        if (hasViewOptions) {
+            val bounds = eye.assertIsDisplayed().assertIsEnabled().getUnclippedBoundsInRoot()
+            assertEquals(overflow.top, bounds.top)
+            val (left, right) = if (back.left < overflow.left) back to overflow else overflow to back
+            assertTrue(left.right <= bounds.left && bounds.right <= right.left)
+        } else {
+            eye.assertDoesNotExist()
+        }
+        val bottomActions = listOf(
+            R.string.workspace_edit_file, R.string.workspace_open_in_another_app, R.string.workspace_download_file,
+        ).map { action(it).assertIsDisplayed().getUnclippedBoundsInRoot() }
+        return PhoneViewerFixedBounds(back, overflow, bottomActions)
+    }
+
     private fun assertNoViewerPath(vararg paths: String) {
         paths.forEach { path ->
             compose.onNodeWithText(path, substring = true).assertDoesNotExist()
@@ -474,7 +508,7 @@ class WorkspaceFolderLinkNavigationTest {
     }
 
     private fun copyAndAssertServerPath(
-        fixture: Fixture, expected: String, labels: android.content.Context = fixture.context,
+        fixture: Fixture, expected: String, labels: Context = fixture.context,
         beforeCopy: () -> Unit = {},
     ) {
         val clipboard = requireNotNull(fixture.context.getSystemService(ClipboardManager::class.java))
@@ -507,14 +541,15 @@ class WorkspaceFolderLinkNavigationTest {
         )
         val evidence = File(fixture.context.cacheDir, "viewer-capture").apply { mkdirs() }
         val geometry = StringBuilder()
-        val resources = listOf(R.string.workspace_parent_directory, R.string.workspace_view_mode,
-            R.string.workspace_edit_file, R.string.workspace_open_in_another_app, R.string.workspace_download_file)
         fun action(id: Int) = compose.onNodeWithContentDescription(refContext.getString(id))
         fun label(id: Int) = compose.onNodeWithText(refContext.getString(id))
-        fun capture(name: String, compareTo: List<androidx.compose.ui.unit.DpRect>? = null, waitForImage: Boolean = false):
-            List<androidx.compose.ui.unit.DpRect> {
-            val bounds = resources.map { action(it).assertIsDisplayed().getUnclippedBoundsInRoot() }
+        fun capture(
+            name: String, hasViewOptions: Boolean, compareTo: PhoneViewerFixedBounds? = null, waitForImage: Boolean = false,
+        ): PhoneViewerFixedBounds {
+            val bounds = phoneViewerFixedBounds(refContext, hasViewOptions)
             if (compareTo != null) assertEquals(compareTo, bounds)
+            val eye = if (hasViewOptions) action(R.string.workspace_view_mode).getUnclippedBoundsInRoot() else null
+            geometry.appendLine("$name: $bounds, eye=$eye")
             screenshot(name, waitForImage)
             return bounds
         }
@@ -560,11 +595,11 @@ class WorkspaceFolderLinkNavigationTest {
                 val fullPath = FolderLinkHttpEndpoint.CAPTURE_IDENTITY_PARENT
                 val apkName = FolderLinkHttpEndpoint.CAPTURE_IDENTITY_APK
                 open("LICENSE")
-                val textSlots = resources.map { action(it).getUnclippedBoundsInRoot() }
-                action(R.string.workspace_parent_directory).performClick()
+                val textSlots = phoneViewerFixedBounds(refContext, hasViewOptions = true)
+                browseViewerParent(refContext)
                 open(apkName)
                 label(R.string.workspace_preview_unavailable).assertIsDisplayed()
-                val phoneSlots = capture("01-phone-apk-identity", textSlots)
+                capture("01-phone-apk-identity", hasViewOptions = false, compareTo = textSlots)
                 fun assertTypography() {
                     val title = compose.onAllNodes(hasText(apkName) or hasContentDescription(apkName))
                         .fetchSemanticsNodes().minBy { it.boundsInRoot.top }
@@ -579,12 +614,12 @@ class WorkspaceFolderLinkNavigationTest {
                 assertTypography()
                 assertNoViewerPath(fullPath, "$fullPath/$apkName", "file-viewer-icons-followup")
                 compose.runOnIdle { narrow.value = true }
-                geometry.appendLine("Phone 140%: $phoneSlots")
                 assertTypography()
-                geometry.appendLine("Centered 280 dp, 160%: ${capture("02-narrow-apk-identity")}")
+                capture("02-narrow-apk-identity", hasViewOptions = false)
                 assertNoViewerPath(fullPath, "$fullPath/$apkName", "file-viewer-icons-followup")
                 compose.runOnIdle { narrow.value = false }
                 copyAndAssertServerPath(fixture, "$fullPath/$apkName", refContext) {
+                    label(R.string.workspace_parent_directory).assertIsDisplayed().assertIsEnabled()
                     screenshot("03-copy-path-overflow-ru-dark")
                 }
                 File(evidence, "geometry.txt").writeText(geometry.toString())
@@ -598,7 +633,7 @@ class WorkspaceFolderLinkNavigationTest {
                 compose.onNodeWithText(heading).assertIsDisplayed()
                 compose.onNodeWithText("# $heading", substring = true).assertDoesNotExist()
                 action(R.string.workspace_edit_file).assertIsEnabled()
-                val markdownPositions = capture("01-markdown-toolbar-ru-dark")
+                val markdownPositions = capture("01-markdown-toolbar-ru-dark", hasViewOptions = true)
                 action(R.string.workspace_view_mode).performClick()
                 label(R.string.workspace_show_source).assertDoesNotExist()
                 label(R.string.workspace_show_preview).assertIsOn().assertIsDisplayed()
@@ -619,24 +654,23 @@ class WorkspaceFolderLinkNavigationTest {
                     label(R.string.workspace_word_wrap).performClick()
                     compose.waitUntil(5000) { model.wordWrap.value }
                 }
-                val licensePositions = capture("01-license-ru-dark")
+                val licensePositions = capture("01-license-ru-dark", hasViewOptions = true)
                 action(R.string.workspace_view_mode).performClick()
                 label(R.string.workspace_word_wrap).assertIsOn().assertIsDisplayed()
                 screenshot("02-view-mode-menu-ru-dark-wrap-selected")
                 label(R.string.workspace_word_wrap).performClick()
                 compose.waitUntil(5000) { !model.wordWrap.value }
                 label(R.string.workspace_word_wrap).assertDoesNotExist()
-                action(R.string.workspace_parent_directory).performClick()
+                browseViewerParent(refContext)
                 open("oc-remote-icon.png")
                 compose.waitUntil(5000) {
                     compose.onAllNodesWithContentDescription("oc-remote-icon.png").fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithContentDescription("oc-remote-icon.png").assertIsDisplayed()
-                capture("03-image-ru-dark", licensePositions, waitForImage = true)
+                capture("03-image-ru-dark", hasViewOptions = false, compareTo = licensePositions, waitForImage = true)
                 licensePositions
             }
-            geometry.appendLine("portrait 100%: $positions")
-            action(R.string.workspace_parent_directory).performClick()
+            browseViewerParent(refContext)
             var subdirectory = ""
             FolderLinkHttpEndpoint.CAPTURE_RELATIVE_APK_DIRECTORY.split('/').forEach { folder ->
                 compose.waitUntil(10_000) { !model.uiState.value.isLoading && model.uiState.value.preview == null }
@@ -648,18 +682,18 @@ class WorkspaceFolderLinkNavigationTest {
             }
             open(FolderLinkHttpEndpoint.CAPTURE_APK_NAME)
             label(R.string.workspace_preview_unavailable).assertIsDisplayed()
-            action(R.string.workspace_view_mode).assertIsNotEnabled()
             action(R.string.workspace_edit_file).assertIsNotEnabled()
-            capture("04-apk-unsupported-ru-dark", positions)
+            capture("04-apk-unsupported-ru-dark", hasViewOptions = false, compareTo = positions)
             if (followup) {
                 action(R.string.more_options).performClick()
-                for (resource in listOf(R.string.downloads_title, R.string.usage_refresh, R.string.workspace_edit_external)) {
+                for (resource in listOf(R.string.workspace_parent_directory, R.string.downloads_title,
+                    R.string.usage_refresh, R.string.workspace_edit_external)) {
                     label(resource).assertIsDisplayed().assertIsEnabled()
                 }
                 screenshot("05-apk-writable-overflow-ru-dark")
             } else {
                 compose.runOnIdle { narrow.value = true }
-                geometry.appendLine("centered 280 dp, 160%: ${capture("05-apk-narrow-280dp-font160-ru-dark")}")
+                capture("05-apk-narrow-280dp-font160-ru-dark", hasViewOptions = false)
             }
             File(evidence, "geometry.txt").writeText(geometry.toString())
             fixture.endpoint.assertHealthy()

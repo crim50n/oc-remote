@@ -75,7 +75,6 @@ import dev.minios.ocremote.ui.components.backIcon
 import dev.minios.ocremote.ui.components.mirrorForRtl
 
 private val ActionSize = 48.dp
-private val StripWidth = ActionSize * 5
 
 internal enum class FileViewMode { SOURCE, PREVIEW, DIFF }
 
@@ -120,15 +119,24 @@ internal fun FileViewerChrome(
                     style = titleStyle,
                     onReveal = { showIdentity = true },
                 )
+                if (hasPreviewMode || hasDiffMode || onWordWrap != null) {
+                    ViewerModeButton(mode, hasPreviewMode, hasDiffMode, wordWrap, onWordWrap, onMode)
+                }
                 Box {
                     ViewerIconButton(stringResource(R.string.more_options), Lucide.EllipsisVertical, { showMore = true })
-                    AppDropdownMenu(showMore, { showMore = false }, content = moreMenu)
+                    AppDropdownMenu(showMore, { showMore = false }) {
+                        AppDropdownMenuItem(
+                            text = { Text(stringResource(R.string.workspace_parent_directory)) },
+                            leadingIcon = { Icon(Lucide.FolderUp, null) },
+                            enabled = onFolder != null,
+                            onClick = { onFolder?.invoke() },
+                        )
+                        moreMenu()
+                    }
                 }
             }
-            ViewerActionStrip(if (desktop) StripWidth else ActionSize * 2) {
-                ViewerIconButton(stringResource(R.string.workspace_parent_directory), Lucide.FolderUp, onFolder)
-                ViewerModeButton(mode, hasPreviewMode, hasDiffMode, wordWrap, onWordWrap, onMode)
-                if (desktop) ViewerFileActions(onEdit, onOpenExternally, onDownload)
+            if (desktop) ViewerActionStrip(ActionSize * 3) {
+                ViewerFileActions(onEdit, onOpenExternally, onDownload)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             // Always reserve loading feedback below the strip. Transfer progress remains in Downloads.
@@ -263,14 +271,12 @@ private fun ViewerModeButton(
     onMode: (FileViewMode) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val canSelectMode = hasPreviewMode || hasDiffMode
-    val canOpen = onWordWrap != null || canSelectMode
     Box {
         ViewerIconButton(
             stringResource(R.string.workspace_view_mode), Lucide.Eye,
-            if (canOpen) ({ expanded = true }) else null,
+            { expanded = true },
         )
-        AppDropdownMenu(expanded && canOpen, { expanded = false }) {
+        AppDropdownMenu(expanded, { expanded = false }) {
             if (onWordWrap != null) AppDropdownMenuItem(
                 text = { Text(stringResource(R.string.workspace_word_wrap)) },
                 onClick = onWordWrap,
