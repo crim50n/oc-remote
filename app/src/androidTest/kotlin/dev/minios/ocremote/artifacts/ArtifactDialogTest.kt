@@ -13,10 +13,13 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.minios.ocremote.NativeHardwareKeys
 import dev.minios.ocremote.R
+import dev.minios.ocremote.domain.model.FeatureAvailability
 import dev.minios.ocremote.domain.model.ServerArtifact
 import dev.minios.ocremote.domain.model.Session
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -36,6 +39,8 @@ class ArtifactDialogTest {
         var deletions = 0
         var failPublish = false
         var failReadAfterPublish = false
+        val publicationStarted = CompletableDeferred<Unit>()
+        var releasePublication: CompletableDeferred<Unit>? = null
         val stored = linkedMapOf<String, ServerArtifact.Content>()
         override suspend fun requireAvailable(target: ArtifactTarget, force: Boolean) = Unit
         override suspend fun providers(target: ArtifactTarget) = listOf(ServerArtifact.Provider("local", "Local", listOf("static"), true))
@@ -46,6 +51,8 @@ class ArtifactDialogTest {
         }
         override suspend fun publish(target: ArtifactTarget, id: String?, text: ArtifactDraftText): ServerArtifact {
             publications++
+            publicationStarted.complete(Unit)
+            releasePublication?.await()
             if (failPublish) throw IOException("fixture publish")
             return ServerArtifact(id ?: "art_fixture", "local", target.sessionId, text.title, text.entry,
                 "/api/experimental/artifacts/art_fixture/view/", ServerArtifact.Time(1, 2)).also {
@@ -103,13 +110,39 @@ class ArtifactDialogTest {
     }
 
     @Test fun failedPublicationKeepsEditorAndNeverEnablesAnUncertainReplay() {
-        val gateway = show(Gateway().also { it.failPublish = true })
+        val release = CompletableDeferred<Unit>()
+        val gateway = show(Gateway().also { it.failPublish = true; it.releasePublication = release })
         createDraft()
-        compose.onNodeWithTag("artifact-publish").performScrollTo().performClick()
-        compose.onNodeWithTag("artifact-file-editor").assertTextContains("<h1>Keep this</h1>")
-        compose.onNodeWithTag("artifact-publish").assertIsNotEnabled()
+        // Settle the native keyboard before scrolling: Compose idle alone does not stabilize IME insets.
+        NativeHardwareKeys(compose, dialog = true).hideIme()
+        val publish = compose.onNodeWithTag("artifact-publish")
+        publish.performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { gateway.publicationStarted.isCompleted }
+        publish.assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(1, gateway.publications)
+            assertTrue(manager.state.value.working)
+            release.complete(Unit)
+        }
+        compose.waitUntil(5_000) {
+            val state = manager.state.value
+            !state.working && state.draft?.uncertain == true
+        }
         compose.onNodeWithText(label(R.string.artifact_publication_uncertain)).performScrollTo().assertIsDisplayed()
-        compose.runOnIdle { assertEquals(1, gateway.publications); assertTrue(manager.state.value.draft!!.uncertain) }
+        compose.onNodeWithTag("artifact-file-editor").assertTextContains("<h1>Keep this</h1>")
+        publish.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        // Check the manager guard independently of the disabled button, even after Refresh.
+        compose.runOnIdle { manager.refresh(force = true) }
+        compose.waitUntil(5_000) {
+            val state = manager.state.value
+            !state.loading && state.availability == FeatureAvailability.AVAILABLE
+        }
+        publish.assertIsNotEnabled()
+        compose.runOnIdle { manager.publish() }
+        compose.runOnIdle {
+            assertEquals(1, gateway.publications)
+            assertTrue(manager.state.value.draft!!.uncertain)
+        }
     }
 
     @Test fun acknowledgedPublicationAndRefreshErrorAreBothPresented() {

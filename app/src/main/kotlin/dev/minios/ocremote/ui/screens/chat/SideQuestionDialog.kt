@@ -167,8 +167,8 @@ private fun SideQuestionRequestActions(
     target: SideQuestionTarget?,
     controller: SideQuestionController,
     connected: Boolean,
-    closeInFooter: Boolean = false,
     modifier: Modifier = Modifier,
+    closeInFooter: Boolean = false,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),

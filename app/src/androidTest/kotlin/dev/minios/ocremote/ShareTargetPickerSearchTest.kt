@@ -12,7 +12,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -141,7 +144,9 @@ class ShareTargetPickerSearchTest {
 
         val close = compose.onNodeWithContentDescription(label(R.string.close)).assertIsDisplayed()
         val search = compose.onNode(hasSetTextAction()).assertIsDisplayed()
-        val results = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val resultList = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)
+        val results = compose.onNode(resultList)
+        val matchingSession = compose.onNode(hasText("Share fixture 6") and hasClickAction() and hasAnyAncestor(resultList))
         val lastShortcut = compose.onNodeWithText(label(R.string.sessions_new_on_server, servers.last().displayName))
         for (desktop in listOf(false, true)) {
             compose.runOnIdle { wide.value = desktop }
@@ -159,10 +164,10 @@ class ShareTargetPickerSearchTest {
 
             // Searching from the shortcut section must reveal the matching result without a manual scroll.
             search.performTextInput("Share fixture 6")
-            compose.onNodeWithText("Share fixture 6").assertIsDisplayed()
+            matchingSession.assertIsDisplayed()
             if (!desktop) compose.onNodeWithContentDescription(label(R.string.cancel)).performClick()
         }
-        compose.onNodeWithText("Share fixture 6").performClick()
+        matchingSession.performClick()
         compose.runOnIdle { assertEquals(server to sessions[6], selected) }
         compose.onNodeWithText(label(R.string.share_send_attachments_to)).assertDoesNotExist()
     }

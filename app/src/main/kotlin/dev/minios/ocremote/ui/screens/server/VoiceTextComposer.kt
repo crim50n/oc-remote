@@ -62,43 +62,51 @@ private fun VoiceTextComposerContent(state: VoiceUiState, onChanged: (String) ->
     val send = { if (canSend) { field = field.copy(composition = null); onSend() } }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("voiceTextComposer").hideInAppScreenshots(),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(value = field, onValueChange = {
-            if (canEdit && it.text.length <= VoiceLiveClientProtocol.MAX_UTTERANCE && '\u0000' !in it.text) {
-                field = it; onChanged(it.text)
-            }
-        }, modifier = Modifier.fillMaxWidth().testTag("voiceTextInput").onFocusChanged { onFocus(it.isFocused) }
-            .onPreviewKeyEvent { event ->
-                val key = event.nativeKeyEvent
-                val enter = key.keyCode == KeyEvent.KEYCODE_ENTER || key.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-                if (!canEdit || !enter || field.composition != null || key.isCtrlPressed || key.isAltPressed ||
-                    key.isMetaPressed || key.isSymPressed || key.isFunctionPressed) false
-                else when (key.action) {
-                    KeyEvent.ACTION_DOWN -> {
-                        if (!key.isCanceled && key.repeatCount == 0) {
-                            if (key.isShiftPressed) {
-                                val next = voiceComposerNewline(field)
-                                field = next
-                                onChanged(next.text)
-                            } else send()
-                        }
-                        true
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = field,
+                onValueChange = {
+                    if (canEdit && it.text.length <= VoiceLiveClientProtocol.MAX_UTTERANCE && '\u0000' !in it.text) {
+                        field = it
+                        onChanged(it.text)
                     }
-                    KeyEvent.ACTION_UP -> true
-                    else -> false
-                }
-            },
-            placeholder = { Text(stringResource(R.string.voice_text_placeholder)) },
-            enabled = canEdit,
-            minLines = 1, maxLines = maxLines.coerceIn(1, 3), shape = MaterialTheme.shapes.extraLarge,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onSend = { send() }),
-            trailingIcon = {
-                IconButton(onClick = send, enabled = canSend, modifier = Modifier.testTag("voiceTextSend")) {
-                    if (state.textSending) dev.minios.ocremote.ui.components.ActivityIndicator(width = 22.dp, height = 16.dp)
-                    else Icon(Lucide.ArrowUp, stringResource(
-                        if (preCall) R.string.voice_text_start_send else R.string.voice_text_send))
-                }
-            })
+                },
+                modifier = Modifier.weight(1f).testTag("voiceTextInput").onFocusChanged { onFocus(it.isFocused) }
+                    .onPreviewKeyEvent { event ->
+                        val key = event.nativeKeyEvent
+                        val enter = key.keyCode == KeyEvent.KEYCODE_ENTER || key.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                        if (!canEdit || !enter || field.composition != null || key.isCtrlPressed || key.isAltPressed ||
+                            key.isMetaPressed || key.isSymPressed || key.isFunctionPressed) false
+                        else when (key.action) {
+                            KeyEvent.ACTION_DOWN -> {
+                                if (!key.isCanceled && key.repeatCount == 0) {
+                                    if (key.isShiftPressed) {
+                                        val next = voiceComposerNewline(field)
+                                        field = next
+                                        onChanged(next.text)
+                                    } else send()
+                                }
+                                true
+                            }
+                            KeyEvent.ACTION_UP -> true
+                            else -> false
+                        }
+                    },
+                placeholder = { Text(stringResource(R.string.voice_text_placeholder)) },
+                enabled = canEdit,
+                minLines = 1,
+                maxLines = maxLines.coerceIn(1, 3),
+                shape = MaterialTheme.shapes.extraLarge,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, autoCorrectEnabled = false),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+            )
+            // The editable field's decoration must not own or shrink this action's hit area.
+            IconButton(onClick = send, enabled = canSend, modifier = Modifier.size(48.dp).testTag("voiceTextSend")) {
+                if (state.textSending) dev.minios.ocremote.ui.components.ActivityIndicator(width = 22.dp, height = 16.dp)
+                else Icon(Lucide.ArrowUp, stringResource(
+                    if (preCall) R.string.voice_text_start_send else R.string.voice_text_send))
+            }
+        }
         if (showHints) VoiceTextComposerHints(state, preCall)
     }
 }

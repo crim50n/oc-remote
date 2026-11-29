@@ -139,7 +139,7 @@ private fun ColumnScope.ExtensionList(
             } else {
                 ServerSettingSearch(
                     search, { search = it }, modifier = Modifier.weight(1f),
-                    fieldModifier = if (pinWindowActions) pinFocusedSearch() else Modifier,
+                    fieldModifier = if (pinWindowActions) Modifier.pinFocusedSearch() else Modifier,
                 )
             }
             if (showInlineRefresh) ExtensionRefreshButton(enabled, actions.onRefresh)
@@ -207,12 +207,12 @@ private fun ColumnScope.ExtensionList(
 
 /** A focused search stays composed when a short viewport scrolls down to matching results. */
 @Composable
-private fun pinFocusedSearch(): Modifier {
+private fun Modifier.pinFocusedSearch(): Modifier {
     val container = LocalPinnableContainer.current
     var pin by remember(container) { mutableStateOf<PinnableContainer.PinnedHandle?>(null) }
     val unpin = { pin?.release(); pin = null }
     DisposableEffect(container) { onDispose { unpin() } }
-    return Modifier.onFocusChanged {
+    return onFocusChanged {
         if (it.isFocused) {
             if (pin == null) pin = container?.pin()
         } else unpin()
