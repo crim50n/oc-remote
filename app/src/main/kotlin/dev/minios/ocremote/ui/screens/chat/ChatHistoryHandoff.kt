@@ -40,22 +40,34 @@ import kotlin.math.abs
 internal fun rememberChatHistoryHandoff(workspaceKey: String): ChatHistoryHandoff =
     remember(workspaceKey) { ChatHistoryHandoff() }
 
+/** Returns whether this frame should draw the noninteractive exit from the last painted source. */
 @Composable
 internal fun PrepareChatHistoryHandoff(
     handoff: ChatHistoryHandoff,
     showGeneric: Boolean,
     hasMessages: Boolean,
     abandon: Boolean,
-) {
+    resolvedEmpty: Boolean = false,
+): Boolean {
     val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
     val motionEnabled = historyMotionEnabled(scale)
+    val emptyExit = !abandon && resolvedEmpty && motionEnabled && handoff.armed &&
+        handoff.sourceGeometry != null && handoff.frozen == null
     SideEffect {
         when {
-            abandon || (!motionEnabled && handoff.armed) ||
+            emptyExit -> handoff.markEmptyExit()
+            abandon || resolvedEmpty || handoff.exitingEmpty || (!motionEnabled && handoff.armed) ||
                 (hasMessages && handoff.sourceGeometry == null) -> handoff.finish()
             motionEnabled && showGeneric && !handoff.armed -> handoff.arm()
         }
     }
+    LaunchedEffect(handoff, emptyExit) {
+        if (emptyExit) {
+            handoff.emptyDissolve.animateTo(1f, tween(288, easing = LinearEasing))
+            handoff.finish()
+        }
+    }
+    return emptyExit
 }
 
 /**
@@ -128,11 +140,21 @@ internal class ChatHistoryHandoff {
         private set
     var reveal = Animatable(0f)
         private set
+    var emptyDissolve = Animatable(0f)
+        private set
+    var exitingEmpty by mutableStateOf(false)
+        private set
 
     fun arm() {
         morph = Animatable(0f)
         reveal = Animatable(0f)
+        emptyDissolve = Animatable(0f)
         armed = true
+    }
+
+    // Once empty has been presented, late messages must bypass the populated morph.
+    fun markEmptyExit() {
+        if (armed) exitingEmpty = true
     }
 
     var sourceGeometry by mutableStateOf<HistorySources?>(null)
@@ -184,6 +206,7 @@ internal class ChatHistoryHandoff {
 
     fun finish() {
         armed = false
+        exitingEmpty = false
         frozen = null
         sourceGeometry = null
         bubbleBounds.clear()

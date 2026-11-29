@@ -53,6 +53,7 @@ internal fun ChatHistoryOverlay(
     padding: PaddingValues,
     maxContentWidth: Dp?,
     modifier: Modifier = Modifier,
+    emptyExit: Boolean = false,
 ) {
     val color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
     val density = LocalDensity.current
@@ -73,17 +74,39 @@ internal fun ChatHistoryOverlay(
             sourceGeometry(windowSize, padding, maxContentWidth, rtl)
         }
         val drawSlots = slots ?: sources.rects.mapIndexed { index, rect -> HistorySlot(index, rect, null, 0f) }
+        val tag = when {
+            emptyExit -> "chat-history-empty-exit"
+            slots == null -> "chat-history-skeleton"
+            else -> "chat-history-measured"
+        }
         Layout(
             // This is the only drawing surface for source, morph and dissolve.
-            modifier = Modifier.testTag(if (slots == null) "chat-history-skeleton" else "chat-history-measured")
+            modifier = Modifier.testTag(tag)
                 .drawWithContent {
                     val progress = handoff.morph.value
-                    val stillDrawingSource = slots == null && handoff.frozen == null
+                    val stillDrawingSource = !emptyExit && slots == null && handoff.frozen == null
                     val pulse = if (stillDrawingSource) phase.value else handoff.lastDrawnPulse
                     val opacity = 1f - handoff.reveal.value
+                    val exit = if (emptyExit) handoff.emptyDissolve.value else 0f
+                    val canvasBounds = Rect(0f, 0f, size.width, size.height)
+                    var paintedSource = false
                     drawSlots.forEach { slot ->
-                        val bounds = slot.bounds(progress)
-                        val alpha = if (slots == null) historyPulse(pulse, slot.id) else slot.alpha(progress) * opacity
+                        var bounds = slot.bounds(progress)
+                        val alpha = when {
+                            emptyExit -> {
+                                val dissolve = emptySlotProgress(exit, slot.id, drawSlots.lastIndex)
+                                // Pull only the free edge in, leaving the row's outer edge and y position fixed.
+                                val narrowing = bounds.width * 0.10f * dissolve
+                                bounds = if (bounds.center.x > sources.viewport.center.x) {
+                                    Rect(bounds.left + narrowing, bounds.top, bounds.right, bounds.bottom)
+                                } else {
+                                    Rect(bounds.left, bounds.top, bounds.right - narrowing, bounds.bottom)
+                                }
+                                historyPulse(pulse, slot.id) * (1f - dissolve)
+                            }
+                            slots == null -> historyPulse(pulse, slot.id)
+                            else -> slot.alpha(progress) * opacity
+                        }
                         if (alpha > 0f && !bounds.isEmpty) {
                             val stretch = when {
                                 slot.target == null -> 0f
@@ -108,27 +131,32 @@ internal fun ChatHistoryOverlay(
                                     ))
                                 }, brushColor)
                             } else drawRoundRect(brushColor, bounds.topLeft, bounds.size, radius)
+                            if (stillDrawingSource && bounds.overlaps(canvasBounds)) paintedSource = true
                         }
                     }
                     drawContent()
-                    if (stillDrawingSource) handoff.drewSources(sources, pulse)
+                    if (paintedSource) handoff.drewSources(sources, pulse)
                 },
             content = {
                 // Test-only bounds for the actual draw slots. The canvas has no accessibility children.
-                for (slot in drawSlots) key(slot.id) {
-                    Box(Modifier.testTag("chat-history-slot:${slot.id}")) {
-                        val tag = if (slots == null) "chat-history-skeleton-bubble"
-                            else slot.target?.let { "chat-history-placeholder:${it.key}" }
-                        if (tag != null) Spacer(Modifier.matchParentSize().testTag(tag))
+                if (!emptyExit) {
+                    for (slot in drawSlots) key(slot.id) {
+                        Box(Modifier.testTag("chat-history-slot:${slot.id}")) {
+                            val slotTag = if (slots == null) "chat-history-skeleton-bubble"
+                                else slot.target?.let { "chat-history-placeholder:${it.key}" }
+                            if (slotTag != null) Spacer(Modifier.matchParentSize().testTag(slotTag))
+                        }
                     }
+                    if (slots == null) Spacer(Modifier.testTag("chat-history-skeleton-bubbles"))
                 }
-                if (slots == null) Spacer(Modifier.testTag("chat-history-skeleton-bubbles"))
             },
         ) { measurables, _ ->
             val progress = handoff.morph.value
             val clip = Rect(0f, 0f, windowSize.width.toFloat(), windowSize.height.toFloat())
-            val positions = drawSlots.map { it.bounds(progress).intersect(clip) } +
-                if (slots == null) listOf(sources.viewport.intersect(clip)) else emptyList()
+            val positions = if (emptyExit) emptyList() else buildList {
+                drawSlots.forEach { add(it.bounds(progress).intersect(clip)) }
+                if (slots == null) add(sources.viewport.intersect(clip))
+            }
             val items = measurables.mapIndexed { index, measurable ->
                 val rect = positions[index]
                 measurable.measure(Constraints.fixed(
@@ -148,6 +176,13 @@ internal fun ChatHistoryOverlay(
             contentDescription = label
         })
     }
+}
+
+private fun emptySlotProgress(progress: Float, index: Int, lastIndex: Int): Float {
+    val stagger = 0.18f
+    val delay = stagger * index / lastIndex.coerceAtLeast(1)
+    val local = ((progress - delay) / (1f - stagger)).coerceIn(0f, 1f)
+    return local * local * (3f - 2f * local)
 }
 
 private fun Density.sourceGeometry(

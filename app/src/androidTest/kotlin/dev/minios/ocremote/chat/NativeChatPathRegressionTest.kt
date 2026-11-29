@@ -1752,6 +1752,15 @@ class NativeChatPathRegressionTest {
         val retry = compose.onNodeWithText(label(R.string.retry))
         val empty = compose.onNodeWithText(label(R.string.chat_empty))
         val loadingStatus = compose.onNodeWithContentDescription(label(R.string.chat_history_loading))
+        val exit = compose.onNodeWithTag("chat-history-empty-exit")
+        val chat = compose.onNodeWithTag("sessionChat")
+        fun pixelAt(point: Offset): Int {
+            val position = point - chat.fetchSemanticsNode().boundsInRoot.topLeft
+            val bitmap = chat.captureToImage().asAndroidBitmap()
+            return try {
+                android.graphics.Color.red(bitmap.getPixel(position.x.roundToInt(), position.y.roundToInt()))
+            } finally { bitmap.recycle() }
+        }
         try {
             fixture.peer.serveEmptyHistory()
             fixture.peer.failNextHistory()
@@ -1779,7 +1788,7 @@ class NativeChatPathRegressionTest {
             loadingStatus.assertDoesNotExist()
             compose.onNodeWithTag("chat-history-measured").assertDoesNotExist()
             empty.assertDoesNotExist()
-            fixture.peer.holdNextHistory().use { history ->
+            val (probe, painted) = fixture.peer.holdNextHistory().use { history ->
                 retry.performClick()
                 awaitRequest("history retry", history)
                 assertEquals(2, fixture.historyReads())
@@ -1787,15 +1796,33 @@ class NativeChatPathRegressionTest {
                 assertColdHistoryLoadingStatus()
                 retry.assertDoesNotExist()
                 empty.assertDoesNotExist()
+                compose.mainClock.autoAdvance = false
+                compose.mainClock.advanceTimeByFrame()
+                val point = compose.onAllNodesWithTag("chat-history-skeleton-bubble", useUnmergedTree = true)
+                    .fetchSemanticsNodes().first().boundsInRoot.center
+                point to pixelAt(point)
             }
             fixture.awaitReady { it.messages.isEmpty() }
             assertNull(fixture.vm.historyError.value)
-            empty.assertIsDisplayed()
+            compose.mainClock.advanceTimeBy(120)
+            exit.assertIsDisplayed()
+            empty.assertDoesNotExist()
+            loadingStatus.assertDoesNotExist()
+            val halfway = pixelAt(probe)
+            captureUi("chat-empty-dissolve.png", "captureFollowupUi")
+            compose.mainClock.advanceTimeBy(500)
+            exit.assertDoesNotExist()
+            empty.assertDoesNotExist()
+            val blank = pixelAt(probe)
+            captureUi("chat-empty-ready.png", "captureFollowupUi")
+            assertTrue("Expected a fading placeholder ($painted -> $halfway -> $blank)",
+                halfway > minOf(painted, blank) && halfway < maxOf(painted, blank))
             skeleton.assertDoesNotExist()
             loadingStatus.assertDoesNotExist()
             compose.onNodeWithTag("chat-history-measured").assertDoesNotExist()
             retry.assertDoesNotExist()
         } finally {
+            compose.mainClock.autoAdvance = true
             try { compose.runOnIdle { visible.value = false } } finally { fixture.close() }
         }
     }

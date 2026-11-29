@@ -375,13 +375,20 @@ internal fun ChatScreen(
     var showBackgroundAgents by remember(state.workspaceKey) { mutableStateOf(false) }
     var isTerminalMode by rememberSaveable { mutableStateOf(startInTerminalMode || state.restoredView?.terminal == true) }
     val emptyHistoryResolved = historyLoaded && !uiState.isLoading && uiState.messages.isEmpty()
-    val showColdHistory = !isTerminalMode && !hasHistoryError && !emptyHistoryResolved
+    val historyAvailable = !isTerminalMode && !hasHistoryError && (connecting || isServerConnected)
+    val showEmptyHistoryExit = PrepareChatHistoryHandoff(
+        handoff = chatHistoryHandoff,
+        showGeneric = historyAvailable && showHistorySkeleton,
+        hasMessages = uiState.messages.isNotEmpty(),
+        abandon = !historyAvailable || (!isServerConnected && emptyHistoryResolved),
+        resolvedEmpty = emptyHistoryResolved,
+    )
+    val showColdHistory = historyAvailable && !emptyHistoryResolved && !chatHistoryHandoff.exitingEmpty
     val haveDrawnSkeleton = chatHistoryHandoff.sourceGeometry != null
     val historyReveal = chatHistoryHandoff.takeIf {
         showColdHistory && isServerConnected && it.armed && haveDrawnSkeleton && uiState.messages.isNotEmpty()
     }
-    val showHistoryOverlay = showColdHistory && (showHistorySkeleton ||
-        (chatHistoryHandoff.armed && haveDrawnSkeleton && (connecting || isServerConnected)))
+    val showHistoryOverlay = showColdHistory && (showHistorySkeleton || (chatHistoryHandoff.armed && haveDrawnSkeleton))
     // The timeline reclaims the banner inset on connection. The cold drawing layer
     // starts behind the banner, so its exit uncovers placeholders already in place.
     var bannerHeightPx by remember(state.workspaceKey, desktopTabsVisible) { mutableIntStateOf(0) }
@@ -427,12 +434,6 @@ internal fun ChatScreen(
             }
         }
     }
-    PrepareChatHistoryHandoff(
-        handoff = chatHistoryHandoff,
-        showGeneric = showColdHistory && showHistorySkeleton,
-        hasMessages = uiState.messages.isNotEmpty(),
-        abandon = !showColdHistory || (!isServerConnected && !connecting),
-    )
     val skeletonPhase = rememberActivityPhase((showHistoryOverlay && chatHistoryHandoff.frozen == null) || showTitleSkeleton)
     var terminalDocked by rememberSaveable { mutableStateOf(state.restoredView?.terminalDocked ?: false) }
     var terminalPaneFraction by rememberSaveable { mutableFloatStateOf((state.restoredView?.terminalPaneFraction ?: 0.45f).coerceIn(0.25f, 0.65f)) }
@@ -1953,20 +1954,12 @@ internal fun ChatScreen(
                 }
                 showHistorySkeleton || (showHistoryOverlay && messageCount == 0) -> Unit
                 uiState.messages.isEmpty() && (historyLoaded || state.sessionId.isBlank()) -> {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .offset(y = (padding.calculateTopPadding() - padding.calculateBottomPadding()) / 2)
-                            .padding(32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.chat_empty),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                        if (timeline.hasOlderMessages) {
+                    if (timeline.hasOlderMessages) {
+                        Box(
+                            Modifier.align(Alignment.Center)
+                                .offset(y = (padding.calculateTopPadding() - padding.calculateBottomPadding()) / 2)
+                                .padding(32.dp),
+                        ) {
                             AppPrimaryButton(
                                 onClick = history.loadOlder,
                                 enabled = isServerConnected && !uiState.isLoadingOlder,
@@ -2268,10 +2261,11 @@ internal fun ChatScreen(
                     }
                 }
             }
-            if (showHistoryOverlay && (isServerConnected || bannerHeightPx > 0)) {
+            if (showEmptyHistoryExit || (showHistoryOverlay && (isServerConnected || bannerHeightPx > 0))) {
                 ChatHistoryOverlay(
                     handoff = chatHistoryHandoff,
-                    announceLoading = isServerConnected,
+                    emptyExit = showEmptyHistoryExit,
+                    announceLoading = isServerConnected && !showEmptyHistoryExit,
                     blockHistoryInput = historyReveal != null,
                     phase = skeletonPhase,
                     padding = PaddingValues(
