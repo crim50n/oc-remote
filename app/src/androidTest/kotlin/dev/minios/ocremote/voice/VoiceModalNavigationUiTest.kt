@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
@@ -560,8 +562,8 @@ class VoiceModalNavigationUiTest {
                     composable("session") { Text("Underlying session", Modifier.testTag("session")) }
                     voiceDialogDestination {
                         CompositionLocalProvider(LocalDensity provides Density(1f, 1.3f)) {
-                            Box(Modifier.width(560.dp).height(height.value)) {
-                                VoiceModalFrame { VoiceCallSurface(state.value, VoiceSetupState(), onClose = { nav.popBackStack() }) }
+                            BoundedVoiceModalFixture(560.dp, height.value) {
+                                VoiceCallSurface(state.value, VoiceSetupState(), onClose = { nav.popBackStack() })
                             }
                         }
                     }
@@ -573,10 +575,12 @@ class VoiceModalNavigationUiTest {
         for (available in listOf(360.dp, 280.dp, 360.dp)) {
             compose.runOnIdle { height.value = available }
             compose.waitForIdle()
+            val viewport = assertFixtureSize(560.dp, available).getUnclippedBoundsInRoot()
             val panel = compose.onNodeWithTag("voiceModalPanel").getUnclippedBoundsInRoot()
             val controls = compose.onNodeWithTag("voiceCallControls").getUnclippedBoundsInRoot()
             val input = compose.onNodeWithTag("voiceTextInput").getUnclippedBoundsInRoot()
-            assertTrue(panel.bottom - panel.top < available)
+            assertTrue("Card $panel must leave exposed space inside $viewport at $available",
+                panel.top > viewport.top && panel.bottom <= viewport.bottom)
             assertTrue(controls.top >= panel.top && controls.bottom <= input.top)
             assertTrue(input.bottom <= panel.bottom)
             val hide = compose.onNodeWithTag("voiceCompactCollapse").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -604,23 +608,21 @@ class VoiceModalNavigationUiTest {
                     composable("session") { Text("Underlying session") }
                     voiceDialogDestination {
                         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
-                            Box(Modifier.width(340.dp).height(height.value)) {
-                                VoiceModalFrame {
-                                    // Exercise real focus with a deterministic keyboard-sized viewport.
-                                    InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
-                                        VoiceCallSurface(
-                                            state.copy(textDraft = draft), VoiceSetupState(),
-                                            canStart = true, onStart = { starts++ }, onStartWithText = { startsWithText += draft },
-                                            onTextChanged = { draft = it },
-                                            onMute = { actions += "mute"; state = state.copy(muted = !state.muted) },
-                                            onSpeaker = { actions += "speaker"; state = state.copy(speaker = !state.speaker) },
-                                            onSetup = { actions += "settings" },
-                                            onCollapse = { actions += "hide" },
-                                            onClose = { actions += "close" },
-                                            onSendText = { activeSends += draft },
-                                            onEnd = { actions += "end" },
-                                        )
-                                    }
+                            BoundedVoiceModalFixture(340.dp, height.value) {
+                                // Exercise real focus with a deterministic keyboard-sized viewport.
+                                InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+                                    VoiceCallSurface(
+                                        state.copy(textDraft = draft), VoiceSetupState(),
+                                        canStart = true, onStart = { starts++ }, onStartWithText = { startsWithText += draft },
+                                        onTextChanged = { draft = it },
+                                        onMute = { actions += "mute"; state = state.copy(muted = !state.muted) },
+                                        onSpeaker = { actions += "speaker"; state = state.copy(speaker = !state.speaker) },
+                                        onSetup = { actions += "settings" },
+                                        onCollapse = { actions += "hide" },
+                                        onClose = { actions += "close" },
+                                        onSendText = { activeSends += draft },
+                                        onEnd = { actions += "end" },
+                                    )
                                 }
                             }
                         }
@@ -629,6 +631,7 @@ class VoiceModalNavigationUiTest {
             }
         }
         compose.runOnUiThread { nav.navigate(Screen.Voice.createRoute()) }
+        assertFixtureSize(340.dp, 340.dp)
         compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
         val editor = compose.onNodeWithTag("voiceTextInput")
         val send = compose.onNodeWithTag("voiceTextSend")
@@ -655,6 +658,7 @@ class VoiceModalNavigationUiTest {
         }
 
         compose.runOnIdle { height.value = 200.dp }
+        assertFixtureSize(340.dp, 200.dp)
         assertUsableComposer("Retain this draft")
         val sendBounds = send.getUnclippedBoundsInRoot()
         chrome.assert(hasScrollAction())
@@ -672,6 +676,7 @@ class VoiceModalNavigationUiTest {
 
         // If even less height remains, Hide/Close are reachable through the same chrome scroll.
         compose.runOnIdle { height.value = 160.dp }
+        assertFixtureSize(340.dp, 160.dp)
         listOf("voiceCompactCollapse", "voiceCompactClose").forEach { tag ->
             scrollToButton(tag).performTouchInput { click() }
         }
@@ -706,6 +711,20 @@ class VoiceModalNavigationUiTest {
             assertEquals(listOf("mute", "speaker", "settings", "hide", "close", "end"), actions)
         }
     }
+
+    @Composable
+    private fun BoundedVoiceModalFixture(width: Dp, height: Dp, content: @Composable () -> Unit) {
+        // A MATCH_PARENT dialog measures its direct content with exact constraints. A plain Box
+        // drops those minimums before measuring the synthetic viewport, so it can actually shrink.
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.size(width, height).testTag("voiceFixtureViewport")) {
+                VoiceModalFrame(content = content)
+            }
+        }
+    }
+
+    private fun assertFixtureSize(width: Dp, height: Dp) = compose.onNodeWithTag("voiceFixtureViewport")
+        .assertWidthIsEqualTo(width).assertHeightIsEqualTo(height)
 
     private fun host(
         call: RetainedModalCall,
