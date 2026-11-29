@@ -1410,6 +1410,7 @@ class NativeChatPathRegressionTest {
 
             var previous = firstMorphFrame
             var stretched = false
+            var capturedGrowth = false
             var settledBeforeContent = false
             var firstTextBounds: Map<String, ComposeRect>? = null
 
@@ -1427,6 +1428,11 @@ class NativeChatPathRegressionTest {
                     assertTrue("$key moved under its reveal: $to -> $row", historyBoundsNear(to, row))
                 }
                 previous = current
+                if (stretched && !capturedGrowth &&
+                    keys.all { !historyBoundsNear(current.getValue(it), measuredRows.getValue(it)) }) {
+                    captureUi("chat-history-neighbour-growth.png", "captureFollowupUi")
+                    capturedGrowth = true
+                }
                 assertBottom()
                 val atDestination = keys.all { historyBoundsNear(current.getValue(it), measuredRows.getValue(it)) }
                 if (texts.values.none { it.isDisplayed() }) {

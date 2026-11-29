@@ -117,7 +117,7 @@ internal fun RunChatHistoryHandoff(
             handoff.begin(
                 latestConversation,
                 settled.padding,
-                settleSlots(sources.rects, settled.bubbles, handoff.lastDrawnPulse),
+                settleSlots(sources, settled.bubbles, handoff.lastDrawnPulse),
             )
             handoff.morph.animateTo(1f, tween(700, easing = LinearEasing))
             // Give the exact target geometry one frame before making the content apparent.
@@ -236,6 +236,7 @@ internal data class HistorySlot(
     val source: Rect?,
     val target: HistoryBubble?,
     val sourceAlpha: Float,
+    val exitBounds: Rect? = null,
 ) {
     fun stretch(progress: Float): Float {
         val t = ((progress - 0.17f) / 0.72f).coerceIn(0f, 1f)
@@ -243,31 +244,38 @@ internal data class HistorySlot(
     }
 
     fun bounds(progress: Float): Rect {
-        val end = target?.bounds ?: return checkNotNull(source)
+        val end = target?.bounds ?: exitBounds ?: return checkNotNull(source)
         val start = source ?: return end
         return androidx.compose.ui.geometry.lerp(start, end, stretch(progress))
     }
 
     fun alpha(progress: Float): Float = when {
         source == null -> ((progress - 0.89f) / 0.11f).coerceIn(0f, 1f)
-        target == null -> sourceAlpha * (1f - progress / 0.17f).coerceAtLeast(0f)
+        target == null -> sourceAlpha
         else -> sourceAlpha + (1f - sourceAlpha) * stretch(progress)
     }
 }
 
-/** Assign nearest partners in order. Interpolating ordered, disjoint edges cannot cross. */
-private fun settleSlots(sources: List<Rect>, bubbles: List<HistoryBubble>, pulse: Float): List<HistorySlot> {
+/** Grow a consecutive run of painted neighbours. Surplus rows slide out as intact strips. */
+internal fun settleSlots(history: HistorySources, bubbles: List<HistoryBubble>, pulse: Float): List<HistorySlot> {
+    val sources = history.rects
     val targets = bubbles.sortedBy { it.bounds.top }
     val matched = mutableMapOf<Int, Int>()
     var next = 0
     if (sources.size >= targets.size) {
-        targets.forEachIndexed { index, target ->
-            val partner = (next..sources.size - (targets.size - index)).minBy {
-                abs(sources[it].center.y - target.bounds.center.y)
-            }
-            matched[partner] = index
-            next = partner + 1
+        // Use visible target centres: a tall message can start or end far outside the frame.
+        val centres = targets.map { target ->
+            val top = target.bounds.top.coerceIn(history.viewport.top, history.viewport.bottom)
+            val bottom = target.bounds.bottom.coerceIn(history.viewport.top, history.viewport.bottom)
+            (top + bottom) / 2f
         }
+        val start = (0..sources.size - targets.size).minBy { first ->
+            centres.indices.sumOf { i ->
+                val distance = (sources[first + i].center.y - centres[i]).toDouble()
+                distance * distance
+            }
+        }
+        targets.indices.forEach { matched[start + it] = it }
     } else {
         sources.forEachIndexed { index, source ->
             val partner = (next..targets.size - (sources.size - index)).minBy {
@@ -277,8 +285,17 @@ private fun settleSlots(sources: List<Rect>, bubbles: List<HistoryBubble>, pulse
             next = partner + 1
         }
     }
+    val first = matched.keys.minOrNull()
+    val last = matched.keys.maxOrNull()
     return sources.mapIndexed { index, source ->
-        HistorySlot(index, source, matched[index]?.let(targets::get), historyPulse(pulse, index))
+        val exit = when {
+            first != null && index < first ->
+                source.translate(0f, minOf(history.viewport.top, targets.first().bounds.top) - sources[first - 1].bottom)
+            last != null && index > last ->
+                source.translate(0f, maxOf(history.viewport.bottom, targets.last().bounds.bottom) - sources[last + 1].top)
+            else -> null
+        }
+        HistorySlot(index, source, matched[index]?.let(targets::get), historyPulse(pulse, index), exit)
     } + targets.mapIndexedNotNull { index, target ->
         if (index in matched.values) null else HistorySlot(sources.size + index, null, target, 0f)
     }

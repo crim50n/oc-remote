@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -130,6 +131,10 @@ internal fun ChatHistoryOverlay(
                                         bottomLeft = radius,
                                     ))
                                 }, brushColor)
+                            } else if (slot.exitBounds != null) {
+                                clipRect(top = sources.viewport.top, bottom = sources.viewport.bottom) {
+                                    drawRoundRect(brushColor, bounds.topLeft, bounds.size, radius)
+                                }
                             } else drawRoundRect(brushColor, bounds.topLeft, bounds.size, radius)
                             if (stillDrawingSource && bounds.overlaps(canvasBounds)) paintedSource = true
                         }
@@ -154,7 +159,11 @@ internal fun ChatHistoryOverlay(
             val progress = handoff.morph.value
             val clip = Rect(0f, 0f, windowSize.width.toFloat(), windowSize.height.toFloat())
             val positions = if (emptyExit) emptyList() else buildList {
-                drawSlots.forEach { add(it.bounds(progress).intersect(clip)) }
+                drawSlots.forEach {
+                    val visible = if (it.exitBounds == null) clip else
+                        Rect(clip.left, sources.viewport.top, clip.right, sources.viewport.bottom).intersect(clip)
+                    add(it.bounds(progress).intersect(visible))
+                }
                 if (slots == null) add(sources.viewport.intersect(clip))
             }
             val items = measurables.mapIndexed { index, measurable ->
