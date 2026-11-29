@@ -101,8 +101,11 @@ class ShareTargetPickerSearchTest {
         compose.onNodeWithText(label(R.string.share_send_attachments_to)).assertDoesNotExist()
     }
 
-    @Test fun manyServerShortcutsScrollWithoutCrowdingOutResultsInShortPhoneAndDesktopWindows() {
-        val wide = mutableStateOf(false)
+    @Test fun manyServersKeepResultsReachableOnPhone() = checkManyServers(desktop = false)
+
+    @Test fun manyServersKeepResultsReachableOnDesktop() = checkManyServers(desktop = true)
+
+    private fun checkManyServers(desktop: Boolean) {
         val visible = mutableStateOf(true)
         val servers = List(24) { index ->
             ServerConfig(id = "fixture-$index", name = "Fixture server $index", url = "https://fixture-$index.example")
@@ -117,7 +120,7 @@ class ShareTargetPickerSearchTest {
         var selected: Pair<ServerConfig, Session>? = null
         compose.setContent {
             OpenCodeTheme {
-                Box(Modifier.requiredWidth(if (wide.value) 900.dp else 360.dp)) {
+                Box(Modifier.requiredWidth(if (desktop) 900.dp else 360.dp)) {
                     NavigationWindow {
                         if (visible.value) ShareTargetPickerDialog(
                             servers = servers,
@@ -148,25 +151,21 @@ class ShareTargetPickerSearchTest {
         val results = compose.onNode(resultList)
         val matchingSession = compose.onNode(hasText("Share fixture 6") and hasClickAction() and hasAnyAncestor(resultList))
         val lastShortcut = compose.onNodeWithText(label(R.string.sessions_new_on_server, servers.last().displayName))
-        for (desktop in listOf(false, true)) {
-            compose.runOnIdle { wide.value = desktop }
-            compose.onNodeWithText("Share fixture 20").assertIsDisplayed()
-            val closeBounds = close.getUnclippedBoundsInRoot()
-            val searchBounds = search.getUnclippedBoundsInRoot()
-            if (desktop) assertTrue(closeBounds.bottom <= searchBounds.top)
-            else assertTrue(closeBounds.top >= results.getUnclippedBoundsInRoot().bottom)
+        compose.onNodeWithText("Share fixture 20").assertIsDisplayed()
+        val closeBounds = close.getUnclippedBoundsInRoot()
+        val searchBounds = search.getUnclippedBoundsInRoot()
+        if (desktop) assertTrue(closeBounds.bottom <= searchBounds.top)
+        else assertTrue(closeBounds.top >= results.getUnclippedBoundsInRoot().bottom)
 
-            // The list has 15 recent results, a divider, then each connected server shortcut.
-            results.performScrollToIndex(16 + servers.lastIndex)
-            lastShortcut.assertIsDisplayed()
-            assertEquals(closeBounds, close.getUnclippedBoundsInRoot())
-            assertEquals(searchBounds, search.getUnclippedBoundsInRoot())
+        // The list has 15 recent results, a divider, then each connected server shortcut.
+        results.performScrollToIndex(16 + servers.lastIndex)
+        lastShortcut.assertIsDisplayed()
+        assertEquals(closeBounds, close.getUnclippedBoundsInRoot())
+        assertEquals(searchBounds, search.getUnclippedBoundsInRoot())
 
-            // Searching from the shortcut section must reveal the matching result without a manual scroll.
-            search.performTextInput("Share fixture 6")
-            matchingSession.assertIsDisplayed()
-            if (!desktop) compose.onNodeWithContentDescription(label(R.string.cancel)).performClick()
-        }
+        // Searching from the shortcut section must reveal the matching result without a manual scroll.
+        search.performTextInput("Share fixture 6")
+        matchingSession.assertIsDisplayed()
         matchingSession.performClick()
         compose.runOnIdle { assertEquals(server to sessions[6], selected) }
         compose.onNodeWithText(label(R.string.share_send_attachments_to)).assertDoesNotExist()
