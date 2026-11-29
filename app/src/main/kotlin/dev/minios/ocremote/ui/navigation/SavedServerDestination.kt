@@ -142,44 +142,57 @@ internal fun NavGraphBuilder.serverDestination(
     content: @Composable (NavBackStackEntry, ServerConfig) -> Unit,
 ) {
     composable(screen.routePattern, screen.arguments) { entry ->
-        val serverId = entry.arguments?.getString(ServerRouteArgument.SERVER_ID.key)
-        val binding = viewModel(viewModelStoreOwner = entry) {
-            SavedServerBinding(serverId, savedServers, createSavedStateHandle())
-        }
-        val state by binding.state.collectAsState()
-        val authenticationRequired = recovery?.authenticationRequired?.collectAsState()?.value.orEmpty()
-        when (val current = state) {
-            ServerDestinationState.Loading -> NavigationUnavailable(R.string.loading, onBack)
-            ServerDestinationState.ReadUnavailable -> NavigationUnavailable(
-                R.string.saved_servers_read_unavailable, onBack, onRetry = recovery?.retryRead,
-            )
-            ServerDestinationState.Missing -> NavigationUnavailable(R.string.session_tabs_server_removed, onBack)
-            is ServerDestinationState.Bound -> key(current.server.id, current.namespace) {
-                val rejected = current.server.savedProfileRevision()?.let(authenticationRequired::contains) == true
-                if (recovery != null && rejected) {
-                    NavigationUnavailable(
-                        R.string.home_server_auth_failed,
-                        onBack,
-                        onEdit = { recovery.edit(current.server) },
-                        onRetry = { recovery.reconnect(entry, current.server) },
-                    )
-                } else {
-                    val store = current.store
-                    val owner = remember(entry, store) {
-                        object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
-                            override val viewModelStore = store
-                            override val defaultViewModelProviderFactory get() = entry.defaultViewModelProviderFactory
-                            // Keep route defaults and persistence; scoped ViewModel keys isolate each binding's handles.
-                            override val defaultViewModelCreationExtras get() = entry.defaultViewModelCreationExtras
-                        }
+        SavedServerDestination(entry, savedServers, onBack, recovery) { content(entry, it) }
+    }
+}
+
+/** A child page can borrow its caller's binding while keeping its own recovery/navigation actions. */
+@Composable
+internal fun SavedServerDestination(
+    entry: NavBackStackEntry,
+    savedServers: Flow<SavedServerRegistry>,
+    onBack: () -> Unit,
+    recovery: SavedServerRecovery?,
+    bindingEntry: NavBackStackEntry = entry,
+    content: @Composable (ServerConfig) -> Unit,
+) {
+    val serverId = bindingEntry.arguments?.getString(ServerRouteArgument.SERVER_ID.key)
+    val binding = viewModel(viewModelStoreOwner = bindingEntry) {
+        SavedServerBinding(serverId, savedServers, createSavedStateHandle())
+    }
+    val state by binding.state.collectAsState()
+    val authenticationRequired = recovery?.authenticationRequired?.collectAsState()?.value.orEmpty()
+    when (val current = state) {
+        ServerDestinationState.Loading -> NavigationUnavailable(R.string.loading, onBack)
+        ServerDestinationState.ReadUnavailable -> NavigationUnavailable(
+            R.string.saved_servers_read_unavailable, onBack, onRetry = recovery?.retryRead,
+        )
+        ServerDestinationState.Missing -> NavigationUnavailable(R.string.session_tabs_server_removed, onBack)
+        is ServerDestinationState.Bound -> key(current.server.id, current.namespace) {
+            val rejected = current.server.savedProfileRevision()?.let(authenticationRequired::contains) == true
+            if (recovery != null && rejected) {
+                NavigationUnavailable(
+                    R.string.home_server_auth_failed,
+                    onBack,
+                    onEdit = { recovery.edit(current.server) },
+                    onRetry = { recovery.reconnect(entry, current.server) },
+                )
+            } else {
+                val store = current.store
+                val owner = remember(bindingEntry, store) {
+                    object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+                        override val viewModelStore = store
+                        override val defaultViewModelProviderFactory get() = bindingEntry.defaultViewModelProviderFactory
+                        // Keep route defaults and persistence; scoped ViewModel keys isolate each binding's handles.
+                        override val defaultViewModelCreationExtras get() = bindingEntry.defaultViewModelCreationExtras
                     }
-                    CompositionLocalProvider(
-                        LocalNavigationServer provides current.server,
-                        LocalServerBindingNamespace provides current.namespace,
-                        LocalViewModelStoreOwner provides owner,
-                    ) {
-                        content(entry, current.server)
-                    }
+                }
+                CompositionLocalProvider(
+                    LocalNavigationServer provides current.server,
+                    LocalServerBindingNamespace provides current.namespace,
+                    LocalViewModelStoreOwner provides owner,
+                ) {
+                    content(current.server)
                 }
             }
         }

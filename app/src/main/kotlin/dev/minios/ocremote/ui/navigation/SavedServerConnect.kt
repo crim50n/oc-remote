@@ -48,9 +48,28 @@ internal fun savedServerConnect(
         }
     } else null
     var graphActive by remember { mutableStateOf(true) }
-    val navigation = remember(nav) { object { var visit = 0L } }
+    val navigation = remember(nav) {
+        object {
+            var visit = 0L
+            var entry: NavBackStackEntry? = null
+            var ownerId: String? = null
+        }
+    }
+    fun ownerId(entry: NavBackStackEntry): String = nav.worktreeSessionListEntry(entry)?.id ?: entry.id
     DisposableEffect(nav) {
-        val listener = NavController.OnDestinationChangedListener { _, _, _ -> navigation.visit++ }
+        val listener = NavController.OnDestinationChangedListener { _, _, _ ->
+            val previous = navigation.entry
+            val next = nav.currentBackStackEntry
+            val owner = next?.let(::ownerId)
+            // The Worktrees page and its exact session list target the same saved profile.
+            // A layout handoff between them must not invalidate an explicit Connect in progress.
+            val sameWorktreeOwner = previous?.id != next?.id && owner != null && owner == navigation.ownerId &&
+                (previous?.destination?.route == Screen.Worktrees.routePattern ||
+                    next?.destination?.route == Screen.Worktrees.routePattern)
+            if (!sameWorktreeOwner) navigation.visit++
+            navigation.entry = next
+            navigation.ownerId = owner
+        }
         nav.addOnDestinationChangedListener(listener)
         graphActive = true
         onDispose {
@@ -79,8 +98,11 @@ internal fun savedServerConnect(
 
     return connect@{ entry, server ->
         val profile = server.savedProfileRevision() ?: return@connect
+        if (nav.currentBackStackEntry?.id != entry.id) return@connect
         val visit = navigation.visit
-        fun stillRequested() = graphActive && navigation.visit == visit && nav.currentBackStackEntry?.id == entry.id
+        val owner = ownerId(entry)
+        fun stillRequested() = graphActive && navigation.visit == visit &&
+            nav.currentBackStackEntry?.let(::ownerId) == owner
         if (!stillRequested()) return@connect
         if (usesManagedLocalConnect(server, DistributionPolicy.LOCAL_RUNTIME)) {
             home.connectSavedLocalProfile(

@@ -25,12 +25,9 @@ import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.domain.model.FavoriteSessionSnapshot
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -49,6 +46,13 @@ private const val TAG = "SessionListViewModel"
 
 /** OpenCode's catch-all project id; not authoritative for grouping. */
 private const val GLOBAL_PROJECT_ID = "global"
+private const val WORKTREE_DRAFTS = "worktreeDrafts"
+
+internal data class WorktreeSessionCreation(
+    val openRevision: Int = -1,
+    val inProgress: Boolean = false,
+    val failed: Boolean = false,
+)
 
 data class SessionListUiState(
     val sessionGroups: List<ProjectSessionGroup> = emptyList(),
@@ -209,6 +213,16 @@ class SessionListViewModel @AssistedInject constructor(
 
     private val conn = ServerConnection.from(server.url, server.username, server.password)
     val additionalApiFeatures = settingsRepository.observeAdditionalApiFeatures(viewModelScope)
+    internal val worktreeEditor = WorktreeEditorState(
+        savedStateHandle.get<ArrayList<Any>>(WORKTREE_DRAFTS)?.let {
+            // A recreated manager starts a new revision sequence; only the project-scoped drafts carry over.
+            WorktreeDraftBook.restore(it).copy(scope = null, openRevision = -1, selectionRevision = -1)
+        } ?: WorktreeDraftBook(),
+    ) { book ->
+        savedStateHandle[WORKTREE_DRAFTS] = ArrayList(book.savedValues())
+    }
+    private val _worktreeSessionCreation = MutableStateFlow(WorktreeSessionCreation())
+    internal val worktreeSessionCreation = _worktreeSessionCreation.asStateFlow()
     private var projectRevision = 0
     val worktrees = WorktreeManager(viewModelScope, api, conn, ::isServerConnected,
         canEditCanonical = { additionalApiFeatureAllowed(additionalApiFeatures.value,
@@ -226,7 +240,7 @@ class SessionListViewModel @AssistedInject constructor(
     val sessionImport = SessionImportManager(viewModelScope, api, conn, ::isServerConnected, json,
         canOpen = { supportsSessionImport },
         openInput = { uri -> appContext.contentResolver.openInputStream(android.net.Uri.parse(uri)) ?: error("Unable to read selected file") },
-        onImported = { session -> eventReducer.upsertSession(serverId, session); _navigateToSession.tryEmit(session.id) })
+        onImported = { session -> eventReducer.upsertSession(serverId, session); requestSessionNavigation(session.id) })
     val supportsSessionImport: Boolean get() = additionalApiFeatureAllowed(additionalApiFeatures.value,
         dev.minios.ocremote.data.api.ServerProtocolRegistry.knownProtocol(conn), AdditionalApiFeature.SESSION_IMPORT)
     val supportsLegacyWorkspaces: Boolean get() = dev.minios.ocremote.data.api.ServerProtocolRegistry.knownProtocol(conn) == dev.minios.ocremote.data.api.ServerProtocol.V1
@@ -242,7 +256,7 @@ class SessionListViewModel @AssistedInject constructor(
                 val session = api.createSession(conn, directory = state.directory, workspaceId = workspace.id)
                 eventReducer.upsertSession(serverId, session)
                 legacyWorkspaces.close()
-                _navigateToSession.emit(session.id)
+                requestSessionNavigation(session.id)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Log.e(TAG, "Unable to create workspace session", e); _error.value = e.message }
         }
@@ -288,10 +302,19 @@ class SessionListViewModel @AssistedInject constructor(
     private val canRestoreArchived = MutableStateFlow(false)
     private val canMoveSessions = MutableStateFlow(false)
     private val archiveChanges = MutableStateFlow<Set<String>>(emptySet())
-    private val _navigateToSession = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private val _createdSessions = MutableStateFlow<List<String>>(emptyList())
+    internal val createdSessions = _createdSessions.asStateFlow()
+    private var sessionCreationJob: Job? = null
     private var sessionLoadJob: Job? = null
     private var homeDirectoryJob: Job? = null
-    val navigateToSession: SharedFlow<String> = _navigateToSession.asSharedFlow()
+
+    private fun requestSessionNavigation(sessionId: String) {
+        _createdSessions.update { it + sessionId }
+    }
+
+    internal fun acknowledgeSessionNavigation(sessionId: String) {
+        _createdSessions.update { if (it.firstOrNull() == sessionId) it.drop(1) else it }
+    }
 
     @Suppress("UNCHECKED_CAST")
     val uiState: StateFlow<SessionListUiState> = combine(
@@ -374,11 +397,13 @@ class SessionListViewModel @AssistedInject constructor(
     )
 
     init {
+        viewModelScope.launch { worktrees.state.collect { worktreeEditor.reconcile(it) } }
         viewModelScope.launch {
             connectionStateRepository.connectedServerIdsFor(conn)
                 .map { serverId in it }
                 .distinctUntilChanged()
                 .collect { connected ->
+                    worktrees.onConnectionChanged(connected)
                     if (connected) {
                         loadHomeDir()
                         loadSessions()
@@ -553,19 +578,33 @@ class SessionListViewModel @AssistedInject constructor(
         }
     }
 
-    fun createNewSession(directory: String? = null) {
-        if (!isServerConnected()) return
-        viewModelScope.launch {
+    fun createNewSession(directory: String? = null) = createSession(directory)
+
+    internal fun createWorktreeSession(directory: String) {
+        val state = worktrees.state.value
+        if (!state.visible || state.movingSession != null || state.loading || state.working ||
+            state.identityResolutionPending || state.entries.none { it.directory == directory }
+        ) return
+        createSession(directory, worktreeRevision = state.openRevision)
+    }
+
+    private fun createSession(directory: String?, worktreeRevision: Int? = null) {
+        if (!isServerConnected() || sessionCreationJob?.isActive == true) return
+        if (worktreeRevision != null) _worktreeSessionCreation.value = WorktreeSessionCreation(worktreeRevision, true)
+        sessionCreationJob = viewModelScope.launch {
             try {
                 val session = api.createSession(conn, directory = directory)
                 // The SSE stream should pick up the new session, but also add directly
                 eventReducer.setSessions(serverId, listOf(session))
                 if (BuildConfig.DEBUG) Log.d(TAG, "Created new session: ${session.id}")
-                _navigateToSession.tryEmit(session.id)
+                requestSessionNavigation(session.id)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e(TAG, "Failed to create session", e)
                 _error.value = e.message ?: "Failed to create session"
+                if (worktreeRevision != null) _worktreeSessionCreation.update { it.copy(failed = true) }
+            } finally {
+                if (worktreeRevision != null) _worktreeSessionCreation.update { it.copy(inProgress = false) }
             }
         }
     }

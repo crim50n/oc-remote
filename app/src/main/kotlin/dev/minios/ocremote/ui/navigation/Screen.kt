@@ -95,6 +95,10 @@ internal sealed class Screen(val route: String) {
         fun createRoute(serverId: String) = serverRoute(serverId)
     }
 
+    data object Worktrees : ServerScoped("worktrees") {
+        fun createRoute(serverId: String) = serverRoute(serverId)
+    }
+
     data object Chat : ServerScoped(
         "chat", ServerRouteArgument.SESSION_ID, ServerRouteArgument.OPEN_TERMINAL, ServerRouteArgument.OWNER_TAB_KEY,
     ) {

@@ -1,5 +1,6 @@
 package dev.minios.ocremote.ui.screens.sessions
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -11,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -20,7 +22,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.minios.ocremote.ui.components.FullScreenAppWindow
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.Project
@@ -40,11 +41,22 @@ import dev.minios.ocremote.ui.components.SettingsModalClose
 import dev.minios.ocremote.ui.components.appSelectedItemColor
 import dev.minios.ocremote.ui.components.backIcon
 
-private enum class WorktreePage { LIST, CREATE, PROJECT, INITIALIZE, REMOVE, RESET }
-
-private val WorktreeDraftBookSaver = listSaver<WorktreeDraftBook, Any>(
-    save = { it.savedValues() },
-    restore = { WorktreeDraftBook.restore(it) },
+private val WorktreeEditorSaver = listSaver<WorktreeEditorState, Any>(
+    save = { editor ->
+        val visit = editor.visit
+        listOf(visit != null, visit?.openRevision ?: 0, visit?.projectSelectionRevision ?: 0,
+            visit?.step?.name.orEmpty(), visit?.advancedCreate == true, visit?.advancedProjectEdit == true,
+            visit?.provider.orEmpty(), visit?.confirmationDirectory.orEmpty()) + editor.drafts.savedValues()
+    },
+    restore = { values ->
+        WorktreeEditorState(WorktreeDraftBook.restore(values.drop(8))).apply {
+            if (values[0] as Boolean) {
+                visit = WorktreeVisit(values[1] as Int, values[2] as Int, WorktreePage.valueOf(values[3] as String),
+                    values[4] as Boolean, values[5] as Boolean, values[6] as String,
+                    (values[7] as String).takeIf(String::isNotBlank))
+            }
+        }
+    },
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -72,63 +84,47 @@ internal fun WorktreeDialog(
     onRetryRead: () -> Unit = onRefresh,
     connecting: Boolean = false,
     onConnect: () -> Unit = {},
+    asPage: Boolean = !LocalSettingsDesktopLayout.current && state.movingSession == null,
+    editorState: WorktreeEditorState? = null,
+    creatingSession: Boolean = false,
+    sessionCreationFailed: Boolean = false,
+    active: Boolean = true,
 ) {
-    // This stays composed when the window is closed, so edits are scoped to the project rather than
-    // to a particular visit to the dialog.
-    var savedDrafts by rememberSaveable(stateSaver = WorktreeDraftBookSaver) { mutableStateOf(WorktreeDraftBook()) }
-    val drafts = savedDrafts.reconcile(state)
-    if (drafts != savedDrafts) SideEffect { savedDrafts = drafts }
+    val editor = editorState ?: rememberSaveable(saver = WorktreeEditorSaver) { WorktreeEditorState() }
+    val drafts = editor.drafts.reconcile(state)
+    if (editorState == null) SideEffect { editor.reconcile(state) }
     if (!state.visible) return
 
     val latestState = rememberUpdatedState(state)
     val form = drafts.active ?: WorktreeFormDraft.from(state)
-    var page by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf(WorktreePage.LIST) }
-    var advancedCreate by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf(false) }
-    var advancedProjectEdit by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf(false) }
-    var provider by rememberSaveable(state.openRevision, state.projectSelectionRevision) { mutableStateOf("git") }
-    var confirmationDirectory by rememberSaveable(state.openRevision, state.projectSelectionRevision) {
-        mutableStateOf<String?>(null)
+    val visit = editor.visitFor(state)
+    fun updateVisit(transform: (WorktreeVisit) -> WorktreeVisit) {
+        editor.visit = transform(editor.visitFor(state))
     }
     val movingSession = state.movingSession
+    val page = if (movingSession != null) WorktreePage.LIST else visit.step
+    val confirmationDirectory = visit.confirmationDirectory
     val desktop = LocalSettingsDesktopLayout.current
-    // Project management has several forms; choosing a move target is a single contextual task.
-    val fullScreen = !desktop && movingSession == null
+    val inPage = asPage && movingSession == null
     var moveChanges by rememberSaveable(state.openRevision, movingSession?.id) { mutableStateOf(false) }
-    val enabled = connected && !state.loading && !state.working
+    val enabled = connected && !state.loading && !state.working && !creatingSession
     val mutationsEnabled = enabled && !state.identityResolutionPending && state.project != null
     val refreshEnabled = enabled && state.moveVerificationDirectory == null &&
         !state.identityResolutionPending && state.readError == null
-    val navigateBack = { page = WorktreePage.LIST }
-    val closeOrBack = { if (page == WorktreePage.LIST) onDismiss() else navigateBack() }
-    val edit = { draft: WorktreeFormDraft -> savedDrafts = drafts.edit(draft) }
+    val navigateBack = { updateVisit { it.copy(step = WorktreePage.LIST) } }
+    val edit = { draft: WorktreeFormDraft -> editor.updateDrafts(drafts.edit(draft)) }
     val metadata = form.metadata
-    val selectedProvider = if (state.v2) provider else "git"
+    val selectedProvider = if (state.v2) visit.provider else "git"
     val providerName = if (selectedProvider == "hg") "Mercurial (hg)" else "Git"
     val initializeLabel = if (state.v2) stringResource(R.string.project_vcs_init, providerName)
         else stringResource(R.string.project_git_init)
-    val pageAction = when (page) {
-        WorktreePage.LIST -> null
-        WorktreePage.CREATE -> WorktreeAction.CREATE
-        WorktreePage.PROJECT -> WorktreeAction.SAVE_PROJECT
-        WorktreePage.INITIALIZE -> WorktreeAction.INITIALIZE
-        WorktreePage.REMOVE -> WorktreeAction.REMOVE
-        WorktreePage.RESET -> WorktreeAction.RESET
-    }
+    val pageAction = page.action
     val pageFailure = state.operationFailure?.takeIf { failure ->
         when (page) {
             WorktreePage.LIST -> true
             WorktreePage.REMOVE, WorktreePage.RESET -> failure.operation.action == pageAction &&
                 confirmationDirectory?.let { sameWorktreeDirectory(failure.operation.directory, it) } == true
             else -> failure.operation.action == pageAction
-        }
-    }
-    LaunchedEffect(state.completedOperation, state.working, state.creationRevision, state.identityResolutionPending) {
-        val completed = state.completedOperation?.action
-        if (!state.working && pageAction != null && (completed == pageAction ||
-                pageAction == WorktreeAction.INITIALIZE && state.identityResolutionPending)
-        ) {
-            if (completed == WorktreeAction.CREATE) advancedCreate = false
-            page = WorktreePage.LIST
         }
     }
     val title = when (page) {
@@ -142,7 +138,16 @@ internal fun WorktreeDialog(
         WorktreePage.REMOVE -> stringResource(R.string.delete)
         WorktreePage.RESET -> stringResource(R.string.worktree_reset)
     }
-    WorktreeWindow(fullScreen, onBack = closeOrBack) {
+    val pageFocus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val closeOrBack = {
+        if (inPage) {
+            pageFocus.clearFocus()
+            keyboard?.hide()
+        }
+        if (page == WorktreePage.LIST) onDismiss() else navigateBack()
+    }
+    WorktreeWindow(inPage, active = active, onBack = closeOrBack) {
         val focus = LocalFocusManager.current
         val create = {
             if (mutationsEnabled) {
@@ -153,7 +158,7 @@ internal fun WorktreeDialog(
         val saveMetadata = {
             if (mutationsEnabled) {
                 focus.clearFocus()
-                if (state.v2 && advancedProjectEdit) {
+                if (state.v2 && visit.advancedProjectEdit) {
                     onUpdateCanonicalProject(metadata.name, metadata.icon, metadata.color, metadata.start, metadata.canonical)
                 } else {
                     onUpdateProject(metadata.name, metadata.icon, metadata.color, metadata.start)
@@ -162,10 +167,10 @@ internal fun WorktreeDialog(
         }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .padding(start = if (fullScreen || page != WorktreePage.LIST) 4.dp else 16.dp, end = 8.dp, top = 4.dp),
+                .padding(start = if (inPage || page != WorktreePage.LIST) 4.dp else 16.dp, end = 8.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (fullScreen || page != WorktreePage.LIST) {
+            if (inPage || page != WorktreePage.LIST) {
                 IconButton(onClick = closeOrBack) { Icon(backIcon(), stringResource(R.string.back)) }
             }
             Text(
@@ -173,12 +178,12 @@ internal fun WorktreeDialog(
                 Modifier.weight(1f).testTag("worktreeHeading").semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
             )
-            if (fullScreen && page == WorktreePage.LIST && state.project != null) WorktreeRefreshButton(onRefresh, refreshEnabled)
-            if (desktop && page == WorktreePage.LIST) SettingsModalClose(onClose = onDismiss)
+            if (inPage && page == WorktreePage.LIST && state.project != null) WorktreeRefreshButton(onRefresh, refreshEnabled)
+            if (!inPage && desktop && page == WorktreePage.LIST) SettingsModalClose(onClose = onDismiss)
         }
         key(page, state.projectSelectionRevision) {
             Column(
-                Modifier.weight(1f, fill = fullScreen).fillMaxWidth().verticalScroll(rememberScrollState())
+                Modifier.weight(1f, fill = inPage).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -189,6 +194,11 @@ internal fun WorktreeDialog(
                 }
                 WorktreeStatus(state, page == WorktreePage.LIST, pageFailure, connected, connecting, enabled,
                     onConnect, onRetryRead)
+                if (creatingSession) LoadingLine(Modifier.fillMaxWidth())
+                if (sessionCreationFailed) {
+                    Text(stringResource(R.string.chat_session_create_failed),
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+                }
                 if (movingSession == null && drafts.alternatives.isNotEmpty() &&
                     (page == WorktreePage.LIST || page == WorktreePage.CREATE || page == WorktreePage.PROJECT)
                 ) {
@@ -199,14 +209,14 @@ internal fun WorktreeDialog(
                             enabled = mutationsEnabled,
                             onChoose = { chosen ->
                                 val latest = latestState.value
-                                val current = savedDrafts.reconcile(latest)
+                                val current = editor.drafts.reconcile(latest)
                                 if (current.scope == drafts.scope && current.openRevision == drafts.openRevision &&
                                     current.selectionRevision == drafts.selectionRevision
                                 ) {
                                     val switched = current.useAlternative(chosen, latest)
                                     if (switched != current) {
                                         focus.clearFocus()
-                                        savedDrafts = switched
+                                        editor.updateDrafts(switched)
                                     }
                                 }
                             },
@@ -216,27 +226,27 @@ internal fun WorktreeDialog(
                 when (page) {
                     WorktreePage.LIST -> WorktreeList(
                         state, connected, enabled, mutationsEnabled, moveChanges, { moveChanges = it },
-                        onProject, onRefresh.takeIf { desktop }, refreshEnabled, onIncludeArchived, onMove, onNewSession,
+                        onProject, onRefresh.takeIf { !inPage && desktop }, refreshEnabled, onIncludeArchived, onMove, onNewSession,
                         onEditProject = {
-                            advancedProjectEdit = additionalFeatures
                             onBeginProjectEdit()
-                            page = WorktreePage.PROJECT
+                            updateVisit { it.copy(step = WorktreePage.PROJECT, advancedProjectEdit = additionalFeatures) }
                         },
-                        onInitialize = { page = WorktreePage.INITIALIZE },
+                        onInitialize = { updateVisit { it.copy(step = WorktreePage.INITIALIZE) } },
                         onConfirmAction = { action, entry ->
-                            confirmationDirectory = entry.directory
-                            page = if (action == WorktreeAction.RESET) WorktreePage.RESET else WorktreePage.REMOVE
+                            val step = if (action == WorktreeAction.RESET) WorktreePage.RESET else WorktreePage.REMOVE
+                            updateVisit { it.copy(step = step, confirmationDirectory = entry.directory) }
                         },
                     )
                     WorktreePage.CREATE -> {
                         WorktreePath(state.project?.worktree.orEmpty().ifBlank { state.project?.path.orEmpty() })
                         WorktreeCreateForm(
-                            form, edit, state.v2, advancedCreate, { advancedCreate = !advancedCreate },
+                            form, edit, state.v2, visit.advancedCreate,
+                            { updateVisit { it.copy(advancedCreate = !it.advancedCreate) } },
                             enabled, mutationsEnabled, create,
                         )
                     }
                     WorktreePage.PROJECT -> WorktreeProjectForm(
-                        metadata, { edit(form.copy(metadata = it)) }, state.v2 && advancedProjectEdit,
+                        metadata, { edit(form.copy(metadata = it)) }, state.v2 && visit.advancedProjectEdit,
                         enabled, mutationsEnabled, saveMetadata,
                     )
                     WorktreePage.INITIALIZE -> {
@@ -245,10 +255,10 @@ internal fun WorktreeDialog(
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("git" to "Git", "hg" to "Mercurial (hg)").forEach { (id, label) ->
                                     FilterChip(
-                                        selected = provider == id, onClick = { provider = id },
+                                        selected = visit.provider == id, onClick = { updateVisit { it.copy(provider = id) } },
                                         enabled = mutationsEnabled, label = { Text(label) },
                                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = appSelectedItemColor()),
-                                        leadingIcon = if (provider == id) ({ Icon(Lucide.Check, null, Modifier.size(18.dp)) }) else null,
+                                        leadingIcon = if (visit.provider == id) ({ Icon(Lucide.Check, null, Modifier.size(18.dp)) }) else null,
                                     )
                                 }
                             }
@@ -271,7 +281,7 @@ internal fun WorktreeDialog(
         }
         if (page == WorktreePage.LIST) {
             val createAvailable = movingSession == null && state.project != null
-            val closeAvailable = !fullScreen && !desktop
+            val closeAvailable = !inPage && !desktop
             val refreshAvailable = closeAvailable && state.project != null
             if (createAvailable || closeAvailable || refreshAvailable) {
                 FlowRow(
@@ -284,7 +294,10 @@ internal fun WorktreeDialog(
                     if (refreshAvailable) WorktreeRefreshButton(onRefresh, refreshEnabled)
                     if (closeAvailable) SettingsModalClose(onClose = onDismiss)
                     if (createAvailable) {
-                        AppPrimaryButton(onClick = { page = WorktreePage.CREATE }, enabled = mutationsEnabled) {
+                        AppPrimaryButton(
+                            onClick = { updateVisit { it.copy(step = WorktreePage.CREATE) } },
+                            enabled = mutationsEnabled,
+                        ) {
                             Icon(Lucide.Plus, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.worktree_create))
@@ -314,7 +327,7 @@ internal fun WorktreeDialog(
             AppDialogActions(
                 dismissText = stringResource(R.string.cancel),
                 confirmText = if (pageFailure != null) stringResource(R.string.retry) else label,
-                onDismiss = navigateBack,
+                onDismiss = closeOrBack,
                 onConfirm = {
                     if (canConfirm) when (page) {
                         WorktreePage.CREATE -> create()
@@ -335,15 +348,18 @@ internal fun WorktreeDialog(
 
 @Composable
 private fun WorktreeWindow(
-    fullScreen: Boolean,
+    inPage: Boolean,
+    active: Boolean,
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (fullScreen) {
-        FullScreenAppWindow(onDismissRequest = onBack) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.fillMaxSize().systemBarsPadding().imePadding(), content = content)
-            }
+    if (inPage) {
+        BackHandler(enabled = active, onBack = onBack)
+        Surface(Modifier.fillMaxSize().testTag("worktreePage"), color = MaterialTheme.colorScheme.surface) {
+            Column(
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+                content = content,
+            )
         }
     } else {
         AppDialog(onDismissRequest = onBack) {

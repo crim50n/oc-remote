@@ -39,6 +39,7 @@ class NavigationArgumentTest {
     fun `server destinations declare only their allowed arguments`() {
         val routes = listOf(
             Triple(Screen.SessionList, Screen.SessionList.createRoute("id"), listOf("serverId")),
+            Triple(Screen.Worktrees, Screen.Worktrees.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerSettings, Screen.ServerSettings.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerProviders, Screen.ServerProviders.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerModelFilter, Screen.ServerModelFilter.createRoute("id"), listOf("serverId")),

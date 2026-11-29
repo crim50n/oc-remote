@@ -1,5 +1,8 @@
 package dev.minios.ocremote.ui.screens.sessions
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.minios.ocremote.domain.model.Project
 import dev.minios.ocremote.domain.model.sameWorktreeDirectory
 import kotlinx.serialization.json.contentOrNull
@@ -189,5 +192,68 @@ internal data class WorktreeDraftBook(
             }
             return WorktreeDraftBook(drafts, scope, values[2] as Int, values[3] as Int, values[4] as Int)
         }
+    }
+}
+
+internal enum class WorktreePage(val action: WorktreeAction? = null) {
+    LIST,
+    CREATE(WorktreeAction.CREATE),
+    PROJECT(WorktreeAction.SAVE_PROJECT),
+    INITIALIZE(WorktreeAction.INITIALIZE),
+    REMOVE(WorktreeAction.REMOVE),
+    RESET(WorktreeAction.RESET),
+}
+
+internal data class WorktreeVisit(
+    val openRevision: Int,
+    val projectSelectionRevision: Int,
+    val step: WorktreePage = WorktreePage.LIST,
+    val advancedCreate: Boolean = false,
+    val advancedProjectEdit: Boolean = false,
+    val provider: String = "git",
+    val confirmationDirectory: String? = null,
+)
+
+/** The session-list owner keeps the draft book and current visit when the presentation changes. */
+internal class WorktreeEditorState(
+    initialDrafts: WorktreeDraftBook = WorktreeDraftBook(),
+    private val saveDrafts: (WorktreeDraftBook) -> Unit = {},
+) {
+    var drafts by mutableStateOf(initialDrafts)
+        private set
+
+    var visit by mutableStateOf<WorktreeVisit?>(null)
+    private var lastObserved: WorktreeUiState? = null
+
+    fun visitFor(state: WorktreeUiState): WorktreeVisit =
+        visit?.takeIf {
+            it.openRevision == state.openRevision && it.projectSelectionRevision == state.projectSelectionRevision
+        } ?: WorktreeVisit(state.openRevision, state.projectSelectionRevision)
+
+    fun reconcile(state: WorktreeUiState) {
+        val before = lastObserved
+        if (before == state) return
+        lastObserved = state
+        updateDrafts(drafts.reconcile(state))
+
+        val current = visitFor(state)
+        val action = current.step.action
+        if (before == null || action == null || state.working) return
+        val completed = state.completedOperation?.action == action &&
+            (before.completedOperation != state.completedOperation || before.working ||
+                before.creationRevision != state.creationRevision)
+        val awaitingProject = action == WorktreeAction.INITIALIZE && state.identityResolutionPending
+        if (completed || awaitingProject) {
+            visit = current.copy(
+                step = WorktreePage.LIST,
+                advancedCreate = current.advancedCreate && action != WorktreeAction.CREATE,
+            )
+        }
+    }
+
+    fun updateDrafts(book: WorktreeDraftBook) {
+        if (drafts == book) return
+        drafts = book
+        saveDrafts(book)
     }
 }

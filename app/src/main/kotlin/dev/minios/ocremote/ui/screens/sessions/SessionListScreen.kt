@@ -64,8 +64,6 @@ import dev.minios.ocremote.data.api.FileNode
 import dev.minios.ocremote.domain.model.Project
 import dev.minios.ocremote.domain.model.SessionStatus
 import dev.minios.ocremote.domain.model.SessionCategory
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -171,20 +169,22 @@ fun SessionListScreen(
     onConnectServer: () -> Unit = {},
     viewModel: SessionListViewModel = serverViewModel(SessionListViewModel.Factory::create),
     onSessionCreated: (String) -> Unit = { onNavigateToChat(it, false) },
+    active: Boolean = true,
+    worktreePageOwnsPresentation: Boolean = false,
+    isCurrentEntry: () -> Boolean = { true },
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val groupByProject by viewModel.groupSessionsByProject.collectAsState()
     val recentDirectoryCount by viewModel.recentDirectoryCount.collectAsState()
     val isAmoled = isAmoledTheme()
     val newSessionEnabled = canCreateSession(isServerConnected, uiState.showingArchived, uiState.isSelectionMode)
-    // Navigate to newly created session
-    val navigateToCreatedSession by rememberUpdatedState(onSessionCreated)
-    LaunchedEffect(viewModel) {
-        viewModel.navigateToSession
-            .onEach { sessionId ->
-                navigateToCreatedSession(sessionId)
+    if (active) {
+        ObserveCreatedSession(viewModel) { sessionId ->
+            if (!isCurrentEntry()) false else {
+                onSessionCreated(sessionId)
+                true
             }
-            .launchIn(this)
+        }
     }
 
     // Rename dialog state
@@ -311,7 +311,10 @@ fun SessionListScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { viewModel.worktrees.open() }, enabled = isServerConnected) {
+                        IconButton(
+                            onClick = { viewModel.worktrees.open() },
+                            enabled = !worktreeState.working || worktreeState.movingSession == null,
+                        ) {
                             Icon(Lucide.GitBranch, stringResource(R.string.worktrees_title))
                         }
                         IconButton(onClick = { viewModel.showArchived(!uiState.showingArchived) }) {
@@ -678,24 +681,14 @@ fun SessionListScreen(
         }
     }
 
-    WorktreeDialog(worktreeState, isServerConnected,
-        onDismiss = viewModel.worktrees::close, onProject = viewModel.worktrees::select,
-        onRefresh = { viewModel.worktrees.refresh(discover = worktreeState.v2) },
-        onCreate = viewModel.worktrees::create, onRemove = viewModel.worktrees::remove, onReset = viewModel.worktrees::reset,
-        onNewSession = { directory -> viewModel.createNewSession(directory); viewModel.worktrees.close() },
-        onMove = viewModel.worktrees::move,
-        onUpdateProject = { name, icon, color, start -> viewModel.worktrees.updateProject(name, icon, color, start) },
-        onInitializeGit = viewModel.worktrees::initializeGit,
-        onIncludeArchived = viewModel.worktrees::includeArchived,
-        onUpdateCanonicalProject = viewModel.worktrees::updateProject,
-        onInitializeVcs = viewModel.worktrees::initializeVcs,
-        additionalFeatures = additionalApiFeatures,
-        onBeginProjectEdit = viewModel.worktrees::beginProjectEdit,
-        onRetryRead = viewModel.worktrees::retryRead,
-        connecting = isServerConnecting,
-        onConnect = onConnectServer,
-    )
-
+    if (active && !worktreePageOwnsPresentation && worktreeState.visible &&
+        (worktreeState.movingSession != null || LocalSettingsDesktopLayout.current)
+    ) {
+        SessionListWorktrees(
+            viewModel, worktreeState, isServerConnected, isServerConnecting,
+            asPage = false, onConnect = onConnectServer, onDismiss = viewModel.worktrees::close,
+        )
+    }
 
     archiveCandidate?.let { session ->
         AppDialog(onDismissRequest = { archiveCandidate = null }, modifier = Modifier.fillMaxWidth()) {

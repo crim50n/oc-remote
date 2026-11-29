@@ -1,11 +1,18 @@
 package dev.minios.ocremote.ui.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.SavedServerRegistry
 import dev.minios.ocremote.data.repository.SettingsRepository
@@ -14,16 +21,22 @@ import dev.minios.ocremote.data.voice.VoiceCallRuntime
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.VoiceSessionLaunch
+import dev.minios.ocremote.ui.components.LocalSettingsDesktopLayout
 import dev.minios.ocremote.ui.screens.chat.ChatReadTracking
 import dev.minios.ocremote.ui.screens.chat.ChatRoute
 import dev.minios.ocremote.ui.screens.chat.ChatSharedAttachmentDelivery
 import dev.minios.ocremote.ui.screens.files.WorkspaceFilesScreen
 import dev.minios.ocremote.ui.screens.sessions.CrossServerSessionsScreen
+import dev.minios.ocremote.ui.screens.sessions.ObserveCreatedSession
 import dev.minios.ocremote.ui.screens.sessions.SessionListScreen
+import dev.minios.ocremote.ui.screens.sessions.SessionListViewModel
+import dev.minios.ocremote.ui.screens.sessions.SessionListWorktrees
 import dev.minios.ocremote.ui.screens.webview.WebViewScreen
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+private const val WORKTREE_PAGE_ENTRY = "worktreePageEntry"
 
 /** Chat's view of window chrome; the app shell still owns tab and terminal-focus state. */
 internal class SessionChatChrome(
@@ -56,7 +69,25 @@ internal fun NavHostController.leaveChildSessions() {
     }
 }
 
-/** Session lists, chat, and the web and file pages reached from chat share the caller's stack. */
+internal fun NavHostController.worktreeSessionListEntry(page: NavBackStackEntry): NavBackStackEntry? {
+    if (page.destination.route != Screen.Worktrees.routePattern) return null
+    val serverId = page.arguments?.getString(ServerRouteArgument.SERVER_ID.key) ?: return null
+    val owner = if (currentBackStackEntry?.id == page.id) previousBackStackEntry else {
+        // A floating destination can cover the page, including when the activity is recreated.
+        try {
+            getBackStackEntry(Screen.SessionList.routePattern)
+                .takeIf { it.savedStateHandle.get<String>(WORKTREE_PAGE_ENTRY) == page.id }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+    return owner?.takeIf {
+        it.destination.route == Screen.SessionList.routePattern &&
+            it.arguments?.getString(ServerRouteArgument.SERVER_ID.key) == serverId
+    }
+}
+
+/** Session lists, their Worktrees page, and chat routes share the caller's stack. */
 internal fun NavGraphBuilder.sessionDestinations(
     nav: NavHostController,
     savedServers: Flow<SavedServerRegistry>,
@@ -75,6 +106,7 @@ internal fun NavGraphBuilder.sessionDestinations(
     openVoice: (VoiceSessionLaunch) -> Unit,
     chrome: SessionChatChrome,
     onWebOpeningFailed: () -> Unit,
+    sessionListViewModel: @Composable () -> SessionListViewModel = { serverViewModel(SessionListViewModel.Factory::create) },
 ) {
     val back: () -> Unit = { nav.popBackStack() }
     composable(Screen.CrossServerSessions.route) { entry ->
@@ -111,7 +143,35 @@ internal fun NavGraphBuilder.sessionDestinations(
 
     serverDestination(Screen.SessionList, savedServers, back, recovery) { entry, server ->
         val serverId = server.id
+        val currentEntry by nav.currentBackStackEntryAsState()
+        // A compact Worktrees visit replaces the session list; it is not an overlay on that list.
+        if (currentEntry?.let { nav.worktreeSessionListEntry(it)?.id } == entry.id) return@serverDestination
+
+        val viewModel = sessionListViewModel()
+        val desktop = LocalSettingsDesktopLayout.current
+        val active = currentEntry?.id == entry.id
+        val pageEntryId by remember(entry) {
+            entry.savedStateHandle.getStateFlow<String?>(WORKTREE_PAGE_ENTRY, null)
+        }.collectAsState()
+        val worktreeState by viewModel.worktrees.state.collectAsState()
+        val managementVisible = worktreeState.visible && worktreeState.movingSession == null
+        LaunchedEffect(viewModel, active, desktop, managementVisible) {
+            if (nav.currentBackStackEntry?.id != entry.id) return@LaunchedEffect
+            if (entry.savedStateHandle.get<String>(WORKTREE_PAGE_ENTRY) != null) {
+                // A Back/pop that did not request a presentation handoff ends the visit.
+                viewModel.worktrees.close()
+                entry.savedStateHandle[WORKTREE_PAGE_ENTRY] = null
+            } else if (!desktop && viewModel.worktrees.state.value.let { it.visible && it.movingSession == null }) {
+                nav.navigate(Screen.Worktrees.createRoute(serverId))
+                val page = checkNotNull(nav.currentBackStackEntry)
+                entry.savedStateHandle[WORKTREE_PAGE_ENTRY] = page.id
+            }
+        }
         SessionListScreen(
+            viewModel = viewModel,
+            active = active,
+            worktreePageOwnsPresentation = pageEntryId != null,
+            isCurrentEntry = { nav.currentBackStackEntry?.id == entry.id },
             isServerConnected = isConnected(serverId),
             isServerConnecting = isConnecting(serverId),
             onConnectServer = { connect(entry, server) },
@@ -119,11 +179,77 @@ internal fun NavGraphBuilder.sessionDestinations(
                 nav.navigate(Screen.Chat.createRoute(serverId, sessionId, openTerminal))
             },
             onSessionCreated = { sessionId ->
+                if (viewModel.worktrees.state.value.movingSession == null) viewModel.worktrees.close()
                 shares.sessionCreated(serverId, sessionId, entry.id)
                 nav.navigate(Screen.Chat.createRoute(serverId, sessionId))
             },
             onNavigateBack = back,
         )
+    }
+
+    composable(
+        route = Screen.Worktrees.routePattern,
+        arguments = Screen.Worktrees.arguments,
+        enterTransition = { EnterTransition.None },
+        exitTransition = { ExitTransition.None },
+        popEnterTransition = { EnterTransition.None },
+        popExitTransition = { ExitTransition.None },
+    ) { entry ->
+        val origin = remember(entry) { nav.worktreeSessionListEntry(entry) }
+        val popPage: () -> Unit = { if (nav.currentBackStackEntry?.id == entry.id) nav.popBackStack() }
+        if (origin == null) {
+            NavigationUnavailable(R.string.session_link_unavailable, popPage)
+            return@composable
+        }
+        SideEffect {
+            if (nav.currentBackStackEntry?.id == entry.id &&
+                origin.savedStateHandle.get<String>(WORKTREE_PAGE_ENTRY) != entry.id
+            ) origin.savedStateHandle[WORKTREE_PAGE_ENTRY] = entry.id
+        }
+
+        SavedServerDestination(entry, savedServers, popPage, recovery, bindingEntry = origin) { server ->
+            val viewModel = sessionListViewModel()
+            val currentEntry by nav.currentBackStackEntryAsState()
+            val active = currentEntry?.id == entry.id
+            val desktop = LocalSettingsDesktopLayout.current
+            val state by viewModel.worktrees.state.collectAsState()
+            LaunchedEffect(viewModel, active, desktop) {
+                if (nav.currentBackStackEntry?.id != entry.id) return@LaunchedEffect
+                if (!viewModel.worktrees.state.value.visible) viewModel.worktrees.open()
+                if (desktop) {
+                    // The session list hosts the bounded desktop modal for the same visit and form.
+                    origin.savedStateHandle[WORKTREE_PAGE_ENTRY] = null
+                    nav.popBackStack()
+                }
+            }
+
+            if (active) {
+                ObserveCreatedSession(viewModel) { sessionId ->
+                    if (nav.currentBackStackEntry?.id != entry.id) false else {
+                        viewModel.worktrees.close()
+                        shares.sessionCreated(server.id, sessionId, origin.id)
+                        nav.popBackStack()
+                        nav.navigate(Screen.Chat.createRoute(server.id, sessionId))
+                        true
+                    }
+                }
+            }
+            SessionListWorktrees(
+                viewModel = viewModel,
+                state = state,
+                connected = isConnected(server.id),
+                connecting = isConnecting(server.id),
+                asPage = true,
+                active = active,
+                onConnect = { connect(entry, server) },
+                onDismiss = {
+                    if (nav.currentBackStackEntry?.id == entry.id) {
+                        viewModel.worktrees.close()
+                        nav.popBackStack()
+                    }
+                },
+            )
+        }
     }
 
     serverDestination(Screen.Chat, savedServers, back, recovery) { entry, server ->

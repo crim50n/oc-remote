@@ -97,11 +97,13 @@ class WorktreeManager(private val scope: CoroutineScope, private val api: OpenCo
     }
 
     fun open(session: Session? = null) {
-        if (!connected()) return
-        canonicalEditProject = null
+        if (session != null && !connected()) return
         val previous = _state.value
-        if (previous.working) { _state.update { it.copy(visible = true) }; return }
         val previousMoveSource = previous.movingSession
+        val sameContext = previousMoveSource?.id == session?.id
+        if (!sameContext && (previous.working || previous.identityResolutionPending)) return
+        if (previous.working) { _state.update { it.copy(visible = true) }; return }
+        if (!previous.visible || !sameContext) canonicalEditProject = null
         if (previous.identityResolutionPending ||
             (session != null && previousMoveSource != null && previousMoveSource.id == session.id &&
                 (previous.moveVerificationDirectory != null || previous.moveQueued &&
@@ -129,6 +131,17 @@ class WorktreeManager(private val scope: CoroutineScope, private val api: OpenCo
     }
 
     fun close() { _state.update { it.copy(visible = false) } }
+
+    internal fun onConnectionChanged(connected: Boolean) {
+        if (!connected) {
+            loadGeneration++
+            loadJob?.cancel()
+            _state.update { it.copy(read = null) }
+        } else {
+            val state = _state.value
+            if (state.visible && !state.loading && !state.moveQueued) refresh()
+        }
+    }
 
     fun select(project: Project) {
         val state = _state.value
