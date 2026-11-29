@@ -1584,10 +1584,12 @@ class NativeChatPathRegressionTest {
                     assertColdHistoryLoadingStatus(russian.getString(R.string.chat_history_loading))
                     measured.assertDoesNotExist()
 
-                    // A tag alone does not prove that the cold frame was drawn. Sample the first
-                    // real placeholder and a blank pixel on the same scanline before releasing page 1.
+                    // The connection banner animates over the top row. Sample an interior row
+                    // after the inset settles, while the server is still holding the first page.
+                    compose.mainClock.advanceTimeBy(500)
+                    compose.waitForIdle()
                     val source = compose.onAllNodesWithTag("chat-history-skeleton-bubble", useUnmergedTree = true)
-                        .fetchSemanticsNodes().first().boundsInRoot
+                        .fetchSemanticsNodes().let { it[it.size / 2].boundsInRoot }
                     val viewport = generic.fetchSemanticsNode().boundsInRoot
                     val image = generic.captureToImage().asAndroidBitmap()
                     try {
