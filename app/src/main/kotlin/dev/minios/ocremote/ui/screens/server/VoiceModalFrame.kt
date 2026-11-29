@@ -59,8 +59,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.invisibleToUser
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -194,6 +194,7 @@ internal fun VoiceModalFrame(
     val settled by remember(progress, animate) { derivedStateOf { ready && (!animate || progress.value == 1f) } }
     val dismiss by rememberUpdatedState(onDismissRequest)
     val readProgress by rememberUpdatedState<() -> Float>({ if (animate) progress.value else 1f })
+    val canUseControls by rememberUpdatedState<() -> Boolean>({ settled })
     val cardCorner = with(density) { 20.dp.toPx() }
 
     fun targetBounds(): Rect? {
@@ -252,7 +253,7 @@ internal fun VoiceModalFrame(
                                 break
                             }
                         }
-                    } else if (readProgress() < 1f) {
+                    } else if (!canUseControls()) {
                         // Do not dispatch controls before the card they belong to is visible.
                         down.consume()
                     }
@@ -329,7 +330,9 @@ internal fun VoiceModalFrame(
             Surface(
                 Modifier.widthIn(max = 560.dp).fillMaxWidth(0.94f).heightIn(max = panelHeight)
                     .testTag("voiceModalPanel").onGloballyPositioned { card = it }
-                    .then(if (settled) Modifier else Modifier.semantics { invisibleToUser() })
+                    // Do not expose controls to accessibility before the same gesture gate
+                    // accepts touches. Keep the real layout mounted for measurement and draft.
+                    .then(if (settled) Modifier else Modifier.clearAndSetSemantics { invisibleToUser() })
                     .graphicsLayer {
                         val fraction = readProgress()
                         alpha = if (source == null) fraction else ((fraction - 0.58f) / 0.42f).coerceIn(0f, 1f)

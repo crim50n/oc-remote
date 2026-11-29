@@ -160,6 +160,7 @@ class VoiceModalNavigationUiTest {
     }
 
     @Test fun idleMinimizeRetainsOrbAndSettingsThenReopenAndCloseNeverStartAudio() {
+        val draft = "Retained unsent text"
         val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = false) }
         try {
             host(call, "home")
@@ -173,7 +174,7 @@ class VoiceModalNavigationUiTest {
             compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
             compose.onNodeWithTag("voiceCompactOpenConversation").assertIsEnabled().performClick()
             compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertIsEnabled()
-            compose.runOnIdle { call.controller.textDraft("Retained unsent text") }
+            compose.runOnIdle { call.controller.textDraft(draft) }
             compose.onNodeWithTag("voiceTextSend").assertIsEnabled()
             compose.onNodeWithTag("voiceCompactOpenConversation").assertIsEnabled()
             compose.onNodeWithTag("voiceCompactClose").assertIsDisplayed()
@@ -202,8 +203,13 @@ class VoiceModalNavigationUiTest {
             compose.onNodeWithTag("voiceCompactMute").assertIsOn()
             compose.onNodeWithTag("voiceCompactSpeaker").assertIsOn()
             compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
-            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
-            compose.onNodeWithTag("voiceTextInput").assertTextContains("Retained unsent text")
+            compose.onNodeWithTag("voiceCompactOpenConversation").assertIsEnabled().assertIsOff()
+                .performTouchInput { click(center) }.assertIsOn()
+            compose.onNodeWithTag("voiceTextInput").assertTextContains(draft)
+            showKeyboardAndEnterDraft(draft)
+            dismissKeyboardWithBack()
+            compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertTextContains(draft)
+            compose.onNodeWithTag("voiceTextSend").assertIsEnabled()
             compose.runOnIdle { assertTrue(call.attachments.all { it.controller === call.controller }) }
             compose.onNodeWithTag("voiceCompactClose").performClick()
             compose.onNodeWithTag("voiceModalPanel").assertDoesNotExist()
@@ -484,6 +490,11 @@ class VoiceModalNavigationUiTest {
                         frame.orb?.contains(captured.center.x.toInt(), captured.center.y.toInt()) == true ||
                             (frame.dialog?.height() ?: 0) > captured.height / 2f)
                     if (onMainWithin("check modal composition") { dialogView != null }) orb.assertDoesNotExist()
+                    if (frame.circle?.let {
+                            kotlin.math.abs(it.exactCenterX() - captured.center.x) <= 4f &&
+                                kotlin.math.abs(it.exactCenterY() - captured.center.y) <= 4f
+                        } == true
+                    ) compose.onNodeWithTag("voiceCompactOpenConversation").assertDoesNotExist()
                 }
             }
             assertNotNull("The activity orb also has to paint before the dialog is ready", frames.first().orb)
@@ -939,6 +950,9 @@ class VoiceModalNavigationUiTest {
     }
 
     private fun assertModalOver(base: String, expectedBaseDisposals: Int = 0) {
+        // The native first-frame handoff can be in flight while Compose is idle. Wait for
+        // the real controls to be exposed rather than tapping the already measured card.
+        compose.waitUntilAtLeastOneExists(hasTestTag("voiceCompactCallPanel"), timeoutMillis = 5_000)
         compose.onNode(isDialog()).assertExists()
         compose.onNodeWithTag(base).assertIsDisplayed()
         compose.onNodeWithTag("voiceModalPanel").assertIsDisplayed()
@@ -1115,6 +1129,9 @@ class VoiceModalNavigationUiTest {
     }
 
     private fun dismissKeyboardWithBack() {
+        val entry = onMainWithin("capture the entry that owns the visible keyboard") {
+            requireNotNull(nav.currentBackStackEntry)
+        }
         bounded("Android Back dismisses the focused IME") {
             val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
             val downTime = SystemClock.uptimeMillis()
@@ -1123,7 +1140,12 @@ class VoiceModalNavigationUiTest {
                     KeyEvent(downTime, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_BACK, 0), true))
             }
         }
-        awaitNativeLayout("Back must hide only the IME") { !it.imeVisible && it.imeBottom == 0 }
+        awaitNativeLayout("Back must hide only the IME") {
+            it.imeBottom == 0 && !it.imeVisible
+        }
+        onMainWithin("Back must retain the same assistant navigation entry") {
+            assertSame(entry, nav.currentBackStackEntry)
+        }
         compose.onNodeWithTag("voiceModalPanel").assertIsDisplayed()
     }
 
