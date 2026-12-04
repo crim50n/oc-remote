@@ -2149,7 +2149,7 @@
     <string name="voice_transcript_unavailable">文字起こしはありません。</string>
     <string name="chat_background_work_title">バックグラウンド処理</string>
     <string name="chat_background_command_history">コマンド履歴</string>
-    <string name="chat_background_work_badge">バックグラウンド作業 · %1$d</string>
+    <string name="chat_background_work_badge">バックグラウンド処理 · %1$d</string>
     <string name="chat_background_work_badge_description">バックグラウンド作業：%1$s</string>
     <plurals name="chat_background_command_count">
         <item quantity="zero">%1$d 個のコマンド</item>

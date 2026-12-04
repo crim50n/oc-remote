@@ -1554,6 +1554,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_transcript_title">Transcript</string>
     <string name="voice_read_transcript">Read transcript</string>
     <string name="chat_background_work_title">Background work</string>
+    <string name="chat_background_work_badge">Background work · %1$d</string>
     <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
     <string name="chat_background_work_badge_description">Background work: %1$s</string>
     <string name="chat_background_work_current_session">Current session</string>
