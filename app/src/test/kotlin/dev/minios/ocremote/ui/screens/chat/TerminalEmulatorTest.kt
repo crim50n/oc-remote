@@ -122,6 +122,46 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun `right-margin promotion restores both halves of a covered wide glyph before scrolling`() {
+        val emulator = TerminalEmulator(5, 1)
+        emulator.process("ABC\u001B[44m界\u001B[0m\u001B[5G\u001B[31m♥")
+        val provisionalVersion = emulator.version
+        assertEquals("ABC ♥", emulator.renderSelectionText())
+
+        emulator.process("\u001B[0m\uFE0FX")
+
+        assertTrue(emulator.version > provisionalVersion)
+        assertEquals("ABC界\n♥️X", emulator.renderSelectionText(windowRows = 2))
+        val (history, current) = emulator.renderRuns(windowRows = 2)
+        assertEquals("界", history[1].text)
+        assertEquals(3, history[1].col)
+        assertEquals(2, history[1].columns)
+        assertEquals(TerminalEmulator.ansiColor(4), history[1].bg)
+        assertEquals("♥️", current[0].text)
+        assertEquals(TerminalEmulator.ansiColor(1), current[0].fg)
+        assertEquals(2, current[1].col)
+    }
+
+    @Test
+    fun `promotion restores an ordinary margin cell but a narrow overwrite commits`() {
+        for ((suffix, text) in listOf("\uFE0FX" to "abcd\n♥️X", "X" to "abc♥\nX")) {
+            val emulator = TerminalEmulator(4, 2)
+            emulator.process("abcd\u001B[4G♥")
+            emulator.process(suffix)
+            assertEquals(text, emulator.renderSelectionText())
+        }
+    }
+
+    @Test
+    fun `margin promotion cannot restore a cell from the alternate screen`() {
+        val emulator = TerminalEmulator(4, 2)
+        emulator.process("abc♥\u001B[?1049h\rxyzQ\u001B[4G♥\u001B[?1049l")
+        emulator.process("\uFE0FX")
+
+        assertEquals("abc\n♥️X", emulator.renderSelectionText())
+    }
+
+    @Test
     fun `common emoji joins skin tones flags and emoji presentation stay in one glyph`() {
         val emulator = TerminalEmulator(14, 1)
         emulator.process("👍🏽👩")

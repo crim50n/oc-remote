@@ -1591,7 +1591,7 @@
     <string name="session_link_private_hint">비공개 세션 링크입니다. 이 서버에 접근해야 열 수 있으며, 복사만으로는 공개 공유가 되지 않습니다.</string>
     <string name="session_link_unavailable">세션 링크를 사용할 수 없습니다. 먼저 이 세션을 불러오고 현재 서버 설정과 서버 프로토콜을 확인하세요.</string>
     <string name="session_copy_failed">클립보드에 복사할 수 없습니다. 다시 시도해 주세요.</string>
-    <string name="settings_additional_api_features">추가 API 기능</string>
+    <string name="settings_additional_api_features">실험적 기능</string>
     <string name="settings_additional_api_features_desc">추가 서버 기능을 표시합니다. 이 옵션을 꺼도 진행 중인 작업에는 영향을 주지 않습니다.</string>
     <string name="session_move_active_work_to_background">활성 작업을 백그라운드로 이동</string>
     <string name="session_menu_data">세션 데이터</string>
@@ -1908,7 +1908,7 @@
     <string name="background_commands_refresh_failed">백그라운드 명령을 새로 고칠 수 없습니다</string>
     <string name="background_commands_output_unavailable">출력을 사용할 수 없습니다</string>
     <string name="background_commands_output_position">%2$d바이트 중 %1$d바이트 출력</string>
-    <string name="background_commands_empty">보고된 백그라운드 명령이 없습니다</string>
+    <string name="background_commands_empty">실행 중인 백그라운드 작업이 없습니다</string>
     <string name="background_commands_refresh">새로고침</string>
     <string name="background_commands_scope">이 세션과 하위 에이전트의 명령입니다. 완료된 이전 명령은 제공되지 않을 수 있습니다.</string>
     <string name="voice_reasoning_model_id">모델 ID</string>
@@ -2141,4 +2141,23 @@
     <string name="settings_accent_purple">보라색</string>
     <string name="settings_accent_green">초록색</string>
     <string name="settings_color_palette">색상 팔레트</string>
+    <string name="voice_read_transcript">대화록 보기</string>
+    <string name="voice_call_transcript">통화 대화록</string>
+    <string name="voice_transcript_latest">최신으로 이동</string>
+    <string name="voice_transcript_unavailable">대화록이 없습니다.</string>
+    <string name="chat_background_work_title">백그라운드 작업</string>
+    <string name="chat_background_command_history">명령어 기록</string>
+    <string name="chat_background_work_badge">백그라운드 작업 · %1$d</string>
+    <string name="chat_background_work_badge_description">백그라운드 작업: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d개 명령어</item>
+        <item quantity="one">%1$d개 명령어</item>
+        <item quantity="two">%1$d개 명령어</item>
+        <item quantity="few">%1$d개 명령어</item>
+        <item quantity="many">%1$d개 명령어</item>
+        <item quantity="other">%1$d개 명령어</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">현재 세션</string>
+    <string name="diagnostics_level_off">끔</string>
 </resources>

@@ -139,10 +139,13 @@ internal fun NavGraphBuilder.serverDestination(
     savedServers: Flow<SavedServerRegistry>,
     onBack: () -> Unit,
     recovery: SavedServerRecovery? = null,
+    destinationFrame: @Composable (NavBackStackEntry, @Composable () -> Unit) -> Unit = { _, content -> content() },
     content: @Composable (NavBackStackEntry, ServerConfig) -> Unit,
 ) {
     composable(screen.routePattern, screen.arguments) { entry ->
-        SavedServerDestination(entry, savedServers, onBack, recovery) { content(entry, it) }
+        destinationFrame(entry) {
+            SavedServerDestination(entry, savedServers, onBack, recovery) { content(entry, it) }
+        }
     }
 }
 

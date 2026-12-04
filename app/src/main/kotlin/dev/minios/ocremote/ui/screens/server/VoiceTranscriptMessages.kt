@@ -47,17 +47,28 @@ import dev.minios.ocremote.ui.screens.chat.conversationBubbleBorder
 import dev.minios.ocremote.ui.screens.chat.conversationBubblePadding
 import dev.minios.ocremote.ui.screens.chat.conversationBodyMetrics
 
-/** Voice and typed replies, with optional backend details grouped by their original request. */
-@Composable
-internal fun VoiceTranscriptMessages(
+/** Flat, keyed reading order shared by the compact preview and the lazy transcript reader. */
+internal sealed interface VoiceTranscriptRow {
+    val key: String
+
+    data class Message(val message: VoiceTranscriptMessage) : VoiceTranscriptRow {
+        override val key get() = "voiceTranscriptMessage-${message.id}"
+    }
+
+    data class TextReply(val answer: VoiceBackendAnswerDisplay) : VoiceTranscriptRow {
+        override val key get() = "voiceTextReply-${answer.requestId}"
+    }
+
+    data class BackendAnswer(val answer: VoiceBackendAnswerDisplay, val requestAnchored: Boolean) : VoiceTranscriptRow {
+        override val key get() = "voiceBackendAnswer-${answer.requestId}"
+    }
+}
+
+internal fun voiceTranscriptRows(
     messages: List<VoiceTranscriptMessage>,
-    modifier: Modifier = Modifier,
-    fontSize: String = "medium",
-    compact: Boolean = false,
-    backendAnswers: List<VoiceBackendAnswerDisplay> = emptyList(),
-    showBackendAnswers: Boolean = false,
-    onAnswerInteraction: () -> Unit = {},
-) {
+    backendAnswers: List<VoiceBackendAnswerDisplay>,
+    showBackendAnswers: Boolean,
+): List<VoiceTranscriptRow> {
     val displayedMessages = visibleVoiceTranscript(messages)
     val answers = backendAnswers.filter { it.text.isNotBlank() }
     val textReplies = answers.filter { it.replyInText }.groupBy { it.requestMessageId }
@@ -70,26 +81,60 @@ internal fun VoiceTranscriptMessages(
     }
     val supplemental = if (showBackendAnswers) answers.filterNot { it.replyInText }
         .groupBy { answer -> answer.requestMessageId?.let(requestGroupEnds::get) } else emptyMap()
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
+    return buildList {
         displayedMessages.forEach { message ->
-            key(message.id) {
-                VoiceConversationMessage(message.text.trim(), message.role == VoiceTranscriptRole.USER,
-                    fontSize, compact, Modifier.testTag("voiceTranscriptMessage-${message.id}"))
-            }
-            textReplies[message.id].orEmpty().forEach { reply -> key(reply.requestId) {
-                VoiceConversationMessage(reply.text, false, fontSize, compact,
-                    Modifier.testTag("voiceTextReply-${reply.requestId}"))
-            } }
-            supplemental[message.id].orEmpty().forEach { answer -> key(answer.requestId) {
-                VoiceBackendAnswer(answer, fontSize, requestAnchored = true,
-                    onAnswerInteraction = onAnswerInteraction)
-            } }
+            add(VoiceTranscriptRow.Message(message))
+            textReplies[message.id].orEmpty().forEach { add(VoiceTranscriptRow.TextReply(it)) }
+            supplemental[message.id].orEmpty().forEach { add(VoiceTranscriptRow.BackendAnswer(it, requestAnchored = true)) }
         }
         // An unknown user-message anchor remains explicit rather than joining an unrelated reply.
-        supplemental[null].orEmpty().forEach { answer -> key(answer.requestId) {
-            VoiceBackendAnswer(answer, fontSize, requestAnchored = false,
-                onAnswerInteraction = onAnswerInteraction)
-        } }
+        supplemental[null].orEmpty().forEach { add(VoiceTranscriptRow.BackendAnswer(it, requestAnchored = false)) }
+    }
+}
+
+@Composable
+internal fun VoiceTranscriptMessages(
+    messages: List<VoiceTranscriptMessage>,
+    modifier: Modifier = Modifier,
+    fontSize: String = "medium",
+    compact: Boolean = false,
+    backendAnswers: List<VoiceBackendAnswerDisplay> = emptyList(),
+    showBackendAnswers: Boolean = false,
+    onAnswerInteraction: () -> Unit = {},
+) {
+    val rows = remember(messages, backendAnswers, showBackendAnswers) {
+        voiceTranscriptRows(messages, backendAnswers, showBackendAnswers)
+    }
+    VoiceTranscriptRows(rows, fontSize, compact, modifier, onAnswerInteraction)
+}
+
+@Composable
+internal fun VoiceTranscriptRows(
+    rows: List<VoiceTranscriptRow>,
+    fontSize: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onAnswerInteraction: () -> Unit = {},
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
+        rows.forEach { row -> key(row.key) { VoiceTranscriptItem(row, fontSize, compact, onAnswerInteraction) } }
+    }
+}
+
+@Composable
+internal fun VoiceTranscriptItem(
+    row: VoiceTranscriptRow,
+    fontSize: String,
+    compact: Boolean,
+    onAnswerInteraction: () -> Unit = {},
+) {
+    when (row) {
+        is VoiceTranscriptRow.Message -> VoiceConversationMessage(row.message.text.trim(),
+            row.message.role == VoiceTranscriptRole.USER, fontSize, compact, Modifier.testTag(row.key))
+        is VoiceTranscriptRow.TextReply -> VoiceConversationMessage(row.answer.text, false,
+            fontSize, compact, Modifier.testTag(row.key))
+        is VoiceTranscriptRow.BackendAnswer -> VoiceBackendAnswer(row.answer, fontSize, row.requestAnchored,
+            onAnswerInteraction = onAnswerInteraction)
     }
 }
 

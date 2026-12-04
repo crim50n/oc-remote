@@ -10,6 +10,7 @@ data class BackgroundCommand(
     val status: String,
     val started: Long,
     val completed: Long? = null,
+    val ownerTitle: String? = null,
 ) {
     internal val isRunning get() = status == "running" && completed == null
 

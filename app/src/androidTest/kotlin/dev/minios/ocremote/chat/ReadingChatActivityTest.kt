@@ -33,6 +33,9 @@ import dev.minios.ocremote.domain.model.SubagentJob
 import dev.minios.ocremote.ui.screens.chat.BackgroundCommandItem
 import dev.minios.ocremote.ui.screens.chat.BackgroundCommandsState
 import dev.minios.ocremote.ui.screens.chat.BackgroundCommandsStrings
+import dev.minios.ocremote.ui.screens.chat.BackgroundWorkPanelState
+import dev.minios.ocremote.ui.screens.chat.BackgroundWorkOverview
+import dev.minios.ocremote.ui.screens.chat.fixtureCommandActions
 import dev.minios.ocremote.ui.screens.chat.ChatSessionBottomBar
 import dev.minios.ocremote.ui.screens.chat.ChatUiState
 import org.junit.Assert.assertEquals
@@ -57,13 +60,12 @@ class ReadingChatActivityTest {
         supported = true, connected = true, items = listOf(BackgroundCommandItem(runningCommand)),
     ))
     private val strings = BackgroundCommandsStrings(
-        title = "Background commands", runningCount = { "Commands · $it" },
+        title = "Background commands",
         running = "Running", completed = "Completed", succeeded = "Succeeded", failed = "Failed",
         cancelled = "Cancelled", unknown = "Status unknown", unavailable = "Unsupported",
         refreshFailed = "Refresh failed", outputUnavailable = "Output unavailable",
         outputPosition = { cursor, size -> "$cursor of $size" }, empty = "No commands",
         refresh = "Refresh", back = "Back", close = "Close", previous = "Previous", next = "Next",
-        scopeDescription = "This session and its descendants.",
     )
     private val status get() = InstrumentationRegistry.getInstrumentation().targetContext
         .getString(R.string.chat_tool_thinking)
@@ -90,9 +92,8 @@ class ReadingChatActivityTest {
     }
 
     @Test fun rootStatusAndConcurrentBadgesStayVisibleThroughCollapseAndExpansion() {
-        var agentsOpened = 0
-        var commandsOpened = 0
-        show(onOpenAgents = { agentsOpened++ }, onOpenCommands = { commandsOpened++ })
+        val selected = mutableListOf<String>()
+        show(onOpenAgent = { selected += it }, onOpenCommand = { selected += it.id })
         compose.onNodeWithTag("fixture-composer").assertIsDisplayed()
         assertSingleBadges()
         compose.onNodeWithText(status).assertDoesNotExist()
@@ -114,13 +115,20 @@ class ReadingChatActivityTest {
         compose.onNodeWithText(status).assertIsDisplayed()
         assertSingleBadges()
         assertEquals((expandedHeight + bounds("fixture-bottom-bar").height) / 2f, intermediateHeight, 2f)
-        compose.onNodeWithTag("background-agents-activity").performTouchInput { click(center) }
-        compose.onNodeWithTag("background-commands-activity").performTouchInput { click(center) }
-        compose.runOnIdle {
-            assertEquals(1, agentsOpened)
-            assertEquals(1, commandsOpened)
-            collapse.floatValue = 0.5f
+        val collapsedHeight = bounds("fixture-bottom-bar").height
+        for (row in listOf("background-agent-child", "background-work-command-command")) {
+            compose.onNodeWithTag("background-work-activity").performTouchInput { click(center) }
+            compose.onNodeWithTag("background-work-popover").assertIsDisplayed()
+            assertEquals(collapsedHeight, bounds("fixture-bottom-bar").height, 1f)
+            compose.onNodeWithTag(row).assertIsDisplayed().performClick()
+            if (row.contains("command")) {
+                compose.onNodeWithTag("background-commands-list").assertIsDisplayed()
+                compose.onNodeWithTag("background-work-close").performClick()
+            }
+            compose.onNodeWithTag("background-work-popover").assertDoesNotExist()
         }
+        compose.runOnIdle { assertEquals(listOf("child", "command"), selected) }
+        compose.runOnIdle { collapse.floatValue = 0.5f }
         compose.onNodeWithText(status).assertIsDisplayed()
         compose.onAllNodesWithTag("background-work-activity", useUnmergedTree = true).assertCountEquals(1)
         assertEquals(intermediateHeight, bounds("fixture-bottom-bar").height, 1f)
@@ -145,14 +153,11 @@ class ReadingChatActivityTest {
         compose.onNodeWithTag("fixture-bottom-bar").assertHeightIsEqualTo(0.dp)
     }
 
-    @Test fun wrappedBadgesFloatWithoutBackingKeepLastMessageReachableAndPassOutsideTouches() {
+    @Test fun singleBadgeFloatsWithoutBackingAndKeepsLastMessageReachableAtLargeFontSize() {
         var outsideTaps = 0
         show(width = 170, fontScale = 1.8f, onOutsideTap = { outsideTaps++ })
         assertSingleBadges()
-        val agents = bounds("background-agents-activity")
-        val command = bounds("background-commands-activity")
         val row = bounds("background-work-activity")
-        assertTrue("Both rows must be measured", minOf(agents.bottom, command.bottom) <= maxOf(agents.top, command.top))
         scrollToLastMessage()
         assertTrue("The final message must end above the badges", bounds("last-message").bottom <= row.top)
         // The row's semantics sit inside its 4.dp bottom padding.
@@ -161,7 +166,7 @@ class ReadingChatActivityTest {
         val scene = compose.onNodeWithTag("scene")
         val sceneBounds = bounds("scene")
         val pixels = scene.captureToImage().toPixelMap()
-        val y = ((agents.top + agents.bottom) / 2 - sceneBounds.top).roundToInt()
+        val y = ((row.top + row.bottom) / 2 - sceneBounds.top).roundToInt()
         val x = pixels.width - 2
         assertEquals(canvasColor, pixels[x, y])
         scene.performTouchInput { click(Offset(x.toFloat(), y.toFloat())) }
@@ -174,8 +179,7 @@ class ReadingChatActivityTest {
         scrollToLastMessage()
         assertTrue(bounds("last-message").bottom <= bounds("background-work-activity").top)
         compose.runOnIdle { commands.value = commands.value.copy(supported = null) }
-        compose.onNodeWithTag("background-commands-activity").assertDoesNotExist()
-        compose.onNodeWithTag("background-agents-activity").assertIsDisplayed()
+        compose.onNodeWithTag("background-work-activity").assertIsDisplayed().assertTextContains("1 subagent")
         compose.runOnIdle { terminal.value = true }
         compose.onNodeWithTag("fixture-bottom-bar").assertDoesNotExist()
     }
@@ -183,23 +187,27 @@ class ReadingChatActivityTest {
     private fun show(
         width: Int = 320,
         fontScale: Float = 1f,
-        onOpenAgents: () -> Unit = {},
-        onOpenCommands: () -> Unit = {},
         onOutsideTap: () -> Unit = {},
+        onOpenAgent: (String) -> Unit = {},
+        onOpenCommand: (dev.minios.ocremote.ui.screens.chat.BackgroundCommandKey) -> Unit = {},
     ) {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 MaterialTheme {
                     Box(Modifier.width(width.dp).height(360.dp).testTag("scene")) {
                         Scaffold(Modifier.fillMaxSize(), bottomBar = {
+                             val panel = androidx.compose.runtime.remember { BackgroundWorkPanelState() }
+                             val actions = androidx.compose.runtime.remember { fixtureCommandActions(commands, onOpenCommand) }
+                             BackgroundWorkOverview(
+                                panel, conversation.value.activeBackgroundSubagents, commands.value, strings,
+                                actions, "parent", onRefresh = {}, onOpenAgent = onOpenAgent,
+                            )
                             ChatSessionBottomBar(
                                 conversation = conversation.value,
                                 terminalMode = terminal.value,
-                                collapse = collapse.floatValue,
-                                commands = commands.value,
-                                commandStrings = strings,
-                                onOpenCommands = onOpenCommands,
-                                onOpenAgents = onOpenAgents,
+                                 collapse = collapse.floatValue,
+                                 commands = commands.value,
+                                  backgroundWork = panel,
                                 backgroundModifier = Modifier.background(composerColor),
                                 chatWidthModifier = Modifier.fillMaxWidth(),
                                 modifier = Modifier.testTag("fixture-bottom-bar"),
@@ -233,10 +241,8 @@ class ReadingChatActivityTest {
     }
 
     private fun assertSingleBadges() {
-        for (tag in listOf("background-agents-activity", "background-commands-activity")) {
-            compose.onAllNodesWithTag(tag, useUnmergedTree = true).assertCountEquals(1)
-            compose.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction()
-        }
+        compose.onAllNodesWithTag("background-work-activity", useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithTag("background-work-activity").assertIsDisplayed().assertHasClickAction()
     }
 
     private companion object {

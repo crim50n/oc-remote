@@ -90,7 +90,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -124,6 +124,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -131,6 +138,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -435,6 +446,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -1404,7 +1416,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -1732,6 +1744,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -1825,6 +1838,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -1956,8 +1970,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -2217,7 +2233,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -2251,6 +2267,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -2258,6 +2281,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -2562,6 +2589,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -3531,7 +3559,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -3859,6 +3887,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -3952,6 +3981,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -4083,8 +4113,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -4344,7 +4376,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -4378,6 +4410,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -4385,6 +4424,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -4689,6 +4732,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -5658,7 +5702,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -5986,6 +6030,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -6079,6 +6124,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -6210,8 +6256,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -6471,7 +6519,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -6505,6 +6553,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -6512,6 +6567,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -6816,6 +6875,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -7785,7 +7845,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -8113,6 +8173,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -8206,6 +8267,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -8337,8 +8399,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -8598,7 +8662,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -8632,6 +8696,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -8639,6 +8710,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -8943,6 +9018,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -9912,7 +9988,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -10240,6 +10316,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -10333,6 +10410,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -10464,8 +10542,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -10725,7 +10805,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -10759,6 +10839,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -10766,6 +10853,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -11070,6 +11161,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -12039,7 +12131,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -12367,6 +12459,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -12460,6 +12553,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -12591,8 +12685,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -12852,7 +12948,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -12886,6 +12982,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -12893,6 +12996,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -13197,6 +13304,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -14166,7 +14274,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -14494,6 +14602,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -14587,6 +14696,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -14718,8 +14828,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -14979,7 +15091,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -15013,6 +15125,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -15020,6 +15139,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -15324,6 +15447,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -16293,7 +16417,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -16621,6 +16745,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -16714,6 +16839,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -16845,8 +16971,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -17106,7 +17234,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -17140,6 +17268,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -17147,6 +17282,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -17451,6 +17590,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -18420,7 +18560,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -18748,6 +18888,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -18841,6 +18982,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -18972,8 +19114,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -19233,7 +19377,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -19267,6 +19411,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -19274,6 +19425,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -19578,6 +19733,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -20547,7 +20703,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -20875,6 +21031,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -20968,6 +21125,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -21099,8 +21257,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -21360,7 +21520,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -21394,6 +21554,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -21401,6 +21568,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -21705,6 +21876,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -22674,7 +22846,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -23002,6 +23174,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -23095,6 +23268,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -23226,8 +23400,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -23487,7 +23663,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -23521,6 +23697,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -23528,6 +23711,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -23832,6 +24019,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -24801,7 +24989,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -25129,6 +25317,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -25222,6 +25411,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -25353,8 +25543,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -25614,7 +25806,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -25648,6 +25840,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -25655,6 +25854,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -25959,6 +26162,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -26928,7 +27132,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -27256,6 +27460,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -27349,6 +27554,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -27480,8 +27686,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61
@@ -27741,7 +27949,7 @@ checksums:
         background_commands_cancel_unverified: 2991f5768521970d40043ed389c6696d
         background_commands_cancelled: cf3d6ef1261a7149432021aa2a566a27
         background_commands_completed: 2a5cadfb55d4479f0d52e50ca0f33686
-        background_commands_empty: 36bb45a18c4a6e788d57282ebb986dd1
+        background_commands_empty: 3e56bc724b627eb426b4d284952ad67c
         background_commands_failed: 3efbeb23286588832109de4cfb22ede3
         background_commands_output_position: e4a1b24826630ead20ad5f12de1d2977
         background_commands_output_unavailable: 19000e8a8398b25981b1c7460a4a58f6
@@ -27775,6 +27983,13 @@ checksums:
         chat_attach_project_file_hint: 412f3754d841cf5ee3884cbbeaa1a874
         chat_attach_title: 075488860e961ecb7e8a14ad5201de53
         chat_background_agents_compact: 59c1a1a84e8e998cf02f3946508ab8a0
+        chat_background_command_count#few: 94ef6481561fae9a7c96f3238500db9c
+        chat_background_command_count#many: a4e09cd3f8145d0eb7db27288dde3114
+        chat_background_command_count#one: 89f95b1080aab8be2368d110bd25d2ea
+        chat_background_command_count#other: 66e90b685f158b6929afec676ee65998
+        chat_background_command_count#two: 957416d5f4c9367b9d001170dc6c56e8
+        chat_background_command_count#zero: e0c39c3f0dca7af3494bd11f26805af5
+        chat_background_command_history: 6fed23f159dec95cb2c0888cdc620111
         chat_background_commands_compact: cc8831d355e92eedf0a6d6a33424f2b9
         chat_background_subagent_count#few: a567e2e001373918a07c578c3ac066a7
         chat_background_subagent_count#many: 5e618eb828ebb4f6b31d60a9a5d84d8c
@@ -27782,6 +27997,10 @@ checksums:
         chat_background_subagent_count#other: d8e427bcb0803f8e2dff1cdc0e68d320
         chat_background_subagent_count#two: 57f204a6bb2ae996a5a4a814d3b36c2d
         chat_background_subagent_count#zero: c46cebd8d4d318aeb21a6731c575dc27
+        chat_background_work_badge_description: 7884b410f3a0b304b13a7a17aed7794c
+        chat_background_work_badge_mixed: 73aa0dc911cb0485ea59b4d166d43b7c
+        chat_background_work_current_session: 2410e086c88a556823d3efea196952dd
+        chat_background_work_title: 6fc211d5877e0bdd11288bb2cc6195ea
         chat_clear: d50297cb095b16358c79e9803f6563ae
         chat_collapse: 8a220bb96721d3af03cc99e23d4b3187
         chat_command_executed: 7ea8a28310a39066c52cc490b5b47458
@@ -28086,6 +28305,7 @@ checksums:
         diagnostics_level_debug: 6bcd046f7b7813b3f94431c67e158d96
         diagnostics_level_error: ea067311426cd985bf15879ca14e00f8
         diagnostics_level_info: a111eb30e1a26044cf0d11d749edc5ac
+        diagnostics_level_off: e6d3fd0d9b6b40f8e09690c0ba3bcec6
         diagnostics_level_warn: 6c0d609252104b2c3d0c453ef6c60116
         diagnostics_log_level: 517aef42e127e31768b7bd7eaf87b1f0
         diagnostics_settings_desc: 15f71778ab71b45c6103f4667be71bc8
@@ -29055,7 +29275,7 @@ checksums:
         settings_accent_purple: 3a8d528b6c441a64b443b535b767e126
         settings_accent_rose: 4376ca0a7750ede1615ba3ec785af870
         settings_accent_teal: 680ba5120f142f2fa667e1bdd1380b17
-        settings_additional_api_features: 393002a1c5c1030ff9942ed4d0537907
+        settings_additional_api_features: 94ad3ca414fc6e79ad3f1db3d6566daa
         settings_additional_api_features_desc: 4bf3abfed1921ac8cfed69bb41c47aad
         settings_amoled_dark: e3b50e37f91ef57e45f65aaf95ce3e4e
         settings_amoled_dark_desc: 30e823637cab06c29a7847ed9bf1c484
@@ -29383,6 +29603,7 @@ checksums:
         voice_call_ended: c0375279b9754d80a0099793b29de0e7
         voice_call_error_short: 316d9d4817fa564ceb495073c0932731
         voice_call_log_share_confirmation: d064269e27b53ac14d31cb4aa231c57f
+        voice_call_transcript: f026122ef86fe64a8427efbfbb929819
         voice_choose_server: 024a94fcb952de7a16b379b481db66cc
         voice_choose_session: 8f0aab90b58bdd70740ca116816cba1a
         voice_close_conversation: 766e19fa4974aa3c3486fdf431a038bc
@@ -29476,6 +29697,7 @@ checksums:
         voice_proxy_system: fa5764f9e1a8d5f327024000c5fe6230
         voice_proxy_title: c49f1df93c21f1859fb0eacac9985fb3
         voice_proxy_url_invalid: cc22025eda2a28e6053690bbe6dfbefd
+        voice_read_transcript: dc4846d3cd1918e11b1fae8f267f6617
         voice_ready_session: 9a890c256a5d5b3d0c6ae04f22e854a2
         voice_reasoning_choose_source: ddb8398feacebda7ae5af3001dff0fdf
         voice_reasoning_key_separate: 90584e0c26624d7cb6f9f955e21f7e4a
@@ -29607,8 +29829,10 @@ checksums:
         voice_title: 091804e334239e802ee90ffecf0105cc
         voice_transcript: 442d3633fb9a49bf67416d7a6e131b65
         voice_transcript_assistant: b893b7cd8e8aacfb6dcc656b5effe4dc
+        voice_transcript_latest: a661a84e9ff47ceaa3bce0604f55046e
         voice_transcript_text_assistant: 7c72f33134883679f7ddd848b50c383a
         voice_transcript_title: 2b9af3c2e27cc46f74bafa5cd16dbaa8
+        voice_transcript_unavailable: 82b19d3a311aabd2ab8d3d290c2a8d3f
         voice_transcript_user: 2bab0dd88e718be2b4c604b61bc7277f
         voice_unavailable: 225f2abcad71188eef23678c44982f47
         voice_unmute: 50be60924f8d46d7224b1fa9b2f42d61

@@ -19,7 +19,7 @@
     <string name="play_updates_description">Updates for this edition are distributed through Google Play.</string>
     <string name="play_open_listing">Open Google Play</string>
     <string name="play_gui_bundled_only">This edition supports the bundled GUI prototype. Downloaded server GUI bundles are unavailable.</string>
-    <string name="settings_additional_api_features">Additional API features</string>
+    <string name="settings_additional_api_features">Experimental features</string>
     <string name="settings_additional_api_features_desc">Show additional server features. Turning this off doesn’t interrupt work already in progress.</string>
     <string name="gui_prototype_title">GUI plugin — Prototype</string>
     <string name="gui_prototype_scope">Read-only upstream Context statistics port. Uses up to 256 loaded messages from this session only; costs exclude child sessions. Raw content, export and desktop hooks are unsupported. Plugin text is English.</string>
@@ -183,6 +183,7 @@
     <string name="diagnostics_log_level">Logging level</string>
     <string name="diagnostics_export_count">Messages to send</string>
     <string name="diagnostics_export_count_value">Latest %1$d messages</string>
+    <string name="diagnostics_level_off">Off</string>
     <string name="diagnostics_level_error">Errors only</string>
     <string name="diagnostics_level_warn">Warnings and errors</string>
     <string name="diagnostics_level_info">Info, warnings, and errors</string>
@@ -414,6 +415,14 @@
         <item quantity="few">%1$d subagents</item>
         <item quantity="many">%1$d subagents</item>
         <item quantity="other">%1$d subagents</item>
+    </plurals>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d commands</item>
+        <item quantity="one">%1$d command</item>
+        <item quantity="two">%1$d commands</item>
+        <item quantity="few">%1$d commands</item>
+        <item quantity="many">%1$d commands</item>
+        <item quantity="other">%1$d commands</item>
     </plurals>
     <string name="chat_tool_updating_tasks">Updating tasks…</string>
     <string name="chat_tool_thinking">Thinking…</string>
@@ -1543,6 +1552,15 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_responses_access_denied">GPT-Live tool delegation needs text Responses access under the voice API credential and project. This access was denied. The coding session uses its own credentials; its model access does not transfer to voice. Check the voice broker’s project permissions, or explicitly choose another supported voice route.</string>
     <string name="voice_transcript">Recent conversation transcript (when provided by the voice service)</string>
     <string name="voice_transcript_title">Transcript</string>
+    <string name="voice_read_transcript">Read transcript</string>
+    <string name="chat_background_work_title">Background work</string>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_badge_description">Background work: %1$s</string>
+    <string name="chat_background_work_current_session">Current session</string>
+    <string name="chat_background_command_history">Command history</string>
+    <string name="voice_call_transcript">Call transcript</string>
+    <string name="voice_transcript_latest">Jump to latest</string>
+    <string name="voice_transcript_unavailable">No transcript is available.</string>
     <string name="voice_transcript_user">You</string>
     <string name="voice_transcript_assistant">Assistant</string>
     <string name="voice_backend_answer">Text model answer</string>
@@ -2080,7 +2098,7 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="background_commands_refresh_failed">Could not refresh background commands</string>
     <string name="background_commands_output_unavailable">Output is unavailable</string>
     <string name="background_commands_output_position">%1$d of %2$d output bytes</string>
-    <string name="background_commands_empty">No background commands reported</string>
+    <string name="background_commands_empty">No active background tasks</string>
     <string name="background_commands_refresh">Refresh</string>
     <string name="background_commands_scope">Commands for this session and its subagents. Older completed commands may not be available.</string>
     <string name="voice_reasoning_model_id">Model ID</string>

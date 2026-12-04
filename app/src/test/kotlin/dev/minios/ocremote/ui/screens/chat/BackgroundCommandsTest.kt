@@ -4,6 +4,7 @@ import dev.minios.ocremote.data.api.BackgroundCommandsApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.domain.model.BackgroundCommand
 import dev.minios.ocremote.domain.model.ServerShellJob
+import dev.minios.ocremote.domain.model.SubagentJob
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -65,6 +66,31 @@ class BackgroundCommandsTest {
         assertEquals(BackgroundCommandStatus.FAILED, BackgroundCommandItem(job(status = "error")).status)
         assertEquals(BackgroundCommandStatus.FAILED,
             BackgroundCommandItem(job(), shell = shell(job(), "timeout")).status)
+    }
+
+    @Test fun sameAgentTypeAndCommandAreShownOncePerJobWithDistinctOwnerLabels() = runTest {
+        val first = job("job-a").copy(sessionId = "child-a")
+        val second = job("job-b").copy(sessionId = "child-b")
+        val local = job("job-root").copy(sessionId = "parent")
+        val agents = listOf("child-a" to "Check tablet", "child-b" to "Check phone").map { (id, task) ->
+            SubagentJob("agent-$id", "parent", id, "build", task, task, "running", 1, null)
+        }
+        val backend = object : Backend() {
+            override suspend fun retainedOwners(binding: BackgroundCommandsBinding, candidates: Set<String>) = emptySet<String>()
+        }.apply { jobs = listOf(first, first, second, local) }
+        val controller = BackgroundCommandsController(backgroundScope, backend)
+        controller.bind(binding())
+        runCurrent()
+        val state = controller.state.value
+        assertEquals(3, state.runningCount)
+        assertEquals(mapOf("child-a" to "Check tablet", "child-b" to "Check phone", "parent" to "Current session"),
+            backgroundCommandOwnerLabels(state, agents, "parent", "Current session"))
+        backend.jobs = listOf(first)
+        controller.refresh()
+        advanceTimeBy(251)
+        runCurrent()
+        assertFalse(controller.openCommand(second.key, requireRunning = false))
+        assertEquals(setOf(first.key, local.key), controller.state.value.overviewItems.map { it.job.key }.toSet())
     }
 
     @Test fun missingSnapshotRetainsBoundedUnknownHistoryNotInventedCompletion() {
@@ -182,6 +208,58 @@ class BackgroundCommandsTest {
         assertTrue(controller.state.value.previousCursors.isEmpty())
         controller.close()
         assertNull(controller.state.value.output)
+    }
+
+    @Test fun overviewOnlyOpensTheExactCurrentlyRunningCommandAndKeepsItsOutputViewer() = runTest {
+        val retired = job(started = 9)
+        val running = job(started = 10)
+        val completed = job(id = "sh_done", status = "completed")
+        val backend = Backend().apply { jobs = listOf(running, completed) }
+        val controller = BackgroundCommandsController(backgroundScope, backend)
+        controller.bind(binding())
+        runCurrent()
+
+        controller.openRunning(retired.key)
+        controller.openRunning(completed.key)
+        assertFalse(controller.state.value.open)
+        assertNull(controller.state.value.selected)
+        assertEquals(0, backend.reads)
+
+        controller.openRunning(running.key)
+        runCurrent()
+        assertTrue(controller.state.value.open)
+        assertEquals(running.key, controller.state.value.selected)
+        assertEquals("page-0", controller.state.value.output?.output)
+        controller.close()
+        controller.bind(null)
+        controller.openRunning(running.key)
+        assertFalse(controller.state.value.open)
+        assertNull(controller.state.value.selected)
+    }
+
+    @Test fun unifiedOverviewPrefersObservedJobOverReusedIdAndOpensHistoryOnlyByExactRun() = runTest {
+        val old = job(started = 9)
+        val running = job(started = 10)
+        val completed = job(id = "sh_done", status = "completed")
+        val state = BackgroundCommandsState(
+            connected = true, supported = true,
+            items = listOf(BackgroundCommandItem(old, observed = false), BackgroundCommandItem(completed),
+                BackgroundCommandItem(running)),
+        )
+        assertEquals(setOf(running.key, completed.key), state.overviewItems.map { it.job.key }.toSet())
+        assertEquals(listOf(running.key), state.runningItems.map { it.job.key })
+
+        val backend = Backend().apply { jobs = listOf(completed, running) }
+        val controller = BackgroundCommandsController(backgroundScope, backend)
+        controller.bind(binding())
+        runCurrent()
+        assertFalse(controller.openCommand(old.key, requireRunning = false))
+        assertFalse(controller.openCommand(completed.key, requireRunning = true))
+        assertTrue(controller.openCommand(completed.key, requireRunning = false))
+        assertFalse(controller.openCommand(running.key, requireRunning = true))
+        runCurrent()
+        assertEquals(completed.key, controller.state.value.selected)
+        assertEquals("page-0", controller.state.value.output?.output)
     }
 
     @Test fun delayedOldServerSnapshotCannotPublishAfterRebind() = runTest {

@@ -9,6 +9,8 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
@@ -32,12 +34,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import dev.minios.ocremote.R
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -176,6 +180,20 @@ internal fun buildSharePickerItems(
  * Main navigation graph for the app
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, ExperimentalMaterial3Api::class)
+private fun isNestedChatNavigation(
+    from: androidx.navigation.NavBackStackEntry,
+    to: androidx.navigation.NavBackStackEntry,
+): Boolean {
+    if (from.destination.route != Screen.Chat.routePattern || to.destination.route != Screen.Chat.routePattern) return false
+    val server = from.arguments?.getString(ServerRouteArgument.SERVER_ID.key) ?: return false
+    if (to.arguments?.getString(ServerRouteArgument.SERVER_ID.key) != server) return false
+    val sourceId = from.arguments?.getString(ServerRouteArgument.SESSION_ID.key) ?: return false
+    val targetId = to.arguments?.getString(ServerRouteArgument.SESSION_ID.key) ?: return false
+    val owner = from.arguments?.getString(ServerRouteArgument.OWNER_TAB_KEY.key)?.takeIf(String::isNotBlank)
+        ?: "$server:$sourceId"
+    return sourceId != targetId && to.arguments?.getString(ServerRouteArgument.OWNER_TAB_KEY.key) == owner
+}
+
 @Composable
 internal fun NavGraph(
     sessionNotifications: SessionNotificationDelivery,
@@ -689,7 +707,7 @@ internal fun NavGraph(
             owners = voiceOwners,
             enabled = currentRoute != Screen.Voice.routePattern && currentRoute != Screen.VoiceSettings.route,
             retainSource = voiceOpening.retainsSource(currentEntry),
-            returning = voiceOpening.returningToOrb(currentEntry),
+            returning = voiceOpening.returningToOrbForOverlay(currentEntry),
             onOpen = { call, entrance -> openVoice(call.launch, entrance) },
             onOpenIdle = { idle, entrance -> openVoice(idle.launch, entrance) },
             confirmationPending = approval != null,
@@ -712,6 +730,7 @@ internal fun NavGraph(
                 onOpenVoice = { openVoice() },
                 onAddServer = ::requestAddServer,
             ) { hostModifier ->
+                val forward = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
                 NavHost(
                     modifier = hostModifier,
                     navController = navController,
@@ -720,12 +739,30 @@ internal fun NavGraph(
                     enterTransition = {
                         if (initialState.destination.route == Screen.Worktrees.routePattern ||
                             targetState.destination.route == Screen.Worktrees.routePattern
-                        ) EnterTransition.None else fadeIn(tween(700))
+                        ) EnterTransition.None else if (isNestedChatNavigation(initialState, targetState)) {
+                            fadeIn(tween(280)) + slideInHorizontally(tween(280)) { forward * it / 5 }
+                        } else fadeIn(tween(700))
                     },
                     exitTransition = {
                         if (initialState.destination.route == Screen.Worktrees.routePattern ||
                             targetState.destination.route == Screen.Worktrees.routePattern
-                        ) ExitTransition.None else fadeOut(tween(700))
+                        ) ExitTransition.None else if (isNestedChatNavigation(initialState, targetState)) {
+                            fadeOut(tween(280)) + slideOutHorizontally(tween(280)) { -forward * it / 10 }
+                        } else fadeOut(tween(700))
+                    },
+                    popEnterTransition = {
+                        if (initialState.destination.route == Screen.Worktrees.routePattern ||
+                            targetState.destination.route == Screen.Worktrees.routePattern
+                        ) EnterTransition.None else if (isNestedChatNavigation(targetState, initialState)) {
+                            fadeIn(tween(280)) + slideInHorizontally(tween(280)) { -forward * it / 10 }
+                        } else fadeIn(tween(700))
+                    },
+                    popExitTransition = {
+                        if (initialState.destination.route == Screen.Worktrees.routePattern ||
+                            targetState.destination.route == Screen.Worktrees.routePattern
+                        ) ExitTransition.None else if (isNestedChatNavigation(targetState, initialState)) {
+                            fadeOut(tween(280)) + slideOutHorizontally(tween(280)) { forward * it / 5 }
+                        } else fadeOut(tween(700))
                     },
                 ) {
                     val savedServers = serverRepository.savedServerRegistry

@@ -1597,7 +1597,7 @@ Workspace: %2$s</string>
     <string name="session_link_private_hint">Tautan sesi privat. Untuk membukanya diperlukan akses ke server ini; menyalin tidak membuatnya dapat dibagikan secara publik.</string>
     <string name="session_link_unavailable">Tautan sesi tidak tersedia. Muat sesi ini dan pastikan protokol server-nya sesuai dengan konfigurasi server saat ini terlebih dahulu.</string>
     <string name="session_copy_failed">Tidak dapat menyalin ke papan klip. Coba lagi.</string>
-    <string name="settings_additional_api_features">Fitur API tambahan</string>
+    <string name="settings_additional_api_features">Fitur eksperimental</string>
     <string name="settings_additional_api_features_desc">Tampilkan fitur server tambahan. Mematikan ini tidak akan mengganggu pekerjaan yang sedang berlangsung.</string>
     <string name="session_move_active_work_to_background">Pindahkan pekerjaan aktif ke latar belakang</string>
     <string name="session_menu_data">Data sesi</string>
@@ -1914,7 +1914,7 @@ Workspace: %2$s</string>
     <string name="background_commands_refresh_failed">Tidak dapat memuat ulang perintah latar belakang</string>
     <string name="background_commands_output_unavailable">Output tidak tersedia</string>
     <string name="background_commands_output_position">%1$d dari %2$d byte output</string>
-    <string name="background_commands_empty">Tidak ada perintah latar belakang yang dilaporkan</string>
+    <string name="background_commands_empty">Tidak ada tugas latar belakang yang aktif</string>
     <string name="background_commands_refresh">Muat Ulang</string>
     <string name="background_commands_scope">Perintah untuk sesi ini dan subagen-nya. Perintah lama yang sudah selesai mungkin tidak tersedia.</string>
     <string name="voice_reasoning_model_id">ID Model</string>
@@ -2149,4 +2149,23 @@ Menyegarkan daftar tidak akan menguji panggilan. Panggilan uji coba mungkin dike
     <string name="settings_accent_purple">Ungu</string>
     <string name="settings_accent_green">Hijau</string>
     <string name="settings_color_palette">Palet warna</string>
+    <string name="voice_read_transcript">Baca transkrip</string>
+    <string name="voice_call_transcript">Transkrip panggilan</string>
+    <string name="voice_transcript_latest">Lompat ke terbaru</string>
+    <string name="voice_transcript_unavailable">Transkrip tidak tersedia.</string>
+    <string name="chat_background_work_title">Proses latar belakang</string>
+    <string name="chat_background_command_history">Riwayat perintah</string>
+    <string name="chat_background_work_badge">Pekerjaan latar belakang · %1$d</string>
+    <string name="chat_background_work_badge_description">Pekerjaan latar belakang: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d perintah</item>
+        <item quantity="one">%1$d perintah</item>
+        <item quantity="two">%1$d perintah</item>
+        <item quantity="few">%1$d perintah</item>
+        <item quantity="many">%1$d perintah</item>
+        <item quantity="other">%1$d perintah</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Sesi saat ini</string>
+    <string name="diagnostics_level_off">Nonaktif</string>
 </resources>

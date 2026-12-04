@@ -593,8 +593,13 @@ class OpenCodeApi @Inject constructor(
         workspaceId: String? = null,
     ): Session = sessionActions.createSession(conn, title, parentId, directory, workspaceId)
 
-    suspend fun deleteSession(conn: ServerConnection, sessionId: String): Boolean =
-        sessionActions.deleteSession(conn, sessionId)
+    suspend fun deleteSession(
+        conn: ServerConnection,
+        sessionId: String,
+        directory: String? = null,
+        workspaceId: String? = null,
+        current: () -> Boolean = { true },
+    ): Boolean = sessionActions.deleteSession(conn, sessionId, directory, workspaceId, current)
 
     suspend fun updateSession(conn: ServerConnection, sessionId: String, title: String): Session =
         sessionActions.updateSession(conn, sessionId, title)

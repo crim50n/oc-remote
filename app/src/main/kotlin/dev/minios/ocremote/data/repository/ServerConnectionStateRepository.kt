@@ -55,6 +55,10 @@ class ServerConnectionStateRepository @Inject constructor() {
     val configurationRevisions = _configurationRevisions.asStateFlow()
     @Synchronized
     fun configurationRevision(serverId: String): Long = revisions[serverId] ?: 0L
+    @Synchronized
+    internal fun matchesSavedProfileRevision(server: ServerConfig): Boolean =
+        server.savedProfileRevision()?.let { it in savedProfileRevisions } ?: true
+
     private val scoped = mutableMapOf<dev.minios.ocremote.data.api.ServerConnection, MutableStateFlow<Set<String>>>()
     @Synchronized
     fun connectedServerIdsFor(conn: dev.minios.ocremote.data.api.ServerConnection): StateFlow<Set<String>> =

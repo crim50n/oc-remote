@@ -42,6 +42,21 @@ class BrowserTabsTest {
         assertEquals(a.key, pinned.closeRight(a.key, c.key).activeKey)
     }
 
+    @Test fun deletingSessionRemovesOnlyExactTabFromOpenTabsAndClosedHistory() {
+        val sameIdOtherServer = a.copy(serverId = "two")
+        val state = BrowserTabs(
+            tabs = listOf(a.copy(pinned = true), sameIdOtherServer, c),
+            closed = listOf(ClosedWorkspaceTab(b, 0)),
+        )
+        val removed = state.removeDeletedSession(a.serverId, a.sessionId)
+        assertEquals(listOf(sameIdOtherServer, c), removed.tabs)
+        assertEquals(listOf(b), removed.closed.map { it.tab })
+        assertEquals(b.key, removed.restore().activeKey)
+        val closed = state.close(setOf(a.key), a.key).state
+        assertEquals(a.key, closed.restore(a.key).activeKey)
+        assertNull(closed.removeDeletedSession(a.serverId, a.sessionId).restore(a.key).activeKey)
+    }
+
     @Test fun reopenedTabsAreNotDuplicatedAndHistoryIsBounded() {
         var state = BrowserTabs()
         repeat(110) { index ->

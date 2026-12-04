@@ -7,6 +7,16 @@ import org.junit.Test
 
 class DiagnosticLogRepositoryTest {
     @Test
+    fun offBlocksEveryLevelIncludingCrashesAndErrorsCanBeEnabledAgain() {
+        for (level in listOf("FATAL", "ERROR", "WARN", "INFO", "DEBUG")) {
+            assertFalse(DiagnosticLogRepository.acceptsLevel("OFF", level))
+        }
+        assertTrue(DiagnosticLogRepository.acceptsLevel("ERROR", "FATAL"))
+        assertTrue(DiagnosticLogRepository.acceptsLevel("ERROR", "ERROR"))
+        assertFalse(DiagnosticLogRepository.acceptsLevel("ERROR", "WARN"))
+    }
+
+    @Test
     fun redactsCredentialsBeforePersistence() {
         val sanitized = DiagnosticLogRepository.sanitize(
             "Authorization: Bearer secret-token password=hunter2 api_key=sk-secret https://example.test?state=oauth-state&code=oauth-code",

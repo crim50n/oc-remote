@@ -254,10 +254,12 @@ class SessionMenuStateTest {
                 assertEquals(listOf(SessionMenuAction.FILES, SessionMenuAction.TERMINAL, SessionMenuAction.EXTENSIONS),
                     actions(SessionMenuSection.WORKSPACE))
                 assertEquals((if (v2) listOf(SessionMenuAction.SCHEDULES, SessionMenuAction.ARTIFACTS) else emptyList()) +
-                    (if (v2) listOf(SessionMenuAction.SESSION_DETAILS, SessionMenuAction.SHELL_JOBS) else emptyList()) +
+                    (if (v2) listOf(SessionMenuAction.SESSION_DETAILS) else emptyList()) +
+                    listOf(SessionMenuAction.BACKGROUND_WORK) +
                     listOf(SessionMenuAction.BACKGROUND, SessionMenuAction.CAPABILITIES), actions(SessionMenuSection.ACTIVITY))
                 assertEquals(listOf(SessionMenuAction.NEW, SessionMenuAction.RENAME, SessionMenuAction.FORK,
-                    SessionMenuAction.RELOAD, SessionMenuAction.COMPACT, SessionMenuAction.REVIEW), actions(SessionMenuSection.SESSION))
+                    SessionMenuAction.RELOAD, SessionMenuAction.COMPACT, SessionMenuAction.REVIEW,
+                    SessionMenuAction.DELETE), actions(SessionMenuSection.SESSION))
                 assertEquals(listOf(SessionMenuAction.COPY_ID,
                     SessionMenuAction.EXPORT, SessionMenuAction.WEB), actions(SessionMenuSection.DATA))
                 assertEquals(listOf(SessionMenuAction.GUI_PROTOTYPE), actions(SessionMenuSection.EXPERIMENTAL))
@@ -266,6 +268,19 @@ class SessionMenuStateTest {
                 val all = SessionMenuSection.entries.flatMap(::actions)
                 assertEquals(all.size, all.distinct().size)
                 if (v2 && desktop) assertEquals(SessionMenuAction.entries.toSet(), all.toSet())
+            }
+        }
+    }
+
+    @Test fun childChatHasDeleteWithoutParentActionsAndUnloadedChatCannotDelete() {
+        for (desktop in listOf(false, true)) {
+            for (v2 in listOf(false, true)) {
+                fun actions(loaded: Boolean) = sessionMenuActions(
+                    SessionMenuSection.SESSION, false, desktop, v2, v2, SessionMenuCapabilities(),
+                    deleteVisible = loaded,
+                )
+                assertEquals(listOf(SessionMenuAction.DELETE), actions(true))
+                assertTrue(actions(false).isEmpty())
             }
         }
     }
@@ -287,7 +302,8 @@ class SessionMenuStateTest {
         val local = setOf(SessionMenuAction.COMPRESS_IMAGES, SessionMenuAction.TERMINAL,
             SessionMenuAction.FILES, SessionMenuAction.WEB, SessionMenuAction.FULL_WIDTH, SessionMenuAction.SETTINGS,
             SessionMenuAction.SERVERS, SessionMenuAction.ABOUT, SessionMenuAction.ADD_SERVER,
-            SessionMenuAction.GUI_PROTOTYPE, SessionMenuAction.CAPABILITIES, SessionMenuAction.COPY_ID)
+            SessionMenuAction.GUI_PROTOTYPE, SessionMenuAction.CAPABILITIES, SessionMenuAction.COPY_ID,
+            SessionMenuAction.BACKGROUND_WORK)
         SessionMenuAction.entries.forEach { action ->
             assertEquals("Offline: $action", action in local, sessionMenuActionEnabled(action, false))
             assertTrue("Connected: $action", sessionMenuActionEnabled(action, true))

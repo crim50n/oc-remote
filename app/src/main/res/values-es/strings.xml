@@ -1591,7 +1591,7 @@ Espacio de trabajo: %2$s</string>
     <string name="session_link_private_hint">Enlace de sesión privada. Para abrirlo se requiere acceso a este servidor; copiarlo no habilita el uso compartido público.</string>
     <string name="session_link_unavailable">Enlace de sesión no disponible. Carga esta sesión y confirma su protocolo de servidor con la configuración actual del servidor primero.</string>
     <string name="session_copy_failed">No se pudo copiar al portapapeles. Inténtalo de nuevo.</string>
-    <string name="settings_additional_api_features">Funciones adicionales de la API</string>
+    <string name="settings_additional_api_features">Funciones experimentales</string>
     <string name="settings_additional_api_features_desc">Mostrar funciones adicionales del servidor. Desactivar esto no interrumpe el trabajo ya iniciado.</string>
     <string name="session_move_active_work_to_background">Mover el trabajo activo a segundo plano</string>
     <string name="session_menu_data">Datos de la sesión</string>
@@ -1908,7 +1908,7 @@ Espacio de trabajo: %2$s</string>
     <string name="background_commands_refresh_failed">No se pudo actualizar los comandos en segundo plano</string>
     <string name="background_commands_output_unavailable">La salida no está disponible</string>
     <string name="background_commands_output_position">%1$d de %2$d bytes de salida</string>
-    <string name="background_commands_empty">No se informaron comandos en segundo plano</string>
+    <string name="background_commands_empty">No hay tareas en segundo plano activas</string>
     <string name="background_commands_refresh">Actualizar</string>
     <string name="background_commands_scope">Comandos para esta sesión y sus subagentes. Es posible que los comandos completados más antiguos no estén disponibles.</string>
     <string name="voice_reasoning_model_id">ID de modelo</string>
@@ -2141,4 +2141,23 @@ Espacio de trabajo: %2$s</string>
     <string name="settings_accent_purple">Morado</string>
     <string name="settings_accent_green">Verde</string>
     <string name="settings_color_palette">Paleta de colores</string>
+    <string name="voice_read_transcript">Leer transcripción</string>
+    <string name="voice_call_transcript">Transcripción de la llamada</string>
+    <string name="voice_transcript_latest">Ir a lo más reciente</string>
+    <string name="voice_transcript_unavailable">No hay transcripción disponible.</string>
+    <string name="chat_background_work_title">Trabajo en segundo plano</string>
+    <string name="chat_background_command_history">Historial de comandos</string>
+    <string name="chat_background_work_badge">Trabajo en segundo plano · %1$d</string>
+    <string name="chat_background_work_badge_description">Trabajo en segundo plano: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d comandos</item>
+        <item quantity="one">%1$d comando</item>
+        <item quantity="two">%1$d comandos</item>
+        <item quantity="few">%1$d comandos</item>
+        <item quantity="many">%1$d comandos</item>
+        <item quantity="other">%1$d comandos</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Sesión actual</string>
+    <string name="diagnostics_level_off">Desactivado</string>
 </resources>

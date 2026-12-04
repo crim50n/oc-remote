@@ -15,7 +15,7 @@ internal class BackgroundCommandsController(
     private val backend: BackgroundCommandsBackend,
     private val ownerLocationRevision: (String) -> Long = { 0L },
     private val isCurrent: (BackgroundCommandsBinding) -> Boolean = { true },
-) {
+) : BackgroundCommandPageActions {
     private val mutable = MutableStateFlow(BackgroundCommandsState())
     val state = mutable.asStateFlow()
     private var binding: BackgroundCommandsBinding? = null
@@ -99,9 +99,19 @@ internal class BackgroundCommandsController(
         try {
             val jobs = backend.list(value)
             if (!current(value, token)) return
+            val owners = jobs?.mapTo(mutableSetOf(value.parentSessionId)) { it.sessionId }
+            if (owners != null) {
+                val oldOwners = mutable.value.items.map { it.job.sessionId }.toSet() - owners
+                if (oldOwners.isNotEmpty()) owners += backend.retainedOwners(value, oldOwners)
+                if (!current(value, token)) return
+            }
             mutable.update { state ->
                 val items = if (jobs == null) state.items.map { item -> item.copy(observed = false) }
-                    else mergeBackgroundCommands(state.items, jobs)
+                    else {
+                        // Keep retired jobs only while their owner still has verified membership
+                        // in this snapshot (the displayed session itself is always in scope).
+                        mergeBackgroundCommands(state.items.filter { it.job.sessionId in requireNotNull(owners) }, jobs)
+                    }
                 val keys = items.mapTo(mutableSetOf()) { it.job.key }
                 state.copy(supported = jobs != null, refreshFailed = false, items = items,
                     cancellationStatuses = state.cancellationStatuses.filter { (key, status) ->
@@ -154,12 +164,33 @@ internal class BackgroundCommandsController(
     }
 
     fun open() { mutable.update { it.copy(open = true) }; refresh() }
+
+    fun openRunning(key: BackgroundCommandKey): Boolean = openCommand(key, requireRunning = true)
+
+    override fun openCommand(key: BackgroundCommandKey, requireRunning: Boolean): Boolean {
+        val value = binding ?: return false
+        val state = mutable.value
+        val items = if (requireRunning) state.runningItems else state.overviewItems
+        if (state.open || !current(value, generation) || !state.connected || state.supported != true ||
+            items.none { it.job.key == key }
+        ) return false
+        mutable.update { it.copy(open = true) }
+        select(key)
+        wake.trySend(Unit)
+        loadCancellationSupport()
+        return true
+    }
+
     fun close() {
         selectionVersion++
         detailVersion++
         detail?.cancel()
         mutable.update { it.copy(open = false, selected = null, output = null, detailLoading = false,
             cancelConfirmation = null) }
+    }
+
+    override fun close(key: BackgroundCommandKey) {
+        if (mutable.value.selected == key) close()
     }
     fun refresh() {
         wake.trySend(Unit)
@@ -195,7 +226,7 @@ internal class BackgroundCommandsController(
         }
     }
 
-    fun requestCancel(shown: BackgroundCommandItem) {
+    override fun requestCancel(shown: BackgroundCommandItem) {
         val value = binding ?: return
         val state = mutable.value
         val key = shown.job.key
@@ -208,11 +239,17 @@ internal class BackgroundCommandsController(
         )) }
     }
 
-    fun dismissCancel(target: BackgroundCommandCancellationTarget) {
+    override fun dismissCancel(target: BackgroundCommandCancellationTarget) {
         mutable.update { if (it.cancelConfirmation === target) it.copy(cancelConfirmation = null) else it }
     }
 
-    fun confirmCancel(target: BackgroundCommandCancellationTarget) {
+    override fun dismissConfirmation(key: BackgroundCommandKey): Boolean {
+        val target = mutable.value.cancelConfirmation?.takeIf { it.job.key == key } ?: return false
+        dismissCancel(target)
+        return true
+    }
+
+    override fun confirmCancel(target: BackgroundCommandCancellationTarget) {
         val value = binding ?: return
         val token = generation
         val selection = selectionVersion
@@ -272,7 +309,7 @@ internal class BackgroundCommandsController(
             wake.trySend(Unit)
         }
     }
-    fun nextPage() {
+    override fun nextPage() {
         val old = mutable.value
         val output = old.output ?: return
         if (output.cursor <= old.outputStart || output.cursor >= output.size) return
@@ -280,7 +317,7 @@ internal class BackgroundCommandsController(
             output = null) }
         loadOutput()
     }
-    fun previousPage() {
+    override fun previousPage() {
         val old = mutable.value
         val cursor = old.previousCursors.lastOrNull() ?: return
         mutable.update { it.copy(outputStart = cursor, previousCursors = it.previousCursors.dropLast(1), output = null) }
@@ -291,7 +328,7 @@ internal class BackgroundCommandsController(
         val value = binding ?: return
         val token = generation
         val selected = mutable.value.selected ?: return
-        val job = mutable.value.items.firstOrNull { it.job.key == selected }?.job ?: return
+        val job = mutable.value.overviewItems.firstOrNull { it.job.key == selected }?.job ?: return
         val cursor = mutable.value.outputStart
         val identity = DetailRequest(token, selected, cursor)
         // Periodic/SSE reconciliation may be faster than a healthy bounded output read.
@@ -301,7 +338,8 @@ internal class BackgroundCommandsController(
         detail?.cancel()
         detailRequest = identity
         fun valid() = detailVersion == request && current(value, token) && mutable.value.open &&
-            mutable.value.selected == selected && mutable.value.outputStart == cursor
+            mutable.value.selected == selected && mutable.value.outputStart == cursor &&
+            mutable.value.overviewItems.any { it.job.key == selected }
         if (!valid()) return
         detail = scope.launch {
             mutable.update { it.copy(detailLoading = true, outputUnavailable = false) }

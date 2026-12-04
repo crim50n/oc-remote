@@ -34,7 +34,7 @@ class DiagnosticsViewModel @Inject constructor(
     val logLevel: StateFlow<String> = repository.logLevel.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
-        "INFO",
+        DiagnosticLogRepository.LOG_OFF,
     )
     private val _exportEntryLimit = MutableStateFlow(DiagnosticLogRepository.DEFAULT_EXPORT_ENTRY_LIMIT)
     val exportEntryLimit = _exportEntryLimit.asStateFlow()

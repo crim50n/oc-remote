@@ -1591,7 +1591,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="session_link_private_hint">Özel oturum bağlantısı. Açmak için bu sunucuya erişim gerekir; kopyalamak herkese açık paylaşımı etkinleştirmez.</string>
     <string name="session_link_unavailable">Oturum bağlantısı kullanılamıyor. Önce bu oturumu yükleyin ve sunucu protokolünü mevcut sunucu yapılandırmasıyla doğrulayın.</string>
     <string name="session_copy_failed">Panoya kopyalanamadı. Lütfen tekrar deneyin.</string>
-    <string name="settings_additional_api_features">Ek API özellikleri</string>
+    <string name="settings_additional_api_features">Deneysel özellikler</string>
     <string name="settings_additional_api_features_desc">Ek sunucu özelliklerini göster. Bunu kapatmak, devam eden işleri etkilemez.</string>
     <string name="session_move_active_work_to_background">Aktif işi arka plana al</string>
     <string name="session_menu_data">Oturum verileri</string>
@@ -1908,7 +1908,7 @@ Token: ~%4$d -&gt; ~%5$d</string>
     <string name="background_commands_refresh_failed">Arka plan komutları yenilenemedi</string>
     <string name="background_commands_output_unavailable">Çıktı kullanılamıyor</string>
     <string name="background_commands_output_position">Çıktı baytlarının %1$d / %2$d</string>
-    <string name="background_commands_empty">Arka planda raporlanan komut yok</string>
+    <string name="background_commands_empty">Aktif arka plan görevi yok</string>
     <string name="background_commands_refresh">Yenile</string>
     <string name="background_commands_scope">Bu oturum ve alt ajanları için komutlar. Eski tamamlanan komutlar mevcut olmayabilir.</string>
     <string name="voice_reasoning_model_id">Model Kimliği</string>
@@ -2143,4 +2143,23 @@ Listeyi yenilemek bir aramayı test etmez. Test aramaları sağlayıcı tarafın
     <string name="settings_accent_purple">Mor</string>
     <string name="settings_accent_green">Yeşil</string>
     <string name="settings_color_palette">Renk paleti</string>
+    <string name="voice_read_transcript">Transkripti oku</string>
+    <string name="voice_call_transcript">Arama transkripti</string>
+    <string name="voice_transcript_latest">En yeniye git</string>
+    <string name="voice_transcript_unavailable">Herhangi bir transkript yok.</string>
+    <string name="chat_background_work_title">Arka planda çalışma</string>
+    <string name="chat_background_command_history">Komut geçmişi</string>
+    <string name="chat_background_work_badge">Arka planda çalışma · %1$d</string>
+    <string name="chat_background_work_badge_description">Arka planda çalışma: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d komut</item>
+        <item quantity="one">%1$d komut</item>
+        <item quantity="two">%1$d komut</item>
+        <item quantity="few">%1$d komut</item>
+        <item quantity="many">%1$d komut</item>
+        <item quantity="other">%1$d komut</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Mevcut oturum</string>
+    <string name="diagnostics_level_off">Kapalı</string>
 </resources>

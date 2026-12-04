@@ -2,12 +2,22 @@ package dev.minios.ocremote
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.platform.app.InstrumentationRegistry
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.test.filters.SdkSuppress
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.ServerProtocol
 import dev.minios.ocremote.domain.model.FeatureAvailability
@@ -19,6 +29,7 @@ import dev.minios.ocremote.ui.screens.chat.SessionMenuTarget
 import dev.minios.ocremote.ui.screens.chat.SessionCopyState
 import dev.minios.ocremote.ui.screens.chat.copySessionValue
 import dev.minios.ocremote.ui.navigation.sessionWebLink
+import dev.minios.ocremote.ui.screens.sessions.SessionDeleteDialog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +45,49 @@ class ChatSessionMenuTest {
         1, 1, "session", "/repo", null, 0, 0, protocol, true,
     )
     private val copyState = SessionCopyState("session", sessionWebLink("https://menu-fixture.example", ServerProtocol.V2, "session"))
+
+    @Test fun deleteLabelUsesTheCurrentThemeErrorColor() {
+        val error = Color(0xFF9A1A5A)
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme(error = error)) {
+                Box {
+                    ChatSessionMenu(true, {}, {}, sessionActions = true, connected = true, desktop = false, fullWidth = false)
+                }
+            }
+        }
+        text(R.string.session_delete).performScrollTo()
+        compose.onNodeWithText(context.getString(R.string.session_delete), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getResults ->
+                val results = mutableListOf<TextLayoutResult>()
+                assertTrue(getResults(results))
+                assertEquals(error, results.single().layoutInput.style.color)
+            }
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun androidBackDismissesTheSharedDeleteConfirmationWithoutConfirming() {
+        val visible = mutableStateOf(true)
+        compose.setContent {
+            MaterialTheme {
+                if (visible.value) SessionDeleteDialog(
+                    title = "Displayed child",
+                    onDismiss = { visible.value = false },
+                    onConfirm = { error("Back must never confirm deletion") },
+                )
+            }
+        }
+        text(R.string.session_delete).assertIsDisplayed()
+        compose.runOnIdle {
+            fun dialogWindow(node: View): DialogWindowProvider? = when (node) {
+                is DialogWindowProvider -> node
+                is ViewGroup -> (0 until node.childCount).firstNotNullOfOrNull { dialogWindow(node.getChildAt(it)) }
+                else -> null
+            }
+            val window = checkNotNull(WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull(::dialogWindow)).window
+            (window.callback as OnBackPressedDispatcherOwner).onBackPressedDispatcher.onBackPressed()
+        }
+        text(R.string.session_delete).assertDoesNotExist()
+    }
 
     @Test fun defaultOffRemovesExtraSectionsButKeepsStandardV2AndClipboardActions() {
         var selected: SessionMenuAction? = null
@@ -201,7 +255,7 @@ class ChatSessionMenuTest {
             R.string.schedules_title to SessionMenuAction.SCHEDULES,
             R.string.artifacts_title to SessionMenuAction.ARTIFACTS,
             R.string.session_details_title to SessionMenuAction.SESSION_DETAILS,
-            R.string.session_jobs_title to SessionMenuAction.SHELL_JOBS,
+            R.string.chat_background_work_title to SessionMenuAction.BACKGROUND_WORK,
             R.string.session_move_active_work_to_background to SessionMenuAction.BACKGROUND,
             R.string.session_menu_capabilities to SessionMenuAction.CAPABILITIES,
             R.string.menu_new_session to SessionMenuAction.NEW,
@@ -210,6 +264,7 @@ class ChatSessionMenuTest {
             R.string.menu_reload_session to SessionMenuAction.RELOAD,
             R.string.menu_compact_session to SessionMenuAction.COMPACT,
             R.string.menu_review_changes to SessionMenuAction.REVIEW,
+            R.string.session_delete to SessionMenuAction.DELETE,
             R.string.menu_export_session to SessionMenuAction.EXPORT,
             R.string.menu_open_in_web to SessionMenuAction.WEB,
             R.string.gui_prototype_title to SessionMenuAction.GUI_PROTOTYPE,
@@ -276,12 +331,12 @@ class ChatSessionMenuTest {
         listOf(R.string.menu_new_session, R.string.menu_rename_session, R.string.menu_fork_session,
             R.string.menu_reload_session, R.string.menu_compact_session, R.string.menu_review_changes,
             R.string.menu_export_session, R.string.side_question_title,
-            R.string.session_details_title, R.string.session_jobs_title, R.string.session_move_active_work_to_background,
-            R.string.extensions_title).forEach { text(it).assertIsNotEnabled() }
+            R.string.session_details_title, R.string.session_move_active_work_to_background,
+            R.string.extensions_title, R.string.session_delete).forEach { text(it).assertIsNotEnabled() }
         // Native attachments live in the composer, not in this menu.
         text(R.string.chat_attach).assertDoesNotExist()
         listOf(R.string.menu_compress_images, R.string.menu_workspace_files,
-            R.string.tool_terminal, R.string.menu_open_in_web, R.string.session_menu_capabilities,
+            R.string.tool_terminal, R.string.menu_open_in_web, R.string.session_menu_capabilities, R.string.chat_background_work_title,
             R.string.chat_use_window_width, R.string.settings_title).forEach { text(it).assertIsEnabled() }
         compose.runOnIdle { connected.value = true }
         text(R.string.menu_rename_session).assertIsEnabled()

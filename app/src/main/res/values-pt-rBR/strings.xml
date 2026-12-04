@@ -1591,7 +1591,7 @@ Workspace: %2$s</string>
     <string name="session_link_private_hint">Link de sessão privada. Para abrir, é necessário ter acesso a este servidor; copiar não permite compartilhamento público.</string>
     <string name="session_link_unavailable">Link da sessão indisponível. Carregue esta sessão e confirme o protocolo do servidor com a configuração atual antes.</string>
     <string name="session_copy_failed">Não foi possível copiar para a área de transferência. Tente novamente.</string>
-    <string name="settings_additional_api_features">Recursos adicionais da API</string>
+    <string name="settings_additional_api_features">Recursos experimentais</string>
     <string name="settings_additional_api_features_desc">Mostrar recursos adicionais do servidor. Desativar isso não interrompe o trabalho já em andamento.</string>
     <string name="session_move_active_work_to_background">Mover trabalho ativo para segundo plano</string>
     <string name="session_menu_data">Dados da sessão</string>
@@ -1908,7 +1908,7 @@ Workspace: %2$s</string>
     <string name="background_commands_refresh_failed">Não foi possível atualizar os comandos em segundo plano</string>
     <string name="background_commands_output_unavailable">Saída indisponível</string>
     <string name="background_commands_output_position">%1$d de %2$d bytes de saída</string>
-    <string name="background_commands_empty">Nenhum comando em segundo plano relatado</string>
+    <string name="background_commands_empty">Nenhuma tarefa em segundo plano ativa</string>
     <string name="background_commands_refresh">Atualizar</string>
     <string name="background_commands_scope">Comandos desta sessão e de seus subagentes. Comandos antigos já concluídos podem não estar disponíveis.</string>
     <string name="voice_reasoning_model_id">ID do modelo</string>
@@ -2141,4 +2141,23 @@ Workspace: %2$s</string>
     <string name="settings_accent_purple">Roxo</string>
     <string name="settings_accent_green">Verde</string>
     <string name="settings_color_palette">Paleta de cores</string>
+    <string name="voice_read_transcript">Ler transcrição</string>
+    <string name="voice_call_transcript">Transcrição da chamada</string>
+    <string name="voice_transcript_latest">Ir para o mais recente</string>
+    <string name="voice_transcript_unavailable">Nenhuma transcrição disponível.</string>
+    <string name="chat_background_work_title">Trabalho em segundo plano</string>
+    <string name="chat_background_command_history">Histórico de comandos</string>
+    <string name="chat_background_work_badge">Trabalho em segundo plano · %1$d</string>
+    <string name="chat_background_work_badge_description">Trabalho em segundo plano: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d comandos</item>
+        <item quantity="one">%1$d comando</item>
+        <item quantity="two">%1$d comandos</item>
+        <item quantity="few">%1$d comandos</item>
+        <item quantity="many">%1$d comandos</item>
+        <item quantity="other">%1$d comandos</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Sessão atual</string>
+    <string name="diagnostics_level_off">Desativado</string>
 </resources>

@@ -3,12 +3,14 @@ package dev.minios.ocremote.ui.screens.chat
 import android.content.res.Configuration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
+import dev.minios.ocremote.domain.model.SubagentJob
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
@@ -22,20 +24,24 @@ class BackgroundSubagentIndicatorTest {
         val count = mutableStateOf(1)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         compose.setContent {
-            MaterialTheme { SessionActivityRow(emptyList(), count.value) }
+            MaterialTheme {
+                if (count.value == 0) SessionActivityRow(emptyList())
+                BackgroundWorkActivityRow(List(count.value) { index ->
+                    SubagentJob("job-$index", "parent", "child-$index", "build", "Task", null, "running", 1, null)
+                }, BackgroundCommandsState(), remember { BackgroundWorkPanelState() })
+            }
         }
         for (number in listOf(1, 2, 5, 21)) {
             compose.runOnIdle { count.value = number }
-            compose.onNodeWithContentDescription(context.resources.getQuantityString(
-                R.plurals.chat_background_subagent_count, number, number
-            )).assertIsDisplayed()
-            compose.onNodeWithText(context.getString(R.string.chat_background_agents_compact, number)).assertIsDisplayed()
+            val label = context.resources.getQuantityString(R.plurals.chat_background_subagent_count, number, number)
+            compose.onNodeWithContentDescription(context.getString(R.string.chat_background_work_badge_description, label))
+                .assertIsDisplayed()
+            compose.onNodeWithText(label).assertIsDisplayed()
         }
         compose.runOnIdle { count.value = 0 }
         compose.onNodeWithText(context.getString(R.string.chat_tool_thinking)).assertIsDisplayed()
-        compose.onNodeWithContentDescription(context.resources.getQuantityString(
-            R.plurals.chat_background_subagent_count, 21, 21
-        )).assertDoesNotExist()
+        compose.onNodeWithText(context.resources.getQuantityString(R.plurals.chat_background_subagent_count, 21, 21))
+            .assertDoesNotExist()
     }
 
     @Test fun russianQuantityFormsCoverFewManyAndOne() {

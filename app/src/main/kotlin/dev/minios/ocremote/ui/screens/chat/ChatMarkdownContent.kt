@@ -156,6 +156,8 @@ internal fun MarkdownContent(
     isUser: Boolean,
     allowServerFileLinks: Boolean = true,
     allowImageSaving: Boolean = true,
+    currentSessionId: String? = null,
+    onOpenSessionMention: ((String) -> Unit)? = null,
 ) {
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     val requestSaveImage = LocalImageSaveRequest.current
@@ -176,6 +178,15 @@ internal fun MarkdownContent(
         }
     }
     val isAmoled = isAmoledTheme()
+    val linkColor = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+    val openSessionMention by rememberUpdatedState(onOpenSessionMention)
+    val sessionMentionsEnabled = onOpenSessionMention != null && "ses_" in markdown
+    val sessionMentionTouch = remember { SessionMentionTouch() }
+    val annotator = remember(linkColor, currentSessionId, sessionMentionsEnabled) {
+        if (sessionMentionsEnabled) chatMarkdownSessionMentions(linkColor, currentSessionId) {
+            if (!sessionMentionTouch.releasingLongPress) openSessionMention?.invoke(it)
+        } else ChatMarkdownAnnotator
+    }
 
     // Inline code: keep text styling, but no opaque background so selection remains visible.
     val inlineCodeFg = when {
@@ -335,12 +346,12 @@ internal fun MarkdownContent(
                 colors = colors,
                 typography = typography,
                 flavour = ChatMarkdownFlavour,
-                annotator = dev.minios.ocremote.ui.components.rememberInteractiveMarkdownLinks(ChatMarkdownAnnotator,
-                    if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
-                    allowServerFileLinks = allowServerFileLinks),
+                annotator = dev.minios.ocremote.ui.components.rememberInteractiveMarkdownLinks(
+                    annotator, linkColor, allowServerFileLinks,
+                ),
                 components = components,
                 imageTransformer = clickableImageTransformer,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().let { if (sessionMentionsEnabled) sessionMentionTouch.observe(it) else it },
             )
         }
     }

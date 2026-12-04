@@ -107,7 +107,7 @@ object V2Protocol {
                     skill.string("text") ?: skill.required("name"), synthetic = true, metadata = skill)
             }
             val model = value.obj("model")
-            Message.User(id, sessionId, time = TimeInfo(created, completed), agent = value.string("agent"),
+            Message.User(id, sessionId, role = type, time = TimeInfo(created, completed), agent = value.string("agent"),
                 model = model?.let { Message.User.Model(it.required("providerID"), it.required("id")) },
                 variant = model?.string("variant"))
         } else {

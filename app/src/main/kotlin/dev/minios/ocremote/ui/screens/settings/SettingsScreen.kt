@@ -198,16 +198,6 @@ fun SettingsScreen(
                 modifier = Modifier.clickable(onClick = onNavigateToVoice),
             )
 
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_additional_api_features)) },
-                supportingContent = { Text(stringResource(R.string.settings_additional_api_features_desc)) },
-                leadingContent = { Icon(Lucide.SlidersHorizontal, contentDescription = null) },
-                trailingContent = {
-                    Switch(additionalApiFeatures, viewModel::setAdditionalApiFeatures, colors = switchColors)
-                },
-                modifier = Modifier.clickable { viewModel.setAdditionalApiFeatures(!additionalApiFeatures) },
-            )
-
             // Language
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_language)) },
@@ -783,12 +773,21 @@ fun SettingsScreen(
             }
 
             ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_additional_api_features)) },
+                supportingContent = { Text(stringResource(R.string.settings_additional_api_features_desc)) },
+                leadingContent = { Icon(Lucide.SlidersHorizontal, contentDescription = null) },
+                trailingContent = {
+                    Switch(additionalApiFeatures, viewModel::setAdditionalApiFeatures, colors = switchColors)
+                },
+                modifier = Modifier.clickable { viewModel.setAdditionalApiFeatures(!additionalApiFeatures) },
+            )
+
+            ListItem(
                 headlineContent = { Text(stringResource(R.string.diagnostics_title)) },
                 supportingContent = { Text(stringResource(R.string.diagnostics_settings_desc)) },
                 leadingContent = { Icon(Lucide.Bug, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onNavigateToDiagnostics),
             )
-
         }
 
         if (showThemeDialog) {

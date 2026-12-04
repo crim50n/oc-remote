@@ -117,8 +117,18 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
     private var attrUnderline: Boolean = false
     private var attrItalic: Boolean = false
 
+    // At the margin a narrow emoji/keycap base can retroactively wrap if its next code point
+    // makes it wide. Save the cells the provisional base covered until it commits or moves.
+    private data class MarginOverwrite(val last: Cell, val lead: Cell?)
+
+    private var marginOverwrite: MarginOverwrite? = null
+
     // Auto-wrap pending flag (like Termux's mAboutToAutoWrap)
     private var aboutToAutoWrap = false
+        set(value) {
+            field = value
+            if (!value) marginOverwrite = null
+        }
 
     // G0/G1 charset state (VT100 line-drawing support)
     private var useLineDrawingG0 = false   // true = G0 is DEC Special Graphics
@@ -814,10 +824,16 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                         val keycap = codePoint == TERMINAL_KEYCAP && isTerminalKeycapBase(base)
                         if ((emojiPresentation || modifier || keycap || joinedEmoji) && cell.width == 1 && cols >= 2) {
                             if (aboutToAutoWrap) {
-                                // The base was emitted before its width was known. Vacate the
-                                // rightmost cell before wrapping (which may save it to scrollback).
                                 val promoted = cell.copy()
-                                blankCell(cell)
+                                val covered = marginOverwrite
+                                if (covered == null) {
+                                    blankCell(cell)
+                                } else {
+                                    // Match emitting a width-2 glyph here in the first place:
+                                    // restore the previous row before wrapping it into history.
+                                    cell.copyFrom(covered.last)
+                                    covered.lead?.let { row[lead - 1].copyFrom(it) }
+                                }
                                 emitGlyph(promoted.ch, promoted.glyph, width = 2, style = promoted)
                             } else if (cursorCol == lead + 1) {
                                 if (row[cursorCol].width != 1) eraseGlyphAt(row, cursorCol)
@@ -847,6 +863,16 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         }
 
         val row = screen[cursorRow]
+        if (width == 1 && cols >= 2 && cursorCol == cols - 1) {
+            val base = glyph?.codePointAt(0) ?: ch.code
+            if (isTerminalEmoji(base) || isTerminalKeycapBase(base)) {
+                val last = row[cursorCol]
+                marginOverwrite = MarginOverwrite(
+                    last = last.copy(),
+                    lead = if (last.width == 0) row[cursorCol - 1].copy() else null,
+                )
+            }
+        }
         if (row[cursorCol].width != 1) eraseGlyphAt(row, cursorCol)
         if (width == 2 && row[cursorCol + 1].width != 1) eraseGlyphAt(row, cursorCol + 1)
         val cell = row[cursorCol]
@@ -908,6 +934,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
 
     /** Scroll the scroll region up by one line (content moves up, new blank line at bottom). */
     private fun scrollUp() {
+        marginOverwrite = null
         // Save top line to scrollback (only if main screen and full-width scroll region)
         if (!onAltScreen && topMargin == 0) {
             val saved = Array(cols) { Cell() }
@@ -930,6 +957,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
 
     /** Scroll the scroll region down by one line (content moves down, new blank line at top). */
     private fun scrollDown() {
+        marginOverwrite = null
         for (r in bottomMargin - 1 downTo topMargin + 1) {
             for (c in 0 until cols) {
                 screen[r][c].copyFrom(screen[r - 1][c])
@@ -1135,6 +1163,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                         if (onAltScreen) {
                             onAltScreen = false
                             screen = mainScreen
+                            marginOverwrite = null
                             restoreCursor()
                             topMargin = 0
                             bottomMargin = rows
@@ -1183,6 +1212,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
 
     private fun restoreCursor() {
         val state = if (onAltScreen) savedAlt else savedMain
+        if (state.row != cursorRow || state.col != cursorCol) marginOverwrite = null
         cursorRow = state.row.coerceIn(0, rows - 1)
         cursorCol = state.col.coerceIn(0, cols - 1)
         attrFg = state.fg

@@ -1591,7 +1591,7 @@ Przestrzeń robocza: %2$s</string>
     <string name="session_link_private_hint">Prywatny link do sesji. Otworzenie go wymaga dostępu do tego serwera; kopiowanie nie umożliwia publicznego udostępniania.</string>
     <string name="session_link_unavailable">Link do sesji niedostępny. Najpierw załaduj tę sesję i potwierdź jej protokół serwera z bieżącą konfiguracją serwera.</string>
     <string name="session_copy_failed">Nie udało się skopiować do schowka. Spróbuj ponownie.</string>
-    <string name="settings_additional_api_features">Dodatkowe funkcje API</string>
+    <string name="settings_additional_api_features">Funkcje eksperymentalne</string>
     <string name="settings_additional_api_features_desc">Pokaż dodatkowe funkcje serwera. Wyłączenie tej opcji nie przerywa już trwającej pracy.</string>
     <string name="session_move_active_work_to_background">Przenieś aktywną pracę do tła</string>
     <string name="session_menu_data">Dane sesji</string>
@@ -1908,7 +1908,7 @@ Przestrzeń robocza: %2$s</string>
     <string name="background_commands_refresh_failed">Nie można odświeżyć poleceń w tle</string>
     <string name="background_commands_output_unavailable">Wyjście jest niedostępne</string>
     <string name="background_commands_output_position">%1$d z %2$d bajtów wyjścia</string>
-    <string name="background_commands_empty">Brak zgłoszonych poleceń w tle</string>
+    <string name="background_commands_empty">Brak aktywnych zadań w tle</string>
     <string name="background_commands_refresh">Odśwież</string>
     <string name="background_commands_scope">Polecenia dla tej sesji i jej subagentów. Starsze zakończone polecenia mogą być niedostępne.</string>
     <string name="voice_reasoning_model_id">ID modelu</string>
@@ -2143,4 +2143,23 @@ Odświeżenie listy nie testuje połączenia. Połączenia testowe mogą wiąza�
     <string name="settings_accent_purple">Fioletowy</string>
     <string name="settings_accent_green">Zielony</string>
     <string name="settings_color_palette">Paleta kolorów</string>
+    <string name="voice_read_transcript">Przeczytaj transkrypcję</string>
+    <string name="voice_call_transcript">Transkrypcja rozmowy</string>
+    <string name="voice_transcript_latest">Przejdź do najnowszych</string>
+    <string name="voice_transcript_unavailable">Brak dostępnej transkrypcji.</string>
+    <string name="chat_background_work_title">Praca w tle</string>
+    <string name="chat_background_command_history">Historia poleceń</string>
+    <string name="chat_background_work_badge">Praca w tle · %1$d</string>
+    <string name="chat_background_work_badge_description">Praca w tle: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d polecenia</item>
+        <item quantity="one">%1$d polecenie</item>
+        <item quantity="two">%1$d polecenia</item>
+        <item quantity="few">%1$d polecenia</item>
+        <item quantity="many">%1$d polecenia</item>
+        <item quantity="other">%1$d polecenia</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Bieżąca sesja</string>
+    <string name="diagnostics_level_off">Wyłączone</string>
 </resources>

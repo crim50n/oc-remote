@@ -1,19 +1,23 @@
 package dev.minios.ocremote.ui.screens.server
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -26,7 +30,6 @@ import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.VoiceAudioLevels
 import dev.minios.ocremote.data.voice.VoiceCredentialSource
 import dev.minios.ocremote.data.voice.VoiceTextProblem
-import dev.minios.ocremote.data.voice.visibleVoiceTranscript
 import dev.minios.ocremote.ui.components.AppDialog
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
@@ -59,84 +62,113 @@ internal fun VoiceCallSurface(
     modifier: Modifier = Modifier,
     onStartWithText: () -> Unit = {},
     onCompactOrbPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    transcriptPresentation: MutableState<Boolean>? = null,
 ) {
     key(setup.launch, state.callGeneration) {
         val placement = orbPlacement ?: rememberSaveable(saver = VoiceOrbPlacement.Saver) { VoiceOrbPlacement() }
+        val reader = transcriptPresentation ?: rememberSaveable { mutableStateOf(false) }
+        val readerListState = rememberLazyListState()
+        val presentationState = rememberSaveableStateHolder()
         var expanded by placement.reveal
         val active = state.phase == VoicePhase.ACTIVE
         val inCall = state.phase in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)
         val canComposeBeforeCall = state.isPreCall && (canStart || pendingStart ||
             setup.preferencesLoaded && setup.preferredModel != null && state.credentialReady)
         var preCallExpanded by rememberSaveable(state.isPreCall) { mutableStateOf(false) }
-        val messages = remember(state.transcript) { visibleVoiceTranscript(state.transcript) }
-        val canExpand = active || messages.isNotEmpty() || showBackendAnswers && state.backendAnswers.any { it.text.isNotBlank() }
+        val transcriptRows = remember(state.transcript, state.backendAnswers, showBackendAnswers) {
+            voiceTranscriptRows(state.transcript, state.backendAnswers, showBackendAnswers)
+        }
+        val canExpand = active || transcriptRows.isNotEmpty()
         val textMode = if (canComposeBeforeCall) preCallExpanded else canExpand && expanded > 0f
         val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
         var observedTextSentCount by remember { mutableLongStateOf(state.textSentCount) }
         LaunchedEffect(state.textSentCount) {
             if (active && state.textSentCount > observedTextSentCount) expanded = 1f
             observedTextSentCount = state.textSentCount
         }
         LaunchedEffect(active) { if (!active) focus.clearFocus() }
-        val sound = audioLevels?.collectAsState()?.value ?: VoiceAudioLevels()
-        val mode = voiceOrbMode(state.phase, state.muted, sound, state.assistantWorking || state.textSending,
-            confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),
-            standby = state.liveStandby)
-        val status = stringResource(when {
-            pendingStart -> R.string.voice_start_pending
-            attempted && state.phase == VoicePhase.IDLE -> R.string.voice_call_ended
-            else -> mode.statusLabel(state.phase)
-        })
         val title = setup.sessionTitle?.takeIf { it.isNotBlank() } ?: setup.launch?.sessionId
             ?: stringResource(R.string.voice_scope_global_title)
-        val chatEnabled = setup.launch != null && setup.sessionNavigationAvailable
-        BoxWithConstraints(modifier.fillMaxWidth()) {
-            val shortViewport = maxHeight < 250.dp
-            // Below this, a separate footer would leave less than a touch target in the chrome.
-            val minHeightForFooter = if (textMode) 188.dp else 124.dp
-            val composerLines = if (maxHeight < 380.dp) 1 else 3
-            val editorState = if (state.textProblem == null) state else state.copy(textProblem = null)
-            VoiceCompactCallPanel(
-                state = state, title = title, status = status, elapsedSeconds = elapsedSeconds,
-                audioLevels = sound, onMute = onMute, onEnd = onEnd,
-                onOpen = {
-                    focus.clearFocus()
-                    if (canComposeBeforeCall) preCallExpanded = !textMode
-                    else expanded = if (textMode) 0f else 1f
-                },
-                onCollapse = onCollapse, onClose = onClose,
-                confirmationPending = confirmationPending,
-                openEnabled = canComposeBeforeCall || canExpand, textExpanded = textMode,
-                canStart = canStart, pendingStart = pendingStart, attempted = attempted,
-                onStart = { focus.clearFocus(); onStart() }, onSpeaker = onSpeaker,
-                onOpenSession = onOpenCoding.takeIf { chatEnabled },
-                headerActions = {
-                    VoiceCallSettings(state, showBackendAnswers, onShowBackendAnswers, onSetup)
-                },
-                shortViewport = shortViewport,
-                onCompactOrbPlaced = onCompactOrbPlaced,
-                scrollWindowActions = maxHeight < minHeightForFooter,
-                composer = {
-                    if (textMode && canComposeBeforeCall) {
-                        VoiceTextComposer(editorState, onTextChanged,
-                            onSend = { focus.clearFocus(); onStartWithText() },
-                            maxLines = composerLines, preCall = true, canStart = canStart, pendingStart = pendingStart,
-                            showHints = !shortViewport)
-                    } else if (textMode) {
-                        VoiceTextComposer(editorState, onTextChanged, onSendText,
-                            maxLines = composerLines, showHints = !shortViewport)
+        BackHandler(enabled = reader.value) { reader.value = false }
+        if (reader.value) {
+            presentationState.SaveableStateProvider("reader") {
+                VoiceTranscriptReader(transcriptRows, title, readerListState, fontSize, compactMessages,
+                    onBack = { reader.value = false }, modifier = modifier)
+            }
+        } else presentationState.SaveableStateProvider("controls") {
+            val sound = audioLevels?.collectAsState()?.value ?: VoiceAudioLevels()
+            val mode = voiceOrbMode(state.phase, state.muted, sound, state.assistantWorking || state.textSending,
+                confirmationPending || state.pendingPermissions.isNotEmpty() || state.pendingQuestions.isNotEmpty(),
+                standby = state.liveStandby)
+            val status = stringResource(when {
+                pendingStart -> R.string.voice_start_pending
+                attempted && state.phase == VoicePhase.IDLE -> R.string.voice_call_ended
+                else -> mode.statusLabel(state.phase)
+            })
+            val chatEnabled = setup.launch != null && setup.sessionNavigationAvailable
+            BoxWithConstraints(modifier.fillMaxWidth()) {
+                val shortViewport = maxHeight < 250.dp
+                // Below this, a separate footer would leave less than a touch target in the chrome.
+                val minHeightForFooter = if (textMode) 188.dp else 124.dp
+                val composerLines = if (maxHeight < 380.dp) 1 else 3
+                val editorState = if (state.textProblem == null) state else state.copy(textProblem = null)
+                VoiceCompactCallPanel(
+                    state = state, title = title, status = status, elapsedSeconds = elapsedSeconds,
+                    audioLevels = sound, onMute = onMute, onEnd = onEnd,
+                    onOpen = {
+                        focus.clearFocus()
+                        if (canComposeBeforeCall) preCallExpanded = !textMode
+                        else expanded = if (textMode) 0f else 1f
+                    },
+                    onCollapse = onCollapse, onClose = onClose,
+                    confirmationPending = confirmationPending,
+                    openEnabled = canComposeBeforeCall || canExpand, textExpanded = textMode,
+                    canStart = canStart, pendingStart = pendingStart, attempted = attempted,
+                    onStart = { focus.clearFocus(); onStart() }, onSpeaker = onSpeaker,
+                    onOpenSession = onOpenCoding.takeIf { chatEnabled },
+                    headerActions = {
+                        VoiceCallSettings(state, showBackendAnswers, onShowBackendAnswers, onSetup)
+                    },
+                    shortViewport = shortViewport,
+                    onCompactOrbPlaced = onCompactOrbPlaced,
+                    scrollWindowActions = maxHeight < minHeightForFooter,
+                    composer = {
+                        if (textMode && canComposeBeforeCall) {
+                            VoiceTextComposer(editorState, onTextChanged,
+                                onSend = { focus.clearFocus(); onStartWithText() },
+                                maxLines = composerLines, preCall = true, canStart = canStart, pendingStart = pendingStart,
+                                showHints = !shortViewport)
+                        } else if (textMode) {
+                            VoiceTextComposer(editorState, onTextChanged, onSendText,
+                                maxLines = composerLines, showHints = !shortViewport)
+                        }
+                    },
+                ) {
+                    VoiceCallNotices(state, setup, canStart, inCall, pendingStart, onSetup, onOpenSession)
+                    if (shortViewport && textMode && (canComposeBeforeCall || active)) {
+                        VoiceTextComposerHints(editorState, preCall = canComposeBeforeCall)
                     }
-                },
-            ) {
-                VoiceCallNotices(state, setup, canStart, inCall, pendingStart, onSetup, onOpenSession)
-                if (shortViewport && textMode && (canComposeBeforeCall || active)) {
-                    VoiceTextComposerHints(editorState, preCall = canComposeBeforeCall)
-                }
-                if (textMode && (!canComposeBeforeCall || canExpand)) {
-                    HorizontalDivider(Modifier.padding(top = 6.dp))
-                    val transcriptSize = if (shortViewport) Modifier.heightIn(max = 100.dp) else Modifier.weight(1f)
-                    VoiceCallMessages(state, fontSize, compactMessages,
-                        Modifier.fillMaxWidth().then(transcriptSize), showBackendAnswers)
+                    if (transcriptRows.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                keyboard?.hide()
+                                focus.clearFocus()
+                                reader.value = true
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("voiceReadTranscript"),
+                        ) {
+                            Icon(Lucide.FileText, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.voice_read_transcript))
+                        }
+                    }
+                    if (textMode && (!canComposeBeforeCall || canExpand)) {
+                        HorizontalDivider(Modifier.padding(top = 6.dp))
+                        val transcriptSize = if (shortViewport) Modifier.heightIn(max = 100.dp) else Modifier.weight(1f)
+                        VoiceCallMessages(transcriptRows, state.textSentCount, fontSize, compactMessages,
+                            Modifier.fillMaxWidth().then(transcriptSize))
+                    }
                 }
             }
         }
@@ -311,28 +343,27 @@ private fun VoiceCallSettings(
 
 @Composable
 private fun VoiceCallMessages(
-    state: VoiceUiState, fontSize: String, compactMessages: Boolean,
-    modifier: Modifier = Modifier, showBackendAnswers: Boolean = false,
+    rows: List<VoiceTranscriptRow>, textSentCount: Long, fontSize: String, compactMessages: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    val messages = remember(state.transcript) { visibleVoiceTranscript(state.transcript) }
     val scroll = rememberScrollState()
-    var following by remember { mutableStateOf(true) }
-    var observedTextSentCount by remember { mutableLongStateOf(state.textSentCount) }
+    var following by rememberSaveable { mutableStateOf(true) }
+    var observedTextSentCount by remember { mutableLongStateOf(textSentCount) }
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.isScrollInProgress to scroll.canScrollForward }.collect { (scrolling, forward) ->
             if (scrolling) following = !forward
         }
     }
-    LaunchedEffect(messages.lastOrNull()?.text, state.textSentCount, scroll.maxValue) {
-        if (state.textSentCount > observedTextSentCount) following = true
-        observedTextSentCount = state.textSentCount
+    LaunchedEffect(rows, textSentCount, scroll.maxValue) {
+        if (textSentCount > observedTextSentCount) following = true
+        observedTextSentCount = textSentCount
+        // A restored preview may not have measured its content in the new viewport yet.
+        if (scroll.maxValue == Int.MAX_VALUE) return@LaunchedEffect
         if (!scroll.isScrollInProgress && following) scroll.scrollTo(scroll.maxValue)
     }
     Column(modifier.testTag("voiceTranscriptViewport").verticalScroll(scroll).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        VoiceTranscriptMessages(messages, fontSize = fontSize, compact = compactMessages,
-            backendAnswers = state.backendAnswers, showBackendAnswers = showBackendAnswers,
-            onAnswerInteraction = { following = false })
+        VoiceTranscriptRows(rows, fontSize, compactMessages, onAnswerInteraction = { following = false })
     }
 }
 

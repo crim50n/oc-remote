@@ -2,12 +2,16 @@ package dev.minios.ocremote.ui.navigation
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -69,6 +73,20 @@ internal fun NavHostController.leaveChildSessions() {
     while (!currentBackStackEntry?.arguments?.getString(ServerRouteArgument.OWNER_TAB_KEY.key).isNullOrBlank()) {
         if (!popBackStack()) break
     }
+}
+
+/** A completion arriving after a tab switch must not pop the newly selected destination. */
+internal fun NavHostController.leaveDeletedChat(entry: NavBackStackEntry, serverId: String, sessionId: String) {
+    if (currentBackStackEntry?.id != entry.id) return
+    do {
+        if (!popBackStack()) {
+            openServersHome()
+            return
+        }
+        val next = currentBackStackEntry
+    } while (next?.destination?.route == Screen.Chat.routePattern &&
+        next.arguments?.getString(ServerRouteArgument.SERVER_ID.key) == serverId &&
+        next.arguments?.getString(ServerRouteArgument.SESSION_ID.key) == sessionId)
 }
 
 internal fun NavHostController.worktreeSessionListEntry(page: NavBackStackEntry): NavBackStackEntry? {
@@ -280,7 +298,10 @@ internal fun NavGraphBuilder.sessionDestinations(
         }
     }
 
-    serverDestination(Screen.Chat, savedServers, back, recovery) { entry, server ->
+    serverDestination(Screen.Chat, savedServers, back, recovery, destinationFrame = { entry, content ->
+        val sessionId = entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key).orEmpty()
+        Box(Modifier.fillMaxSize().testTag("chat-route-$sessionId")) { content() }
+    }) { entry, server ->
         val serverId = server.id
         val sessionId = entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key)
         if (sessionId.isNullOrBlank() || sessionId.any(Char::isISOControl)) {
@@ -301,6 +322,7 @@ internal fun NavGraphBuilder.sessionDestinations(
                 !it.isArchived && !it.isVoiceReasoning
         }
         val key = "$serverId:$sessionId"
+        val currentEntry by nav.currentBackStackEntryAsState()
         ChatRoute(
             requestedTabAction = chrome.requestedTabAction(key),
             onTabActionHandled = { chrome.onTabActionHandled(key) },
@@ -320,6 +342,9 @@ internal fun NavGraphBuilder.sessionDestinations(
             openTabCount = chrome.openTabCount(),
             onOpenTabs = chrome.onOpenTabs,
             onNavigateBack = back,
+            isActiveEntry = currentEntry?.id == entry.id,
+            isCurrentEntry = { nav.currentBackStackEntry?.id == entry.id },
+            onSessionDeleted = { nav.leaveDeletedChat(entry, serverId, sessionId) },
             onNavigateToSession = { newSessionId ->
                 if (nav.currentBackStackEntry?.id != entry.id || newSessionId.isBlank()) return@ChatRoute
                 nav.leaveChildSessions()

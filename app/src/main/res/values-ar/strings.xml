@@ -1591,7 +1591,7 @@
     <string name="session_link_private_hint">رابط جلسة خاص. فتحه يتطلب الوصول إلى هذا الخادم؛ النسخ لا يتيح المشاركة العامة.</string>
     <string name="session_link_unavailable">رابط الجلسة غير متوفر. يرجى تحميل هذه الجلسة والتأكد من بروتوكول الخادم مع إعدادات الخادم الحالية أولاً.</string>
     <string name="session_copy_failed">تعذر النسخ إلى الحافظة. حاول مرة أخرى.</string>
-    <string name="settings_additional_api_features">ميزات واجهة برمجة التطبيقات الإضافية</string>
+    <string name="settings_additional_api_features">ميزات تجريبية</string>
     <string name="settings_additional_api_features_desc">عرض ميزات الخادم الإضافية. إيقاف هذا الخيار لن يؤثر على الأعمال الجارية حالياً.</string>
     <string name="session_move_active_work_to_background">نقل العمل النشط إلى الخلفية</string>
     <string name="session_menu_data">بيانات الجلسة</string>
@@ -1908,7 +1908,7 @@
     <string name="background_commands_refresh_failed">تعذر تحديث أوامر الخلفية</string>
     <string name="background_commands_output_unavailable">المخرجات غير متوفرة</string>
     <string name="background_commands_output_position">%1$d من %2$d بايت من المخرجات</string>
-    <string name="background_commands_empty">لا توجد أوامر خلفية مُبلغ عنها</string>
+    <string name="background_commands_empty">لا توجد مهام خلفية نشطة</string>
     <string name="background_commands_refresh">تحديث</string>
     <string name="background_commands_scope">أوامر لهذه الجلسة ووكلائها الفرعيين. قد لا تتوفر الأوامر المكتملة الأقدم.</string>
     <string name="voice_reasoning_model_id">معرّف النموذج</string>
@@ -2143,4 +2143,23 @@
     <string name="settings_accent_purple">أرجواني</string>
     <string name="settings_accent_green">أخضر</string>
     <string name="settings_color_palette">لوحة الألوان</string>
+    <string name="voice_read_transcript">قراءة النص المكتوب</string>
+    <string name="voice_call_transcript">نص المكالمة</string>
+    <string name="voice_transcript_latest">انتقال إلى الأحدث</string>
+    <string name="voice_transcript_unavailable">لا يوجد نص مكتوب متاح.</string>
+    <string name="chat_background_work_title">العمل في الخلفية</string>
+    <string name="chat_background_command_history">سجل الأوامر</string>
+    <string name="chat_background_work_badge">العمل في الخلفية · %1$d</string>
+    <string name="chat_background_work_badge_description">العمل في الخلفية: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d أوامر</item>
+        <item quantity="one">%1$d أمر</item>
+        <item quantity="two">%1$d أوامر</item>
+        <item quantity="few">%1$d أوامر</item>
+        <item quantity="many">%1$d أوامر</item>
+        <item quantity="other">%1$d أوامر</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">الجلسة الحالية</string>
+    <string name="diagnostics_level_off">إيقاف</string>
 </resources>

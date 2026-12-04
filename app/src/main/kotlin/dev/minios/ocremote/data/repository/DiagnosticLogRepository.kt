@@ -42,7 +42,7 @@ class DiagnosticLogRepository @Inject constructor(
     private val exportEntryLimitKey = intPreferencesKey("diagnostic_export_entry_limit")
     private val _entries = MutableStateFlow<List<DiagnosticLogEntry>>(emptyList())
 
-    val logLevel: Flow<String> = dataStore.data.map { it[logLevelKey] ?: "INFO" }
+    val logLevel: Flow<String> = dataStore.data.map(::logLevelFrom)
     val exportEntryLimit: Flow<Int> = dataStore.data.map { preferences ->
         preferences[exportEntryLimitKey]
             ?.takeIf { it in 1..MAX_EXPORT_ENTRY_LIMIT }
@@ -83,7 +83,10 @@ class DiagnosticLogRepository @Inject constructor(
     suspend fun recordBatch(entries: List<DiagnosticLogEntry>) {
         if (entries.isEmpty()) return
         withContext(Dispatchers.IO) {
-            withDatabaseRecovery { it.insert(entries.map(::sanitizeEntry)) }
+            val threshold = logLevel.first()
+            val accepted = entries.filter { acceptsLevel(threshold, it.level) }
+            if (accepted.isEmpty()) return@withContext
+            withDatabaseRecovery { it.insert(accepted.map(::sanitizeEntry)) }
             refresh()
         }
     }
@@ -96,7 +99,7 @@ class DiagnosticLogRepository @Inject constructor(
     }
 
     suspend fun setLogLevel(level: String) {
-        dataStore.edit { it[logLevelKey] = level.takeIf { value -> value in LOG_LEVELS } ?: "INFO" }
+        dataStore.edit { applyLogLevelTo(it, level) }
     }
 
     suspend fun setExportEntryLimit(limit: Int) {
@@ -105,16 +108,22 @@ class DiagnosticLogRepository @Inject constructor(
         }
     }
 
-    internal fun logLevelFrom(preferences: Preferences): String = preferences[logLevelKey] ?: "INFO"
+    internal fun logLevelFrom(preferences: Preferences): String =
+        preferences[logLevelKey]?.takeIf(LOG_LEVELS::contains) ?: LOG_OFF
 
     internal fun applyLogLevelTo(preferences: MutablePreferences, level: String?) {
         if (level != null) {
-            preferences[logLevelKey] = level.takeIf(LOG_LEVELS::contains) ?: "INFO"
+            preferences[logLevelKey] = level.takeIf(LOG_LEVELS::contains) ?: LOG_OFF
         }
     }
 
     companion object {
-        val LOG_LEVELS = listOf("ERROR", "WARN", "INFO", "DEBUG")
+        const val LOG_OFF = "OFF"
+        val LOG_LEVELS = listOf(LOG_OFF, "ERROR", "WARN", "INFO", "DEBUG")
+        internal fun acceptsLevel(threshold: String, level: String): Boolean {
+            val rank = if (level == "FATAL") 1 else LOG_LEVELS.indexOf(level)
+            return rank in 1..LOG_LEVELS.indexOf(threshold)
+        }
         val EXPORT_ENTRY_LIMITS = listOf(100, 250, 500, 1000)
         const val DEFAULT_EXPORT_ENTRY_LIMIT = 1000
         const val MAX_EXPORT_ENTRY_LIMIT = 1000

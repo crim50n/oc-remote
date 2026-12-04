@@ -50,6 +50,11 @@ data class BrowserTabs(
         return TabTransition(copy(tabs = remaining, closed = history).normalized(), next)
     }
 
+    internal fun removeDeletedSession(serverId: String, sessionId: String): BrowserTabs {
+        fun deleted(tab: WorkspaceTab) = tab is SessionTab && tab.serverId == serverId && tab.sessionId == sessionId
+        return copy(tabs = tabs.filterNot(::deleted), closed = closed.filterNot { deleted(it.tab) })
+    }
+
     fun closeKeys(key: String, kind: TabCloseKind, sessionsOnly: Boolean = false): Set<String> {
         val visible = if (sessionsOnly) tabs.filterIsInstance<SessionTab>() else tabs
         val index = visible.indexOfFirst { it.key == key }

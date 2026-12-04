@@ -24,7 +24,6 @@ import dev.minios.ocremote.data.repository.localRuntimeFailureDiagnostic
 import dev.minios.ocremote.data.repository.LocalRuntimeLaunchConfiguration
 import dev.minios.ocremote.data.repository.LocalStartOutcome
 import dev.minios.ocremote.data.repository.LocalStartVerification
-import dev.minios.ocremote.data.repository.verifyLocalRuntimeStart
 import dev.minios.ocremote.data.repository.withLocalRuntimeStartDeadline
 import dev.minios.ocremote.data.repository.verifyLocalRuntimeStop
 import dev.minios.ocremote.data.repository.LocalStopOutcome
@@ -1009,7 +1008,7 @@ class HomeViewModel @Inject constructor(
                     return@withLocalRuntimeStartDeadline LocalStartVerification(LocalStartOutcome.READY,
                         legacyVersion = result.getOrThrow())
                 }
-                val acknowledged = localServerManager.startServer(
+                val owner = localServerManager.startServer(
                     callerContext = callerContext,
                     attemptId = attemptId,
                     proxyUrl = configuration.proxyUrl.trim().takeIf { configuration.proxyEnabled && it.isNotBlank() },
@@ -1020,25 +1019,9 @@ class HomeViewModel @Inject constructor(
                     runInBackground = configuration.background,
                     channel = configuration.channel,
                     deadline = deadline,
-                )
-                verifyLocalRuntimeStart(
-                    attemptId = attemptId,
-                    channel = configuration.channel,
-                    deadline = deadline,
-                    acknowledgement = acknowledged.getOrThrow(),
                     isCurrent = ::isCurrent,
-                    observeOwnedProcess = {
-                        val snapshot = localServerManager.inspectRuntimeSnapshot(deadline).getOrNull()
-                        if (isCurrent()) _uiState.update { it.copy(localControl = it.localControl.copy(
-                            installed = snapshot?.installation ?: it.localControl.installed,
-                        )) }
-                        snapshot?.ownedProcess?.takeUnless { snapshot.installation.lifecycleBusy }
-                    },
-                    observeHealth = {
-                        localServerManager.healthObservation(configuration.username.trim().ifBlank { "opencode" },
-                            configuration.password.trim().takeIf { it.isNotBlank() }, deadline)
-                    },
-                )
+                ).getOrThrow()
+                LocalStartVerification(LocalStartOutcome.READY, process = owner)
             }
             if (!targetCurrent() || !isCurrent() || verification.outcome != LocalStartOutcome.READY) {
                 localStartUnconfirmed(

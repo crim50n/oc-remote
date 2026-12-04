@@ -26,6 +26,7 @@ data class Draft(
     val selectedProviderId: String? = null,
     val selectedModelId: String? = null,
     val attachmentSources: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
+    val imageDetails: List<DraftImageDetails?> = emptyList(),
 ) {
     val isEmpty: Boolean
         get() = text.isBlank() &&
@@ -34,6 +35,14 @@ data class Draft(
                 selectedAgent.isNullOrBlank() &&
                 selectedVariant.isNullOrBlank() && selectedModelId.isNullOrBlank()
 }
+
+/** Per-entry metadata: the same bytes/reference may be attached more than once with different names. */
+@Serializable
+data class DraftImageDetails(
+    val mime: String,
+    val filename: String,
+    val source: kotlinx.serialization.json.JsonElement? = null,
+)
 
 /**
  * Persists per-session message drafts (text + attachment URIs + @file mentions)

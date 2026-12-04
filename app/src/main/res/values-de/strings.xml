@@ -1591,7 +1591,7 @@ Workspace: %2$s</string>
     <string name="session_link_private_hint">Privater Sitzungslink. Zum Öffnen ist Zugriff auf diesen Server erforderlich; das Kopieren ermöglicht keine öffentliche Freigabe.</string>
     <string name="session_link_unavailable">Sitzungslink nicht verfügbar. Laden Sie diese Sitzung und bestätigen Sie das Serverprotokoll mit der aktuellen Serverkonfiguration.</string>
     <string name="session_copy_failed">Konnte nicht in die Zwischenablage kopieren. Bitte erneut versuchen.</string>
-    <string name="settings_additional_api_features">Zusätzliche API-Funktionen</string>
+    <string name="settings_additional_api_features">Experimentelle Funktionen</string>
     <string name="settings_additional_api_features_desc">Zusätzliche Serverfunktionen anzeigen. Das Deaktivieren unterbricht laufende Vorgänge nicht.</string>
     <string name="session_move_active_work_to_background">Aktive Arbeit in den Hintergrund verschieben</string>
     <string name="session_menu_data">Sitzungsdaten</string>
@@ -1908,7 +1908,7 @@ Workspace: %2$s</string>
     <string name="background_commands_refresh_failed">Hintergrundbefehle konnten nicht aktualisiert werden</string>
     <string name="background_commands_output_unavailable">Ausgabe ist nicht verfügbar</string>
     <string name="background_commands_output_position">%1$d von %2$d Ausgabebytes</string>
-    <string name="background_commands_empty">Keine Hintergrundbefehle gemeldet</string>
+    <string name="background_commands_empty">Keine aktiven Hintergrundaufgaben</string>
     <string name="background_commands_refresh">Aktualisieren</string>
     <string name="background_commands_scope">Befehle für diese Sitzung und ihre Subagenten. Ältere abgeschlossene Befehle sind möglicherweise nicht verfügbar.</string>
     <string name="voice_reasoning_model_id">Modell-ID</string>
@@ -2141,4 +2141,23 @@ Workspace: %2$s</string>
     <string name="settings_accent_purple">Lila</string>
     <string name="settings_accent_green">Grün</string>
     <string name="settings_color_palette">Farbpalette</string>
+    <string name="voice_read_transcript">Transkript lesen</string>
+    <string name="voice_call_transcript">Anruf-Transkript</string>
+    <string name="voice_transcript_latest">Zum neuesten springen</string>
+    <string name="voice_transcript_unavailable">Kein Transkript verfügbar.</string>
+    <string name="chat_background_work_title">Hintergrundarbeit</string>
+    <string name="chat_background_command_history">Befehlsverlauf</string>
+    <string name="chat_background_work_badge">Hintergrundaktivität · %1$d</string>
+    <string name="chat_background_work_badge_description">Hintergrundarbeit: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d Befehle</item>
+        <item quantity="one">%1$d Befehl</item>
+        <item quantity="two">%1$d Befehle</item>
+        <item quantity="few">%1$d Befehle</item>
+        <item quantity="many">%1$d Befehle</item>
+        <item quantity="other">%1$d Befehle</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Aktuelle Sitzung</string>
+    <string name="diagnostics_level_off">Aus</string>
 </resources>

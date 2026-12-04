@@ -70,9 +70,9 @@ import java.util.*
 import androidx.compose.animation.core.*
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.minios.ocremote.ui.components.AppDialog
-import dev.minios.ocremote.ui.components.AppDialogShape
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSecondaryButton
+import dev.minios.ocremote.ui.components.AppDialogShape
 import dev.minios.ocremote.ui.components.SessionCardContent
 import dev.minios.ocremote.ui.components.AppCardShape
 import dev.minios.ocremote.ui.components.appAmoledBorder
@@ -723,35 +723,15 @@ internal fun SessionListScreen(
 
     // Delete confirmation dialog
     if (showDeleteDialog) {
-        AppDialog(onDismissRequest = { showDeleteDialog = false }, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.session_delete),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(stringResource(R.string.session_delete_confirm, deleteSessionTitle))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        AppSecondaryButton(onClick = { showDeleteDialog = false }) {
-                            Text(stringResource(R.string.cancel))
-                        }
-                        AppPrimaryButton(
-                            onClick = {
-                                viewModel.deleteSession(deleteSessionId)
-                                showDeleteDialog = false
-                            },
-                            destructive = true,
-                        ) {
-                            Text(stringResource(R.string.delete))
-                        }
-                    }
-                }
-        }
+        SessionDeleteDialog(
+            title = deleteSessionTitle,
+            onDismiss = { showDeleteDialog = false },
+            onConfirm = {
+                viewModel.deleteSession(deleteSessionId)
+                showDeleteDialog = false
+            },
+            enabled = isServerConnected,
+        )
     }
 }
 

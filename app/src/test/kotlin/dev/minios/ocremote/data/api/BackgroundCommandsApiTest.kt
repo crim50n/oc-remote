@@ -44,6 +44,14 @@ class BackgroundCommandsApiTest {
     @Test fun exactShellKindAndDescendantScopeRetainsEveryReleasedStatus() = runBlocking {
         val engine = FixtureEngine { request ->
             assertEquals(HttpMethod.Get, request.method)
+            if (request.url.encodedPath == "/api/session/child") {
+                return@FixtureEngine FixtureResponse(
+                    """{"data":{"id":"child","parentID":"parent /?%","title":"Child task","location":{"directory":"/child"}}}""",
+                )
+            }
+            if (request.url.encodedPath.startsWith("/api/session/parent")) {
+                return@FixtureEngine FixtureResponse("""{"data":{"id":"parent /?%","location":{"directory":"/parent"}}}""")
+            }
             assertEquals("/api/experimental/job", request.url.encodedPath)
             assertEquals("parent /?%", request.url.parameters["sessionID"])
             assertEquals("shell", request.url.parameters["kind"])
@@ -60,7 +68,38 @@ class BackgroundCommandsApiTest {
             val jobs = BackgroundCommandsApi(it, json).list(conn, "parent /?%")!!
             assertEquals(listOf("running", "completed", "error", "cancelled", "future"), jobs.map { it.status })
             assertEquals("child", jobs.first().sessionId)
+            assertEquals("Child task", jobs.first().ownerTitle)
             assertEquals("sh_0", jobs.first().shellId)
+        }
+    }
+
+    @Test fun overbroadServerListKeepsVerifiedDescendantsAndRejectsSiblingAncestorAndInaccessibleOwners() = runBlocking {
+        val engine = FixtureEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/experimental/job" -> {
+                    assertEquals("true", request.url.parameters["descendants"])
+                    FixtureResponse(listOf("parent", "child-a", "child-b", "nested", "unrelated", "hidden")
+                        .joinToString(",", """{"data":[""", "]}") { id ->
+                            """{"kind":"shell","id":"job-$id","sessionID":"$id","shellID":"shell-$id","command":"check","status":"running","time":{"started":1}}"""
+                        })
+                }
+                "/api/session/hidden" -> FixtureResponse("{}", 403)
+                else -> {
+                    val id = request.url.encodedPath.substringAfterLast('/')
+                    val parent = when (id) {
+                        "child-a", "child-b" -> """"parentID":"parent","""
+                        "nested" -> """"parentID":"child-a","""
+                        else -> ""
+                    }
+                    FixtureResponse("""{"data":{"id":"$id",$parent"title":"Task $id","location":{"directory":"/$id"}}}""")
+                }
+            }
+        }
+        fixtureClient(engine, json).use {
+            val api = BackgroundCommandsApi(it, json)
+            assertEquals(listOf("parent", "child-a", "child-b", "nested"), api.list(conn, "parent")!!.map { it.sessionId })
+            assertEquals(listOf("child-a", "nested"), api.list(conn, "child-a")!!.map { it.sessionId })
+            assertEquals(setOf("nested"), api.retainedOwners(conn, "child-a", setOf("child-b", "nested", "hidden")))
         }
     }
 

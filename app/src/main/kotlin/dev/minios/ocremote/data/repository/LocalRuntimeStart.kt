@@ -6,9 +6,15 @@ import dev.minios.ocremote.domain.model.LocalRuntimeIssueStage
 import dev.minios.ocremote.domain.model.LocalRuntimeIssueReason
 import dev.minios.ocremote.domain.model.LocalRuntimeIssuePhase
 import dev.minios.ocremote.domain.model.LocalRuntimeIssueType
+import dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Validated live process acknowledgement, separate from an installed executable or an HTTP listener. */
@@ -61,6 +67,20 @@ internal class LocalRuntimeStartDeadline {
         lastHealth = health
         expectedVersion?.let { awaitingReadiness(it) }
     }
+
+    fun observedOwnerProbeFailure(error: Exception) {
+        // The probe is a different Termux command from the launcher. Its exit is not the server's.
+        if (error !is LocalRuntimeProbeException && error !is LocalRuntimeIssueException) throw error
+        val issue = localRuntimeIssue(error)
+        val probeIssue = issue.copy(
+            stage = if (issue.stage == LocalRuntimeIssueStage.DISPATCH) issue.stage else LocalRuntimeIssueStage.CALLBACK,
+            reason = if (issue.stage == LocalRuntimeIssueStage.PROCESS_EXIT) LocalRuntimeIssueReason.PROCESS_UNAVAILABLE
+                else issue.reason,
+            phase = LocalRuntimeIssuePhase.PROCESS_CHECK,
+        )
+        if (probeIssue.reason == LocalRuntimeIssueReason.PERMISSION_DENIED) throw LocalRuntimeIssueException(probeIssue)
+        timeoutIssue = probeIssue
+    }
 }
 
 /** Only this timer owns configured startup expiry. Parent cancellation is not converted to a failure. */
@@ -89,6 +109,40 @@ internal suspend fun awaitLocalRuntimeStartCallback(
         dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure.INVALID_STATUS)
     currentCoroutineContext().ensureActive()
     return text
+}
+
+/** cat exits 1 while the marker is absent/unreadable. Neither condition proves startup or exit. */
+internal suspend fun readLocalRuntimeStartAcknowledgement(read: suspend () -> String): Boolean {
+    val marker = try {
+        read()
+    } catch (e: LocalRuntimeProbeException) {
+        if (e.reason == LocalRuntimeProbeFailure.COMMAND_REJECTED && e.exitCode == 1 && e.resultCode == -1) return false
+        throw e
+    }
+    if (marker.trimEnd('\r', '\n') != "acknowledged") {
+        throw LocalRuntimeProbeException(LocalRuntimeProbeFailure.INVALID_STATUS)
+    }
+    return true
+}
+
+/** A tracked Termux command's callback is terminal, even with exit 0. Cancel only observation. */
+internal suspend fun <T> whileLocalRuntimeCommandRuns(
+    commandResult: Deferred<String?>,
+    observe: suspend () -> T,
+): T = supervisorScope {
+    if (commandResult.isCompleted) consumeLocalRuntimeStartExit { commandResult.await() }
+    val observation = async { observe() }
+    try {
+        select {
+            commandResult.onAwait { consumeLocalRuntimeStartExit { it } }
+            observation.onAwait {
+                if (commandResult.isCompleted) consumeLocalRuntimeStartExit { commandResult.await() }
+                it
+            }
+        }
+    } finally {
+        observation.cancel()
+    }
 }
 
 internal data class LocalStartVerification(
@@ -133,29 +187,71 @@ internal suspend fun verifyLocalRuntimeStart(
     if (acknowledgement == null || acknowledgement.attemptId != attemptId || acknowledgement.channel != channel) {
         return LocalStartVerification(LocalStartOutcome.UNACKNOWLEDGED)
     }
+    return verifyLocalRuntimeStartWithStatus(attemptId, channel, deadline, acknowledgement,
+        isCurrent, observeOwnedProcess, observeHealth, retryProbeFailures = false)
+}
+
+/** [observeAcknowledgedOwner] has checked the exact attempt's controller acknowledgement on disk. */
+internal suspend fun verifyDispatchedLocalRuntimeStart(
+    attemptId: String,
+    channel: LocalServerChannel,
+    deadline: LocalRuntimeStartDeadline,
+    isCurrent: () -> Boolean,
+    observeAcknowledgedOwner: suspend () -> LocalRuntimeOwnedProcess?,
+    observeHealth: suspend () -> LocalHealthObservation,
+): LocalStartVerification = verifyLocalRuntimeStartWithStatus(attemptId, channel, deadline, null,
+    isCurrent, observeAcknowledgedOwner, observeHealth, retryProbeFailures = true)
+
+private suspend fun verifyLocalRuntimeStartWithStatus(
+    attemptId: String,
+    channel: LocalServerChannel,
+    deadline: LocalRuntimeStartDeadline,
+    initialOwner: LocalRuntimeOwnedProcess?,
+    isCurrent: () -> Boolean,
+    observeOwnedProcess: suspend () -> LocalRuntimeOwnedProcess?,
+    observeHealth: suspend () -> LocalHealthObservation,
+    retryProbeFailures: Boolean,
+): LocalStartVerification {
+    var acknowledged = initialOwner
+    fun awaitingOwner() {
+        val owner = acknowledged
+        if (owner == null) deadline.awaitingCallback()
+        else deadline.awaitingReadiness(owner.version, LocalRuntimeIssuePhase.PROCESS_CHECK)
+    }
+    suspend fun readOwner(): LocalRuntimeOwnedProcess? {
+        awaitingOwner()
+        return try {
+            observeOwnedProcess().also { awaitingOwner() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!retryProbeFailures) throw e
+            deadline.observedOwnerProbeFailure(e)
+            null
+        }
+    }
     while (true) {
         currentCoroutineContext().ensureActive()
         if (!isCurrent()) return LocalStartVerification(LocalStartOutcome.STALE)
-        deadline.awaitingReadiness(acknowledgement.version, LocalRuntimeIssuePhase.PROCESS_CHECK)
-        val process = observeOwnedProcess()
-        deadline.awaitingReadiness(acknowledgement.version, LocalRuntimeIssuePhase.PROCESS_CHECK)
+        val process = readOwner()
         currentCoroutineContext().ensureActive()
         if (!isCurrent()) return LocalStartVerification(LocalStartOutcome.STALE)
-        if (process != null && process == acknowledgement && process.channel == channel &&
+        if (process != null && process.attemptId == attemptId && process.channel == channel &&
             LocalServerChannel.fromVersion(process.version) == channel) {
-            deadline.awaitingReadiness(process.version)
-            val health = observeHealth()
-            deadline.observedHealth(process.version, health)
-            currentCoroutineContext().ensureActive()
-            if (!isCurrent()) return LocalStartVerification(LocalStartOutcome.STALE)
-            if (health.healthy && health.version == process.version) {
-                // Reject replacement/exit while HTTP was in flight; disk identity is not used here.
-                deadline.awaitingReadiness(process.version, LocalRuntimeIssuePhase.PROCESS_CHECK)
-                val confirmed = observeOwnedProcess()
-                deadline.awaitingReadiness(process.version, LocalRuntimeIssuePhase.PROCESS_CHECK)
+            if (acknowledged == null) acknowledged = process
+            if (process == acknowledged) {
+                deadline.awaitingReadiness(process.version)
+                val health = observeHealth()
+                deadline.observedHealth(process.version, health)
                 currentCoroutineContext().ensureActive()
                 if (!isCurrent()) return LocalStartVerification(LocalStartOutcome.STALE)
-                if (confirmed == process) return LocalStartVerification(LocalStartOutcome.READY, process)
+                if (health.healthy && health.version == process.version) {
+                    // Reject replacement/exit while HTTP was in flight; disk version is not used here.
+                    val confirmed = readOwner()
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrent()) return LocalStartVerification(LocalStartOutcome.STALE)
+                    if (confirmed == process) return LocalStartVerification(LocalStartOutcome.READY, process)
+                }
             }
         }
         delay(500)

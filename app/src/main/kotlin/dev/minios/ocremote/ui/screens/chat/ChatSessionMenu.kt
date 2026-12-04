@@ -24,13 +24,13 @@ import dev.minios.ocremote.ui.components.ResizeFloatingDialogForIme
 import dev.minios.ocremote.domain.model.FeatureAvailability
 
 internal enum class SessionMenuAction {
-    COMPRESS_IMAGES, TERMINAL, FILES, WEB, RELOAD, RENAME, NEW, FORK,
+    COMPRESS_IMAGES, TERMINAL, FILES, WEB, RELOAD, RENAME, DELETE, NEW, FORK,
     COMPACT, REVIEW, EXPORT, FULL_WIDTH, SETTINGS, SERVERS, ABOUT, ADD_SERVER,
     EXTENSIONS,
     SCHEDULES,
     ARTIFACTS,
     SESSION_DETAILS,
-    SHELL_JOBS,
+    BACKGROUND_WORK,
     BACKGROUND,
     GENERATE_CONTEXT,
     GUI_PROTOTYPE,
@@ -45,6 +45,7 @@ private fun SessionMenuAction.label(): Int = when (this) {
     SessionMenuAction.WEB -> R.string.menu_open_in_web
     SessionMenuAction.RELOAD -> R.string.menu_reload_session
     SessionMenuAction.RENAME -> R.string.menu_rename_session
+    SessionMenuAction.DELETE -> R.string.session_delete
     SessionMenuAction.NEW -> R.string.menu_new_session
     SessionMenuAction.FORK -> R.string.menu_fork_session
     SessionMenuAction.COMPACT -> R.string.menu_compact_session
@@ -59,7 +60,7 @@ private fun SessionMenuAction.label(): Int = when (this) {
     SessionMenuAction.SCHEDULES -> R.string.schedules_title
     SessionMenuAction.ARTIFACTS -> R.string.artifacts_title
     SessionMenuAction.SESSION_DETAILS -> R.string.session_details_title
-    SessionMenuAction.SHELL_JOBS -> R.string.session_jobs_title
+    SessionMenuAction.BACKGROUND_WORK -> R.string.chat_background_work_title
     SessionMenuAction.BACKGROUND -> R.string.session_move_active_work_to_background
     SessionMenuAction.GENERATE_CONTEXT -> R.string.side_question_title
     SessionMenuAction.GUI_PROTOTYPE -> R.string.gui_prototype_title
@@ -69,11 +70,13 @@ private fun SessionMenuAction.label(): Int = when (this) {
 
 private fun SessionMenuAction.icon(): ImageVector = when (this) {
     SessionMenuAction.COMPRESS_IMAGES -> Lucide.Scaling
-    SessionMenuAction.TERMINAL, SessionMenuAction.SHELL_JOBS -> Lucide.Terminal
+    SessionMenuAction.TERMINAL -> Lucide.Terminal
+    SessionMenuAction.BACKGROUND_WORK -> Lucide.Activity
     SessionMenuAction.FILES -> Lucide.FolderOpen
     SessionMenuAction.WEB -> Lucide.Globe
     SessionMenuAction.RELOAD -> Lucide.RefreshCw
     SessionMenuAction.RENAME -> Lucide.Pencil
+    SessionMenuAction.DELETE -> Lucide.Trash2
     SessionMenuAction.NEW, SessionMenuAction.ADD_SERVER -> Lucide.Plus
     SessionMenuAction.FORK -> Lucide.GitFork
     SessionMenuAction.COMPACT -> Lucide.Shrink
@@ -103,25 +106,36 @@ internal fun ChatSessionMenu(
     capabilities: SessionMenuCapabilities = SessionMenuCapabilities(),
     copyState: SessionCopyState = SessionCopyState(),
     additionalFeatures: Boolean = false,
+    deleteVisible: Boolean = sessionActions,
+    deleteEnabled: Boolean = true,
+    backgroundWorkVisible: Boolean = sessionActions,
 ) {
     val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
     @Composable
     fun Item(action: SessionMenuAction) {
+        val enabled = sessionMenuActionEnabled(action, connected) &&
+            (action != SessionMenuAction.DELETE || deleteEnabled) &&
+            (action != SessionMenuAction.COPY_ID || copyState.sessionId != null) &&
+            (action != SessionMenuAction.WEB || copyState.webLink != null) &&
+            (action !in listOf(SessionMenuAction.SCHEDULES, SessionMenuAction.ARTIFACTS) || !capabilities.refreshing)
+        val destructive = action == SessionMenuAction.DELETE
         AppDropdownMenuItem(text = { Text(stringResource(action.label())) }, leadingIcon = { Icon(action.icon(), null) },
             trailingIcon = when (action) {
                 SessionMenuAction.FULL_WIDTH -> ({ Checkbox(fullWidth, onCheckedChange = null) })
                 SessionMenuAction.COMPRESS_IMAGES -> ({ Checkbox(compressImages, onCheckedChange = null) })
                 else -> null
             },
-            enabled = sessionMenuActionEnabled(action, connected) &&
-                (action != SessionMenuAction.COPY_ID || copyState.sessionId != null) &&
-                (action != SessionMenuAction.WEB || copyState.webLink != null) &&
-                (action !in listOf(SessionMenuAction.SCHEDULES, SessionMenuAction.ARTIFACTS) || !capabilities.refreshing),
+            enabled = enabled,
+            colors = if (destructive) MenuDefaults.itemColors(
+                textColor = MaterialTheme.colorScheme.error,
+                leadingIconColor = MaterialTheme.colorScheme.error,
+            ) else MenuDefaults.itemColors(),
             onClick = { onAction(action) })
     }
     AppDropdownMenu(expanded, onDismiss) {
         val sections = SessionMenuSection.entries.mapNotNull { section ->
-            val actions = sessionMenuActions(section, sessionActions, desktop, v2Supported, persistentSupported, capabilities, additionalFeatures)
+            val actions = sessionMenuActions(section, sessionActions, desktop, v2Supported, persistentSupported, capabilities,
+                additionalFeatures, deleteVisible, backgroundWorkVisible)
             actions.takeIf { it.isNotEmpty() }?.let { section to it }
         }
         sections.forEachIndexed { index, (section, actions) ->

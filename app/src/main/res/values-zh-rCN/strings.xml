@@ -1591,7 +1591,7 @@
     <string name="session_link_private_hint">私有会话链接。打开此链接需要访问该服务器；复制不会公开分享。</string>
     <string name="session_link_unavailable">会话链接不可用。请先加载此会话，并确认其服务器协议与当前服务器配置一致。</string>
     <string name="session_copy_failed">无法复制到剪贴板，请重试。</string>
-    <string name="settings_additional_api_features">附加 API 功能</string>
+    <string name="settings_additional_api_features">实验性功能</string>
     <string name="settings_additional_api_features_desc">显示更多服务器功能。关闭此选项不会中断正在进行的工作。</string>
     <string name="session_move_active_work_to_background">将当前任务移至后台</string>
     <string name="session_menu_data">会话数据</string>
@@ -1908,7 +1908,7 @@
     <string name="background_commands_refresh_failed">无法刷新后台命令</string>
     <string name="background_commands_output_unavailable">输出不可用</string>
     <string name="background_commands_output_position">%1$d / %2$d 输出字节</string>
-    <string name="background_commands_empty">没有报告后台命令</string>
+    <string name="background_commands_empty">没有正在运行的后台任务</string>
     <string name="background_commands_refresh">刷新</string>
     <string name="background_commands_scope">此会话及其子代理的命令。较早已完成的命令可能无法查看。</string>
     <string name="voice_reasoning_model_id">模型 ID</string>
@@ -2141,4 +2141,23 @@
     <string name="settings_accent_purple">紫色</string>
     <string name="settings_accent_green">绿色</string>
     <string name="settings_color_palette">调色板</string>
+    <string name="voice_read_transcript">阅读文字记录</string>
+    <string name="voice_call_transcript">通话文字记录</string>
+    <string name="voice_transcript_latest">跳转到最新</string>
+    <string name="voice_transcript_unavailable">暂无文字记录。</string>
+    <string name="chat_background_work_title">后台任务</string>
+    <string name="chat_background_command_history">命令历史</string>
+    <string name="chat_background_work_badge">后台任务 · %1$d</string>
+    <string name="chat_background_work_badge_description">后台任务：%1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d 个命令</item>
+        <item quantity="one">%1$d 个命令</item>
+        <item quantity="two">%1$d 个命令</item>
+        <item quantity="few">%1$d 个命令</item>
+        <item quantity="many">%1$d 个命令</item>
+        <item quantity="other">%1$d 个命令</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">当前会话</string>
+    <string name="diagnostics_level_off">关闭</string>
 </resources>

@@ -26,10 +26,12 @@ import dev.minios.ocremote.data.api.ServerProtocolRegistry
 import dev.minios.ocremote.data.api.isObsoleteSessionSharingCommand
 import dev.minios.ocremote.data.api.isObsoleteSessionSharingPrompt
 import dev.minios.ocremote.data.api.V2InboxItem
+import dev.minios.ocremote.data.repository.ChatViewSnapshot
 import dev.minios.ocremote.data.repository.V2InboxInfo
 import dev.minios.ocremote.data.repository.V2InboxState
 import dev.minios.ocremote.data.repository.DraftRepository
 import dev.minios.ocremote.data.repository.Draft
+import dev.minios.ocremote.data.repository.DraftImageDetails
 import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.data.repository.PendingPromptRecord
 import dev.minios.ocremote.data.repository.PromptDeliveryInfo
@@ -175,12 +177,6 @@ internal fun missingPendingPromptIds(
         .mapTo(mutableSetOf(), PendingPromptRecord::messageId)
 }
 
-data class RevertedDraftPayload(
-    val text: String,
-    val attachmentUris: List<String> = emptyList(),
-    val attachmentSources: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
-)
-
 /**
  * A flattened chat message for the UI.
  * Combines Message info with its parts.
@@ -274,7 +270,7 @@ class ChatViewModel @AssistedInject constructor(
     private val sessionWorkspace: dev.minios.ocremote.data.repository.SessionWorkspaceRepository,
     private val json: kotlinx.serialization.json.Json,
     private val globalTransfers: dev.minios.ocremote.data.repository.GlobalFileTransferManager,
-    @Assisted server: ServerConfig,
+    @Assisted private val server: ServerConfig,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
@@ -313,8 +309,12 @@ class ChatViewModel @AssistedInject constructor(
     private val eventReducer = eventStores.forServer(serverId)
     val sessionId: String = savedStateHandle.get<String>("sessionId").orEmpty()
     val workspaceKey: String get() = "$serverId:$sessionId"
-    val restoredView = sessionWorkspace.snapshot(workspaceKey)
-    fun saveView(snapshot: dev.minios.ocremote.data.repository.ChatViewSnapshot) {
+    var restoredView: ChatViewSnapshot? = sessionWorkspace.snapshot(workspaceKey)
+        private set
+
+    fun saveView(snapshot: ChatViewSnapshot) {
+        // Keep this entry's own position if another entry opens the same session.
+        restoredView = snapshot
         sessionWorkspace.saveSnapshot(workspaceKey, snapshot)
         saveDraft()
     }
@@ -437,10 +437,6 @@ class ChatViewModel @AssistedInject constructor(
         if (!allowsAdditional(AdditionalApiFeature.SESSION_DETAILS) || !isServerConnected()) return
         eventReducer.sessions.value.firstOrNull { it.id == sessionId }?.let(sessionDetails::open)
     }
-    fun openSessionJobs() {
-        if (!allowsAdditional(AdditionalApiFeature.SHELL_JOBS) || !isServerConnected()) return
-        eventReducer.sessions.value.firstOrNull { it.id == sessionId }?.let(sessionDetails::openJobs)
-    }
     internal val sideQuestions = SideQuestionController(
         viewModelScope, api, conn, dev.minios.ocremote.data.api.GenerationFiles(appContext), ::isServerConnected,
         configurationRevision = { connectionStateRepository.configurationRevision(serverId) },
@@ -480,6 +476,56 @@ class ChatViewModel @AssistedInject constructor(
     val supportsPersistentTerminals: Boolean get() = isV2Connection() && ServerProtocolRegistry.knownPersistentPty(conn) != false
     private fun isV2Connection() = ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2
     private fun isServerConnected(): Boolean = serverId in scopedConnectedIds.value
+    private var sessionDeleted = false
+
+    private fun sessionDeleteTarget(): ChatSessionDeleteTarget? {
+        val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
+        if (sessionDeleted || !_screenActive.value || !connection.connected || !connection.matchesConfiguration ||
+            !connectionStateRepository.matchesSavedProfileRevision(server)
+        ) return null
+        // This reducer is already scoped to the saved server; its REST entries have no serverId.
+        val session = eventReducer.sessions.value.singleOrNull { it.id == sessionId }
+            ?.takeUnless { it.isVoiceReasoning } ?: return null
+        val directory = if (session.workspaceId != null && !isV2Connection()) {
+            getSessionDirectory()?.takeIf(String::isNotBlank) ?: return null
+        } else session.directory.takeIf(String::isNotBlank)
+        return ChatSessionDeleteTarget(serverId, session, connection,
+            eventReducer.sessionLocationRevisions.value[sessionId] ?: 0L, directory)
+    }
+
+    internal val sessionDeletion = ChatSessionDeletion(
+        viewModelScope, ::sessionDeleteTarget,
+        delete = { target, current ->
+            api.deleteSession(conn, target.session.id, target.directory, target.session.workspaceId, current)
+        },
+        applySuccess = { target ->
+            fun sameProfile(): Boolean = connectionStateRepository.connectionSnapshot(serverId, conn).let {
+                it.matchesConfiguration && it.configurationRevision == target.connection.configurationRevision &&
+                    connectionStateRepository.matchesSavedProfileRevision(server)
+            }
+            if (!sameProfile()) return@ChatSessionDeletion false
+            // Do not wait for SSE: the remote delete already succeeded, even if SSE was disconnected.
+            sessionDeleted = true
+            if (!eventReducer.acknowledgeSessionDeletion(target.serverId, target.session)) {
+                sessionDeleted = false
+                return@ChatSessionDeletion false
+            }
+            invalidateHistoryLoad()
+            sessionWorkspace.removeDeletedSession(target.serverId, target.session.id)
+            clearDeletedSessionPreferences(target, ::sameProfile)
+            sameProfile()
+        },
+    )
+
+    private suspend fun clearDeletedSessionPreferences(target: ChatSessionDeleteTarget, sameProfile: () -> Boolean) {
+        try {
+            if (sameProfile()) settingsRepository.setSessionFavorite(target.serverId, target.session.id, false)
+            if (sameProfile()) settingsRepository.setSessionCategory(target.serverId, target.session.id, null)
+        } catch (e: Exception) {
+            e.rethrowCancellation()
+            Log.e(TAG, "Unable to clear preferences for deleted session", e)
+        }
+    }
 
     internal fun currentSessionCopyState(): SessionCopyState = sessionCopyState(
         sessionId, eventReducer.sessions.value.firstOrNull { it.id == sessionId }, conn.baseUrl,
@@ -675,6 +721,8 @@ class ChatViewModel @AssistedInject constructor(
     /** Draft attachment URIs (content:// URIs as strings) — survives navigation / app restart. */
     private val _draftAttachmentUris = MutableStateFlow<List<String>>(emptyList())
     private var draftAttachmentSources: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap()
+    private val _draftImageDetails = MutableStateFlow<List<DraftImageDetails?>>(emptyList())
+    internal val draftImageDetails = _draftImageDetails.asStateFlow()
     val draftAttachmentUris: StateFlow<List<String>> = _draftAttachmentUris
 
     /** Set of file paths that have been confirmed by user selection from the popup */
@@ -1053,6 +1101,7 @@ class ChatViewModel @AssistedInject constructor(
             _draftText.value = draft.text
             _draftAttachmentUris.value = draft.imageUris
             draftAttachmentSources = draft.attachmentSources
+            _draftImageDetails.value = draft.imageDetails
             if (draft.confirmedFilePaths.isNotEmpty()) {
                 _confirmedFilePaths.value = draft.confirmedFilePaths.toSet()
             }
@@ -1096,7 +1145,7 @@ class ChatViewModel @AssistedInject constructor(
                     sessionPromptable = false
                     fileSearchJob?.cancel()
                     _fileSearchResults.value = emptyList()
-                    if (active && connected) {
+                    if (active && connected && !sessionDeleted) {
                         _isLoading.value = true
                         _historyError.value = null
                         currentMessageLimit = settingsRepository.initialMessageCount.first()
@@ -1206,6 +1255,12 @@ class ChatViewModel @AssistedInject constructor(
             }
         }
 
+    }
+
+    internal fun refreshBackgroundWork() {
+        if (!_screenActive.value || !isServerConnected() || !isV2Connection()) return
+        backgroundCommands.refresh()
+        viewModelScope.launch { withTimeoutOrNull(12_000) { reconcileSubagents() } }
     }
 
     private suspend fun reconcileSubagents() {
@@ -1386,7 +1441,7 @@ class ChatViewModel @AssistedInject constructor(
         val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
         suspend fun requireCurrentConnection() {
             kotlin.coroutines.coroutineContext.ensureActive()
-            if (!connection.connected || connection != connectionStateRepository.connectionSnapshot(serverId, conn))
+            if (sessionDeleted || !connection.connected || connection != connectionStateRepository.connectionSnapshot(serverId, conn))
                 throw CancellationException("Session connection changed")
         }
         val requestedContext = currentSessionContext()
@@ -1909,6 +1964,7 @@ class ChatViewModel @AssistedInject constructor(
         val current = _draftAttachmentUris.value.toMutableList()
         if (index in current.indices) {
             current.removeAt(index)
+            _draftImageDetails.update { details -> details.filterIndexed { i, _ -> i != index } }
             _draftAttachmentUris.value = current
         }
     }
@@ -1917,6 +1973,7 @@ class ChatViewModel @AssistedInject constructor(
     fun clearDraft() {
         _draftText.value = ""
         _draftAttachmentUris.value = emptyList()
+        _draftImageDetails.value = emptyList()
         draftAttachmentSources = emptyMap()
         draftRepository.clearDraft(workspaceKey)
         sessionWorkspace.updateDraft(workspaceKey, false)
@@ -1930,6 +1987,7 @@ class ChatViewModel @AssistedInject constructor(
             text = _draftText.value,
             imageUris = _draftAttachmentUris.value,
             attachmentSources = draftAttachmentSources.filterKeys { it in _draftAttachmentUris.value },
+            imageDetails = _draftImageDetails.value,
             confirmedFilePaths = _confirmedFilePaths.value.toList(),
             selectedAgent = agentPair.first.takeIf { agentPair.second },
             selectedVariant = modelChoice.variant,
@@ -2122,7 +2180,9 @@ class ChatViewModel @AssistedInject constructor(
         val pending = _pendingPrompts.value.firstOrNull { it.messageId == messageId } ?: return
         val text = pending.parts.filter { it.type == "text" }.mapNotNull { it.text }.joinToString("\n")
         _draftText.value = listOf(_draftText.value, text).filter { it.isNotBlank() }.joinToString("\n\n")
-        _draftAttachmentUris.value = (_draftAttachmentUris.value + pending.parts.filter { it.type == "file" }.mapNotNull { it.url }).distinct()
+        val previousUris = _draftAttachmentUris.value
+        val recoveredUris = pending.parts.filter { it.type == "file" }.mapNotNull { it.url }.distinct()
+        _draftAttachmentUris.value = previousUris + recoveredUris.filterNot { it in previousUris }
         draftAttachmentSources = draftAttachmentSources + pending.parts.mapNotNull { part -> part.url?.let { url -> part.source?.let { url to it } } }.toMap()
         saveDraft()
         _revertedDraftEvent.tryEmit(RevertedDraftPayload(_draftText.value, _draftAttachmentUris.value))
@@ -2321,54 +2381,57 @@ class ChatViewModel @AssistedInject constructor(
         }
     }
 
-    /** Undo the last user message in the session, restoring its text to the input field. */
+    /** Undo the last user prompt and return it to the composer. */
     fun undoMessage(onResult: (Boolean) -> Unit) {
-        if (!isServerConnected()) {
-            onResult(false)
-            return
-        }
-        viewModelScope.launch {
-            try {
-                // Find the last user message (before any existing revert point)
-                val messages = uiState.value.messages
-                val lastUser = messages.lastOrNull { it.isUser }
-                if (lastUser == null) {
-                    onResult(false)
-                    return@launch
-                }
-                val revertedSession = api.revertSession(conn, sessionId, lastUser.message.id)
-                eventReducer.upsertSession(serverId, revertedSession)
-                pendingPromptRepository.remove(serverId, lastUser.message.id)
-                _pendingPrompts.value = _pendingPrompts.value.filterNot { it.messageId == lastUser.message.id }
-                if (BuildConfig.DEBUG) Log.d(TAG, "Reverted session $sessionId to message ${lastUser.message.id}")
-                // Restore the user message text to the input field
-                restoreRevertedDraft(extractRevertedDraft(lastUser))
-                onResult(true)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to revert session", e)
-                onResult(false)
-            }
-        }
+        val messageId = uiState.value.messages.lastOrNull { it.isRevertibleUserPrompt }?.message?.id
+        if (messageId == null) onResult(false) else revertMessage(messageId, onResult = onResult)
     }
 
-    /** Revert to a specific user message by ID, optionally restoring its text to the input field. */
-    fun revertMessage(messageId: String, revertedText: String? = null, onResult: (Boolean) -> Unit) {
+    /** Revert to a specific user prompt and return it to the composer. */
+    fun revertMessage(messageId: String, onResult: (Boolean) -> Unit) {
         if (!isServerConnected() || eventReducer.v2Inbox.value[messageId]?.queuedUserDelivery(sessionId) != null) {
             onResult(false)
             return
         }
+        // A staged revert can arrive over SSE before the REST call completes and hide this row.
+        // Capture it now, using only this server/session's transcript.
+        val target = uiState.value.messages.lastOrNull { it.message.id == messageId && it.message.sessionId == sessionId }
+            ?: eventReducer.subagentEvidence.value[serverId]?.let { evidence ->
+                scopedChatMessages(serverId, sessionId, evidence).firstOrNull { it.info.id == messageId }
+                    ?.let { ChatMessage(it.info, it.parts) }
+            }
+        if (target?.isRevertibleUserPrompt != true) {
+            onResult(false)
+            return
+        }
+        val configuration = connectionStateRepository.configurationRevision(serverId)
+        fun isCurrentProfile() = configuration == connectionStateRepository.configurationRevision(serverId)
         viewModelScope.launch {
             try {
+                val draft = snapshotRevertedDraft(target, appContext.cacheDir)
+                if (sessionDeleted || !isCurrentProfile() || !isServerConnected() ||
+                    eventReducer.v2Inbox.value[messageId]?.queuedUserDelivery(sessionId) != null
+                ) {
+                    onResult(false)
+                    return@launch
+                }
                 val revertedSession = api.revertSession(conn, sessionId, messageId)
+                ensureActive()
+                if (sessionDeleted || !isCurrentProfile()) {
+                    onResult(false)
+                    return@launch
+                }
+                check(revertedSession.id == sessionId) { "Revert returned a different session" }
                 eventReducer.upsertSession(serverId, revertedSession)
-                pendingPromptRepository.remove(serverId, messageId)
+                if (_pendingPrompts.value.any { it.sessionId == sessionId && it.messageId == messageId }) {
+                    pendingPromptRepository.remove(serverId, messageId)
+                }
                 _pendingPrompts.value = _pendingPrompts.value.filterNot { it.messageId == messageId }
                 if (BuildConfig.DEBUG) Log.d(TAG, "Reverted session $sessionId to message $messageId")
-                val targetMessage = uiState.value.messages
-                    .lastOrNull { it.message.id == messageId && it.isUser }
-                val fallbackPayload = RevertedDraftPayload(text = revertedText.orEmpty())
-                restoreRevertedDraft(targetMessage?.let { extractRevertedDraft(it) } ?: fallbackPayload)
+                restoreRevertedDraft(draft)
                 onResult(true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to revert to message $messageId", e)
                 onResult(false)
@@ -2376,31 +2439,13 @@ class ChatViewModel @AssistedInject constructor(
         }
     }
 
-    private fun extractRevertedDraft(message: ChatMessage): RevertedDraftPayload {
-        val revertedText = message.parts
-            .filterIsInstance<Part.Text>()
-            .joinToString("\n") { it.text }
-
-        val imageUris = message.parts
-            .filterIsInstance<Part.File>()
-            .mapNotNull { part ->
-                val mime = part.mime.lowercase()
-                if (mime.startsWith("image/") && !part.url.isNullOrBlank()) part.url else null
-            }
-
-        return RevertedDraftPayload(
-            text = revertedText,
-            attachmentUris = imageUris,
-            attachmentSources = message.parts.filterIsInstance<Part.File>()
-                .mapNotNull { part -> part.url?.let { uri -> part.source?.let { uri to it } } }.toMap(),
-        )
-    }
-
     private fun restoreRevertedDraft(payload: RevertedDraftPayload) {
         _draftText.value = payload.text
+        _draftImageDetails.value = payload.imageDetails
         _draftAttachmentUris.value = payload.attachmentUris
-        draftAttachmentSources = payload.attachmentSources
+        draftAttachmentSources = emptyMap()
         _confirmedFilePaths.value = emptySet()
+        saveDraft()
         _revertedDraftEvent.tryEmit(payload)
     }
 

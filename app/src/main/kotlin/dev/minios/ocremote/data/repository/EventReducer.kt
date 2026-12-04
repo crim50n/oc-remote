@@ -806,6 +806,14 @@ class EventReducer(private val collectScopedEvidence: Boolean = true) {
         }
     }
     
+    /** HTTP acknowledgement may follow SSE; never remove a replacement session with the same ID. */
+    internal fun acknowledgeSessionDeletion(serverId: String, session: Session): Boolean = synchronized(pendingLock) {
+        val current = _sessions.value.firstOrNull { it.id == session.id } ?: return@synchronized true
+        if (current.time.created != session.time.created) return@synchronized false
+        processEvent(SseEvent.SessionDeleted(current), serverId)
+        true
+    }
+
     private fun handleSessionDeleted(event: SseEvent.SessionDeleted) {
         val sessionId = event.info.id
         val messageIds = _messages.value[sessionId].orEmpty().map { it.id }.toSet()

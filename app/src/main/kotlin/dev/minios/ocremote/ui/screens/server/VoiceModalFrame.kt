@@ -170,6 +170,7 @@ internal fun VoiceModalFrame(
     returning: VoiceOrbReturn? = null,
     onDismissRequest: (() -> Unit)? = null,
     compactOrbOnScreen: () -> Rect? = { null },
+    readingTranscript: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val view = LocalView.current
@@ -180,7 +181,8 @@ internal fun VoiceModalFrame(
     val paintedContainer = if (container == theme.surface) {
         theme.surfaceColorAtElevation(LocalAbsoluteTonalElevation.current + elevation)
     } else container
-    val viewport = rememberVoiceModalViewport(view, paintedContainer, theme.surface)
+    val modalWindow = rememberVoiceModalWindow(view, paintedContainer, theme.surface)
+    val viewport = modalWindow.insets
     val duration = rememberCoroutineScope().coroutineContext[MotionDurationScale]
     val animate = duration?.let { it.scaleFactor > 0f } ?: ValueAnimator.areAnimatorsEnabled()
     val progress = remember(entrance) { Animatable(0f) }
@@ -188,6 +190,8 @@ internal fun VoiceModalFrame(
     var retreatOrb by remember(returning) { mutableStateOf<VoiceOrbEntrance?>(null) }
     var retreatFrom by remember(returning) { mutableStateOf(1f) }
     var interruptedFrameOnScreen by remember(returning) { mutableStateOf<VoiceEntranceFrame?>(null) }
+    var confirmClearBackdrop by remember(returning) { mutableStateOf(false) }
+    var clearBackdropCommitted by remember(returning) { mutableStateOf(false) }
     val stagePath = remember { Path() }
     var stage by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var card by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -202,8 +206,12 @@ internal fun VoiceModalFrame(
         entrance?.let { VoiceFrameCommit(view, it.handoff::releaseSource) }
     }
     val finalPaint = remember(view, returning, landing) {
-        if (returning == null || landing == null) null
-        else VoiceFrameCommit(view) { returning.committedDialogVisual = landing }
+        returning?.let { request ->
+            VoiceFrameCommit(view) {
+                clearBackdropCommitted = true
+                if (landing != null) request.committedDialogVisual = landing
+            }
+        }
     }
     DisposableEffect(firstPaint) { onDispose { firstPaint?.dispose() } }
     DisposableEffect(finalPaint) { onDispose { finalPaint?.dispose() } }
@@ -247,10 +255,12 @@ internal fun VoiceModalFrame(
         return voiceEntranceFrame(dial.boundsOnScreen, origin, target, cardCorner, fraction)
     }
 
-    fun sampleReturnOrb(): VoiceOrbEntrance? {
-        val request = returning ?: return null
+    // The effect owns the exact request. Only the insets need to follow recomposition while
+    // the IME closes; a stored local function reference can compare equal to its stale capture.
+    val returnViewport by rememberUpdatedState(viewport)
+    fun sampleReturnOrb(request: VoiceOrbReturn): VoiceOrbEntrance? {
         val bounds = stage?.voiceBoundsOnScreen() ?: return null
-        val insets = viewport ?: return null
+        val insets = returnViewport ?: return null
         val visible = Rect(bounds.left + insets.left, bounds.top + insets.top,
             bounds.right - insets.right, bounds.bottom - insets.bottom)
         val dial = request.sampleDestination?.invoke() ?: return null
@@ -258,7 +268,6 @@ internal fun VoiceModalFrame(
         // Do not animate toward a circle the modal window would clip.
         return dial.takeIf { it.displayId == view.display?.displayId && voiceOrbFitsStage(it.boundsOnScreen, visible) }
     }
-    val sampleReturn by rememberUpdatedState(::sampleReturnOrb)
 
     val hitTest by rememberUpdatedState<(Offset) -> Boolean>({ point ->
         targetBounds()?.let { (travelingFrame(it, readProgress())?.bounds ?: it).contains(point) } == true
@@ -278,7 +287,7 @@ internal fun VoiceModalFrame(
         }
     }
 
-    LaunchedEffect(returning, animate) {
+    LaunchedEffect(returning, animate, view) {
         val request = returning ?: return@LaunchedEffect
         if (!animate) {
             request.finish()
@@ -290,11 +299,16 @@ internal fun VoiceModalFrame(
             var result: VoiceOrbEntrance? = null
             while (result == null) {
                 withFrameNanos { }
-                if (ready && (source != null || progress.value == 1f)) result = sampleReturn()
+                if (ready && (source != null || progress.value == 1f)) result = sampleReturnOrb(request)
             }
             result
         }
         if (target == null) {
+            // There may be no room for a destination orb while a very short window is
+            // resizing. Still clear the backdrop on a drawn frame before dismissing.
+            retreat.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
+            confirmClearBackdrop = true
+            withTimeoutOrNull(350L) { snapshotFlow { clearBackdropCommitted }.first { it } }
             request.finish()
             return@LaunchedEffect
         }
@@ -312,13 +326,14 @@ internal fun VoiceModalFrame(
         retreatOrb = target
         retreat.animateTo(1f, tween((280 * retreatFrom).toInt().coerceAtLeast(1), easing = FastOutSlowInEasing)) {
             // Keep following the placed orb if insets or the window change mid-motion.
-            sampleReturn()?.boundsOnScreen?.let { bounds ->
+            sampleReturnOrb(request)?.boundsOnScreen?.let { bounds ->
                 retreatOrb?.takeIf { it.boundsOnScreen != bounds }?.let {
                     retreatOrb = it.copy(boundsOnScreen = bounds)
                 }
             }
         }
-        val landed = sampleReturn()
+        val landed = sampleReturnOrb(request)
+        confirmClearBackdrop = true
         if (landed != null) {
             // Use the complete latest visual, not the old icon/ring copied onto the
             // final bounds. The committed frame must be of this snapshot.
@@ -328,6 +343,8 @@ internal fun VoiceModalFrame(
             withTimeoutOrNull(350L) {
                 snapshotFlow { request.destinationCommitted && request.committedDialogVisual === landed }.first { it }
             }
+        } else {
+            withTimeoutOrNull(350L) { snapshotFlow { clearBackdropCommitted }.first { it } }
         }
         request.finish()
     }
@@ -369,6 +386,11 @@ internal fun VoiceModalFrame(
                 }
             }
             .drawWithContent {
+                // Match the window's original dim on entry. Draw the retreat and scrim in
+                // one window buffer, so dropping native dim cannot flash at the handoff.
+                val scrimAlpha = modalWindow.scrimAlpha * (1f - retreat.value)
+                if (scrimAlpha > 0f) drawRect(Color.Black, alpha = scrimAlpha)
+                if (confirmClearBackdrop && landing == null) finalPaint?.afterDrawing()
                 if (!laidOut || !ready) return@drawWithContent
                 val fraction = readProgress()
                 val target = targetBounds() ?: return@drawWithContent
@@ -428,7 +450,9 @@ internal fun VoiceModalFrame(
                     }
                 }
                 firstPaint?.afterDrawing()
-                if (landing != null && orb === landing && fraction == 0f && frame != null) finalPaint?.afterDrawing()
+                if (landing != null && confirmClearBackdrop && orb === landing && fraction == 0f && frame != null) {
+                    finalPaint?.afterDrawing()
+                }
             },
     ) {
         val area = viewport ?: VoiceModalInsets()
@@ -436,9 +460,12 @@ internal fun VoiceModalFrame(
             Modifier.absolutePadding(area.left.toDp(), area.top.toDp(), area.right.toDp(), area.bottom.toDp())
         }
         BoxWithConstraints(Modifier.matchParentSize().then(padding), contentAlignment = Alignment.BottomCenter) {
-            val panelHeight = maxOf(maxHeight * 0.86f, minOf(224.dp, maxHeight - 8.dp)).coerceIn(0.dp, 720.dp)
+            val panelHeight = if (readingTranscript) (maxHeight - 8.dp).coerceAtLeast(0.dp)
+            else maxOf(maxHeight * 0.86f, minOf(224.dp, maxHeight - 8.dp)).coerceIn(0.dp, 720.dp)
+            val panelWidth = if (readingTranscript) 800.dp else 560.dp
             Surface(
-                Modifier.widthIn(max = 560.dp).fillMaxWidth(0.94f).heightIn(max = panelHeight)
+                Modifier.widthIn(max = panelWidth).fillMaxWidth(if (readingTranscript) 0.98f else 0.94f)
+                    .heightIn(max = panelHeight)
                     .testTag("voiceModalPanel").onGloballyPositioned { card = it }
                     // Do not expose controls to accessibility before the same gesture gate
                     // accepts touches. Keep the real layout mounted for measurement and draft.
@@ -495,21 +522,24 @@ internal fun voiceModalInsets(
 
 @Composable
 @Suppress("DEPRECATION")
-private fun rememberVoiceModalViewport(view: View, navColor: Color, statusColor: Color): VoiceModalInsets? {
+private fun rememberVoiceModalWindow(view: View, navColor: Color, statusColor: Color): VoiceModalWindow {
     val nav by rememberUpdatedState(navColor)
     val status by rememberUpdatedState(statusColor)
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     var viewport by remember(view) { mutableStateOf<VoiceModalInsets?>(null) }
+    var scrimAlpha by remember(view) { mutableFloatStateOf(0f) }
     var refresh by remember(view) { mutableStateOf<(() -> Unit)?>(null) }
     DisposableEffect(view) {
         val window = generateSequence(view) { it.parent as? View }
             .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
         if (window != null) {
+            val attrs = window.attributes
+            if (attrs.flags and LayoutParams.FLAG_DIM_BEHIND != 0) scrimAlpha = attrs.dimAmount.coerceIn(0f, 1f)
             window.setWindowAnimations(0)
             window.setGravity(Gravity.CENTER)
             window.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
             window.clearFlags(LayoutParams.FLAG_FULLSCREEN or LayoutParams.FLAG_TRANSLUCENT_NAVIGATION or
-                LayoutParams.FLAG_TRANSLUCENT_STATUS)
+                LayoutParams.FLAG_TRANSLUCENT_STATUS or LayoutParams.FLAG_DIM_BEHIND)
             window.addFlags(LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             window.navigationBarColor = nav.toArgb()
             window.statusBarColor = status.toArgb()
@@ -576,8 +606,10 @@ private fun rememberVoiceModalViewport(view: View, navColor: Color, statusColor:
     }
     // Use actual layout, focus and IME insets events, not per-frame visible-frame IPC.
     LaunchedEffect(imeBottom, navColor, statusColor, refresh) { refresh?.invoke() }
-    return viewport
+    return VoiceModalWindow(viewport, scrimAlpha)
 }
+
+private data class VoiceModalWindow(val insets: VoiceModalInsets?, val scrimAlpha: Float)
 
 private data class VoiceViewportObservation(
     val root: IntRect,

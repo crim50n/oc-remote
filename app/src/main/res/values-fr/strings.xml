@@ -1590,7 +1590,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="session_link_private_hint">Lien de session privé. Son ouverture nécessite un accès à ce serveur ; copier ne permet pas le partage public.</string>
     <string name="session_link_unavailable">Lien de session indisponible. Chargez cette session et confirmez d’abord le protocole serveur avec la configuration actuelle.</string>
     <string name="session_copy_failed">Impossible de copier dans le presse-papiers. Réessayez.</string>
-    <string name="settings_additional_api_features">Fonctionnalités API supplémentaires</string>
+    <string name="settings_additional_api_features">Fonctionnalités expérimentales</string>
     <string name="settings_additional_api_features_desc">Afficher des fonctionnalités serveur supplémentaires. Désactiver cette option n’interrompt pas les tâches déjà en cours.</string>
     <string name="session_move_active_work_to_background">Déplacer le travail en cours en arrière-plan</string>
     <string name="session_menu_data">Données de session</string>
@@ -1907,7 +1907,7 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="background_commands_refresh_failed">Impossible d’actualiser les commandes en arrière-plan</string>
     <string name="background_commands_output_unavailable">Sortie indisponible</string>
     <string name="background_commands_output_position">%1$d octets sur %2$d de sortie</string>
-    <string name="background_commands_empty">Aucune commande en arrière-plan signalée</string>
+    <string name="background_commands_empty">Aucune tâche d’arrière-plan active</string>
     <string name="background_commands_refresh">Actualiser</string>
     <string name="background_commands_scope">Commandes pour cette session et ses sous-agents. Les commandes terminées plus anciennes peuvent ne pas être disponibles.</string>
     <string name="voice_reasoning_model_id">ID du modèle</string>
@@ -2140,4 +2140,23 @@ Jetons : ~%4$d -&gt; ~%5$d</string>
     <string name="settings_accent_purple">Violet</string>
     <string name="settings_accent_green">Vert</string>
     <string name="settings_color_palette">Palette de couleurs</string>
+    <string name="voice_read_transcript">Lire la transcription</string>
+    <string name="voice_call_transcript">Transcription de l\'appel</string>
+    <string name="voice_transcript_latest">Aller au plus récent</string>
+    <string name="voice_transcript_unavailable">Aucune transcription disponible.</string>
+    <string name="chat_background_work_title">Tâche en arrière-plan</string>
+    <string name="chat_background_command_history">Historique des commandes</string>
+    <string name="chat_background_work_badge">Tâches en arrière-plan · %1$d</string>
+    <string name="chat_background_work_badge_description">Travail en arrière-plan : %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d commandes</item>
+        <item quantity="one">%1$d commande</item>
+        <item quantity="two">%1$d commandes</item>
+        <item quantity="few">%1$d commandes</item>
+        <item quantity="many">%1$d commandes</item>
+        <item quantity="other">%1$d commandes</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Session en cours</string>
+    <string name="diagnostics_level_off">Désactivé</string>
 </resources>

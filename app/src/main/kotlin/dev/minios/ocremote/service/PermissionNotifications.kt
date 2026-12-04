@@ -220,7 +220,7 @@ class PermissionNotifications @Inject internal constructor(
         val localized = permissionNotificationContext(context)
         // Notification identity and extras carry only an opaque token and the selected decision.
         val builder = NotificationCompat.Builder(localized, CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_oc_remote_notification)
             .setContentTitle(localized.getString(R.string.notification_permission_required))
             .setContentText(if (failed) localized.getString(R.string.notification_permission_reply_failed) else body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(if (failed) localized.getString(R.string.notification_permission_reply_failed) else body))
@@ -247,7 +247,7 @@ class PermissionNotifications @Inject internal constructor(
             } else {
                 PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             }
-            builder.addAction(R.mipmap.ic_launcher, localized.getString(label), pending)
+            builder.addAction(R.drawable.ic_oc_remote_notification, localized.getString(label), pending)
         }
         manager.notify(record.notificationTag, NOTIFICATION_ID, builder.build())
     }

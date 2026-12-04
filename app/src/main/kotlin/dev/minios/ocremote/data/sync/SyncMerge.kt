@@ -513,7 +513,7 @@ private fun materializeSettings(source: SyncSettings, fallback: SyncSettings?): 
         imageAttachmentWebpQuality = source.imageAttachmentWebpQuality.coerceIn(1, 100),
         terminalFontSize = source.terminalFontSize.coerceIn(6f, 20f),
         showLocalRuntime = source.showLocalRuntime ?: fallback?.showLocalRuntime ?: true,
-        diagnosticLogLevel = source.diagnosticLogLevel ?: fallback?.diagnosticLogLevel ?: "INFO",
+        diagnosticLogLevel = source.diagnosticLogLevel ?: fallback?.diagnosticLogLevel ?: "OFF",
         showTerminalPanelHint = source.showTerminalPanelHint ?: fallback?.showTerminalPanelHint ?: true,
     )
 }

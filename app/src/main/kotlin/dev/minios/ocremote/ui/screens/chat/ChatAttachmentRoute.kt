@@ -9,6 +9,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -21,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.mediaReferenceHash
+import dev.minios.ocremote.data.repository.DraftImageDetails
 import dev.minios.ocremote.data.repository.imageExtensionForMime
 import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.logging.AppLogger as Log
@@ -69,7 +71,9 @@ internal fun rememberChatAttachmentInput(
     val resolver = context.contentResolver
     // A projection of persisted draft URIs, not a second persisted draft or a send queue.
     val attachments = remember(viewModel) { mutableStateListOf<ImageAttachment>() }
+    val draftImageDetails by viewModel.draftImageDetails.collectAsState()
     var projectedDraftUris by remember(viewModel) { mutableStateOf(emptyList<String>()) }
+    var projectedImageDetails by remember(viewModel) { mutableStateOf(emptyList<DraftImageDetails?>()) }
     var activeRestore by remember(viewModel) { mutableStateOf<Any?>(null) }
     var pendingPicker by rememberSaveable(viewModel.workspaceKey) { mutableStateOf<String?>(null) }
     var pickerImports by remember(viewModel) { mutableIntStateOf(0) }
@@ -84,7 +88,8 @@ internal fun rememberChatAttachmentInput(
     fun inputPending() = pendingImagePastes != 0 || pendingCameraOutput != null || importingCameraPhoto ||
         requestingLocationPermission || lookingUpLocation || locationDraft.value != null ||
         pendingPicker != null || pickerImports != 0 || (activeShareId != null && activeShareId != completedShareId) ||
-        activeRestore != null || projectedDraftUris != viewModel.draftAttachmentUris.value
+        activeRestore != null || projectedDraftUris != viewModel.draftAttachmentUris.value ||
+        projectedImageDetails != viewModel.draftImageDetails.value
 
     fun notify(message: Int) {
         scope.launch { snackbar.showSnackbar(context.getString(message)) }
@@ -178,19 +183,29 @@ internal fun rememberChatAttachmentInput(
         }
     }
 
-    LaunchedEffect(viewModel, draftUris, optimization) {
+    LaunchedEffect(viewModel, draftUris, draftImageDetails, optimization) {
         val restore = Any()
         activeRestore = restore
+        val imageDetails = draftImageDetails
+        fun isCurrent() = viewModel.draftAttachmentUris.value == draftUris &&
+            viewModel.draftImageDetails.value == imageDetails
         // Check the live draft too: a picker or revert can change it before Compose draws this snapshot.
         try {
-            if (attachments.map { it.uri.toString() } == draftUris) {
-                if (viewModel.draftAttachmentUris.value == draftUris) projectedDraftUris = draftUris
+            if (attachments.map { it.uri.toString() } == draftUris && projectedImageDetails == imageDetails) {
+                if (isCurrent()) projectedDraftUris = draftUris
                 return@LaunchedEffect
             }
             val current = attachments.groupBy { it.uri.toString() }.mapValues { (_, items) -> ArrayDeque(items) }
             val invalidIndices = mutableListOf<Int>()
             val restored = draftUris.mapIndexedNotNull { index, rawUri ->
-                current[rawUri]?.removeFirstOrNull()?.let { return@mapIndexedNotNull it }
+                val existing = current[rawUri]?.removeFirstOrNull()
+                imageDetails.getOrNull(index)?.let { details ->
+                    return@mapIndexedNotNull ImageAttachment(
+                        uri = Uri.parse(rawUri), mime = details.mime, filename = details.filename,
+                        dataUrl = rawUri, source = details.source,
+                    )
+                }
+                existing?.let { return@mapIndexedNotNull it }
                 try {
                     val uri = Uri.parse(rawUri)
                     when {
@@ -200,7 +215,7 @@ internal fun rememberChatAttachmentInput(
                             ImageAttachment(uri, original?.mime ?: "image/*", original?.filename ?: "image", rawUri)
                         }
                         rawUri.startsWith("data:image/", ignoreCase = true) -> {
-                            val mime = rawUri.substringAfter("data:").substringBefore(';').ifBlank { "image/png" }
+                            val mime = rawUri.substring(5).substringBefore(';').ifBlank { "image/png" }
                             ImageAttachment(uri, mime, "image.${mime.substringAfter('/', "png")}".lowercase(), rawUri)
                         }
                         else -> prepareChatAttachment(resolver, uri, optimization)?.attachment
@@ -215,12 +230,13 @@ internal fun rememberChatAttachmentInput(
             }
             // Never let a suspended restore overwrite a new selection, removal or cleared draft.
             coroutineContext.ensureActive()
-            if (viewModel.draftAttachmentUris.value == draftUris) {
+            if (isCurrent()) {
                 invalidIndices.asReversed().forEach(viewModel::removeDraftAttachment)
                 attachments.clear()
                 attachments.addAll(restored)
                 // Some unreadable URIs produce no chip. Mark the attempted snapshot complete too.
                 projectedDraftUris = viewModel.draftAttachmentUris.value
+                projectedImageDetails = viewModel.draftImageDetails.value
             }
         } finally {
             // A canceled I/O operation may finish after a newer restore started.

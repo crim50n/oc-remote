@@ -25,8 +25,9 @@ internal data class ImageAttachment(
     val filename: String,
     val dataUrl: String,
     val sizeBytes: Int = 0,
+    val source: kotlinx.serialization.json.JsonElement? = null,
 ) {
-    val isImage: Boolean get() = mime.startsWith("image/")
+    val isImage: Boolean get() = mime.startsWith("image/", ignoreCase = true)
 }
 
 internal data class ChatImageOptimization(

@@ -8,6 +8,7 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.*
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -63,8 +64,48 @@ class BackgroundCommandsApi(
     }
 
     /** Null is unsupported, empty is an authoritative empty snapshot. All statuses are requested. */
-    suspend fun list(conn: ServerConnection, parentSessionId: String): List<BackgroundCommand>? =
-        list(conn, parentSessionId, strict = false)
+    suspend fun list(conn: ServerConnection, parentSessionId: String): List<BackgroundCommand>? {
+        val jobs = list(conn, parentSessionId, strict = false) ?: return null
+        val owners = verifyOwners(conn, parentSessionId, jobs.map { it.sessionId }.toSet())
+        return jobs.mapNotNull { job ->
+            if (job.sessionId == parentSessionId) job
+            else owners[job.sessionId]?.let { job.copy(ownerTitle = it.title) }
+        }
+    }
+
+    internal suspend fun retainedOwners(conn: ServerConnection, sessionId: String, candidates: Set<String>): Set<String> =
+        verifyOwners(conn, sessionId, candidates).keys
+
+    private suspend fun verifyOwners(
+        conn: ServerConnection,
+        parentSessionId: String,
+        candidates: Set<String>,
+    ): Map<String, OwnerLocation> {
+        val sessions = mutableMapOf<String, JsonObject?>()
+        return buildMap {
+            for (candidate in candidates) {
+                if (candidate == parentSessionId) continue
+            // Some servers/proxies can return an overbroad list. Verify its descendants with
+            // exact session reads before displaying or counting them. Share reads per snapshot.
+                try {
+                    val owner = ownerLocation(parentSessionId, candidate, expectedParentDirectory = null) { id ->
+                        if (id in sessions) sessions[id] else {
+                            if (sessions.size >= 64) return@ownerLocation null
+                            sessions[id] = null
+                            readSession(conn, id).also { sessions[id] = it }
+                        }
+                    }
+                    put(candidate, owner)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: IOException) {
+                    // A missing or malformed ancestry is not proof of membership.
+                } catch (e: OpenCodeHttpException) {
+                    if (e.statusCode !in setOf(403, 404)) throw e
+                }
+            }
+        }
+    }
 
     private suspend fun list(conn: ServerConnection, parentSessionId: String, strict: Boolean): List<BackgroundCommand>? {
         require(parentSessionId.isNotBlank())
@@ -167,7 +208,7 @@ class BackgroundCommandsApi(
         val shell: ServerShellJob,
     )
 
-    /** Validate the current owner family and shell identity before reading any captured output. */
+    /** Validate the current owner subtree and shell identity before reading any captured output. */
     suspend fun resolve(conn: ServerConnection, parentSessionId: String, job: BackgroundCommand): Target =
         resolve(conn, parentSessionId, job, expectedParentDirectory = null)
 
@@ -177,27 +218,41 @@ class BackgroundCommandsApi(
         job: BackgroundCommand,
         expectedParentDirectory: String?,
     ): Target {
-        var id: String? = job.sessionId
-        var directory: String? = null
+        val owner = ownerLocation(parentSessionId, job.sessionId, expectedParentDirectory) { id ->
+            readSession(conn, id)
+        }
+        return Target(parentSessionId, job, owner.directory, shell(conn, job, owner.directory))
+    }
+
+    private suspend fun readSession(conn: ServerConnection, id: String): JsonObject? =
+        read(conn, "/api/session/${id.encodeURLPathPart()}")?.get("data") as? JsonObject
+
+    private data class OwnerLocation(val directory: String, val title: String?)
+
+    private suspend fun ownerLocation(
+        parentSessionId: String,
+        ownerId: String,
+        expectedParentDirectory: String?,
+        read: suspend (String) -> JsonObject?,
+    ): OwnerLocation {
+        var id: String? = ownerId
+        var owner: OwnerLocation? = null
         val seen = mutableSetOf<String>()
-        while (id != null && seen.size < 32 && seen.add(id)) {
-            val session = read(conn, "/api/session/${id.encodeURLPathPart()}")?.get("data") as? JsonObject
-                ?: throw IOException("Missing background command owner")
+        while (id != null && id != "." && id != ".." && seen.size < 32 && seen.add(id)) {
+            val session = read(id) ?: throw IOException("Missing background command owner")
             if (session.required("id") != id) throw IOException("Background command owner mismatch")
-            if (id == job.sessionId)
-                directory = (session["location"] as? JsonObject)?.required("directory")
+            if (id == ownerId) {
+                val directory = (session["location"] as? JsonObject)?.required("directory")
                     ?: throw IOException("Missing background command location")
+                owner = OwnerLocation(directory, session.text("title"))
+            }
             if (id == parentSessionId) {
                 if (expectedParentDirectory != null &&
                     (session["location"] as? JsonObject)?.text("directory") != expectedParentDirectory
                 ) throw IOException("Background command parent location mismatch")
-                val location = directory ?: throw IOException("Missing background command location")
-                val shell = shell(conn, job, location)
-                return Target(parentSessionId, job, location, shell)
+                return owner ?: throw IOException("Missing background command location")
             }
             id = session.text("parentID")
-            if (expectedParentDirectory != null && (id == "." || id == ".."))
-                throw IOException("Invalid background command ancestor")
         }
         throw IOException("Background command is outside the session family")
     }

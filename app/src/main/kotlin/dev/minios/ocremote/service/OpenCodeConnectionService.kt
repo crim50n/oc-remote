@@ -16,6 +16,7 @@ import android.os.ResultReceiver
 import android.os.SystemClock
 import dev.minios.ocremote.logging.AppLogger as Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import dev.minios.ocremote.BuildConfig
 import dev.minios.ocremote.MainActivity
 import dev.minios.ocremote.R
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.io.IOException
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
@@ -229,6 +231,22 @@ class OpenCodeConnectionService : Service() {
     @Volatile
     private var lastPersistentNotificationState: List<Triple<String, String, Boolean>>? = null
 
+    // A delayed dismissal must not reach a replacement service instance or start one.
+    private val notificationDismissalAction =
+        "dev.minios.ocremote.CONNECTION_NOTIFICATION_DISMISSED.${UUID.randomUUID()}"
+    private val notificationDismissalIntent by lazy {
+        PendingIntent.getBroadcast(
+            this, 0, Intent(notificationDismissalAction).setPackage(packageName)
+                .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY or Intent.FLAG_RECEIVER_FOREGROUND),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+    private val notificationDismissalReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == notificationDismissalAction) restorePersistentNotification()
+        }
+    }
+
     private val wakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED) {
@@ -274,6 +292,10 @@ class OpenCodeConnectionService : Service() {
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         createNotificationChannels()
+        ContextCompat.registerReceiver(
+            this, notificationDismissalReceiver, IntentFilter(notificationDismissalAction),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
 
         val wakeFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -434,6 +456,7 @@ class OpenCodeConnectionService : Service() {
             disconnectAllInternal(stopService = false)
         }
         serverConnectionStateRepository.updateConnectedServerIds(emptySet())
+        unregisterReceiver(notificationDismissalReceiver)
         unregisterReceiver(wakeReceiver)
         connectivityManager.unregisterNetworkCallback(networkCallback)
         super.onDestroy()
@@ -1166,14 +1189,20 @@ class OpenCodeConnectionService : Service() {
         val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(title)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_oc_remote_notification)
             .setContentIntent(tapPendingIntent)
+            .setDeleteIntent(notificationDismissalIntent)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            // Compat silences fresh posts via group alert behavior; keep this card in its own group.
+            .setGroup(NOTIFICATION_CHANNEL_ID)
+            .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
         if (serverCount > 0) {
             builder.addAction(
-                R.mipmap.ic_launcher,
+                R.drawable.ic_oc_remote_notification,
                 getString(R.string.notification_exit),
                 exitPendingIntent,
             )
@@ -1194,7 +1223,26 @@ class OpenCodeConnectionService : Service() {
     }
 
     @Synchronized
-    private fun updatePersistentNotification() {
+    private fun restorePersistentNotification() {
+        // Android 14+ can remove the card without ending the FGS. Recheck under the same
+        // lock as teardown. Android associates the same untagged ID with this existing FGS,
+        // so republishing via notify() neither starts the service nor re-enters foreground.
+        if (!foregroundStarted || timedOut || !serviceScope.isActive ||
+            connections.values.none { it.sseJob.isActive }
+        ) return
+        if (!notificationManager.areNotificationsEnabled()) return
+        val channel = notificationManager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) ?: return
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return
+        if (notificationManager.activeNotifications.any {
+                it.id == PERSISTENT_NOTIFICATION_ID && it.tag == null &&
+                    it.notification.channelId == NOTIFICATION_CHANNEL_ID
+            }
+        ) return
+        updatePersistentNotification(restoreDismissed = true)
+    }
+
+    @Synchronized
+    private fun updatePersistentNotification(restoreDismissed: Boolean = false) {
         if (connections.isEmpty()) {
             if (foregroundStarted) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -1207,7 +1255,7 @@ class OpenCodeConnectionService : Service() {
         val state = connections.values
             .map { Triple(it.config.id, it.config.displayName, it.isConnected) }
             .sortedBy { it.first }
-        if (state == lastPersistentNotificationState) return
+        if (!restoreDismissed && state == lastPersistentNotificationState) return
         lastPersistentNotificationState = state
         val notification = createPersistentNotification()
         notificationManager.notify(PERSISTENT_NOTIFICATION_ID, notification)
@@ -1229,7 +1277,7 @@ class OpenCodeConnectionService : Service() {
             .setContentTitle(getString(R.string.notification_response_ready))
             .setContentText(body)
             .setSubText(server.displayName)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_oc_remote_notification)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
@@ -1282,7 +1330,7 @@ class OpenCodeConnectionService : Service() {
             .setContentTitle(getString(R.string.notification_question))
             .setContentText(body)
             .setSubText(server.displayName)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_oc_remote_notification)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -1309,7 +1357,7 @@ class OpenCodeConnectionService : Service() {
             .setContentTitle(getString(R.string.notification_session_error))
             .setContentText(body)
             .setSubText(server.displayName)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_oc_remote_notification)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -1346,7 +1394,7 @@ class OpenCodeConnectionService : Service() {
         val summary = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_TASKS_SILENT_ID)
             .setContentTitle(displayName)
             .setContentText(getString(R.string.notification_group_summary))
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_oc_remote_notification)
             .setGroup("server_${server.id}")
             .setGroupSummary(true)
             .setAutoCancel(true)

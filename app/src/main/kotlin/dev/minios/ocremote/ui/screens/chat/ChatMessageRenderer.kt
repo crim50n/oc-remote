@@ -171,6 +171,7 @@ internal fun ChatMessageBubble(
     onInboxAction: (PendingInboxDelivery, Boolean) -> Unit,
     historyHandoff: ChatHistoryHandoff? = null,
     historyKey: String? = null,
+    onOpenSessionMention: ((String) -> Unit)? = null,
 ) {
     val chatMessage = chatMessages.last()
     val isUser = chatMessage.isUser
@@ -346,6 +347,8 @@ internal fun ChatMessageBubble(
                                 textColor = textColor,
                                 isUser = isUser,
                                 onNavigateToChildSession = onNavigateToChildSession,
+                                currentSessionId = chatMessage.message.sessionId,
+                                onOpenSessionMention = onOpenSessionMention,
                             )
                             renderedContent = true
                         }
@@ -654,6 +657,8 @@ private fun PartContent(
     textColor: Color,
     isUser: Boolean = false,
     onNavigateToChildSession: (String) -> Unit = {},
+    currentSessionId: String? = null,
+    onOpenSessionMention: ((String) -> Unit)? = null,
 ) {
     when (part) {
         is Part.Text -> {
@@ -662,7 +667,9 @@ private fun PartContent(
                 MarkdownContent(
                     markdown = part.text,
                     textColor = textColor,
-                    isUser = isUser
+                    isUser = isUser,
+                    currentSessionId = currentSessionId,
+                    onOpenSessionMention = onOpenSessionMention,
                 )
             }
         }

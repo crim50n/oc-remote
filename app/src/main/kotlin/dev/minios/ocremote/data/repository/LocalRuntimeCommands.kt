@@ -7,6 +7,7 @@ import dev.minios.ocremote.domain.model.LocalServerChannel
 object LocalRuntimeCommands {
     const val HOME = "/data/data/com.termux/files/home"
     const val BASH = "/data/data/com.termux/files/usr/bin/bash"
+    internal const val CAT = "/data/data/com.termux/files/usr/bin/cat"
     const val CONTROL = "$HOME/opencode-local/runtime.sh"
     const val SETUP_URL = "https://raw.githubusercontent.com/crim50n/oc-remote/master/scripts/opencode-local-runtime.sh"
     const val SETUP_DIGEST_URL = "https://raw.githubusercontent.com/crim50n/oc-remote/master/scripts/opencode-local-runtime.sha256"
@@ -121,7 +122,15 @@ object LocalRuntimeCommands {
     fun startAcknowledgementArguments(attemptId: String): List<String> {
         dev.minios.ocremote.distribution.DistributionPolicy.requireLocalRuntime()
         require(attemptId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")))
-        return listOf("--request-id", attemptId, "--json", "--detach")
+        // The Termux command must wait for the guest server. Its result is an exit event.
+        return listOf("--request-id", attemptId, "--json")
+    }
+
+    /** One literal argv path for Termux cat, not a command interpreted by a shell. */
+    internal fun startAcknowledgementPath(attemptId: String): String {
+        dev.minios.ocremote.distribution.DistributionPolicy.requireLocalRuntime()
+        require(attemptId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")))
+        return "$HOME/opencode-local/attempts/$attemptId/acknowledged"
     }
 
     fun stopArguments(attemptId: String): List<String> {

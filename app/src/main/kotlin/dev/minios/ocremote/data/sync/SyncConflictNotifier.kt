@@ -51,7 +51,7 @@ class SyncConflictNotifier @Inject constructor(
         manager.notify(
             NOTIFICATION_ID,
             NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_oc_remote_notification)
                 .setContentTitle(context.getString(R.string.sync_conflict_notification_title))
                 .setContentText(context.getString(R.string.sync_conflict_notification_text))
                 .setContentIntent(pendingIntent)

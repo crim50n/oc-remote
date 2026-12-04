@@ -9,9 +9,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +34,7 @@ import dev.minios.ocremote.ui.navigation.SessionTabAction
 import dev.minios.ocremote.ui.navigation.SessionWebOpeningController
 import dev.minios.ocremote.ui.navigation.serverViewModel
 import dev.minios.ocremote.ui.navigation.sessionWebBrowserIntent
+import dev.minios.ocremote.ui.screens.sessions.SessionDeleteDialog
 import kotlinx.coroutines.launch
 
 /** Navigation supplies an exact, eligible root session; the route supplies its observed read state. */
@@ -93,6 +96,9 @@ internal fun ChatRoute(
     openTabCount: Int = 0,
     onOpenTabs: () -> Unit = {},
     onNavigateBack: () -> Unit,
+    isActiveEntry: Boolean = true,
+    isCurrentEntry: () -> Boolean = { true },
+    onSessionDeleted: () -> Unit = onNavigateBack,
     onNavigateToSession: (String) -> Unit = {},
     onOpenFork: (String) -> Boolean = { false },
     onNavigateToChildSession: (String) -> Unit = {},
@@ -125,6 +131,16 @@ internal fun ChatRoute(
         val scope = rememberCoroutineScope()
         val clipboard = LocalClipboardManager.current
         fun notice(message: String) { scope.launch { snackbar.showSnackbar(message) } }
+        val deletion by viewModel.sessionDeletion.state.collectAsState()
+        // Keep the outgoing chat stable for the existing NavHost pop animation even if
+        // the scoped cache (or SSE) clears the deleted title and messages before it starts.
+        var deleteOutgoingFrame by remember(viewModel) { mutableStateOf<ChatUiState?>(null) }
+        val renderedConversation = if ((deletion.deleting || deletion.deleted) && !conversation.sessionLoaded) {
+            deleteOutgoingFrame ?: conversation
+        } else conversation
+        LaunchedEffect(deletion.deleted, isActiveEntry) {
+            if (deletion.deleted && isActiveEntry && isCurrentEntry()) onSessionDeleted()
+        }
 
         val attachments = rememberChatAttachmentInput(viewModel, draftUris, conversation.messages, optimization, share, snackbar)
         val documents = rememberChatDocumentActions(viewModel, isServerConnected)
@@ -156,7 +172,8 @@ internal fun ChatRoute(
         }
         TrackChatRead(
             readTracking,
-            isServerConnected && historyLoaded && conversation.sessionLoaded && !conversation.isLoading &&
+            !deletion.deleting && !deletion.deleted && isServerConnected &&
+                historyLoaded && conversation.sessionLoaded && !conversation.isLoading &&
                 conversation.error == null && historyError == null,
         )
 
@@ -202,13 +219,14 @@ internal fun ChatRoute(
         val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
         val preferences = collectChatPreferences(viewModel, optimization.enabled)
         val state = ChatPresentationState(
-            conversation = conversation,
+            conversation = renderedConversation,
             historyLoaded = historyLoaded,
             historyError = historyError,
             sessionId = viewModel.sessionId,
             workspaceKey = viewModel.workspaceKey,
             serverName = viewModel.serverName,
-            restoredView = viewModel.restoredView,
+            // A pushed chat keeps this ViewModel on the back stack, but not its composition.
+            restoredView = remember(viewModel) { viewModel.restoredView },
             supportsV2 = viewModel.supportsV2Features,
             supportsPersistentTerminals = viewModel.supportsPersistentTerminals,
             additionalApiFeatures = additionalApiFeatures,
@@ -234,6 +252,7 @@ internal fun ChatRoute(
                 fork = fork,
                 extensions = viewModel.extensions.state.collectAsState().value,
                 webOpening = web.state.collectAsState().value,
+                sessionDeletionActive = deletion.confirmation != null || deletion.deleted,
             ),
         )
         fun createSession() {
@@ -263,7 +282,7 @@ internal fun ChatRoute(
                 SessionMenuAction.SCHEDULES -> viewModel.openSchedules()
                 SessionMenuAction.ARTIFACTS -> viewModel.openArtifacts()
                 SessionMenuAction.SESSION_DETAILS -> viewModel.openSessionDetails()
-                SessionMenuAction.SHELL_JOBS -> viewModel.openSessionJobs()
+                SessionMenuAction.BACKGROUND_WORK -> Unit // ChatScreen owns the canonical presentation.
                 SessionMenuAction.GENERATE_CONTEXT -> viewModel.openContextGeneration()
                 SessionMenuAction.BACKGROUND -> viewModel.backgroundSession { result ->
                     notice(context.getString(when (result) {
@@ -285,6 +304,9 @@ internal fun ChatRoute(
                 SessionMenuAction.WEB -> if (viewModel.currentSessionWebOpeningTarget() != null) web.request()
                     else notice(context.getString(R.string.session_link_unavailable))
                 SessionMenuAction.RELOAD -> viewModel.reloadSession()
+                SessionMenuAction.DELETE -> if (isCurrentEntry() && !viewModel.sessionDeletion.request()) {
+                    notice(context.getString(R.string.worktree_action_failed, context.getString(R.string.session_delete)))
+                }
                 SessionMenuAction.NEW -> createSession()
                 SessionMenuAction.FORK -> viewModel.openForkPicker()
                 SessionMenuAction.COMPACT -> viewModel.compactSession {
@@ -311,6 +333,7 @@ internal fun ChatRoute(
                         (!viewModel.additionalApiFeatures.value || !viewModel.hasKnownProtocol) -> false
                     action == SessionMenuAction.SCHEDULES -> viewModel.sessionMenu.canOpen(ApiFeature.SCHEDULES)
                     action == SessionMenuAction.ARTIFACTS -> viewModel.sessionMenu.canOpen(ApiFeature.ARTIFACTS)
+                    action == SessionMenuAction.DELETE -> isCurrentEntry() && !deletion.deleting && !deletion.deleted
                     else -> true
                 }
             },
@@ -373,7 +396,7 @@ internal fun ChatRoute(
             dialogs = ChatDialogActions(
                 viewModel.backgroundCommands, viewModel.sessionMenu, viewModel.schedules, viewModel.artifacts,
                 viewModel.sessionDetails, viewModel.sideQuestions, viewModel.forks, viewModel.guiPlugins,
-                viewModel.extensions, web::choose, web::dismiss,
+                viewModel.extensions, web::choose, web::dismiss, viewModel::refreshBackgroundWork,
             ),
             tabsOverlayVisible = tabsOverlayVisible,
             desktopTabsVisible = desktopTabsVisible,
@@ -389,5 +412,23 @@ internal fun ChatRoute(
             isServerConnecting = isServerConnecting,
             onConnectServer = onConnectServer,
         )
+        if (isActiveEntry) deletion.confirmation?.let { confirmation ->
+            SessionDeleteDialog(
+                title = confirmation.target.session.title,
+                enabled = isServerConnected,
+                deleting = deletion.deleting,
+                failed = deletion.failed,
+                onDismiss = {
+                    viewModel.sessionDeletion.dismiss(confirmation)
+                    if (!viewModel.sessionDeletion.state.value.deleting) deleteOutgoingFrame = null
+                },
+                onConfirm = {
+                    if (!viewModel.sessionDeletion.state.value.deleting && conversation.sessionLoaded) {
+                        deleteOutgoingFrame = conversation
+                    }
+                    viewModel.sessionDeletion.confirm(confirmation, isCurrentEntry)
+                },
+            )
+        }
     }
 }

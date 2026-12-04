@@ -104,6 +104,8 @@ import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.CACHED_TEXT
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.FOOTER_TEST_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.RECONNECTED_TITLE
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.RECOVERED_TEXT
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.REVERT_MESSAGE_ID
+import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.REVERT_TEXT
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_ID
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_JSON
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.SESSION_PATH
@@ -163,6 +165,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -192,6 +195,184 @@ import kotlin.math.roundToInt
 class NativeChatPathRegressionTest {
     private val historyMotion = NativeChatMotionScale()
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = historyMotion)
+
+    @Test
+    fun v1RevertsCachedImagesAndResendsOriginalBytesAndMime() = revertImagesAndResend(legacy = true)
+
+    @Test
+    fun v2RevertsAfterSseHidesSourceAndResendsCachedImageAndMediaReference() = revertImagesAndResend(legacy = false)
+
+    private fun revertImagesAndResend(legacy: Boolean) {
+        fun image(color: Int, format: Bitmap.CompressFormat) = java.io.ByteArrayOutputStream().use { output ->
+            val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            try {
+                bitmap.eraseColor(color)
+                check(bitmap.compress(format, 90, output))
+                output.toByteArray()
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        val images = NativeChatLoopbackServer.RevertImages(
+            legacy, image(android.graphics.Color.RED, Bitmap.CompressFormat.PNG),
+            image(android.graphics.Color.BLUE, Bitmap.CompressFormat.JPEG),
+        )
+        val oldDraftUri = images.pngUrl
+        val fixture = Fixture(initialAttachmentUris = listOf(oldDraftUri), seedCachedSession = false, revertImages = images)
+        val visible = mutableStateOf(true)
+        val renderedVm = mutableStateOf<ChatViewModel?>(null)
+        val unrelated = Draft(text = "Another session's draft", imageUris = listOf(images.jpegUrl))
+        val waitMs = 35_000L
+        var phase = "open history"
+        var testFailure: Throwable? = null
+        fun awaitState(predicate: (ChatUiState) -> Boolean) {
+            compose.waitUntil(waitMs) { predicate(fixture.vm.uiState.value) }
+            fixture.assertHealthy()
+        }
+        try {
+            fixture.start()
+            configureComposerActivity()
+            fixture.seedUnrelatedDraft(unrelated)
+            compose.runOnIdle {
+                renderedVm.value = fixture.vm
+            }
+            val localContext = fixture.previewContext(compose.activity)
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                    CompositionLocalProvider(LocalContext provides localContext) {
+                        if (visible.value) renderedVm.value?.let { vm ->
+                            key(vm) {
+                                ChatRoute(
+                                    onNavigateBack = {},
+                                    isServerConnected = fixture.server.id in connected,
+                                    onConnectServer = fixture::connectSse,
+                                    viewModel = vm,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            awaitState { state ->
+                state.sessionLoaded && !state.isLoading && fixture.vm.historyLoaded.value &&
+                    fixture.vm.getSessionDirectory() != null && state.messages.any { it.message.id == REVERT_MESSAGE_ID }
+            }
+            val originalFiles = fixture.vm.uiState.value.messages.single { it.message.id == REVERT_MESSAGE_ID }
+                .parts.filterIsInstance<Part.File>()
+            assertTrue("Expected the real history parser to cache the original inline image",
+                originalFiles.first().url?.startsWith("file:") == true)
+            phase = "find source Revert action"
+            compose.waitUntil(waitMs) { compose.onAllNodesWithContentDescription(label(R.string.chat_revert)).fetchSemanticsNodes().size == 1 }
+
+            fun confirmRevert() {
+                compose.onNodeWithContentDescription(label(R.string.chat_revert)).performClick()
+                compose.onNodeWithText(label(R.string.chat_revert_title)).assertIsDisplayed()
+                compose.onNodeWithText(label(R.string.chat_revert)).performClick()
+            }
+
+            phase = "rejected revert leaves existing draft"
+            fixture.peer.failNextRevert()
+            confirmRevert()
+            awaitDisplayedText(label(R.string.chat_message_revert_failed))
+            composer().assertTextEquals(SAVED_DRAFT)
+            assertEquals(listOf(oldDraftUri), fixture.vm.draftAttachmentUris.value)
+            assertEquals(listOf(oldDraftUri), fixture.persistedDraft()?.imageUris)
+
+            phase = "accepted revert restores the original draft"
+            if (legacy) {
+                confirmRevert()
+            } else {
+                fixture.peer.holdNextRevertStage().use { held ->
+                    confirmRevert()
+                    assertTrue("Await a real staged revert with its HTTP response still blocked",
+                        held.captured.await(waitMs, TimeUnit.MILLISECONDS))
+                    awaitState { state ->
+                        state.revert?.messageId == REVERT_MESSAGE_ID && state.messages.none { it.message.id == REVERT_MESSAGE_ID }
+                    }
+                    assertEquals("SSE hides history but must not overwrite the editable draft", SAVED_DRAFT, fixture.vm.draftText.value)
+                    assertEquals(listOf(oldDraftUri), fixture.vm.draftAttachmentUris.value)
+                }
+            }
+            compose.waitUntil(waitMs) { fixture.vm.draftText.value == REVERT_TEXT }
+            val expected = listOf(images.pngUrl, if (legacy) images.jpegUrl else images.mediaUrl)
+            assertEquals(expected, fixture.vm.draftAttachmentUris.value)
+            assertEquals(expected, fixture.persistedDraft()?.imageUris)
+            // Drop the original inline history cache file and recreate the screen + ViewModel.
+            // The draft must own the bytes independently of the timeline and message cache.
+            originalFiles.filter { it.url?.startsWith("file:") == true }.forEach {
+                assertTrue(File(java.net.URI(it.url!!)).delete())
+            }
+            phase = "recreate the composer from its persisted draft"
+            compose.runOnIdle {
+                fixture.recreateViewModel()
+                renderedVm.value = fixture.vm
+            }
+            compose.waitUntil(waitMs) { fixture.vm.draftText.value == REVERT_TEXT }
+            awaitState { it.sessionLoaded && !it.isLoading && fixture.vm.getSessionDirectory() != null }
+            for ((index, name) in listOf("first.png", "second.jpg").withIndex()) {
+                phase = "render and open composer preview $name"
+                val description = hasContentDescription(name)
+                compose.waitUntil(waitMs) { compose.onAllNodes(description).fetchSemanticsNodes().size == 1 }
+                compose.onNode(description).assertIsDisplayed().performClick()
+                val fullscreen = description and hasAnyAncestor(isDialog())
+                compose.waitUntil(waitMs) { compose.onAllNodes(fullscreen, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                val preview = compose.onNode(fullscreen, useUnmergedTree = true).assertIsDisplayed()
+                compose.waitUntil(waitMs) {
+                    val captured = preview.captureToImage().asAndroidBitmap()
+                    val pixel = try {
+                        captured.getPixel(captured.width / 2, captured.height / 2)
+                    } finally {
+                        captured.recycle()
+                    }
+                    if (index == 0) android.graphics.Color.red(pixel) > 200 && android.graphics.Color.blue(pixel) < 50
+                    else android.graphics.Color.blue(pixel) > 200 && android.graphics.Color.red(pixel) < 50
+                }
+                compose.onNodeWithContentDescription(label(R.string.close), useUnmergedTree = true).performClick()
+            }
+            phase = "resend edited text and original images"
+            composer().assertTextEquals(REVERT_TEXT)
+            val edited = "$REVERT_TEXT, edited"
+            composer().performTextReplacement(edited)
+            val path = if (legacy) "/session/$SESSION_ID/prompt_async" else "$SESSION_PATH/prompt"
+            assertTrue("The loopback connection must stay open through Send",
+                fixture.server.id in fixture.connections.connectedServerIdsFor(fixture.conn).value)
+            compose.onNodeWithContentDescription(label(R.string.chat_send)).assertIsDisplayed().performClick()
+            compose.waitUntil(waitMs) { fixture.peer.requests.any { it.method == "POST" && it.uri.path == path } }
+            awaitState { !it.isSending && it.error == null }
+            val request = fixture.peer.requests.single { it.method == "POST" && it.uri.path == path }
+            val prompt = fixture.json.parseToJsonElement(request.body).jsonObject
+            val parts = if (legacy) prompt.getValue("parts").jsonArray
+                else prompt.getValue("files").jsonArray
+            if (legacy) {
+                assertEquals(edited, parts.first().jsonObject.getValue("text").jsonPrimitive.content)
+                assertEquals(listOf("image/png", "image/jpeg"), parts.drop(1).map { it.jsonObject.getValue("mime").jsonPrimitive.content })
+            } else {
+                assertEquals(edited, prompt.getValue("text").jsonPrimitive.content)
+                assertTrue(parts.all { it.jsonObject.getValue("source").jsonObject.getValue("type").jsonPrimitive.content == "inline" })
+            }
+            val sent = if (legacy) parts.drop(1) else parts
+            assertEquals(expected, sent.map { it.jsonObject.getValue(if (legacy) "url" else "uri").jsonPrimitive.content })
+            assertEquals(listOf("first.png", "second.jpg"),
+                sent.map { it.jsonObject.getValue(if (legacy) "filename" else "name").jsonPrimitive.content })
+            assertEquals(unrelated, fixture.unrelatedDraft())
+            fixture.assertHealthy()
+        } catch (error: Throwable) {
+            val traffic = fixture.peer.requests.map { "${it.method} ${it.uri.path}" }.distinct()
+            throw AssertionError("Revert fixture failed during $phase. Loopback traffic: $traffic", error)
+                .also { testFailure = it }
+        } finally {
+            try {
+                try {
+                    compose.runOnIdle { visible.value = false }
+                    compose.waitForIdle()
+                } finally { fixture.close() }
+            } catch (error: Throwable) {
+                testFailure?.addSuppressed(error) ?: throw error
+            }
+        }
+    }
 
     @Test
     fun emptyComposerExpandsOnFirstTapWithSettingsAndAttachmentBelowText() {
@@ -2085,10 +2266,11 @@ class NativeChatPathRegressionTest {
         private val initialAttachmentUris: List<String> = emptyList(),
         private val seedCachedSession: Boolean = true,
         private val initialView: ChatViewSnapshot? = null,
+        private val revertImages: NativeChatLoopbackServer.RevertImages? = null,
     ) {
         private val context = IsolatedContext(InstrumentationRegistry.getInstrumentation().targetContext)
         val json = NetworkModule.provideJson()
-        val peer = NativeChatLoopbackServer(json, modelPickerChecks)
+        val peer = NativeChatLoopbackServer(json, modelPickerChecks, revertImages = revertImages)
         val server = ServerConfig("native-chat-${UUID.randomUUID()}", peer.url, name = "Native loopback")
         val conn = ServerConnection.from(server.url, server.username, server.password)
         val connections = ServerConnectionStateRepository()
@@ -2156,6 +2338,12 @@ class NativeChatPathRegressionTest {
         }
 
         fun viewSnapshot() = workspace.snapshot("${server.id}:$SESSION_ID")
+        fun persistedDraft() = DraftRepository(context).getDraft("${server.id}:$SESSION_ID")
+        fun seedUnrelatedDraft(draft: Draft) = drafts.saveDraft("${server.id}:another-session", draft)
+        fun unrelatedDraft() = DraftRepository(context).getDraft("${server.id}:another-session")
+        fun previewContext(activity: Activity): Context = object : ContextWrapper(activity) {
+            override fun getCacheDir(): File = context.cacheDir
+        }
 
         fun confirmProtocol() = runBlocking { withTimeout(TIMEOUT_MS) { api.serverProtocol(conn) } }
         fun additionalFeatures(value: Boolean) = runBlocking { settings.setAdditionalApiFeatures(value) }

@@ -100,6 +100,14 @@ class SessionWorkspaceRepository @Inject constructor(
         return result.activeKey
     }
 
+    /** A server deletion is permanent, unlike locally closing a tab. */
+    @Synchronized
+    internal fun removeDeletedSession(serverId: String, sessionId: String) {
+        val before = _state.value
+        val after = before.removeDeletedSession(serverId, sessionId)
+        if (after != before) write(after)
+    }
+
     @Synchronized
     fun pin(key: String, pinned: Boolean) { write(_state.value.pin(key, pinned)) }
 

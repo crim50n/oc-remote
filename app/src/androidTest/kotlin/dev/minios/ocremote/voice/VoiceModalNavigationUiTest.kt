@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -60,6 +61,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.FloatingWindow
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -108,6 +110,7 @@ class VoiceModalNavigationUiTest {
     private lateinit var nav: NavHostController
     private var dialogView: View? = null
     private lateinit var activityView: View
+    private var backdropProbe: Offset? = null
     private var lastOrbEntrance: VoiceOrbEntrance? = null
     @Volatile private var lastOrbReturn: VoiceOrbReturn? = null
     @Volatile private var notificationsHandled = 0
@@ -359,6 +362,49 @@ class VoiceModalNavigationUiTest {
                     assertEquals(original.id, call.runtime.state.value?.id)
                     assertEquals(original.ownerCallId, call.runtime.state.value?.ownerCallId)
                 }
+            }
+            call.assertRetained()
+        } finally { close(call) }
+    }
+
+    @Test fun transcriptReaderHidesTheNativeImeAndBackKeepsTheSameAdmittedCallAndDraft() {
+        val call = runBlocking { RetainedModalCall.create(compose.activity, linked = true) }
+        try {
+            host(call, "session")
+            compose.onNodeWithTag("openVoice").performClick()
+            assertModalOver("session")
+            val original = requireNotNull(call.runtime.state.value)
+            val entry = compose.runOnIdle { requireNotNull(nav.currentBackStackEntry) }
+            val owner = requireNotNull(compose.onNodeWithTag("voiceModalPanel").fetchSemanticsNode().root).semanticsOwner
+            compose.runOnIdle {
+                (1..18).forEach { n ->
+                    call.publishTranscript(VoiceTranscriptUpdate(
+                        role = if (n % 2 == 0) VoiceTranscriptRole.ASSISTANT else VoiceTranscriptRole.USER,
+                        text = "Call turn $n", change = VoiceTranscriptChange.FINAL, itemId = "turn-$n",
+                    ))
+                }
+            }
+            compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
+            showKeyboardAndEnterDraft("Do not send this question yet")
+            onMainWithin("open transcript with the native keyboard visible") {
+                val read = owner.getAllSemanticsNodes(mergingEnabled = true)
+                    .single { it.config.getOrNull(SemanticsProperties.TestTag) == "voiceReadTranscript" }
+                assertTrue(requireNotNull(read.config.getOrNull(SemanticsActions.OnClick)?.action)())
+            }
+            awaitNativeLayout("reader hides the native keyboard", owner) {
+                !it.imeVisible && it.imeBottom == 0 && "voiceTranscriptReaderList" in it.nodes
+            }
+            compose.onNodeWithTag("voiceTranscriptMessage-1").assertIsDisplayed()
+            compose.onNodeWithTag("voiceTextInput").assertDoesNotExist()
+            call.assertRetained()
+            Espresso.pressBack()
+            compose.onNodeWithTag("voiceTranscriptReader").assertDoesNotExist()
+            compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertTextContains("Do not send this question yet")
+            compose.runOnIdle {
+                assertEquals(entry.id, nav.currentBackStackEntry?.id)
+                assertEquals(original.id, call.runtime.state.value?.id)
+                assertEquals(original.ownerCallId, call.runtime.state.value?.ownerCallId)
+                assertEquals(0L, call.controller.state.value.textSentCount)
             }
             call.assertRetained()
         } finally { close(call) }
@@ -653,17 +699,21 @@ class VoiceModalNavigationUiTest {
             assertModalOver("home")
             val full = requireNotNull(motionPaint().returnShell)
             val request = startPausedReturn()
+            val sampledWidths = mutableListOf<Int?>()
             var shrinking = false
             for (frame in 0 until 16) {
                 compose.mainClock.advanceTimeByFrame()
                 compose.waitForIdle()
-                val width = motionPaint().returnShell?.width() ?: continue
+                val width = motionPaint().returnShell?.width()
+                sampledWidths += width
+                if (width == null) continue
                 if (width in (full.width() / 3)..(full.width() * 0.85f).toInt()) {
                     shrinking = true
                     break
                 }
             }
-            assertTrue("The dial must change while the card is visibly shrinking", shrinking)
+            assertTrue("The dial must change while the card is visibly shrinking; " +
+                "original width=${full.width()}, painted widths by Compose frame=$sampledWidths", shrinking)
             onMainWithin("switch the still-retained dial to confirmation") {
                 assertEquals(VoiceOrbMode.LISTENING, request.sampleDestination?.invoke()?.glyph?.mode)
                 assertNull(request.landing)
@@ -723,8 +773,11 @@ class VoiceModalNavigationUiTest {
 
     private fun assertOrbReturn(startCall: Boolean) {
         val call = runBlocking { RetainedModalCall.create(compose.activity, linked = false, startCall = startCall) }
+        val heldOverlayEntry = mutableStateOf<NavBackStackEntry?>(null)
         try {
-            host(call, "home", markEntrance = true, markPanel = true)
+            host(call, "home", markEntrance = true, markPanel = true, overlayEntryOverride = { heldOverlayEntry.value })
+            val case = if (startCall) "active-back" else "idle-chevron"
+            val unobscured = requireNotNull(motionPaint(backdropCase = case, captureLabel = "open").backdropLuma)
             val dragged = if (startCall) dragOrbToUpperLeft() else null
             if (startCall) compose.onNodeWithTag("voiceInAppOverlay").performTouchInput { click(center) }
             else compose.onNodeWithTag("openVoice").performClick()
@@ -732,35 +785,69 @@ class VoiceModalNavigationUiTest {
             assertModalOver("home")
             val draft = "Keep the text while minimizing"
             compose.onNodeWithTag("voiceCompactOpenConversation").performClick()
-            compose.runOnIdle { call.controller.textDraft(draft) }
+            compose.runOnIdle {
+                call.controller.textDraft(draft)
+                if (startCall) heldOverlayEntry.value = requireNotNull(nav.currentBackStackEntry)
+            }
             compose.onNodeWithTag("voiceTextInput").assertIsDisplayed().assertTextContains(draft)
-            val original = requireNotNull(motionPaint().returnShell)
+            val settledCapture = motionPaint(backdropCase = case, captureLabel = "settled")
+            val original = requireNotNull(settledCapture.returnShell)
+            val dimmed = requireNotNull(settledCapture.backdropLuma)
+            val departingDecor = onMainWithin("capture departing window") { requireNotNull(dialogWindow()).decorView }
 
             compose.mainClock.autoAdvance = false
             if (startCall) injectBack("minimize with system Back")
             else compose.onNodeWithTag("voiceCompactCollapse").performTouchInput { click() }
-            val frames = List(30) { index ->
-                compose.mainClock.advanceTimeByFrame()
-                compose.waitForIdle()
-                if (startCall && index == 6 && onMainWithin("check shrinking modal") { dialogView != null }) {
-                    injectBack("ignore a second Back while the modal is shrinking")
-                }
-                motionPaint().also { frame ->
+            var framesWithHeldEntryAfterPop = 0
+            val frames = buildList {
+                // Usually the handoff completes within 30 frames. Allow the bounded native
+                // commit wait to expire on a slow host, without skipping intervening frames.
+                for (index in 0 until 48) {
+                    if (index >= 30 && (!startCall || framesWithHeldEntryAfterPop >= 2)) break
+                    compose.mainClock.advanceTimeByFrame()
+                    compose.waitForIdle()
+                    if (startCall && index == 6 && onMainWithin("check shrinking modal") { dialogView != null }) {
+                        injectBack("ignore a second Back while the modal is shrinking")
+                    }
+                    val heldEntryAfterPop = startCall && framesWithHeldEntryAfterPop < 2 &&
+                        onMainWithin("read return owner") {
+                            // Hold the observed entry even after the old native window detaches.
+                            nav.currentDestination?.route == "home" && heldOverlayEntry.value != null &&
+                                !departingDecor.isAttachedToWindow
+                        }
+                    val frame = motionPaint(returnFrame = index, backdropCase = case, departingDecor = departingDecor)
                     assertNotNull("Neither the shrinking panel nor the destination orb painted in frame $index",
                         frame.returnShell)
+                    if (heldEntryAfterPop) {
+                        assertNotNull("The destination must stay painted after pop with a stale activity entry", frame.orb)
+                        val orb = requireNotNull(frame.orb)
+                        val expected = requireNotNull(dragged).center
+                        assertEquals(expected.x, orb.exactCenterX(), 4f)
+                        assertEquals(expected.y, orb.exactCenterY(), 4f)
+                        compose.onNodeWithTag("voiceInAppOverlay").assertDoesNotExist()
+                        if (++framesWithHeldEntryAfterPop == 2) {
+                            onMainWithin("deliver the new entry to the activity overlay") { heldOverlayEntry.value = null }
+                        }
+                    }
                     if (frame.orb != null && onMainWithin("check visual handoff") { dialogView != null }) {
                         compose.onNodeWithTag("voiceInAppOverlay").assertDoesNotExist()
                         compose.onNodeWithTag("voiceCompactCollapse").assertDoesNotExist()
                     }
+                    add(frame)
                 }
             }
+            if (startCall) assertEquals("Must sample two frames after native detach before delivering the new activity entry",
+                2, framesWithHeldEntryAfterPop)
             compose.mainClock.autoAdvance = true
             assertMinimized()
-            val landed = requireNotNull(motionPaint().orb)
-            assertTrue("The interval must contain intermediate painted sizes between card and orb",
-                frames.count { frame ->
-                    frame.returnShell!!.width() in (landed.width() + 5)..(original.width() - 5)
-                } >= 2)
+            val after = motionPaint(backdropCase = case, captureLabel = "landed")
+            val landed = requireNotNull(after.orb)
+            val widths = frames.map { it.returnShell!!.width() }
+            val intermediate = widths.filter { it in (landed.width() + 5)..(original.width() - 5) }.distinct()
+            assertTrue("The interval must contain at least two distinct intermediate painted sizes between card and orb; " +
+                "original width=${original.width()}, landed width=${landed.width()}, painted widths by Compose frame=$widths",
+                intermediate.size >= 2)
+            assertBackdropFadesBeforeDetach(case, unobscured, dimmed, frames, requireNotNull(after.backdropLuma))
             if (dragged != null) {
                 assertEquals(dragged.center.x, landed.exactCenterX(), 4f)
                 assertEquals(dragged.center.y, landed.exactCenterY(), 4f)
@@ -774,6 +861,25 @@ class VoiceModalNavigationUiTest {
             compose.mainClock.autoAdvance = true
             close(call)
         }
+    }
+
+    private fun assertBackdropFadesBeforeDetach(
+        case: String, unobscured: Float, dimmed: Float, frames: List<MotionPaint>, landed: Float,
+    ) {
+        val contrast = unobscured - dimmed
+        val luminances = listOf(dimmed) + frames.map { requireNotNull(it.backdropLuma) } + landed
+        val detail = "$case: unobscured=$unobscured, dimmed=$dimmed, landed=$landed; samples=$luminances"
+        assertTrue("The settled modal must visibly dim the backdrop; $detail", contrast > 0.15f)
+        assertEquals("The steady modal keeps the platform's original dim; $detail", unobscured * 0.4f, dimmed, 0.025f)
+        assertEquals("The finished return must not leave a residual dim; $detail", unobscured, landed, 0.012f)
+        val steps = luminances.zipWithNext { a, b -> b - a }
+        assertTrue("The backdrop must not darken again during the retreat; $detail", steps.all { it >= -0.012f })
+        val intermediate = luminances.filter { it > dimmed + 0.04f && it < unobscured - 0.04f }.distinct()
+        assertTrue("The backdrop must brighten across at least four distinct samples; $detail", intermediate.size >= 4)
+        assertTrue("No single frame may contain more than 30% of the undimming; $detail",
+            steps.max() <= contrast * 0.30f)
+        assertTrue("The backdrop should be within 10% of clear while the dialog is still attached; $detail",
+            frames.any { it.capturedBeforeDetach && requireNotNull(it.backdropLuma) >= unobscured - contrast * 0.10f })
     }
 
     @Test fun shortWideModalAndResizedTextModeKeepNativeControlsAndComposerInsideTheCard() {
@@ -962,9 +1068,11 @@ class VoiceModalNavigationUiTest {
         markPanel: Boolean = false,
         notificationIds: MutableSharedFlow<String>? = null,
         confirmation: () -> Boolean = { false },
+        overlayEntryOverride: () -> NavBackStackEntry? = { null },
     ) {
         underlyingDisposals = 0
         legacyKeyboardFreeBottom = null
+        backdropProbe = null
         lastOrbReturn = null
         notificationsHandled = 0
         compose.setContent {
@@ -1000,7 +1108,13 @@ class VoiceModalNavigationUiTest {
                                     nav.navigate(Screen.VoiceSettings.route) { launchSingleTop = true }
                                 }, modifier = Modifier.testTag("openSettings")) { Text("Assistant settings") }
                                 Button(onClick = { opening.navigate(nav, voiceRouteForRequest(active, idle = idle)) },
-                                    modifier = Modifier.testTag("openVoice")) { Text("Voice") }
+                                     modifier = Modifier.testTag("openVoice")) { Text("Voice") }
+                            }
+                            if (markPanel) {
+                                Box(Modifier.fillMaxSize().padding(top = 16.dp, end = 16.dp)) {
+                                    Box(Modifier.align(Alignment.TopEnd).size(24.dp).background(Color(0xFFD0D0D0))
+                                        .onGloballyPositioned { backdropProbe = it.voiceBoundsOnScreen()?.center })
+                                }
                             }
                         }
                         composable(Screen.VoiceSettings.route) { backStackEntry ->
@@ -1039,16 +1153,17 @@ class VoiceModalNavigationUiTest {
                         }
                     }
                     val orbColors = MaterialTheme.colorScheme
+                    val overlayEntry = overlayEntryOverride() ?: entry
                     MaterialTheme(colorScheme = if (markEntrance) orbColors.copy(primaryContainer = Color.Green,
                         surfaceContainer = Color.Green) else orbColors) {
                         VoiceInAppOverlay(
                             active, call.registry,
                             onOpen = { call, source -> openFromOrb(voiceRouteForRequest(call), source) },
                             onOpenIdle = { idle, source -> openFromOrb(voiceRouteForRequest(null, idle.launch), source) },
-                            enabled = entry?.destination?.route !in setOf(Screen.Voice.routePattern, Screen.VoiceSettings.route),
+                            enabled = overlayEntry?.destination?.route !in setOf(Screen.Voice.routePattern, Screen.VoiceSettings.route),
                             confirmationPending = confirmation(),
-                            retainSource = opening.retainsSource(entry),
-                            returning = opening.returningToOrb(entry),
+                            retainSource = opening.retainsSource(overlayEntry),
+                            returning = opening.returningToOrbForOverlay(overlayEntry),
                         )
                     }
                     if (!showSettingsTopBar && entry?.destination?.route == Screen.VoiceSettings.route) {
@@ -1080,12 +1195,22 @@ class VoiceModalNavigationUiTest {
 
     private data class MotionPaint(
         val orb: Rect?, val circle: Rect?, val dialog: Rect?, val glyph: Boolean, val returnShell: Rect?,
+        val backdropLuma: Float?, val capturedBeforeDetach: Boolean,
     )
 
     /** Compare actual compositor output, including the activity window before the modal commits. */
-    private fun motionPaint(source: VoiceOrbEntrance? = null): MotionPaint {
-        val area = onMainWithin("read probe viewport") { Rect().also(activityView::getWindowVisibleDisplayFrame) }
-        return bounded("read entrance pixels") {
+    private fun motionPaint(
+        source: VoiceOrbEntrance? = null,
+        returnFrame: Int? = null,
+        backdropCase: String? = null,
+        captureLabel: String? = null,
+        departingDecor: View? = null,
+    ): MotionPaint {
+        val (area, probe, attached) = onMainWithin("read probe viewport") {
+            Triple(Rect().also(activityView::getWindowVisibleDisplayFrame),
+                backdropCase?.let { requireNotNull(backdropProbe) }, departingDecor?.isAttachedToWindow == true)
+        }
+        val frame = bounded("read entrance pixels") {
             val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             try {
                 val bitmapWidth = bitmap.width
@@ -1107,8 +1232,11 @@ class VoiceModalNavigationUiTest {
                         val red = (pixel shr 16) and 0xff
                         val green = (pixel shr 8) and 0xff
                         val blue = pixel and 0xff
-                        if (maxOf(green, blue) - red > 105) returnShell.include(x, y)
-                        if (green - red > 32 && green - blue > 32) orb.include(x, y)
+                        // Native compositor dim used to reduce solid green to (0, 102,
+                        // 0). Count the hue-proven orb even under a dark backdrop.
+                        val isOrb = green - red > 32 && green - blue > 32
+                        if (isOrb || maxOf(green, blue) - red > 105) returnShell.include(x, y)
+                        if (isOrb) orb.include(x, y)
                         if (blue - green > 100 && blue >= 145) {
                             dialog.include(x, y)
                             if (red - green > 100) circle.include(x, y)
@@ -1123,10 +1251,40 @@ class VoiceModalNavigationUiTest {
                         }
                     }
                 }
+                if (returnFrame != null && returnShell.isEmpty) {
+                    // Preserve the exact compositor sample, not a later screenshot after cleanup.
+                    val file = File(evidenceDirectory, "return-gap-frame-$returnFrame.png")
+                    file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    stage("No return paint in frame $returnFrame; probe=$area bitmap=${bitmap.width}x${bitmap.height}")
+                }
+                if (backdropCase != null && (captureLabel != null || returnFrame in listOf(4, 7, 10, 13, 16, 19, 22))) {
+                    val label = captureLabel ?: "frame-$returnFrame"
+                    File(evidenceDirectory, "backdrop-$backdropCase-$label.png").outputStream().use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                }
+                // A neutral patch outside the panel and the orb. Use sRGB luma as measured
+                // in the compositor buffer so each sample can be compared to the baseline.
+                val luma = probe?.let { point ->
+                    val x = point.x.toInt()
+                    val y = point.y.toInt()
+                    check(x in 2 until bitmapWidth - 2 && y in 2 until bitmap.height - 2)
+                    (y - 2..y + 2).sumOf { py ->
+                        (x - 2..x + 2).sumOf { px -> ((bitmap.getPixel(px, py) shr 8) and 0xff).toDouble() }
+                    }.toFloat() / (25 * 255)
+                }
                 MotionPaint(orb.takeUnless { it.isEmpty }, circle.takeUnless { it.isEmpty },
-                    dialog.takeUnless { it.isEmpty }, glyph, returnShell.takeUnless { it.isEmpty })
+                    dialog.takeUnless { it.isEmpty }, glyph, returnShell.takeUnless { it.isEmpty }, luma, false)
             } finally { bitmap.recycle() }
         }
+        val beforeDetach = attached && onMainWithin("confirm dialog remained attached for compositor sample") {
+            departingDecor?.isAttachedToWindow == true
+        }
+        if (backdropCase != null) {
+            stage("backdrop $backdropCase ${captureLabel ?: "frame-$returnFrame"} " +
+                "luma=${frame.backdropLuma} attached=$beforeDetach shell=${frame.returnShell?.width()}")
+        }
+        return frame.copy(capturedBeforeDetach = beforeDetach)
     }
 
     private fun Rect.include(x: Int, y: Int) {
@@ -1291,7 +1449,7 @@ class VoiceModalNavigationUiTest {
         val rootLocation = IntArray(2).also { view.getLocationOnScreen(it) }
         val allNodes = owner?.getAllSemanticsNodes(mergingEnabled = false).orEmpty()
         val tags = setOf("voiceModalPanel", "voiceTopPanel", "voiceCallControls", "voiceTextInput", "voiceTextSend",
-            "voiceCompactEnd", "voiceCompactCollapse", "voiceCallChromeScroll")
+            "voiceCompactEnd", "voiceCompactCollapse", "voiceCallChromeScroll", "voiceTranscriptReaderList")
         val nodes = allNodes.mapNotNull { node ->
             val tag = node.config.getOrNull(SemanticsProperties.TestTag)?.takeIf { it in tags } ?: return@mapNotNull null
             val rect = node.boundsInRoot
@@ -1507,6 +1665,7 @@ private class RetainedModalCall private constructor(
     val controller: VoiceController,
     private val promotions: () -> Int,
     private val mediaStarts: () -> Int,
+    val publishTranscript: (VoiceTranscriptUpdate) -> Unit,
     private val cleanup: suspend () -> Unit,
 ) {
     @Volatile var attachments = emptyList<VoiceViewModel>()
@@ -1560,6 +1719,7 @@ private class RetainedModalCall private constructor(
                 directory = "/project", time = Session.Time(1, 1), serverId = server.id)))
             var promotions = 0
             var mediaStarts = 0
+            var transcriptSink: ((VoiceTranscriptUpdate) -> Unit)? = null
             val foreground = object : VoiceCallForeground {
                 override fun start(id: String) { promotions++ }
                 override suspend fun awaitReady(id: String) = Unit
@@ -1591,8 +1751,9 @@ private class RetainedModalCall private constructor(
             val original = attachment(false).also { bootstrapStore.put("voice", it) }
             withTimeout(2_000) { original.setup.first { it.preferencesLoaded } }
             val media: suspend (VoiceModel, String, String, Boolean, () -> Boolean, () -> Unit,
-                (VoiceTranscriptUpdate) -> Unit) -> Unit = { _, _, _, _, current, ready, _ ->
+                (VoiceTranscriptUpdate) -> Unit) -> Unit = { _, _, _, _, current, ready, transcript ->
                 mediaStarts++
+                transcriptSink = transcript
                 assertTrue(current())
                 val identity = requireNotNull(original.controller.activeCallIdentity())
                 runtime.run(launch, MutableStateFlow(VoiceCallStatus(VoiceCallPhase.ACTIVE)),
@@ -1616,7 +1777,8 @@ private class RetainedModalCall private constructor(
                 original.finishSetup { saved.complete(Unit) }
                 withTimeout(5_000) { saved.await() }
             }
-            RetainedModalCall(runtime, registry, preferences, ::attachment, original.controller, { promotions }, { mediaStarts }) {
+            RetainedModalCall(runtime, registry, preferences, ::attachment, original.controller, { promotions }, { mediaStarts },
+                { update -> requireNotNull(transcriptSink)(update) }) {
                 withContext(Dispatchers.Main.immediate) {
                     runtime.state.value?.let { runtime.end(it.id) }
                     withTimeout(2_000) { runtime.state.first { it == null } }

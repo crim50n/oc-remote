@@ -61,16 +61,20 @@ class LocalServerManager internal constructor(
     internal val observations = LocalRuntimeObservationCache(readInstallationHint())
     private val legacyOperationMutex = Mutex()
 
-    private suspend fun executeLegacy(script: String, timeoutMs: Long = 30_000,
-        deadline: LocalRuntimeStartDeadline? = null): String {
+    private suspend fun executeTermuxScript(script: String, timeoutMs: Long = 30_000,
+        deadline: LocalRuntimeStartDeadline? = null): String =
+        executeTermuxCommand(LocalRuntimeCommands.BASH, listOf("--noprofile", "--norc", "-c", script), timeoutMs, deadline)
+
+    private suspend fun executeTermuxCommand(path: String, args: List<String>, timeoutMs: Long,
+        deadline: LocalRuntimeStartDeadline?): String {
         val callback = createCommandCallback()
         try {
-            val intent = buildRunCommandIntent(LocalRuntimeCommands.BASH,
-                arrayOf("--noprofile", "--norc", "-c", script), true, "0")
+            val intent = buildRunCommandIntent(path, args.toTypedArray(), true, "0")
             intent.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback.pendingIntent)
             deadline?.dispatching()
             if (deadline != null) currentCoroutineContext().ensureActive()
             startRunCommandService(context, intent)
+            callback.markDispatched()
             return if (deadline != null) awaitLocalRuntimeStartCallback(deadline, LocalRuntimeIssuePhase.PROCESS_CHECK) {
                 callback.result.await()
             } else awaitLocalRuntimeCommand(timeoutMs) { callback.result.await() }
@@ -78,7 +82,7 @@ class LocalServerManager internal constructor(
     }
 
     internal suspend fun legacyProcessState(deadline: LocalRuntimeStartDeadline? = null): Result<String> = try {
-        val state = executeLegacy(LocalRuntimeLegacy.process(stop = false), deadline = deadline).trim()
+        val state = executeTermuxScript(LocalRuntimeLegacy.process(stop = false), deadline = deadline).trim()
         check(state in setOf("running", "stopped", "ambiguous", "unavailable", "occupied"))
         Result.success(state)
     } catch (e: CancellationException) { throw e }
@@ -88,7 +92,7 @@ class LocalServerManager internal constructor(
     }
 
     internal suspend fun residentMemoryBytes(): Result<Long?> = try {
-        val value = executeLegacy(LocalRuntimeLegacy.memoryUsage()).trim()
+        val value = executeTermuxScript(LocalRuntimeLegacy.memoryUsage()).trim()
         Result.success(if (value == "null") null else value.toLongOrNull()?.takeIf { it > 0 }
             ?: throw LocalRuntimeProbeException(dev.minios.ocremote.domain.model.LocalRuntimeProbeFailure.INVALID_STATUS))
     } catch (e: CancellationException) { throw e }
@@ -146,19 +150,17 @@ class LocalServerManager internal constructor(
             deadline.dispatching()
             currentCoroutineContext().ensureActive()
             startRunCommandService(callerContext, intent)
-            val outcome = verifyLegacyRuntimeStart(expectedVersion, deadline, isCurrent,
-                commandExited = {
-                    if (registration.result.isCompleted) consumeLocalRuntimeStartExit { registration.result.await() }
-                    false
-                },
-                observeHealth = {
+            registration.markDispatched()
+            val outcome = whileLocalRuntimeCommandRuns(registration.result) {
+                verifyLegacyRuntimeStart(expectedVersion, deadline, isCurrent, commandExited = { false }) {
                     healthObservation(configuration.username, configuration.password, deadline).also {
                         if (it.httpStatus in listOf(401, 403)) throw LocalRuntimeActionException(
                             LocalRuntimeActionFailure.AUTHENTICATION, LocalRuntimeIssue(LocalRuntimeIssueStage.READINESS,
                                 LocalRuntimeIssueReason.AUTHENTICATION, LocalRuntimeIssuePhase.HTTP,
                                 LocalRuntimeIssueType.HTTP, httpStatus = it.httpStatus))
                     }
-                })
+                }
+            }
             if (outcome != LocalStartOutcome.READY) throw LocalRuntimeActionException(
                 if (outcome == LocalStartOutcome.TIMEOUT) LocalRuntimeActionFailure.TIMEOUT else LocalRuntimeActionFailure.START_FAILED,
                 if (outcome == LocalStartOutcome.STALE) LocalRuntimeIssue(LocalRuntimeIssueStage.READINESS,
@@ -183,7 +185,7 @@ class LocalServerManager internal constructor(
             check(isCurrent())
             // The same Termux command identifies, revalidates, signals and waits for the exact process.
             // HTTP authentication or network errors are never evidence that the process stopped.
-            val state = executeLegacy(LocalRuntimeLegacy.process(stop = true)).trim()
+            val state = executeTermuxScript(LocalRuntimeLegacy.process(stop = true)).trim()
             check(isCurrent())
             if (state != "stopped") throw LocalRuntimeActionException(when (state) {
                 "ambiguous" -> LocalRuntimeActionFailure.AMBIGUOUS_PROCESS
@@ -208,7 +210,7 @@ class LocalServerManager internal constructor(
         try {
             observations.invalidate()
             val target = if (upgradeToV2) LocalServerChannel.V2 else channel
-            val response = executeLegacy(LocalRuntimeLegacyUpdate.command(channel, expectedVersion,
+            val response = executeTermuxScript(LocalRuntimeLegacyUpdate.command(channel, expectedVersion,
                 upgradeToV2 = upgradeToV2), 360_000)
             val result = json.parseToJsonElement(response).jsonObject
             when (result["result"]?.jsonPrimitive?.content) {
@@ -341,22 +343,10 @@ class LocalServerManager internal constructor(
 
     private suspend fun executeControl(args: List<String>, timeoutMs: Long, refreshController: Boolean = false,
         discover: Boolean = false, deadline: LocalRuntimeStartDeadline? = null): String {
-        val callback = createCommandCallback()
-        try {
-            val commandArgs = if (discover) listOf("--noprofile", "--norc", "-c", LocalRuntimeCommands.discoveryScript())
-                else if (refreshController) listOf("--noprofile", "--norc", "-c", LocalRuntimeCommands.refreshController())
-                else listOf(LocalRuntimeCommands.CONTROL) + args
-            val intent = buildRunCommandIntent(LocalRuntimeCommands.BASH, commandArgs.toTypedArray(), true, "0")
-            intent.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", callback.pendingIntent)
-            deadline?.dispatching()
-            if (deadline != null) currentCoroutineContext().ensureActive()
-            startRunCommandService(context, intent)
-            return if (deadline != null) awaitLocalRuntimeStartCallback(deadline, LocalRuntimeIssuePhase.PROCESS_CHECK) {
-                callback.result.await()
-            } else awaitLocalRuntimeCommand(timeoutMs) { callback.result.await() }
-        } finally {
-            callback.close()
-        }
+        val commandArgs = if (discover) listOf("--noprofile", "--norc", "-c", LocalRuntimeCommands.discoveryScript())
+            else if (refreshController) listOf("--noprofile", "--norc", "-c", LocalRuntimeCommands.refreshController())
+            else listOf(LocalRuntimeCommands.CONTROL) + args
+        return executeTermuxCommand(LocalRuntimeCommands.BASH, commandArgs, timeoutMs, deadline)
     }
 
 
@@ -367,18 +357,26 @@ class LocalServerManager internal constructor(
             Intent(context, TermuxCommandReceiver::class.java).setData(Uri.parse("ocremote-termux://result/$token")),
             PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_MUTABLE)
         TermuxCommandReceiver.pending[token] = waiter
-        return CommandCallback(waiter, callback) {
+        return CommandCallback(waiter, callback) { cancelPendingIntent ->
             TermuxCommandReceiver.pending.remove(token)
-            callback.cancel()
+            if (cancelPendingIntent) callback.cancel()
         }
     }
 
     private class CommandCallback(
         val result: CompletableDeferred<String?>,
         val pendingIntent: PendingIntent,
-        val release: () -> Unit,
+        private val release: (cancelPendingIntent: Boolean) -> Unit,
     ) : java.io.Closeable {
-        override fun close() = release()
+        private var dispatched = false
+
+        fun markDispatched() { dispatched = true }
+
+        override fun close() {
+            // Termux reports a canceled result PendingIntent as a plugin error. Drop only the
+            // in-memory waiter once Termux owns the command; late one-shot delivery is a no-op.
+            release(!dispatched)
+        }
     }
 
     fun isTermuxInstalled(): Boolean {
@@ -507,29 +505,65 @@ class LocalServerManager internal constructor(
         runInBackground: Boolean = true,
         channel: LocalServerChannel = LocalServerChannel.V1,
         deadline: LocalRuntimeStartDeadline? = null,
+        isCurrent: () -> Boolean = { true },
     ): Result<LocalRuntimeOwnedProcess> {
         var callback: CommandCallback? = null
-        return try {
+        var dispatched = false
+        suspend fun launch(startDeadline: LocalRuntimeStartDeadline): LocalRuntimeOwnedProcess {
+            if (!isCurrent()) throw LocalRuntimeActionException(LocalRuntimeActionFailure.INSTALLATION_CHANGED)
             check(isTermuxInstalled()) { "Termux is not installed" }
+            val acknowledgementPath = LocalRuntimeCommands.startAcknowledgementPath(attemptId)
             val args = LocalRuntimeCommands.startArguments(channel, hostName, serverUsername, serverPassword, proxyUrl, noProxyList) +
                 LocalRuntimeCommands.startAcknowledgementArguments(attemptId)
             val intent = buildRunCommandIntent(START_SCRIPT, args.toTypedArray(), runInBackground, "0")
             val registration = createCommandCallback().also { callback = it }
             intent.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", registration.pendingIntent)
-            deadline?.dispatching()
-            if (deadline != null) currentCoroutineContext().ensureActive()
+            startDeadline.dispatching()
+            currentCoroutineContext().ensureActive()
+            if (!isCurrent()) throw LocalRuntimeActionException(LocalRuntimeActionFailure.INSTALLATION_CHANGED)
             startRunCommandService(callerContext, intent)
-            val text = if (deadline != null) awaitLocalRuntimeStartCallback(deadline) { registration.result.await() }
-                else awaitLocalRuntimeCommand(30_000) { registration.result.await() }
-            Result.success(parseLocalStartAcknowledgement(json, text, attemptId, channel))
+            registration.markDispatched()
+            dispatched = true
+            Log.i(TAG, "Local start dispatched: attempt=$attemptId, channel=${channel.argument}, background=$runInBackground")
+            val verification = whileLocalRuntimeCommandRuns(registration.result) {
+                var acknowledged = false
+                verifyDispatchedLocalRuntimeStart(attemptId, channel, startDeadline, isCurrent,
+                    observeAcknowledgedOwner = {
+                        if (!acknowledged) {
+                            // Registration can precede this immutable marker for the exact request.
+                            acknowledged = readLocalRuntimeStartAcknowledgement {
+                                executeTermuxCommand(LocalRuntimeCommands.CAT, listOf("--", acknowledgementPath),
+                                    30_000, startDeadline)
+                            }
+                        }
+                        if (!acknowledged) null
+                        else inspectLocalRuntime(json) {
+                            executeTermuxCommand(LocalRuntimeCommands.CONTROL, LocalRuntimeCommands.statusArguments,
+                                30_000, startDeadline)
+                        }.getOrThrow().let { status ->
+                            status.ownedProcess?.takeUnless { status.installation.lifecycleBusy }
+                        }
+                    },
+                    observeHealth = { healthObservation(serverUsername, serverPassword, startDeadline) })
+            }
+            verification.issue?.let { throw LocalRuntimeIssueException(it) }
+            return checkNotNull(verification.process).also {
+                Log.i(TAG, "Local start ready: attempt=$attemptId, channel=${channel.argument}, ownerPid=${it.pid}")
+            }
+        }
+        return try {
+            Result.success(if (deadline != null) launch(deadline) else withLocalRuntimeStartDeadline(30_000, ::launch))
         } catch (e: CancellationException) {
+            if (dispatched) Log.i(TAG, "Local start observation ended: attempt=$attemptId, channel=${channel.argument}")
             throw e
         } catch (e: Exception) {
             val failure = if (e is LocalRuntimeProbeException || e is LocalRuntimeIssueException) e
                 else LocalRuntimeIssueException(localRuntimeIssue(e))
-            Log.e(TAG, "Local start not acknowledged: ${localRuntimeFailureDiagnostic(failure)}")
+            val scope = if (dispatched) "attempt=$attemptId, channel=${channel.argument}, " else ""
+            Log.e(TAG, "Local start unconfirmed: $scope${localRuntimeFailureDiagnostic(failure)}")
             Result.failure(failure)
         } finally {
+            // Removing the result token is not a Termux Stop. The launched command owns its lifetime.
             callback?.close()
         }
     }

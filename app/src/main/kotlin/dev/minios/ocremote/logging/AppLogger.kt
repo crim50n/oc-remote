@@ -35,7 +35,7 @@ object AppLogger {
         },
     )
     @Volatile private var repository: DiagnosticLogRepository? = null
-    @Volatile private var minimumLevel = "INFO"
+    @Volatile private var minimumLevel = DiagnosticLogRepository.LOG_OFF
 
     fun initialize(logRepository: DiagnosticLogRepository) {
         if (repository != null) return
@@ -101,6 +101,7 @@ object AppLogger {
     }
 
     fun recordCrash(thread: Thread, error: Throwable) {
+        if (!shouldPersist("FATAL")) return
         val details = throwableDetails(error) + ("thread" to thread.name)
         val entry = DiagnosticLogEntry(
             timestamp = System.currentTimeMillis(),
@@ -166,10 +167,7 @@ object AppLogger {
         return result
     }
 
-    private fun shouldPersist(level: String): Boolean {
-        val priorities = mapOf("ERROR" to 0, "WARN" to 1, "INFO" to 2, "DEBUG" to 3)
-        return (priorities[level] ?: 0) <= (priorities[minimumLevel] ?: 2)
-    }
+    private fun shouldPersist(level: String): Boolean = DiagnosticLogRepository.acceptsLevel(minimumLevel, level)
 
     private fun throwableDetails(error: Throwable): Map<String, String> {
         return buildMap {

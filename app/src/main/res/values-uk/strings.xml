@@ -1591,7 +1591,7 @@
     <string name="session_link_private_hint">Приватне посилання на сесію. Для відкриття потрібен доступ до цього сервера; копіювання не дозволяє публічний доступ.</string>
     <string name="session_link_unavailable">Посилання на сесію недоступне. Завантажте цю сесію та підтвердьте протокол сервера відповідно до поточної конфігурації сервера.</string>
     <string name="session_copy_failed">Не вдалося скопіювати в буфер обміну. Спробуйте ще раз.</string>
-    <string name="settings_additional_api_features">Додаткові функції API</string>
+    <string name="settings_additional_api_features">Експериментальні функції</string>
     <string name="settings_additional_api_features_desc">Показати додаткові можливості сервера. Вимкнення цієї опції не перериває вже розпочату роботу.</string>
     <string name="session_move_active_work_to_background">Перемістити активну роботу у фоновий режим</string>
     <string name="session_menu_data">Дані сесії</string>
@@ -1908,7 +1908,7 @@
     <string name="background_commands_refresh_failed">Не вдалося оновити фонові команди</string>
     <string name="background_commands_output_unavailable">Вивід недоступний</string>
     <string name="background_commands_output_position">%1$d із %2$d байтів виводу</string>
-    <string name="background_commands_empty">Фонові команди не повідомлялися</string>
+    <string name="background_commands_empty">Немає активних фонових завдань</string>
     <string name="background_commands_refresh">Оновити</string>
     <string name="background_commands_scope">Команди для цієї сесії та її підагентів. Старі завершені команди можуть бути недоступні.</string>
     <string name="voice_reasoning_model_id">ID моделі</string>
@@ -2143,4 +2143,23 @@
     <string name="settings_accent_purple">Фіолетовий</string>
     <string name="settings_accent_green">Зелений</string>
     <string name="settings_color_palette">Палітра кольорів</string>
+    <string name="voice_read_transcript">Читати транскрипцію</string>
+    <string name="voice_call_transcript">Транскрипція дзвінка</string>
+    <string name="voice_transcript_latest">Перейти до останнього</string>
+    <string name="voice_transcript_unavailable">Транскрипція недоступна.</string>
+    <string name="chat_background_work_title">Фонова робота</string>
+    <string name="chat_background_command_history">Історія команд</string>
+    <string name="chat_background_work_badge">Фонова робота · %1$d</string>
+    <string name="chat_background_work_badge_description">Фонова робота: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d команд</item>
+        <item quantity="one">%1$d команда</item>
+        <item quantity="two">%1$d команд</item>
+        <item quantity="few">%1$d команд</item>
+        <item quantity="many">%1$d команд</item>
+        <item quantity="other">%1$d команд</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Поточна сесія</string>
+    <string name="diagnostics_level_off">Вимкнено</string>
 </resources>

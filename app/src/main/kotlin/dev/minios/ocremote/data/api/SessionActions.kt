@@ -4,14 +4,16 @@ import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionBackgroundResult
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
-import io.ktor.client.request.delete
+import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareDelete
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
@@ -71,15 +73,38 @@ internal class SessionActions(
         return archiveV1Session(httpClient, json, conn, session.id, session.directory, System.currentTimeMillis())
     }
 
-    suspend fun deleteSession(conn: ServerConnection, sessionId: String): Boolean {
-        if (isV2(conn)) {
-            v2.request(conn, "/api/session/${sessionId.encodeURLPathPart()}", HttpMethod.Delete)
-            return true
+    suspend fun deleteSession(
+        conn: ServerConnection,
+        sessionId: String,
+        directory: String?,
+        workspaceId: String?,
+        current: () -> Boolean,
+    ): Boolean {
+        require(sessionId.isNotBlank() && sessionId !in setOf(".", "..") && sessionId.none(Char::isISOControl))
+        val modern = isV2(conn)
+        if (!current()) return false
+        val id = sessionId.encodeURLPathPart()
+        val path = if (modern) "/api/session/$id" else "/session/$id"
+        // The app's normal client follows redirects for prompts, but must not send
+        // a destructive request to a different resource than the confirmed one.
+        return httpClient.config { install(HttpRedirect) { checkHttpMethod = true } }.use { deleteClient ->
+            deleteClient.prepareDelete("${conn.baseUrl}$path") {
+                conn.authHeader?.let { header("Authorization", it) }
+                if (!modern) {
+                    directoryHeader(directory)
+                    directory?.let { parameter("directory", it) }
+                    workspaceId?.let { parameter("workspace", it) }
+                }
+            }.execute { response ->
+                if (modern) {
+                    requireOpenCodeResponse(response, json)
+                    // An SPA/login page can also answer 200; V2 acknowledges this mutation with 204.
+                    response.status == HttpStatusCode.NoContent
+                } else {
+                    response.status == HttpStatusCode.NoContent || (response.status.isSuccess() && response.body<Boolean>())
+                }
+            }
         }
-        val response = httpClient.delete("${conn.baseUrl}/session/$sessionId") {
-            conn.authHeader?.let { header("Authorization", it) }
-        }
-        return response.status.isSuccess()
     }
 
     suspend fun moveSession(conn: ServerConnection, sessionId: String, directory: String, moveChanges: Boolean) {
@@ -171,11 +196,13 @@ internal class SessionActions(
 
     suspend fun revertSession(conn: ServerConnection, sessionId: String, messageId: String): Session {
         if (isV2(conn)) return v2.revert(conn, sessionId, messageId)
-        return httpClient.post("${conn.baseUrl}/session/$sessionId/revert") {
+        val response = httpClient.post("${conn.baseUrl}/session/$sessionId/revert") {
             conn.authHeader?.let { header("Authorization", it) }
             contentType(ContentType.Application.Json)
             setBody(mapOf("messageID" to messageId))
-        }.body()
+        }
+        if (!response.status.isSuccess()) throw OpenCodeHttpException(response.status.value)
+        return response.body()
     }
 
     suspend fun unrevertSession(conn: ServerConnection, sessionId: String): Session {

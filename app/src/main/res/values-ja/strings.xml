@@ -1591,7 +1591,7 @@
     <string name="session_link_private_hint">プライベートセッションリンクです。開くにはこのサーバーへのアクセス権が必要です。コピーしても公開共有はできません。</string>
     <string name="session_link_unavailable">セッションリンクは利用できません。このセッションを読み込み、現在のサーバー構成でサーバープロトコルを確認してください。</string>
     <string name="session_copy_failed">クリップボードへのコピーに失敗しました。再試行してください。</string>
-    <string name="settings_additional_api_features">追加API機能</string>
+    <string name="settings_additional_api_features">実験的機能</string>
     <string name="settings_additional_api_features_desc">追加のサーバー機能を表示します。これをオフにしても、進行中の作業には影響しません。</string>
     <string name="session_move_active_work_to_background">アクティブな作業をバックグラウンドに移動</string>
     <string name="session_menu_data">セッションデータ</string>
@@ -1908,7 +1908,7 @@
     <string name="background_commands_refresh_failed">バックグラウンドコマンドを更新できませんでした</string>
     <string name="background_commands_output_unavailable">出力が利用できません</string>
     <string name="background_commands_output_position">%1$d / %2$d バイト出力</string>
-    <string name="background_commands_empty">バックグラウンドコマンドの報告はありません</string>
+    <string name="background_commands_empty">バックグラウンドタスクは実行中ではありません</string>
     <string name="background_commands_refresh">更新</string>
     <string name="background_commands_scope">このセッションとそのサブエージェントのコマンドです。過去の完了済みコマンドは利用できない場合があります。</string>
     <string name="voice_reasoning_model_id">モデルID</string>
@@ -2143,4 +2143,23 @@
     <string name="settings_accent_purple">パープル</string>
     <string name="settings_accent_green">グリーン</string>
     <string name="settings_color_palette">カラーパレット</string>
+    <string name="voice_read_transcript">文字起こしを読む</string>
+    <string name="voice_call_transcript">通話の文字起こし</string>
+    <string name="voice_transcript_latest">最新にジャンプ</string>
+    <string name="voice_transcript_unavailable">文字起こしはありません。</string>
+    <string name="chat_background_work_title">バックグラウンド処理</string>
+    <string name="chat_background_command_history">コマンド履歴</string>
+    <string name="chat_background_work_badge">バックグラウンド作業 · %1$d</string>
+    <string name="chat_background_work_badge_description">バックグラウンド作業：%1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d 個のコマンド</item>
+        <item quantity="one">%1$d 個のコマンド</item>
+        <item quantity="two">%1$d 個のコマンド</item>
+        <item quantity="few">%1$d 個のコマンド</item>
+        <item quantity="many">%1$d 個のコマンド</item>
+        <item quantity="other">%1$d 個のコマンド</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">現在のセッション</string>
+    <string name="diagnostics_level_off">オフ</string>
 </resources>

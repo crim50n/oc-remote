@@ -86,6 +86,7 @@ fun DiagnosticsScreen(
     var showClearConfirmation by remember { mutableStateOf(false) }
     val logLevelLabel = stringResource(
         when (logLevel) {
+            DiagnosticLogRepository.LOG_OFF -> R.string.diagnostics_level_off
             "ERROR" -> R.string.diagnostics_level_error
             "WARN" -> R.string.diagnostics_level_warn
             "DEBUG" -> R.string.diagnostics_level_debug
@@ -339,6 +340,7 @@ fun DiagnosticsScreen(
             options = DiagnosticLogRepository.LOG_LEVELS.map { level ->
                 level to stringResource(
                     when (level) {
+                        DiagnosticLogRepository.LOG_OFF -> R.string.diagnostics_level_off
                         "ERROR" -> R.string.diagnostics_level_error
                         "WARN" -> R.string.diagnostics_level_warn
                         "DEBUG" -> R.string.diagnostics_level_debug

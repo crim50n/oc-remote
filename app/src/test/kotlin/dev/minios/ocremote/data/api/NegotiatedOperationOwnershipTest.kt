@@ -6,9 +6,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import dev.minios.ocremote.data.repository.SettingsRepository
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpRedirect
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +146,91 @@ class NegotiatedOperationOwnershipTest {
             }
             assertEquals(listOf(HttpMethod.Get, HttpMethod.Patch, HttpMethod.Get, HttpMethod.Delete),
                 engine.requests.map { it.method })
+        }
+    }
+
+    @Test fun legacyDeleteUsesExactLocationAndRequiresPositiveAcknowledgment() = runBlocking {
+        val id = "ses_child/suffix"
+        val directory = "/project/項目 %"
+        val outcome = java.util.concurrent.atomic.AtomicReference(FixtureResponse("false"))
+        val engine = FixtureEngine { request ->
+            when (request.url.encodedPath to request.method) {
+                "/api/info" to HttpMethod.Get -> FixtureResponse(status = 404)
+                "/global/health" to HttpMethod.Get -> FixtureResponse("""{"healthy":true,"version":"1.19.5"}""")
+                "/session/${id.encodeURLPathPart()}" to HttpMethod.Delete -> {
+                    assertEquals(conn.authHeader, request.headers[HttpHeaders.Authorization])
+                    assertEquals(directoryHeaderValue(directory), request.headers["x-opencode-directory"])
+                    assertEquals(directory, request.url.parameters["directory"])
+                    assertEquals("workspace-child", request.url.parameters["workspace"])
+                    outcome.get()
+                }
+                else -> error("Unexpected route ${request.method} ${request.url.encodedPath}")
+            }
+        }
+        fixtureClient(engine, json).use { client ->
+            val api = api(client)
+            assertFalse(api.deleteSession(conn, id, directory, "workspace-child", current = { false }))
+            assertEquals(listOf(HttpMethod.Get, HttpMethod.Get), engine.requests.map { it.method })
+            assertFalse(api.deleteSession(conn, id, directory, "workspace-child"))
+            outcome.set(FixtureResponse(status = 409))
+            assertFalse(api.deleteSession(conn, id, directory, "workspace-child"))
+            outcome.set(FixtureResponse("true"))
+            assertTrue(api.deleteSession(conn, id, directory, "workspace-child"))
+        }
+    }
+
+    @Test fun modernDeleteUsesSessionIdOnlyAndNeverFallsBackToLegacy() = runBlocking {
+        val id = "ses_child/suffix"
+        val status = java.util.concurrent.atomic.AtomicInteger(200)
+        val engine = FixtureEngine { request ->
+            when (request.url.encodedPath to request.method) {
+                "/api/info" to HttpMethod.Get -> FixtureResponse("""{"version":"2.2.5"}""")
+                "/api/session/${id.encodeURLPathPart()}" to HttpMethod.Delete -> {
+                    assertEquals(conn.authHeader, request.headers[HttpHeaders.Authorization])
+                    assertNull(request.headers["x-opencode-directory"])
+                    assertTrue(request.url.parameters.isEmpty())
+                    FixtureResponse(status = status.get())
+                }
+                else -> error("Unexpected route ${request.method} ${request.url.encodedPath}")
+            }
+        }
+        fixtureClient(engine, json).use { client ->
+            val api = api(client)
+            assertFalse(api.deleteSession(conn, id, "/child-project", "ignored-v1-scope"))
+            status.set(204)
+            assertTrue(api.deleteSession(conn, id, "/child-project", "ignored-v1-scope"))
+            assertEquals(listOf(HttpMethod.Get, HttpMethod.Delete, HttpMethod.Delete), engine.requests.map { it.method })
+        }
+    }
+
+    @Test fun aProxyRedirectCannotDeleteAnotherResourceWithEitherProtocol() = runBlocking {
+        for (modern in listOf(false, true)) {
+            ServerProtocolRegistry.clear()
+            val path = if (modern) "/api/session/child" else "/session/child"
+            val engine = FixtureEngine { request ->
+                when (request.url.encodedPath) {
+                    "/api/info" -> if (modern) FixtureResponse("""{"version":"2.2.5"}""") else FixtureResponse(status = 404)
+                    "/global/health" -> FixtureResponse("""{"healthy":true,"version":"1.19.5"}""")
+                    path -> FixtureResponse(status = 307, headers = headersOf(HttpHeaders.Location, "https://other.example/session/parent"))
+                    else -> error("A destructive redirect must not be followed")
+                }
+            }
+            fixtureClient(engine, json).use { parent ->
+                parent.config { install(HttpRedirect) { checkHttpMethod = false } }.use { client ->
+                    val api = api(client)
+                    if (modern) {
+                        try {
+                            api.deleteSession(conn, "child")
+                            fail("An unexpected V2 redirect must surface as a failure")
+                        } catch (error: OpenCodeHttpException) {
+                            assertEquals(307, error.statusCode)
+                        }
+                    } else {
+                        assertFalse(api.deleteSession(conn, "child"))
+                    }
+                    assertEquals(listOf(path), engine.requests.filter { it.method == HttpMethod.Delete }.map { it.url.encodedPath })
+                }
+            }
         }
     }
 

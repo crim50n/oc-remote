@@ -1591,7 +1591,7 @@
     <string name="session_link_private_hint">Приватная ссылка на сессию. Для открытия требуется доступ к этому серверу; копирование не делает её общедоступной.</string>
     <string name="session_link_unavailable">Ссылка на сессию недоступна. Сначала загрузите эту сессию и подтвердите протокол сервера в текущей конфигурации.</string>
     <string name="session_copy_failed">Не удалось скопировать в буфер обмена. Попробуйте ещё раз.</string>
-    <string name="settings_additional_api_features">Дополнительные функции API</string>
+    <string name="settings_additional_api_features">Экспериментальные функции</string>
     <string name="settings_additional_api_features_desc">Показать дополнительные функции сервера. Отключение этой опции не прерывает уже выполняющуюся работу.</string>
     <string name="session_move_active_work_to_background">Переместить активную задачу в фоновый режим</string>
     <string name="session_menu_data">Данные сессии</string>
@@ -1912,7 +1912,7 @@
     <string name="background_commands_refresh_failed">Не удалось обновить фоновые команды</string>
     <string name="background_commands_output_unavailable">Вывод недоступен</string>
     <string name="background_commands_output_position">%1$d из %2$d байт вывода</string>
-    <string name="background_commands_empty">Фоновые команды не найдены</string>
+    <string name="background_commands_empty">Нет активных фоновых задач</string>
     <string name="background_commands_refresh">Обновить</string>
     <string name="background_commands_scope">Команды для этой сессии и её подагентов. Старые завершённые команды могут быть недоступны.</string>
     <string name="voice_reasoning_model_id">ID модели</string>
@@ -2143,4 +2143,23 @@
     <string name="settings_accent_purple">Фиолетовый</string>
     <string name="settings_accent_green">Зелёный</string>
     <string name="settings_color_palette">Цветовая палитра</string>
+    <string name="voice_read_transcript">Читать расшифровку</string>
+    <string name="voice_call_transcript">Расшифровка звонка</string>
+    <string name="voice_transcript_latest">Перейти к последнему</string>
+    <string name="voice_transcript_unavailable">Расшифровка недоступна.</string>
+    <string name="chat_background_work_title">Фоновая работа</string>
+    <string name="chat_background_command_history">История команд</string>
+    <string name="chat_background_work_badge">Фоновая работа · %1$d</string>
+    <string name="chat_background_work_badge_description">Фоновая работа: %1$s</string>
+    <plurals name="chat_background_command_count">
+        <item quantity="zero">%1$d команд</item>
+        <item quantity="one">%1$d команда</item>
+        <item quantity="two">%1$d команд</item>
+        <item quantity="few">%1$d команд</item>
+        <item quantity="many">%1$d команд</item>
+        <item quantity="other">%1$d команд</item>
+    </plurals>
+    <string name="chat_background_work_badge_mixed">%1$s · %2$s</string>
+    <string name="chat_background_work_current_session">Текущая сессия</string>
+    <string name="diagnostics_level_off">Выкл.</string>
 </resources>

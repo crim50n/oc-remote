@@ -55,6 +55,7 @@ internal class VoiceDialogOpening {
     private var pending: Pair<NavBackStackEntry, VoiceOrbEntrance>? = null
     private var retained by mutableStateOf<Pair<NavBackStackEntry, VoiceOrbEntrance>?>(null)
     private var returning by mutableStateOf<Pair<String, VoiceOrbReturn>?>(null)
+    private var landedForOverlay by mutableStateOf<Pair<String, VoiceOrbReturn>?>(null)
     private var deferredNotification: Pair<String, () -> String?>? = null
 
     fun openFromNotification(nav: NavController, resolveCurrentRoute: () -> String?) {
@@ -86,16 +87,34 @@ internal class VoiceDialogOpening {
     fun returningToOrb(entry: NavBackStackEntry?): VoiceOrbReturn? =
         returning?.takeIf { it.first == entry?.id }?.second
 
+    @Composable
+    fun returningToOrbForOverlay(entry: NavBackStackEntry?): VoiceOrbReturn? {
+        val landed = landedForOverlay
+        if (landed != null && landed.first != entry?.id) {
+            // Wait for the same observed entry that enables ordinary orb painting. A pop
+            // can dispose the dialog before the activity's Compose entry collector updates.
+            SideEffect { if (landedForOverlay === landed) landedForOverlay = null }
+        }
+        return returningToOrb(entry) ?: landed?.takeIf { it.first == entry?.id }?.second
+    }
+
     fun minimize(nav: NavController, entry: NavBackStackEntry, placement: VoiceOrbPlacement, onLeaving: () -> Unit) {
         if (nav.currentBackStackEntry?.id != entry.id || returningToOrb(entry) != null) return
         val finish: () -> Unit = {
             val notification = takeDeferredNotification(entry.id)
+            val currentReturn = returning?.takeIf { it.first == entry.id }
+            val landed = currentReturn?.takeIf { it.second.showDestination }
             // Never pop a new destination that interrupted this window.
             val popped = if (nav.currentBackStackEntry?.id == entry.id) {
+                landedForOverlay = landed
                 onLeaving()
                 nav.popBackStack()
             } else false
-            if (returning?.first == entry.id) returning = null
+            // Let the departing dialog keep its final frame until its own disposal.
+            if (!popped) {
+                if (landedForOverlay === landed) landedForOverlay = null
+                if (returning === currentReturn) returning = null
+            }
             if (popped && notification != null) openFromNotification(nav, notification)
         }
         val previous = nav.previousBackStackEntry

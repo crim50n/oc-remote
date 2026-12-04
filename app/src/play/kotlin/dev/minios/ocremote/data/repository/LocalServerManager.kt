@@ -53,6 +53,7 @@ class LocalServerManager @Inject constructor(@ApplicationContext context: Contex
         runInBackground: Boolean = true,
         channel: LocalServerChannel = LocalServerChannel.V1,
         deadline: LocalRuntimeStartDeadline? = null,
+        isCurrent: () -> Boolean = { true },
     ): Result<LocalRuntimeOwnedProcess> = Result.failure(denied())
     suspend fun stopServer(callerContext: Context, expectedAttemptId: String): Result<Unit> = Result.failure(denied())
 }

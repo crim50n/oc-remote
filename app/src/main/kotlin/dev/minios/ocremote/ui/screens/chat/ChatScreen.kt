@@ -114,7 +114,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import dev.minios.ocremote.BuildConfig
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dev.minios.ocremote.R
 import dev.minios.ocremote.ui.components.AppCardShape
@@ -348,6 +347,11 @@ internal fun ChatScreen(
     val timeline = chatHistoryHandoff.frozen?.conversation ?: uiState
     val backgroundCommands = state.dialogs.backgroundCommands
     val menuCapabilities = state.dialogs.menu
+    val backgroundWork = remember(state.workspaceKey, menuCapabilities.target?.configurationRevision,
+        menuCapabilities.target?.locationRevision) { BackgroundWorkPanelState() }
+    val navigateChildSession = rememberChildSessionNavigation(
+        backgroundWork, uiState.activeBackgroundSubagents, onNavigateToChildSession,
+    )
     val additionalApiFeatures = state.additionalApiFeatures
     val historyLoaded = state.historyLoaded
     val chatTurns = remember(timeline.messages) { groupChatTurns(timeline.messages) }
@@ -365,6 +369,7 @@ internal fun ChatScreen(
     // Listen for revert events that should restore text to the input field
     LaunchedEffect(composer.revertedDrafts) {
         composer.revertedDrafts.collect { payload ->
+            composerDraftRevision++
             inputText = TextFieldValue(payload.text, TextRange(payload.text.length))
         }
     }
@@ -376,7 +381,6 @@ internal fun ChatScreen(
     var showSessionCapabilities by remember(state.workspaceKey) { mutableStateOf(false) }
     var showAttachmentOptions by remember { mutableStateOf(false) }
     var showSubagentContextDetails by remember { mutableStateOf(false) }
-    var showBackgroundAgents by remember(state.workspaceKey) { mutableStateOf(false) }
     var isTerminalMode by rememberSaveable { mutableStateOf(startInTerminalMode || state.restoredView?.terminal == true) }
     val emptyHistoryResolved = historyLoaded && !uiState.isLoading && uiState.messages.isEmpty()
     val historyAvailable = !isTerminalMode && !hasHistoryError && (connecting || isServerConnected)
@@ -474,7 +478,6 @@ internal fun ChatScreen(
     val context = LocalContext.current
     val backgroundCommandStrings = BackgroundCommandsStrings(
         title = stringResource(R.string.background_commands_title),
-        runningCount = { count -> context.getString(R.string.chat_background_commands_compact, count) },
         running = stringResource(R.string.jobs_ux_running),
         completed = stringResource(R.string.background_commands_completed),
         succeeded = stringResource(R.string.background_commands_succeeded),
@@ -493,19 +496,6 @@ internal fun ChatScreen(
         close = stringResource(R.string.close),
         previous = stringResource(R.string.workspace_previous_page),
         next = stringResource(R.string.workspace_next_page),
-        scopeDescription = stringResource(R.string.background_commands_scope),
-    )
-    BackgroundCommandsDialog(backgroundCommands, backgroundCommandStrings, dialogs.backgroundCommands)
-    if (showBackgroundAgents) BackgroundAgentsDialog(
-        jobs = uiState.activeBackgroundSubagents,
-        onDismiss = { showBackgroundAgents = false },
-        onOpenSession = { childId ->
-            // A click queued before a status/scope refresh cannot open a retired row.
-            if (uiState.activeBackgroundSubagents.any { it.childSessionId == childId }) {
-                showBackgroundAgents = false
-                onNavigateToChildSession(childId)
-            }
-        },
     )
     val webOpeningState = state.dialogs.webOpening
     if (webOpeningState.choosing) dev.minios.ocremote.ui.components.WebOpeningChoiceDialog(
@@ -539,6 +529,7 @@ internal fun ChatScreen(
         }
     }
     val readingBlocked = tabsOverlayVisible || imeVisible || touchExploration || isTerminalMode || showModelPicker || showMenu || showSessionCapabilities || showRenameDialog ||
+        state.dialogs.sessionDeletionActive ||
         showAttachmentOptions || showGuiPrototype || uiState.pendingInteractions.isNotEmpty() || !isServerConnected ||
         !uiState.sessionLoaded || historyReveal != null
     val panelCollapse = if (readingBlocked) 0f else readingProgress
@@ -899,23 +890,26 @@ internal fun ChatScreen(
     val latestTerminalFraction by rememberUpdatedState(terminalPaneFraction)
     val latestTerminalExtraKeys by rememberUpdatedState(terminalExtraKeysOverride)
     val latestViewRestored by rememberUpdatedState(viewRestored)
+    fun currentViewSnapshot() = ChatViewSnapshot(
+        itemKey = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }?.key as? String,
+        offset = listState.firstVisibleItemScrollOffset,
+        // A jump (including an accessibility scroll) can end before the scroll-in-progress
+        // effect runs. Save the actual viewport rather than returning to the tail on Back.
+        following = latestFollowing && !listState.canScrollForward,
+        terminal = latestTerminalMode,
+        terminalDocked = latestTerminalDocked,
+        terminalPaneFraction = latestTerminalFraction,
+        terminalExtraKeys = latestTerminalExtraKeys,
+    )
     LaunchedEffect(state.workspaceKey) {
-        snapshotFlow {
-            ChatViewSnapshot(
-                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }?.key as? String,
-                 listState.firstVisibleItemScrollOffset, latestFollowing, latestTerminalMode, latestTerminalDocked, latestTerminalFraction,
-                 terminalExtraKeys = latestTerminalExtraKeys)
-        }.collectLatest { snapshot ->
+        snapshotFlow { currentViewSnapshot() }.collectLatest { snapshot ->
             kotlinx.coroutines.delay(400)
             if (latestViewRestored) history.saveView(snapshot)
         }
     }
     DisposableEffect(state.workspaceKey) {
         onDispose {
-            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }
-            if (latestViewRestored) history.saveView(ChatViewSnapshot(item?.key as? String,
-                 listState.firstVisibleItemScrollOffset, latestFollowing, latestTerminalMode, latestTerminalDocked, latestTerminalFraction,
-                 terminalExtraKeys = latestTerminalExtraKeys))
+            if (latestViewRestored) history.saveView(currentViewSnapshot())
         }
     }
     val restoredTurnIndex = remember(chatTurns, state.restoredView) {
@@ -1016,6 +1010,10 @@ internal fun ChatScreen(
     fun sessionNotice(message: String) { coroutineScope.launch { snackbarHostState.showSnackbar(message) } }
     fun performSessionAction(action: SessionMenuAction) {
         showMenu = false
+        if (action == SessionMenuAction.BACKGROUND_WORK) {
+            if (state.sessionId.isNotBlank() && !backgroundCommands.open) backgroundWork.openMenu(keepIme = imeVisible)
+            return
+        }
         if (!sessionMenuActionEnabled(action, isServerConnected)) return
         if (!session.canOpen(action)) return
         showSessionCapabilities = action == SessionMenuAction.CAPABILITIES
@@ -1036,7 +1034,11 @@ internal fun ChatScreen(
             v2Supported = state.supportsV2,
             compressImages = preferences.compressImages,
             capabilities = menuCapabilities, copyState = state.dialogs.copy,
-            additionalFeatures = state.showAdditionalMenuActions)
+            additionalFeatures = state.showAdditionalMenuActions,
+            deleteVisible = uiState.sessionLoaded && state.dialogs.menu.target?.isVoiceReasoning != true,
+            deleteEnabled = !state.dialogs.sessionDeletionActive && session.canOpen(SessionMenuAction.DELETE),
+            backgroundWorkVisible = state.sessionId.isNotBlank(),
+        )
     }
     if (showSessionCapabilities) SessionCapabilitiesDialog(
         state = menuCapabilities,
@@ -1153,13 +1155,18 @@ internal fun ChatScreen(
         androidx.compose.ui.platform.LocalUriHandler provides markdownLinks,
     ) {
     Scaffold(
-        modifier = Modifier.testTag("sessionChat"),
+        modifier = Modifier.testTag("sessionChat").backgroundWorkEditorKeys(backgroundWork)
+            .backgroundWorkEditorOutsideTap(backgroundWork),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { dev.minios.ocremote.ui.components.AppSnackbarHost(snackbarHostState) },
         topBar = {
             if (desktopTabsVisible) {
                 Column {
-                    Box(Modifier.fillMaxWidth()) { Box(Modifier.align(Alignment.TopEnd)) { SessionMenu() } }
+                    Box(Modifier.fillMaxWidth()) {
+                        Box(Modifier.align(Alignment.TopEnd).onBackgroundWorkAnchor { backgroundWork.menuBounds = it }) {
+                            SessionMenu()
+                        }
+                    }
                     connectionBanner(acrylicModifier)
                 }
             } else Box {
@@ -1248,7 +1255,7 @@ internal fun ChatScreen(
                             }
                         }
                     }
-                    Box {
+                    Box(Modifier.onBackgroundWorkAnchor { backgroundWork.menuBounds = it }) {
                         IconButton(onClick = { showMenu = true }, enabled = state.sessionId.isNotBlank()) {
                             Icon(Lucide.EllipsisVertical, contentDescription = stringResource(R.string.more_options))
                         }
@@ -1269,15 +1276,24 @@ internal fun ChatScreen(
         },
         bottomBar = {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
+            BackgroundWorkOverview(
+                panel = backgroundWork,
+                agents = uiState.activeBackgroundSubagents,
+                commands = backgroundCommands,
+                strings = backgroundCommandStrings,
+                commandActions = dialogs.backgroundCommands,
+                sessionId = state.sessionId,
+                legacy = menuCapabilities.target?.protocol == dev.minios.ocremote.data.api.ServerProtocol.V1,
+                onRefresh = dialogs.refreshBackgroundWork,
+                onOpenAgent = { navigateChildSession(ChildSessionRequest(it, requireActiveAgent = true)) },
+            )
             val inputWidth = if (showDockedTerminal) (maxWidth - TerminalDividerWidth).coerceAtLeast(0.dp) * (1f - terminalPaneFraction) else maxWidth
             ChatSessionBottomBar(
                 conversation = uiState,
                 terminalMode = isTerminalMode,
                 collapse = panelCollapse,
                 commands = backgroundCommands,
-                commandStrings = backgroundCommandStrings,
-                onOpenCommands = dialogs.backgroundCommands::open,
-                onOpenAgents = { showBackgroundAgents = true },
+                backgroundWork = backgroundWork,
                 backgroundModifier = acrylicModifier,
                 chatWidthModifier = chatWidthModifier,
                 modifier = Modifier.width(inputWidth),
@@ -1398,7 +1414,8 @@ internal fun ChatScreen(
                                 type = "file",
                                 mime = att.mime,
                                 url = att.dataUrl,
-                                filename = att.filename
+                                filename = att.filename,
+                                source = att.source,
                             )
                         }
                         if (composer.send(allParts, attachmentParts)) {
@@ -2044,7 +2061,7 @@ internal fun ChatScreen(
                                         onDismiss = { showRevertDialog = false },
                                         onConfirm = {
                                             showRevertDialog = false
-                                            history.revert(chatMessage.message.id, null) { ok ->
+                                            history.revert(chatMessage.message.id) { ok ->
                                                 coroutineScope.launch {
                                                     snackbarHostState.showSnackbar(
                                                         if (ok) context.getString(R.string.chat_message_reverted) else context.getString(R.string.chat_message_revert_failed)
@@ -2097,7 +2114,8 @@ internal fun ChatScreen(
                                 chatMessages = chatTurn.messages,
                                 historyHandoff = historyReveal,
                                 historyKey = chatTurn.key,
-                                onNavigateToChildSession = onNavigateToChildSession,
+                                onNavigateToChildSession = { navigateChildSession(ChildSessionRequest(it, requireActiveAgent = false)) },
+                                onOpenSessionMention = onNavigateToChildSession,
                                 inboxOwner = state.workspaceKey,
                                 inboxWorking = chatMessage.message.id in state.inboxActions,
                                 inboxConnected = isServerConnected,
@@ -2108,12 +2126,9 @@ internal fun ChatScreen(
                                         }
                                     }
                                 },
-                                onRevert = if (chatMessage.isUser && chatMessage.pendingInboxDelivery == null) {
+                                onRevert = if (chatMessage.isRevertibleUserPrompt) {
                                     {
-                                        val revertText = chatMessage.parts
-                                            .filterIsInstance<Part.Text>()
-                                            .joinToString("\n") { it.text }
-                                        history.revert(chatMessage.message.id, revertText) { ok ->
+                                        history.revert(chatMessage.message.id) { ok ->
                                             coroutineScope.launch {
                                                 snackbarHostState.showSnackbar(
                                                     if (ok) context.getString(R.string.chat_message_reverted) else context.getString(R.string.chat_message_revert_failed)
@@ -3141,9 +3156,7 @@ internal fun ChatSessionBottomBar(
     terminalMode: Boolean,
     collapse: Float,
     commands: BackgroundCommandsState,
-    commandStrings: BackgroundCommandsStrings,
-    onOpenCommands: () -> Unit,
-    onOpenAgents: () -> Unit,
+    backgroundWork: BackgroundWorkPanelState,
     backgroundModifier: Modifier,
     chatWidthModifier: Modifier,
     modifier: Modifier = Modifier,
@@ -3165,7 +3178,7 @@ internal fun ChatSessionBottomBar(
     val showCommands = showBackgroundCommandActivity(
         conversation.sessionLoaded, terminalMode, commands,
     )
-    val showBadges = subagents > 0 || showCommands
+    val showBadges = conversation.sessionLoaded && (subagents > 0 || showCommands)
     if (!showComposer && !foreground && !showBadges) return
 
     val density = LocalDensity.current
@@ -3189,7 +3202,9 @@ internal fun ChatSessionBottomBar(
                 Box(Modifier.zIndex(1f).then(chatWidthModifier).windowInsetsPadding(horizontalInsets)) {
                     androidx.compose.runtime.CompositionLocalProvider(LocalFloatingBadgeBackground provides backgroundModifier) {
                         BackgroundWorkActivityRow(
-                            subagents, commands, commandStrings, showCommands, onOpenCommands, onOpenAgents,
+                            agents = conversation.activeBackgroundSubagents,
+                            commands = if (terminalMode) BackgroundCommandsState() else commands,
+                            panel = backgroundWork,
                         )
                     }
                 }
@@ -3289,19 +3304,11 @@ private fun RetryStatusBanner(retry: SessionStatus.Retry) {
 }
 
 @Composable
-internal fun SessionActivityRow(messages: List<ChatMessage>, backgroundCount: Int = 0) {
+internal fun SessionActivityRow(messages: List<ChatMessage>) {
     val tool = messages.asReversed().firstNotNullOfOrNull { message ->
         message.parts.filterIsInstance<Part.Tool>().lastOrNull { it.state is ToolState.Running }
     }
     val title = (tool?.state as? ToolState.Running)?.title
-    if (backgroundCount > 0) {
-        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            WorkActivityBadge(stringResource(R.string.chat_background_agents_compact, backgroundCount),
-                pluralStringResource(R.plurals.chat_background_subagent_count, backgroundCount, backgroundCount),
-                Lucide.Network, true)
-        }
-        return
-    }
     val text = title ?: when (tool?.tool) {
         null -> stringResource(R.string.chat_tool_thinking)
         "read" -> stringResource(R.string.chat_tool_reading_file)

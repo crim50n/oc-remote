@@ -990,13 +990,94 @@ fi
         process = self.popen("start", "--request-id", "foreground-json", "--json")
         self.wait_file("serve-observed")
         self.wait_started()
+        status = self.snapshot()
+        self.assertEqual(status["owner"]["requestId"], "foreground-json")
+        self.assertEqual((self.install / "attempts/foreground-json/acknowledged").read_text(), "acknowledged\n")
         self.assertIsNone(process.poll())
-        self.run_cli("stop")
+        duplicate = self.run_cli("start", "--request-id", "duplicate-start", "--json", check=False)
+        self.assertNotEqual(duplicate.returncode, 0)
+        stale_stop = self.run_cli("stop", "--expected-request-id", "older-launch", check=False)
+        self.assertNotEqual(stale_stop.returncode, 0)
+        self.assertEqual(self.snapshot()["owner"], status["owner"])
+        self.assertIsNone(process.poll())
+        self.run_cli("stop", "--expected-request-id", "foreground-json")
         stdout, stderr = process.communicate(timeout=5)
         acknowledgement = json.loads(stdout)
         self.assertEqual(acknowledgement["requestId"], "foreground-json")
         self.assertEqual(acknowledgement["result"], "started")
+        self.assertEqual(acknowledgement["owner"], status["owner"])
+        self.assertIsNone(self.snapshot()["owner"])
         self.assertNotIn("OPENCODE_SERVER_PASSWORD", stdout)
+
+    def test_attached_command_exits_with_serve_and_does_not_restart_it(self):
+        binary = self.legacy()
+        binary.write_text('''#!/bin/bash
+if [[ "$1" == --version ]]; then printf '1.19.5\\n'; exit; fi
+printf 'serve\\n' >>"$SANDBOX/serve-starts"
+while [[ ! -f "$SANDBOX/release-serve" ]]; do sleep 0.05; done
+exit 7
+''')
+        process = self.popen("start", "--request-id", "natural-exit", "--json")
+        self.wait_started()
+        self.assertEqual(self.snapshot()["owner"]["requestId"], "natural-exit")
+        self.assertIsNone(process.poll())
+        (self.root / "release-serve").touch()
+        stdout, stderr = process.communicate(timeout=5)
+        self.assertEqual(process.returncode, 7, stderr)
+        self.assertEqual(json.loads(stdout)["result"], "started")
+        self.assertEqual(self.snapshot()["running"], "stopped")
+        self.assertEqual((self.install / "attempts/natural-exit/state").read_text(), "exited\n")
+        self.assertEqual((self.root / "serve-starts").read_text(), "serve\n")
+
+    def test_published_v115_argv_still_works_with_fresh_managed_compatibility_wrappers(self):
+        self.run_cli("install", "--channel", "v1")
+        for name in ("start", "stop", "status"):
+            self.assertEqual(os.readlink(self.install / f"{name}.sh"), f"runtime-{name}.sh")
+        self.assertEqual(os.readlink(self.prefix / "bin/opencode-local"), "opencode-runtime")
+
+        # Exercise the generated launchers, substituting only their eventual Termux/PRoot
+        # boundary. Invoking a wrapper with /bin/bash substitutes the host for its Termux shebang.
+        self.stub("bash", '''#!/bin/bash
+[[ "$1" == "$HOME/opencode-local/runtime.sh" ]] || exit 98
+shift
+exec /bin/bash -c "$FIXTURE_DRIVER" fixture "$@"
+''')
+        env = dict(self.env, FIXTURE_DRIVER=DRIVER)
+        default_bypass = "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+        for host, flags, expected_user, expected_password, expected_proxy, bypass in [
+                ("127.0.0.1", [], "", "", "", default_bypass),
+                ("0.0.0.0", ["--server-password", "legacy-password", "--server-username", "legacy-user",
+                             "--proxy", "http://proxy.example.invalid:3128"],
+                 "legacy-user", "legacy-password", "http://proxy.example.invalid:3128", "localhost,127.0.0.1")]:
+            with self.subTest(host=host):
+                (self.root / "serve-observed").unlink(missing_ok=True)
+                # v1.15.0 sends hostname first, optional password/user/proxy then normalized no-proxy.
+                proc = subprocess.Popen(
+                    ["/bin/bash", self.install / "start.sh", "--hostname", host, *flags, "--no-proxy", bypass],
+                    env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                )
+                self.running.append(proc)
+                observed = self.wait_file("serve-observed").read_text().splitlines()
+                self.wait_started()
+                self.assertEqual(observed[2:5], [expected_password, expected_proxy, bypass])
+                self.assertEqual(observed[5:], ["serve", "--hostname", host, "--port", "4096"])
+                owner = self.snapshot()["owner"]
+                secret_env = Path(f"/proc/{owner['pid']}/task/{owner['pid']}/children").read_text().split()
+                self.assertTrue(secret_env)
+                if expected_user:
+                    child = Path(f"/proc/{secret_env[0]}/environ").read_bytes().split(b"\0")
+                    self.assertIn(f"OPENCODE_SERVER_USERNAME={expected_user}".encode(), child)
+                self.assertIsNone(proc.poll())
+                status = subprocess.run(["/bin/bash", self.install / "status.sh"], env=env,
+                                        capture_output=True, text=True, check=True, timeout=5)
+                self.assertEqual(status.stdout.strip(), "running")
+                # Only the historical APK's isolated zero-argument wrapper is under test here.
+                subprocess.run(["/bin/bash", self.install / "stop.sh"], env=env,
+                               capture_output=True, text=True, check=True, timeout=5)
+                proc.communicate(timeout=5)
+                status = subprocess.run(["/bin/bash", self.install / "status.sh"], env=env,
+                                        capture_output=True, text=True, check=True, timeout=5)
+                self.assertEqual(status.stdout.strip(), "stopped")
 
     def test_v2_uses_the_same_managed_profile_and_never_offers_a_return_to_v1(self):
         self.run_cli("install", "--channel", "v1", env={"CANDIDATE_VERSION": "1.20.0"})

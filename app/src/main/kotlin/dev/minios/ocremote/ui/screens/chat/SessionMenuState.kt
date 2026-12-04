@@ -152,10 +152,10 @@ internal class SessionMenuState(
 internal enum class SessionMenuSection { MESSAGE, WORKSPACE, ACTIVITY, SESSION, DATA, EXPERIMENTAL, APP }
 
 internal fun sessionMenuActionEnabled(action: SessionMenuAction, connected: Boolean): Boolean = when (action) {
-    SessionMenuAction.RELOAD, SessionMenuAction.RENAME, SessionMenuAction.NEW, SessionMenuAction.FORK,
+    SessionMenuAction.RELOAD, SessionMenuAction.RENAME, SessionMenuAction.DELETE, SessionMenuAction.NEW, SessionMenuAction.FORK,
     SessionMenuAction.COMPACT, SessionMenuAction.REVIEW, SessionMenuAction.EXPORT, SessionMenuAction.BACKGROUND,
     SessionMenuAction.EXTENSIONS, SessionMenuAction.SCHEDULES,
-    SessionMenuAction.ARTIFACTS, SessionMenuAction.SESSION_DETAILS, SessionMenuAction.SHELL_JOBS,
+    SessionMenuAction.ARTIFACTS, SessionMenuAction.SESSION_DETAILS,
     SessionMenuAction.GENERATE_CONTEXT -> connected
     else -> true
 }
@@ -169,11 +169,17 @@ internal fun sessionMenuActions(
     persistentSupported: Boolean,
     capabilities: SessionMenuCapabilities,
     additionalFeatures: Boolean = false,
+    deleteVisible: Boolean = sessionActions,
+    backgroundWorkVisible: Boolean = sessionActions,
 ): List<SessionMenuAction> = buildList {
     if (section == SessionMenuSection.DATA) {
         add(SessionMenuAction.COPY_ID)
     }
-    if (!sessionActions && section != SessionMenuSection.APP) return@buildList
+    if (!sessionActions && section != SessionMenuSection.APP) {
+        if (section == SessionMenuSection.SESSION && deleteVisible) add(SessionMenuAction.DELETE)
+        if (section == SessionMenuSection.ACTIVITY && backgroundWorkVisible) add(SessionMenuAction.BACKGROUND_WORK)
+        return@buildList
+    }
     when (section) {
         SessionMenuSection.MESSAGE -> {
             add(SessionMenuAction.COMPRESS_IMAGES)
@@ -188,14 +194,15 @@ internal fun sessionMenuActions(
             if (v2Supported && capabilities.schedules == FeatureAvailability.AVAILABLE) add(SessionMenuAction.SCHEDULES)
             if (v2Supported && capabilities.artifacts == FeatureAvailability.AVAILABLE) add(SessionMenuAction.ARTIFACTS)
             if (v2Supported) add(SessionMenuAction.SESSION_DETAILS)
-            if (v2Supported) add(SessionMenuAction.SHELL_JOBS)
+            if (backgroundWorkVisible) add(SessionMenuAction.BACKGROUND_WORK)
             add(SessionMenuAction.BACKGROUND)
             add(SessionMenuAction.CAPABILITIES)
         }
-        SessionMenuSection.SESSION -> addAll(listOf(
-            SessionMenuAction.NEW, SessionMenuAction.RENAME, SessionMenuAction.FORK, SessionMenuAction.RELOAD,
-            SessionMenuAction.COMPACT, SessionMenuAction.REVIEW,
-        ))
+        SessionMenuSection.SESSION -> {
+            addAll(listOf(SessionMenuAction.NEW, SessionMenuAction.RENAME, SessionMenuAction.FORK, SessionMenuAction.RELOAD,
+                SessionMenuAction.COMPACT, SessionMenuAction.REVIEW))
+            if (deleteVisible) add(SessionMenuAction.DELETE)
+        }
         SessionMenuSection.DATA -> {
             add(SessionMenuAction.EXPORT)
             add(SessionMenuAction.WEB)
@@ -210,5 +217,5 @@ internal fun sessionMenuActions(
 
 internal fun SessionMenuAction.isAdditionalApiAction(): Boolean = this in setOf(
     SessionMenuAction.SCHEDULES, SessionMenuAction.ARTIFACTS, SessionMenuAction.SESSION_DETAILS,
-    SessionMenuAction.SHELL_JOBS, SessionMenuAction.GUI_PROTOTYPE, SessionMenuAction.CAPABILITIES,
+    SessionMenuAction.GUI_PROTOTYPE, SessionMenuAction.CAPABILITIES,
 )

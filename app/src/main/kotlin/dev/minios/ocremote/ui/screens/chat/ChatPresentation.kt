@@ -116,7 +116,7 @@ internal class ChatHistoryActions(
     val retry: () -> Unit,
     val loadOlder: () -> Unit,
     val saveView: (ChatViewSnapshot) -> Unit,
-    val revert: (String, String?, (Boolean) -> Unit) -> Unit,
+    val revert: (String, (Boolean) -> Unit) -> Unit,
     val undo: ((Boolean) -> Unit) -> Unit,
     val redo: ((Boolean) -> Unit) -> Unit,
     val updateInbox: (String, PendingInboxDelivery, Boolean, (Boolean) -> Unit) -> Unit,
@@ -191,6 +191,7 @@ internal data class ChatDialogState(
     val fork: ForkUiState,
     val extensions: ServerExtensionsUiState,
     val webOpening: SessionWebOpeningState,
+    val sessionDeletionActive: Boolean = false,
 )
 
 /** Existing feature dialogs keep their own controllers; ChatScreen does not observe those flows. */
@@ -206,4 +207,5 @@ internal class ChatDialogActions(
     val extensions: ServerExtensionsController,
     val chooseWeb: (WebOpeningPreference, Boolean) -> Unit,
     val dismissWeb: () -> Unit,
+    val refreshBackgroundWork: () -> Unit,
 )

@@ -31,6 +31,7 @@ internal class NativeChatLoopbackServer(
     private val json: Json,
     private val modelPickerChecks: Boolean = false,
     private val offlineTabChecks: Boolean = false,
+    private val revertImages: RevertImages? = null,
 ) : Closeable {
     data class Request(val method: String, val uri: URI, val headers: Map<String, String>, val body: String)
 
@@ -73,12 +74,15 @@ internal class NativeChatLoopbackServer(
     private val nextHistoryHold = AtomicReference<HeldRequest?>()
     private val olderHistoryHold = AtomicReference<HeldRequest?>()
     private val nextHistoryStatus = AtomicReference<String?>()
+    private val nextRevertStageHold = AtomicReference<HeldRequest?>()
+    private var rejectRevert = false
     private val workers = Executors.newCachedThreadPool { task ->
         Thread(task, "native-chat-loopback").apply { isDaemon = true }
     }
     private val monitor = Any()
     private var stream: Stream? = null
     private var prompt: JsonObject? = null
+    private var legacyRevertPrompt: JsonObject? = null
     private var delivered = false
     private var interrupted = false
     private var recovered = false
@@ -175,7 +179,7 @@ internal class NativeChatLoopbackServer(
                 return
             }
         }
-        if (request.method == "GET" && request.uri.path == "/api/event") {
+        if (request.method == "GET" && request.uri.path == if (revertImages?.legacy == true) "/global/event" else "/api/event") {
             nextSseOpenHold.getAndSet(null)?.awaitRelease()
             val opened = Stream(socket)
             synchronized(monitor) {
@@ -189,8 +193,18 @@ internal class NativeChatLoopbackServer(
                 streamOpens.incrementAndGet()
             }
             // Explicitly released by dropSse()/close(); no sleeps, heartbeat timer or retry loop.
-            check(opened.released.await(60, TimeUnit.SECONDS)) { "SSE fixture was not released" }
+            val streamTimeout = if (revertImages == null) 60L else 240L
+            check(opened.released.await(streamTimeout, TimeUnit.SECONDS)) { "SSE fixture was not released" }
             return
+        }
+
+        if (revertImages != null) {
+            try {
+                if (serveRevertScenario(socket, request, revertImages)) return
+            } catch (error: java.net.SocketException) {
+                if (!revertMetadataReadCancelled(request, error)) throw error
+                return
+            }
         }
 
         if (request.method == "PATCH" && request.uri.path == "$SESSION_PATH/inbox/$REST_QUEUE_ID") {
@@ -215,16 +229,141 @@ internal class NativeChatLoopbackServer(
             // Capture just before interrupt, but release after it without blocking SSE or other HTTP.
             nextRunningStatusHold.getAndSet(null)?.awaitRelease()
         }
-        respond(socket, status, response)
+        try {
+            respond(socket, status, response)
+        } catch (error: java.net.SocketException) {
+            // Recreating the revert fixture's ViewModel cancels its metadata polls. Keep write
+            // failures strict for reverts, prompts, SSE and all ordinary fixture scenarios.
+            if (!revertMetadataReadCancelled(request, error)) throw error
+        }
     }
 
+    private fun revertMetadataReadCancelled(request: Request, error: java.net.SocketException): Boolean =
+        revertImages != null && request.method == "GET" && request.uri.path in setOf(
+            SESSION_PATH, "/api/agent", "/api/command", "/api/model", "/api/model/default", "/api/config",
+            "/api/provider", "/api/permission/request", "/api/form", "/api/session/active",
+            "$SESSION_PATH/inbox", "/api/session", "/api/experimental/job",
+            "/session/$SESSION_ID", "/session/$SESSION_ID/children",
+            "/session/status", "/command", "/provider", "/agent", "/config", "/permission", "/question",
+        ) && error.message in setOf("Broken pipe", "Connection reset by peer")
+
     private fun respond(socket: Socket, status: String, body: String, contentType: String = "application/json") {
-        val bytes = body.toByteArray(Charsets.UTF_8)
+        respond(socket, status, body.toByteArray(Charsets.UTF_8), contentType)
+    }
+
+    private fun respond(socket: Socket, status: String, bytes: ByteArray, contentType: String) {
         socket.getOutputStream().apply {
             write(("HTTP/1.1 $status\r\nContent-Type: $contentType\r\n" +
                 "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
             write(bytes)
             flush()
+        }
+    }
+
+    private fun serveRevertScenario(socket: Socket, request: Request, fixture: RevertImages): Boolean {
+        val path = request.uri.path
+        val legacyPath = "/session/$SESSION_ID"
+        val revertPath = if (fixture.legacy) "$legacyPath/revert" else "$SESSION_PATH/revert/stage"
+        if (request.method == "POST" && path == revertPath) {
+            val body = json.parseToJsonElement(request.body).jsonObject
+            check(body["messageID"]?.jsonPrimitive?.content == REVERT_MESSAGE_ID)
+            val failed = synchronized(monitor) {
+                if (rejectRevert) {
+                    rejectRevert = false
+                    true
+                } else {
+                    val session = json.parseToJsonElement(tabSessionJson).jsonObject
+                    val revert = buildJsonObject { put("messageID", REVERT_MESSAGE_ID) }
+                    tabSessionJson = JsonObject(session + mapOf("revert" to revert, "time" to json.parseToJsonElement(
+                        """{"created":1000,"updated":4000}""",
+                    ))).toString()
+                    if (!fixture.legacy) emit("session.revert.staged", """{"sessionID":"$SESSION_ID","revert":$revert}""", 4000)
+                    false
+                }
+            }
+            if (!failed) nextRevertStageHold.getAndSet(null)?.awaitRelease()
+            // V1 must enforce HTTP status even when the response happens to decode as a Session.
+            respond(socket, if (failed) "409 Conflict" else "200 OK", if (fixture.legacy) legacySession() else "{}")
+            return true
+        }
+        if (!fixture.legacy && request.method == "GET" && path == "/api/experimental/media/${fixture.hash}") {
+            respond(socket, "200 OK", fixture.jpeg, "image/jpeg")
+            return true
+        }
+        if (!fixture.legacy && request.method == "GET" && path == "$SESSION_PATH/message") {
+            check(request.headers["x-opencode-capabilities"] == "experimental-media-uri")
+            val messages = synchronized(monitor) {
+                listOfNotNull(fixture.v2Message(), prompt?.let {
+                    """{"id":${it["id"]},"type":"user","text":${it["text"]},"time":{"created":5000}}"""
+                })
+            }
+            respond(socket, "200 OK", """{"data":[${messages.joinToString(",")}]}""")
+            return true
+        }
+        if (!fixture.legacy) return false
+        if (request.method == "POST" && path == "$legacyPath/prompt_async") {
+            synchronized(monitor) {
+                check(legacyRevertPrompt == null) { "Unexpected duplicate/resend" }
+                legacyRevertPrompt = json.parseToJsonElement(request.body).jsonObject
+            }
+            respond(socket, "204 No Content", "")
+            return true
+        }
+        if (request.method != "GET") return false
+        val response = when (path) {
+            "/api/info" -> { respond(socket, "404 Not Found", "{}"); return true }
+            "/global/health" -> """{"healthy":true,"version":"1.15.0"}"""
+            legacyPath -> legacySession()
+            "$legacyPath/message" -> synchronized(monitor) {
+                val confirmed = legacyRevertPrompt?.getValue("messageID")?.let { id ->
+                    """{"info":{"id":$id,"sessionID":"$SESSION_ID","role":"user","time":{"created":5000}},"parts":[]}"""
+                }
+                listOfNotNull(fixture.v1Message(), confirmed).joinToString(",", "[", "]")
+            }
+            "$legacyPath/children", "/command", "/permission", "/question" -> "[]"
+            "/agent" -> """[{"name":"build","mode":"primary"}]"""
+            "/session/status", "/config", "/global/config" -> "{}"
+            "/provider" -> """{"all":[{"id":"fixture","name":"Loopback only","models":{"controlled":{"id":"controlled","name":"Controlled fixture"}}}],"default":{"fixture":"controlled"},"connected":["fixture"]}"""
+            "/config/providers" -> """{"providers":[],"default":{}}"""
+            else -> return false
+        }
+        respond(socket, "200 OK", response)
+        return true
+    }
+
+    private fun legacySession(): String = synchronized(monitor) {
+        val session = json.parseToJsonElement(tabSessionJson).jsonObject
+        JsonObject(session + ("directory" to JsonPrimitive(DIRECTORY))).toString()
+    }
+
+    fun failNextRevert() = synchronized(monitor) { rejectRevert = true }
+    fun holdNextRevertStage() = hold(nextRevertStageHold, "Revert stage response")
+
+    class RevertImages(val legacy: Boolean, png: ByteArray, val jpeg: ByteArray) {
+        val pngBase64: String = Base64.getEncoder().encodeToString(png)
+        val jpegBase64: String = Base64.getEncoder().encodeToString(jpeg)
+        val hash: String = java.security.MessageDigest.getInstance("SHA-256").digest(jpeg)
+            .joinToString("") { "%02x".format(it) }
+        val pngUrl = "data:image/png;base64,$pngBase64"
+        val jpegUrl = "data:image/jpeg;base64,$jpegBase64"
+        val mediaUrl = "media:$hash"
+
+        fun v2Message() = """
+            {"id":"$REVERT_MESSAGE_ID","type":"user","text":"$REVERT_TEXT","time":{"created":2000},
+             "files":[{"mime":"image/png","name":"first.png","data":"$pngBase64","source":{"type":"inline"}},
+                      {"mime":"image/jpeg","name":"second.jpg","uri":"$mediaUrl","source":{"type":"inline"}}],
+             "skills":[{"name":"review","text":"Not original prompt text"}]}
+        """.trimIndent()
+
+        fun v1Message(): String {
+            val partIdentity = """"sessionID":"$SESSION_ID","messageID":"$REVERT_MESSAGE_ID""""
+            return """
+                {"info":{"id":"$REVERT_MESSAGE_ID","sessionID":"$SESSION_ID","role":"user","time":{"created":2000}},
+                 "parts":[{"type":"text","id":"text",$partIdentity,"text":"$REVERT_TEXT"},
+                          {"type":"text","id":"synthetic",$partIdentity,"synthetic":true,"text":"Not original prompt text"},
+                          {"type":"file","id":"png",$partIdentity,"mime":"image/png","filename":"first.png","url":"$pngUrl"},
+                          {"type":"file","id":"jpeg",$partIdentity,"mime":"image/jpeg","filename":"second.jpg","url":"$jpegUrl"}]}
+            """.trimIndent()
         }
     }
 
@@ -510,6 +649,8 @@ internal class NativeChatLoopbackServer(
 
     companion object {
         const val FOOTER_TEST_ID = "msg_fixture_footer"
+        const val REVERT_MESSAGE_ID = "msg_fixture_revert_images"
+        const val REVERT_TEXT = "Please review both images"
         const val REST_QUEUE_ID = "msg_fixture_rest_queue"
         const val SSE_QUEUE_ID = "msg_fixture_sse_steer"
         const val SESSION_ID = "ses_native_fixture"

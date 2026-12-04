@@ -156,13 +156,19 @@ internal fun VoiceScreen(
         onDispose { lifecycle.removeObserver(observer); viewModel.foregroundStopped() }
     }
     val configuring = voiceShowsSetup(setup, state, attempted)
+    val transcriptOpen = key(setup.launch, state.callGeneration) { rememberSaveable { mutableStateOf(false) } }
     // Outside taps used to be handled by Navigation's dialog and simply popped the entry.
     // Its full-size window now delegates that same action to the backdrop.
     VoiceModalFrame(
-        entrance = entrance, returning = returning, onDismissRequest = { if (!minimizing) onNavigateBack() },
+        entrance = entrance, returning = returning,
+        onDismissRequest = {
+            if (transcriptOpen.value) transcriptOpen.value = false
+            else if (!minimizing) onNavigateBack()
+        },
         compactOrbOnScreen = { compactOrb?.voiceBoundsOnScreen() },
+        readingTranscript = transcriptOpen.value,
     ) {
-        if (configuring) {
+        if (configuring && !transcriptOpen.value) {
             VoiceSetupForm(
                 viewModel.setupOwner, state, setup, showVoiceBackendAnswers, viewModel::setShowVoiceBackendAnswers,
                 onClose = ::close, onDone = { viewModel.finishSetup() },
@@ -178,6 +184,7 @@ internal fun VoiceScreen(
                 elapsedSeconds = elapsed,
                 confirmationPending = confirmationPending,
                 onCompactOrbPlaced = { compactOrb = it },
+                transcriptPresentation = transcriptOpen,
                 onClose = ::closeAssistant, onCollapse = ::collapse,
                 onSetup = {
                     // Leave the same call panel and draft mounted, even before a call.

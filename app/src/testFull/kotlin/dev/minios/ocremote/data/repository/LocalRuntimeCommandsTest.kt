@@ -46,11 +46,15 @@ class LocalRuntimeCommandsTest {
         }
     }
 
-    @Test fun `correlated start acknowledgement requires a fresh argv safe request id`() {
+    @Test fun `correlated start retains the Termux command and requires a fresh argv safe request id`() {
         val token = "c01dcafe-cafe-4000-8000-0123456789ab"
-        assertEquals(listOf("--request-id", token, "--json", "--detach"), LocalRuntimeCommands.startAcknowledgementArguments(token))
-        for (invalid in listOf("", "a".repeat(65), "--detach", "a b", "a;exit 1", "a\nb")) {
+        assertEquals(listOf("--request-id", token, "--json"), LocalRuntimeCommands.startAcknowledgementArguments(token))
+        assertEquals("/data/data/com.termux/files/usr/bin/cat", LocalRuntimeCommands.CAT)
+        assertEquals("/data/data/com.termux/files/home/opencode-local/attempts/$token/acknowledged",
+            LocalRuntimeCommands.startAcknowledgementPath(token))
+        for (invalid in listOf("", "a".repeat(65), "--detach", "a b", "a;exit 1", "a\nb", "a/../other", "a\${HOME}")) {
             assertThrows(IllegalArgumentException::class.java) { LocalRuntimeCommands.startAcknowledgementArguments(invalid) }
+            assertThrows(IllegalArgumentException::class.java) { LocalRuntimeCommands.startAcknowledgementPath(invalid) }
         }
     }
 
