@@ -87,13 +87,13 @@ def check_manifest(xml, flavor, debug, version, version_code, base=True):
                      if p.get(ANDROID + "name") == "androidx.core.content.FileProvider"
                      or p.find("meta-data[@" + ANDROID + "name='android.support.FILE_PROVIDER_PATHS']")
                      is not None]
-        require(len(providers) == 1, "Expected one FileProvider")
-        provider = providers[0]
-        require(provider.get(ANDROID + "authorities") == package + ".fileprovider",
-                "FileProvider authority must match the exact variant package")
-        require(provider.get(ANDROID + "exported") == "false", "FileProvider must not be exported")
-        require(provider.get(ANDROID + "grantUriPermissions") == "true",
-                "FileProvider must grant URI permissions")
+        expected = {package + ".fileprovider", package + ".chatcamera"}
+        require(len(providers) == 2 and {p.get(ANDROID + "authorities") for p in providers} == expected,
+                "Expected workspace and chat camera FileProvider authorities for the exact variant package")
+        for provider in providers:
+            require(provider.get(ANDROID + "exported") == "false", "FileProvider must not be exported")
+            require(provider.get(ANDROID + "grantUriPermissions") == "true",
+                    "FileProvider must grant URI permissions")
     if flavor == "play":
         permissions = {node.get(ANDROID + "name") for node in root
                        if node.tag.startswith("uses-permission")}

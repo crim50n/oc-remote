@@ -31,6 +31,10 @@ def manifest(flavor="play", debug=False):
         <application android:debuggable="{str(debug).lower()}">
           <provider android:name="androidx.core.content.FileProvider" android:authorities="{package}.fileprovider"
             android:exported="false" android:grantUriPermissions="true" />
+          <provider android:name=".ui.screens.chat.ChatCameraFileProvider" android:authorities="{package}.chatcamera"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/chat_camera_paths" />
+          </provider>
           <service android:name=".service.OpenCodeConnectionService" android:exported="false"
             android:foregroundServiceType="dataSync" />
         </application></manifest>''')
@@ -60,6 +64,7 @@ class ManifestChecks(unittest.TestCase):
             ("uses-sdk", verify.ANDROID + "targetSdkVersion", "34"),
             ("application/provider", verify.ANDROID + "authorities", "dev.minios.ocremote.fileprovider"),
             ("application/provider", verify.ANDROID + "exported", "true"),
+            ("application/provider[2]", verify.ANDROID + "grantUriPermissions", "false"),
             ("application", verify.ANDROID + "debuggable", "true"),
         ):
             root = manifest()
