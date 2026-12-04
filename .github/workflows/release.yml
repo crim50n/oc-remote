@@ -12,6 +12,8 @@ on:
   push:
     tags:
       - 'v*'
+      # This Full-only release is signed and published separately.
+      - '!v2.0.0'
 
 permissions:
   contents: read

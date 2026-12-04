@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="88" height="88" alt="OC Remote app icon" />
+<img src="site/assets/logo.svg" width="88" height="88" alt="OC Remote app icon" />
 
 # OC Remote
 
@@ -151,12 +151,21 @@ current controller without reinstalling Debian or OpenCode. The new controller i
 The legacy `opencode-local-setup.sh` and existing launchers remain unchanged for older clients.
 Updating OpenCode within V1/V2 and switching between those branches remain separate, explicit actions.
 
+When **Run server in background** is enabled, a new managed launch runs as a Termux task independently
+of OC Remote. A server already running detached keeps running as-is; stop and start it once if you
+want the Termux task. The first managed controller (`18f931b`) supports this launch mode, but
+not the request-scoped Stop that OC Remote requires. If `opencode-runtime help` does not list
+`--expected-request-id`, use **Update control scripts** before using the app's Stop action.
+Managed controllers from `0989bda` onward already support both operations. No controller is
+downloaded automatically during startup.
+
 ## Features
 
 ### Chat, Files, and Context
 
 - **Native Material 3 chat:** streaming responses, GFM Markdown, syntax-highlighted code, tables, copy actions, and scroll behavior that respects manual scrolling.
 - **Reading mode:** translucent, blurred chat panels hide as you scroll toward newer messages and return on reverse scrolling or Back. Session activity remains visible, with optional hiding of Android system bars.
+- **Background work:** open the activity badge or the chat menu to see subagents and commands together. Select a command to read its output or cancel it, or a subagent to open its chat. Completed commands stay in history.
 - **Useful tool cards:** expandable results, selectable shell output, diffs, and a headers-only mode to reduce rendering memory.
 - **Files within reach:** open file links from chat, browse folders in a list or three-column grid, search filenames, and preview text, Markdown, images, PDFs, and static HTML. Back from a chat file link returns to chat; folder navigation stays within the project.
 - **Live file changes:** visible folder lists refresh periodically. Compatible V2 servers also watch opened files and offer refresh when they change. Editor text is preserved, with a warning before overwriting a remotely changed file.
@@ -170,14 +179,13 @@ Updating OpenCode within V1/V2 and switching between those branches remain separ
 - **V2 integrations and sources:** add a well-known source on the server, discover its integrations, and connect using native key, OAuth, external or command methods.
 - **V2 generation:** generate temporary text, images or typed decisions from Server settings. The chat menu also offers generation from session context without changing its history. Image references use Android documents; results can be saved or shared. Explicit model IDs are supported when the suggestion catalog differs from the server's base configuration.
 - **V2 web search:** choose a directory and search provider, then browse paged results and open their links externally.
-- **Voice:** converse through a V2 server's providers or a separately supplied OpenAI device key. Device-key Realtime uses native WebRTC audio. Explicitly started calls can continue offscreen with ongoing notification End/Mute controls; calls never restart recording after process death.
-- **Linked voice coding:** GPT-Live uses an intermediate reasoning agent for ordinary answers and an explicit task tool for the linked coding session. Choose the session's current model, a server provider/model route, or a separate device Responses key. Server authentication stays on the server; model reuse does not pin an account. Realtime keeps its direct function tools. Permissions/questions still require the existing controls, never spoken approval. Live transcript matching uses a quiet-settle heuristic and needs device validation.
+- **Voice assistant:** find sessions, send tasks, and ask about progress by voice. Minimize a call to a draggable orb or open its saved transcript. Explicitly started calls can continue offscreen with ongoing notification End/Mute controls; calls never restart recording after process death.
+- **Linked voice coding:** choose the coding session that receives a task. GPT-Live delegation uses the voice credential for reasoning; the coding session keeps its own provider and credentials. Permission requests and form replies require on-screen confirmation.
 - **GUI plugin host:** the session menu includes bundled Context statistics in both distributions. Full also offers Server plugin mode: select an active plugin and explicitly load/reload a compatible read-only window bundle. The sandbox supports session-header slots and a limited side panel; desktop main-process APIs and unsupported modules are rejected.
 - **V2 pairing:** paste a link from `opencode pair` in Add server, or enter its code with the server URL. Redeem it, then save the server with the returned credentials.
 - **Attachments and Android sharing:** send images, PDFs, text, source code, and configuration files from your device or another app.
 - **Model and agent controls:** searchable model picker, provider icons, variants, model visibility, and agent selection.
 - **Context visibility:** token breakdowns, cache usage, remaining context capacity, and session cost.
-- **Go / Console limits:** Server settings → Usage limits shows Go allowance windows and Console monthly budgets, model coverage, spend in USD and reset times on V2 servers exposing the usage API. Limits follow the selected server directory; missing authentication and unsupported endpoints are shown explicitly.
 - **Human-in-the-loop actions:** ordered permission and question prompts, retry controls, and Stop for active runs.
 - **Saved permissions on V2:** review rules in Server settings, filter by project ID, edit action/resource patterns, and remove saved grants. Duplicate-rule conflicts keep the editor open for correction.
 - **Native V2 forms:** answer typed numeric/boolean fields, constrained text and selections, conditional fields, and forms with defaults. External steps open in a browser and require explicit completion acknowledgement. Regex and supported format constraints are shown and validated by the server; unfamiliar form types retain the web-client fallback.
@@ -213,7 +221,7 @@ session-owned persistent PTYs. V2's **New** action explicitly chooses Session or
 a workspace terminal directly. Selecting a persistent terminal requests available input control
 without taking it from another client; occupied terminals remain read-only observers. Closing the
 viewer detaches this client; explicit removal requires confirmation. History and event logs are
-secondary diagnostics, with event logs available through Additional API features.
+secondary diagnostics, with event logs available through Experimental features.
 
 Wide windows can dock the terminal beside chat with a draggable divider or expand it to the full
 workspace. Physical keyboards use terminal escape sequences; Ctrl+Shift+C/V copy and paste,
@@ -259,8 +267,8 @@ The tab strip shrinks tabs to fit before enabling scrolling, and keeps the add b
 
 Favorites, categories, and session tabs can each be disabled without deleting saved data. Power-related controls are grouped together in Settings. Toggle image compression from the session menu; resolution and quality remain in Settings. AMOLED uses black panels, file tiles, menus, and notification surfaces with contrasting borders.
 
-**Settings → General → Additional API features** is off by default. Enable it for additional
-API-only interfaces such as schedules, artifacts, shell jobs, standalone generation/search,
+**Settings → Advanced → Experimental features** is off by default. Enable it for additional
+API-only interfaces such as schedules, artifacts, standalone generation/search,
 advanced MCP and diagnostics. Server/version capability checks still apply. Turning it off
 preserves open drafts, results and active operations; it cannot override Play's distribution limits.
 Local-runtime preferences and controls are Full-only.
@@ -280,7 +288,9 @@ Translations are maintained with [Lokit](https://github.com/crim50n/oc-remote/bl
 
 Connection settings save automatically after editing; the automatic-sync switch takes effect immediately.
 
-Server passwords are optional and encrypted with a separate passphrase. Sync credentials and local-runtime configuration remain device-specific.
+Encrypted credential sync optionally includes server passwords and API keys saved on the device. Use the same separate passphrase on each device. Provider and MCP credentials managed by OpenCode, account sign-ins, sync transport credentials, and local-runtime configuration are not included. Stop sync on older versions and update all devices before syncing API keys: older versions cannot read snapshots that carry them. To change the passphrase for an existing encrypted key snapshot, sync with the current phrase first, then configure a new, empty destination.
+
+With Gist or a document provider, turn off automatic sync and sync from one device at a time. Simultaneous writes can overwrite changes, including key deletions.
 
 **Offline-aware screens** retain cached content in read-only mode and show connection status. History processing uses response limits and disk-backed handling; diagnostics provide privacy-sanitized logs with export controls. Provider authentication and MCP management are available according to server capabilities.
 

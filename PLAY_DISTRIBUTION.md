@@ -16,7 +16,7 @@ a bundle or passing CI does not establish Play policy approval or publish a stor
 
 All variants compile against SDK 36, require Android 8.0/API 26 or newer, and use JDK 17,
 AGP 8.10.1 and the Gradle 8.11.1 wrapper. Debug variants use debug keys and can coexist with
-the release apps. The shared version remains **1.15.0 / 32**; preparing these flavors does
+the release apps. The shared version is **2.0.0 / 33**; preparing these flavors does
 not create a new release. Future releases must increment the shared version code and respect
 the highest version code already uploaded for the Play package.
 
@@ -44,7 +44,7 @@ Full and Play have separate Android storage, preferences and credentials. Instal
 not migrate the other's data. Export/import supported settings deliberately if needed, and
 review exported secrets before moving them.
 
-Settings → General → Additional API features remains a shared, default-off app preference for
+Settings → Advanced → Experimental features remains a shared, default-off app preference for
 API-only interfaces. Restored settings, direct entrypoints and that switch cannot grant Play's
 disabled runtime/updater/installer/downloaded-GUI capabilities. Saved preference data is retained;
 Full continues to honor its supported controls. A manually added loopback connection in Play is
@@ -182,7 +182,7 @@ for `zipalign -P`; CI explicitly uses 36.0.0):
 ```bash
 python3 scripts/ci_verify_android.py verify \
   app/build/outputs/apk/play/debug/app-play-debug.apk \
-  --flavor play --debug --version 1.15.0 --version-code 32 \
+  --flavor play --debug --version 2.0.0 --version-code 33 \
   --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" \
   --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" \
   --zipalign "$ANDROID_HOME/build-tools/36.0.0/zipalign"
