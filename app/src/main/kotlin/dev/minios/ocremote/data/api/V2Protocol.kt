@@ -85,9 +85,12 @@ object V2Protocol {
         val completed = time?.long("completed")
         val parts = mutableListOf<Part>()
         val info: Message = if (type in setOf("user", "synthetic", "system", "skill")) {
+            val metadata = value.obj("metadata")
             parts += Part.Text(
-                "$id:text:0", sessionId, id, value.string("text").orEmpty(),
-                synthetic = type != "user", metadata = value.obj("metadata"),
+                "$id:text:0", sessionId, id,
+                if (type == "user") metadata.quotedDisplayText() ?: value.string("text").orEmpty()
+                else value.string("text").orEmpty(),
+                synthetic = type != "user", metadata = metadata,
                 time = Part.Text.Time(created, completed),
             )
             value.array("files")?.objects()?.forEachIndexed { index, file ->

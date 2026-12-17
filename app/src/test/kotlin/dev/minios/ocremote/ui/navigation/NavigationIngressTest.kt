@@ -61,6 +61,42 @@ class NavigationIngressTest {
     }
 
     @Test
+    fun pushTapRequiresBothAnExactSavedRevisionAndTheSelectedEnrollment() = runTest {
+        val original = target.copy(localConnectionRevision = "first")
+        val replacement = original.copy(localConnectionRevision = "second")
+        val pushed = link.copy(profileRevision = "first")
+        val selected = { id: String, revision: String -> id == target.id && revision == "first" }
+        assertEquals(
+            SessionNotificationResolution.Found(NotificationSessionTarget(target.id, link.sessionId, "first")),
+            resolveSessionNotification(pushed, selected) { listOf(original) },
+        )
+        assertEquals(SessionNotificationResolution.Missing,
+            resolveSessionNotification(pushed, selected) { listOf(replacement) })
+        assertEquals(SessionNotificationResolution.Missing,
+            resolveSessionNotification(pushed) { listOf(original) })
+    }
+
+    @Test
+    fun pushTapRetiredDuringTheAsyncProfileReadDoesNotOpen() = runTest {
+        val original = target.copy(localConnectionRevision = "first")
+        val pushed = link.copy(profileRevision = "first")
+        var selected = true
+        val reading = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val resolution = async {
+            resolveSessionNotification(pushed, isPushTarget = { _, _ -> selected }) {
+                reading.complete(Unit)
+                resume.await()
+                listOf(original)
+            }
+        }
+        reading.await()
+        selected = false
+        resume.complete(Unit)
+        assertEquals(SessionNotificationResolution.Missing, resolution.await())
+    }
+
+    @Test
     fun newerTapCannotBeClaimedByAnOldHeldReadOrRetryCallback() = runTest {
         val deliveries = SessionNotificationDelivery()
         deliveries.submit(link)

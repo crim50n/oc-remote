@@ -266,7 +266,8 @@ internal class VoiceMediaAttachment internal constructor(
     private val clientInputs = linkedMapOf<String, VoiceDelegationInputEvent>()
     internal fun clientPhases() = synchronized(writes) { client?.phases().orEmpty() }
 
-    fun session(base: JsonObject): JsonObject = embeddedResponses?.session(base) ?: protocol.session(engine, base)
+    fun session(base: JsonObject, liveModel: String = DEFAULT_PHONE_LIVE_MODEL): JsonObject =
+        embeddedResponses?.session(base, liveModel) ?: protocol.session(engine, base)
 
     fun submitText(id: String, text: String): Boolean = synchronized(writes) {
         if (!started.get() || !isCurrent || !validVoiceText(text) || id.length !in 1..128 ||
@@ -881,10 +882,20 @@ internal class VoiceMediaAttachment internal constructor(
     private fun diagnosticCall() = call.id.takeIf { it.matches(Regex("[a-f0-9-]{36}")) } ?: "unassigned"
     private fun increment(value: Int, amount: Int = 1) = (value + amount).coerceAtMost(1_000_000)
 
-    override fun close() {
+    /** Publish the surviving audio owner at the same boundary that retires the embedded writer. */
+    internal fun retireResponses(onRetiring: () -> Unit) {
+        check(embedded != null)
+        close(onRetiring)
+    }
+
+    override fun close() = close(null)
+
+    private fun close(onRetiring: (() -> Unit)?) {
         val changed = synchronized(writes) {
-            closed.compareAndSet(false, true).also { changed ->
-                if (changed) {
+            (!closed.get()).also { open ->
+                if (open) {
+                    onRetiring?.invoke()
+                    closed.set(true)
                     _working.value = false
                     clientInputs.values.forEach(::clearClientInput)
                     clientInputs.clear()

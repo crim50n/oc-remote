@@ -142,24 +142,28 @@ internal class SessionActions(
         agent: String?,
         variant: String?,
         directory: String?,
+        metadata: JsonObject? = null,
+        workspaceId: String? = null,
     ) {
         if (isV2(conn)) {
-            v2.prompt(conn, sessionId, messageId, parts, model, agent, variant)
+            v2.prompt(conn, sessionId, messageId, parts, model, agent, variant, metadata)
             return
         }
         val response = httpClient.post("${conn.baseUrl}/session/$sessionId/prompt_async") {
             conn.authHeader?.let { header("Authorization", it) }
             directoryHeader(directory)
+            workspaceId?.let { parameter("workspace", it) }
             contentType(ContentType.Application.Json)
             setBody(PromptRequest(
                 messageId = messageId,
-                parts = parts,
+                parts = v1QuotedPromptParts(parts, metadata),
                 model = model,
                 agent = agent,
                 variant = variant,
             ))
         }
         if (!response.status.isSuccess()) {
+            if (metadata != null) throw OpenCodeHttpException(response.status.value)
             throw RuntimeException("prompt_async failed: ${response.status}")
         }
     }

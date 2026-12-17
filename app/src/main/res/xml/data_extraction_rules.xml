@@ -1,2 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources />
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="push_targets.xml" />
+        <exclude domain="sharedpref" path="connection_lifecycle.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="push_targets.xml" />
+        <exclude domain="sharedpref" path="connection_lifecycle.xml" />
+    </device-transfer>
+</data-extraction-rules>

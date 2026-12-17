@@ -15,9 +15,14 @@ import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.data.api.ServerProtocolRegistry
 import dev.minios.ocremote.data.api.fixtureClient
 import dev.minios.ocremote.data.api.jsonBody
+import dev.minios.ocremote.data.repository.ClientMcpBridge
+import dev.minios.ocremote.data.repository.ClientMcpState
+import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.domain.model.ServerConfig
+import dev.minios.ocremote.domain.model.Session
+import dev.minios.ocremote.domain.model.SseEvent
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CompletableDeferred
@@ -65,6 +70,103 @@ class ServerSettingsLifecycleTest {
                 connections.updateConfigurations(listOf(a))
             } else connections.updateConnectedServerIds(emptySet())
             connections.updateConnectedServerIds(setOf(a.id))
+        }
+    }
+
+    @Test fun scopedMcpUsesSelectedServerAndDirectoryFromFirstReadThroughMutation() = runBlocking {
+        val directory = "/projects/worktree A"
+        val selected = a.copy(localConnectionRevision = "selected")
+        val other = ServerConfig("other", "https://other-mcp.example", localConnectionRevision = "other")
+        val bridge = object : ClientMcpBridge {
+            override val state = MutableStateFlow(mapOf(a.id to ClientMcpState(
+                enabled = true, name = "android-bridge", directory = "/other-project",
+            )))
+            override fun enable(serverId: String, directory: String?) = error("Must not relocate the Android bridge")
+            override fun disable(serverId: String) = error("Must not disconnect the Android bridge")
+        }
+        fixture({ request ->
+            assertEquals("settings-lifecycle.example", request.url.host)
+            assertEquals(directory, request.headers["x-opencode-directory"])
+            assertEquals(listOf(directory), request.url.parameters.getAll("location[directory]"))
+            when (request.url.encodedPath) {
+                "/api/mcp" -> FixtureResponse("""{"data":[{"name":"docs","status":{"status":"connected"}}]}""")
+                "/api/experimental/mcp/docs/disconnect" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    FixtureResponse("", 204)
+                }
+                else -> error("Unexpected MCP endpoint: ${request.url.encodedPath}")
+            }
+        }) {
+            withContext(Dispatchers.Main) {
+                connections.updateConfigurations(listOf(other, selected))
+                connections.updateConnectedServerIds(setOf(other.id, selected.id))
+            }
+            val session = Session("child", directory = directory, time = Session.Time(created = 1, updated = 1))
+            val reducer = EventReducer().apply { upsertSession(selected.id, session) }
+            val viewModel = vm("scoped-mcp") {
+                ServerMcpViewModel(selected, api, connections, json, bridge, settings,
+                    sessionScope = ChatMcpScope(session.id, directory, 0, reducer))
+            }
+            withTimeout(5000) { viewModel.uiState.first { it.statusLoaded } }
+            withContext(Dispatchers.Main) {
+                viewModel.setDirectory("/wrong-directory")
+                assertEquals(directory, viewModel.uiState.value.directory)
+                viewModel.enableClientBridge()
+                viewModel.disconnect("android-bridge")
+                viewModel.disconnect("docs")
+            }
+            withTimeout(5000) { viewModel.uiState.first { it.loadingName == null } }
+            assertEquals(listOf("/api/mcp", "/api/experimental/mcp/docs/disconnect", "/api/mcp"),
+                engine.requests.map { it.url.encodedPath }.filter { it != "/api/info" })
+
+            withContext(Dispatchers.Main) {
+                // Even a same-ID, same-URL replacement must not inherit the open visit's operations.
+                connections.updateConfigurations(listOf(other, selected.copy(localConnectionRevision = "replaced")))
+                viewModel.disconnect("docs")
+                viewModel.refresh()
+                assertNull(viewModel.uiState.value.loadingName)
+            }
+            assertEquals(1, engine.requests.count { it.method == HttpMethod.Post })
+        }
+    }
+
+    @Test fun changedOrRemovedChatScopeBlocksReadsAndMutationsEvenIfTheSessionMovesBack() = runBlocking {
+        val session = Session("child", directory = "/original", time = Session.Time(created = 1, updated = 1))
+        val changes = listOf<(EventReducer) -> Unit>(
+            { reducer ->
+                reducer.upsertSession(a.id, session.copy(directory = "/moved"))
+                reducer.upsertSession(a.id, session)
+            },
+            { reducer -> reducer.upsertSession(a.id, session.copy(workspaceId = "routed-workspace")) },
+            { reducer -> reducer.processEvent(SseEvent.SessionDeleted(session), a.id) },
+        )
+        val bridge = object : ClientMcpBridge {
+            override val state = MutableStateFlow<Map<String, ClientMcpState>>(emptyMap())
+            override fun enable(serverId: String, directory: String?) = error("Unexpected bridge enable")
+            override fun disable(serverId: String) = error("Unexpected bridge disable")
+        }
+        for (change in changes) fixture({ request ->
+            assertEquals("/api/mcp", request.url.encodedPath)
+            FixtureResponse("""{"data":[{"name":"docs","status":{"status":"connected"}}]}""")
+        }) {
+            val reducer = EventReducer().apply { upsertSession(a.id, session) }
+            val viewModel = vm("scoped-mcp") {
+                ServerMcpViewModel(a, api, connections, json, bridge, settings,
+                    sessionScope = ChatMcpScope(session.id, session.directory, 0, reducer))
+            }
+            withTimeout(5000) { viewModel.uiState.first { it.statusLoaded } }
+            withContext(Dispatchers.Main) {
+                change(reducer)
+                viewModel.refresh()
+                viewModel.loadResources()
+                viewModel.disconnect("docs")
+                viewModel.authenticate("docs")
+                assertNull(viewModel.uiState.value.loadingName)
+                assertFalse(viewModel.uiState.value.resourcesVisible)
+                assertFalse(viewModel.oauth.state.value.visible)
+            }
+            withTimeout(5000) { viewModel.scopeInvalidated.first { it } }
+            assertEquals(listOf("/api/mcp"), engine.requests.map { it.url.encodedPath }.filter { it != "/api/info" })
         }
     }
 

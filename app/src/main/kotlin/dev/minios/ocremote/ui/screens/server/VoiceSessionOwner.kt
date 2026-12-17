@@ -19,12 +19,13 @@ import dev.minios.ocremote.data.voice.VoiceMediaAttachment
 import dev.minios.ocremote.data.voice.VoiceMediaCoordinator
 import dev.minios.ocremote.data.voice.V2VoiceDelegationRepository
 import dev.minios.ocremote.data.voice.VoiceModel
-import dev.minios.ocremote.data.voice.VoiceModels
 import dev.minios.ocremote.data.voice.VoiceFailure
 import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoicePreferences
 import dev.minios.ocremote.data.voice.VoicePreferenceSelection
 import dev.minios.ocremote.data.voice.forCallStart
+import dev.minios.ocremote.data.voice.forPhoneLive
+import dev.minios.ocremote.data.voice.phoneLiveModels
 import dev.minios.ocremote.data.voice.OpenAiPhoneVoiceApi
 import dev.minios.ocremote.data.voice.voiceSession
 import dev.minios.ocremote.data.voice.voiceStage
@@ -39,13 +40,11 @@ import dev.minios.ocremote.data.voice.VoiceAssistantScope
 import dev.minios.ocremote.data.voice.VoiceAssistantGrant
 import dev.minios.ocremote.data.voice.VoiceEmbeddedToolLease
 import dev.minios.ocremote.data.voice.VoiceLiveResponsesConfig
-import dev.minios.ocremote.data.voice.VoiceAssistantProtocol
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 
 internal class VoiceSessionOwner(
     private val json: Json,
@@ -90,7 +89,6 @@ internal class VoiceSessionOwner(
     @Volatile private var mediaRevision = 0L
     private var refreshJob: Job? = null
     private var preferenceWrite: Job? = null
-    private var catalogLoadedWithSavedKey = false
     private var pendingGrant: VoiceAssistantGrant? = null
     private val targetGuard = launch?.let(::VoiceSessionGuard)
     private var selection = VoicePreferenceSelection()
@@ -99,7 +97,6 @@ internal class VoiceSessionOwner(
     val connected = MutableStateFlow(true).asStateFlow()
     private val rejectionCapture = VoiceRejectionCapture({ context.noBackupFilesDir }, json)
     private val phoneApi = OpenAiPhoneVoiceApi(json, network = networkProxy)
-    private val modelDiscovery = dev.minios.ocremote.data.voice.PhoneModelDiscovery(json, network = networkProxy)
     private val keyStore = PhoneVoiceKeyStore(context)
     private val phone = VoicePhoneAccess(viewModelScope, keyStore::read, keyStore::save, keyStore::delete, ::invalidateRoute)
     val phoneState = phone.state
@@ -107,19 +104,7 @@ internal class VoiceSessionOwner(
     private val delegationProtocol = VoiceDelegationProtocol(json)
     private val media = VoiceMediaCoordinator(viewModelScope, coding, delegationProtocol)
     val controller: VoiceController = VoiceController(viewModelScope,
-        models = { current ->
-            val stored = keyStore.read()
-            if (stored !is dev.minios.ocremote.data.voice.PhoneVoiceKeyRead.Available)
-                VoiceModels(emptyList())
-            else stored.key.use { key ->
-                val catalog = modelDiscovery.list(key, current = current)
-                val supported = catalog.filter { dev.minios.ocremote.data.voice.supportedLivePhoneModel(it.id) }
-                    .map { VoiceModel(it.id, "openai", listOf("webrtc"), true,
-                        dev.minios.ocremote.data.voice.VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE) }
-                if (current()) catalogLoadedWithSavedKey = true
-                VoiceModels(supported, default = supported.firstOrNull { it.model == "gpt-live-1.1" }?.model)
-            }
-        },
+        models = { phoneLiveModels() },
         call = { model, transport, instructions, speaker, current, ready, transcript ->
             runIndependentMedia(model, transport, instructions, speaker, current, ready, transcript)
         },
@@ -157,10 +142,11 @@ internal class VoiceSessionOwner(
         val original = selection
         try {
             preferenceWrite?.join()
-            val saved = preferences.read()
+            val saved = preferences.read().forPhoneLive()
             if (!canEditCallSetup() || _setup.value.targetLoading || selection != original) return
             if (saved.phoneModel != original.phoneModel) {
                 controller.credentialSource(VoiceCredentialSource.PHONE_OPENAI_KEY, saved.phoneModel)
+                controller.credentialReady(phone.state.value.ready)
             }
             selection = saved
             _setup.update { it.copy(preferredModel = saved.phoneModel, voiceOptions = saved.options, preferenceError = false) }
@@ -191,7 +177,6 @@ internal class VoiceSessionOwner(
         controller.cancelStartText()
         // Only service-admitted calls survive screen detachment. A pending Start is canceled.
         if (!admittedCall()) {
-            catalogLoadedWithSavedKey = false
             controller.stop()
             phone.close()
         }
@@ -226,8 +211,8 @@ internal class VoiceSessionOwner(
 
     fun canStart(): Boolean {
         val state = controller.state.value
-        return modelReady() && VoiceEngine.of(state.selected.orEmpty()) == VoiceEngine.LIVE &&
-            state.capabilities.delegation && state.copy(executionRequested = false).canStart
+        return modelReady() && dev.minios.ocremote.data.voice.supportedLivePhoneModel(state.selected.orEmpty()) &&
+            state.copy(executionRequested = false).canStart
     }
 
     fun selectModel(model: String) {
@@ -246,6 +231,7 @@ internal class VoiceSessionOwner(
     }
 
     fun standbyEnabled(enabled: Boolean) = updateVoiceOptions(selection.options.copy(standbyEnabled = enabled))
+    fun responsesEnabled(enabled: Boolean) = updateVoiceOptions(selection.options.copy(responsesEnabled = enabled))
 
     private fun updateVoiceOptions(options: dev.minios.ocremote.data.voice.VoiceOptions) {
         if (!_setup.value.preferencesLoaded || _setup.value.targetLoading || !controller.voiceOptionsChanged()) return
@@ -317,6 +303,7 @@ internal class VoiceSessionOwner(
 
     /** Start authorizes the application assistant; tool targets are resolved per request. */
     fun requestStart(sendDraft: Boolean, onPermission: (Long) -> Unit) {
+        if (sendDraft && !selection.options.responsesEnabled) return
         if (setup.value.targetLoading || !canStart() || controller.hasPendingPermissionRequest()) return
         pendingGrant = voiceSetupGrant()
         controller.executionTarget(null)
@@ -378,7 +365,6 @@ internal class VoiceSessionOwner(
 
     private fun invalidateRoute() {
         pendingGrant = null
-        catalogLoadedWithSavedKey = false
         controller.stop()
         mediaRevision++
         controller.environmentChanged()
@@ -401,6 +387,7 @@ internal class VoiceSessionOwner(
         options: dev.minios.ocremote.data.voice.VoiceOptions,
         capturedAudioKey: dev.minios.ocremote.data.voice.PhoneVoiceKey? = null,
         backgroundNotices: kotlinx.coroutines.flow.Flow<dev.minios.ocremote.data.voice.VoiceBackgroundTaskNotice>? = null,
+        responsesUnavailable: () -> Unit = {},
     ) {
         if (!current()) throw CancellationException("Voice configuration changed")
         val identity = controller.activeCallIdentity()
@@ -480,7 +467,7 @@ internal class VoiceSessionOwner(
             }
             // Live carries native tools and dynamic app context in its embedded Responses configuration.
             val session = if (attachment != null && engine == VoiceEngine.LIVE)
-                attachment.session(base)
+                attachment.session(base, model.model)
             else base
             voiceStage(VoiceStage.AUDIO_FOCUS) {
                 lease = VoiceAudioFocus(context, controller.audioRoutes, current) { controllerStop(current) }
@@ -493,8 +480,13 @@ internal class VoiceSessionOwner(
                 rtc = { signaling -> VoiceWebRtc(context, json).run(engine, session,
                     { offer -> phoneApi.session(audioKey, model.model, session, transport, offer, current).also { mediaTicket = it } },
                     current, ready, transcript, attachment, controller.microphoneMuted, privateEvidence,
-                    signaling = signaling, model = model.model, audioActivity = visualActivity,
-                    inferenceState = { value -> if (current() && identity != null) controller.liveInferenceState(identity, value) }) },
+                     signaling = signaling, model = model.model, audioActivity = visualActivity,
+                     inferenceState = { value -> if (current() && identity != null) controller.liveInferenceState(identity, value) },
+                     responsesUnavailable = {
+                         viewContextJob?.cancel()
+                         backgroundNoticeJob?.cancel()
+                         if (current()) responsesUnavailable()
+                     }) },
                 socket = {
                     val ticket = phoneApi.session(audioKey, model.model, session, transport, current = current).also { mediaTicket = it }
                     VoiceWebSocket(json, networkProxy).run(engine, model.model, session, ticket, current, ready, transcript,
@@ -565,6 +557,11 @@ internal class VoiceSessionOwner(
             controller.state.value.muted
         }, ownerCallId = identity.id) { serviceCurrent ->
             fun live() = serviceCurrent() && current()
+            if (!options.responsesEnabled) {
+                controller.liveResponsesUnavailable(identity)
+                runPhoneMedia(model, transport, instructions, speaker, ::live, ready, transcript, null, options)
+                return@run
+            }
             val tools = VoiceEmbeddedToolLease.open(
                 target = null, repository = coding, json = json, current = ::live,
                 resolveTarget = resolver, codingCurrent = { picked != null && currentTargetProblem() == null },
@@ -576,8 +573,8 @@ internal class VoiceSessionOwner(
                     input = { event -> controller.executionResult(identity,
                         dev.minios.ocremote.data.voice.VoiceDelegationOutcome.NeedsInput(event.requests)) },
                     end = { controllerStop(::live) },
-                    embeddedResponses = VoiceLiveResponsesConfig(
-                        instructions = tools::instructions, tools = JsonArray(VoiceAssistantProtocol.tools),
+                     embeddedResponses = VoiceLiveResponsesConfig(
+                         instructions = tools::instructions, tools = tools.definitions,
                         execute = tools::execute),
                     resolveTarget = resolver?.let { resolve ->
                         suspend { resolve().also { coding.preflight(it, requireIdle = false) } }
@@ -586,7 +583,10 @@ internal class VoiceSessionOwner(
                     backendModelLabel = "GPT-6.1-Sol",
                     backendAnswer = { answer -> controller.backendAnswer(identity, answer) })
                 runPhoneMedia(model, transport, instructions, speaker, ::live, ready, transcript, bound, options,
-                    backgroundNotices = tools.backgroundNotices)
+                    backgroundNotices = tools.backgroundNotices,
+                    responsesUnavailable = {
+                        viewModelScope.launch { controller.liveResponsesUnavailable(identity) }
+                    })
             } finally { media.close(); tools.close() }
         }
     } catch (error: dev.minios.ocremote.data.voice.VoiceCallStartFailure) {
@@ -613,8 +613,9 @@ internal class VoiceSessionOwner(
         controller.executionMode(false)
         viewModelScope.launch {
             try {
-                selection = preferences.read()
+                selection = preferences.read().forPhoneLive()
                 controller.credentialSource(VoiceCredentialSource.PHONE_OPENAI_KEY, selection.phoneModel)
+                controller.credentialReady(phone.state.value.ready)
                 _setup.update { it.copy(preferredModel = selection.phoneModel, voiceOptions = selection.options, preferencesLoaded = true) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -623,16 +624,7 @@ internal class VoiceSessionOwner(
             }
         }
         viewModelScope.launch {
-            var lastReady: Boolean? = null
-            phone.state.collect { state ->
-                controller.credentialReady(state.ready)
-                // A saved-key GET and key inspection run independently. Readiness also
-                // toggles during re-inspection; it is not another catalog request if this
-                // foreground already loaded one with the key.
-                if (state.ready && lastReady != true && !catalogLoadedWithSavedKey &&
-                    controller.state.value.phase == VoicePhase.IDLE) controller.refresh()
-                lastReady = state.ready
-            }
+            phone.state.collect { state -> controller.credentialReady(state.ready) }
         }
         viewModelScope.launch { media.state.collect { state ->
             state.requests.lastOrNull { it.outcome != null }?.let { controller.executionResult(it.call, requireNotNull(it.outcome)) }
@@ -661,7 +653,7 @@ internal class VoiceSessionOwner(
 
     fun dispose() {
         controller.stop(); initialization.close(); settingsInitialization.close(); refreshJob?.cancel(); phone.close()
-        media.close(); coding.close(); phoneApi.close(); modelDiscovery.close()
+        media.close(); coding.close(); phoneApi.close()
         viewModelScope.cancel()
     }
 

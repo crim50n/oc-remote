@@ -14,6 +14,7 @@ class McpOAuthApiTest {
         val conn = ServerConnection("https://oauth.example", "Bearer fixture")
         val engine = FixtureEngine { request ->
             assertEquals("/project", request.headers["x-opencode-directory"])
+            assertEquals(listOf("/project"), request.url.parameters.getAll("location[directory]"))
             when (request.url.encodedPath) {
                 "/api/mcp" -> FixtureResponse("""{"data":[{"name":"same-as-provider","integrationID":"mcp-only","status":{"status":"needs_auth"}}]}""")
                 "/api/integration/mcp-only" -> FixtureResponse("""{"data":{"id":"mcp-only","methods":[{"id":"login","type":"oauth","label":"Login"}]}}""")

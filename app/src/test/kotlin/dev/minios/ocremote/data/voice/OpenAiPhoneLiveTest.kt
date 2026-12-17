@@ -30,6 +30,126 @@ class OpenAiPhoneLiveTest {
         putJsonObject("transport") { put("type", "webrtc"); put("sdp", sdp) }
     }.toString()
 
+    @Test fun restrictedPhoneKeyStartsBasicAudioWithoutCatalogOrSecondModelAccess() = runBlocking {
+        val catalog = phoneLiveModels()
+        val model = catalog.models.first { it.model == catalog.default }
+        assertEquals("gpt-live-1.1", model.model)
+        assertEquals(listOf("webrtc"), model.transports)
+        val basic = voiceSession(VoiceEngine.LIVE, "", VoiceOptions(standbyEnabled = false, responsesEnabled = false))
+        val engine = FixtureEngine { request ->
+            assertEquals("api.openai.com", request.url.host)
+            assertEquals("Bearer fixture-live-1.1-only", request.headers[HttpHeaders.Authorization])
+            assertEquals(HttpMethod.Post, request.method)
+            when (request.url.encodedPath) {
+                "/v1/live/sessions" -> {
+                    val body = request.jsonBody(json)
+                    val session = body.getValue("session").jsonObject
+                    assertEquals(JsonPrimitive("gpt-live-1.1"), session["model"])
+                    assertEquals(buildJsonObject { put("type", "client") }, session["delegation"])
+                    assertEquals(setOf("instructions", "audio", "delegation", "model", "store"), session.keys)
+                    assertEquals(setOf("output"), session.getValue("audio").jsonObject.keys)
+                    assertEquals(buildJsonObject { put("type", "webrtc"); put("sdp", sdp) }, body["transport"])
+                    FixtureResponse(created("gpt-live-1.1"), status = 201)
+                }
+                "/v1/live/sessions/sess_live_owned/hangup" -> FixtureResponse("", status = 204)
+                else -> error("The restricted credential does not permit any other API route")
+            }
+        }
+        OpenAiPhoneVoiceApi(json, voiceEngineFactory(engine)).use { api ->
+            PhoneVoiceKey.fromUserInput("fixture-live-1.1-only".toCharArray()).use { key ->
+                val peer = LivePeer()
+                val handshake = VoiceRtcHandshake(peer, json, VoiceEngine.LIVE, VoiceRtcSignaling.OPENAI_LIVE,
+                    model.model, basic) { true }
+                lateinit var ticket: VoiceTicket
+                handshake.connect { offer ->
+                    api.session(key, model.model, basic, "webrtc", offer) { true }.also { ticket = it }
+                }
+                try {
+                    val frames = ArrayDeque(listOf(
+                        """{"type":"session.delegation.created","delegation":{"id":"fixture","target":"client"}}""",
+                        started(model.model, "client"),
+                    ))
+                    handshake.configure({ frames.removeFirst() }, {})
+                    VoiceRtcMediaGate(peer, { true }) { handshake.captureReady }.start(muted = false)
+                    assertTrue(peer.captureEnabled)
+                    assertTrue(peer.playbackEnabled)
+                    assertTrue(peer.sent.isEmpty())
+                    val spoken = handshake.event(outputFrame, linked = false, envelope = { _, _ -> })
+                    assertEquals("Hello", spoken.transcript.single().text)
+                } finally { ticket.close() }
+            }
+        }
+        assertEquals(listOf("/v1/live/sessions", "/v1/live/sessions/sess_live_owned/hangup"),
+            engine.requests.map { it.url.encodedPath })
+    }
+
+    @Test fun embeddedBackendRejectionsBeforeOrAfterReadinessDoNotEndOrReplaceLiveAudio() = runBlocking {
+        val validation = """{"type":"error","error":{"type":"invalid_request_error","code":"responses_validation_failed"}}"""
+        val backendDenied = """{"type":"error","error":{"type":"invalid_request_error","code":"invalid_request_error","message":"Project proj_fixture does not have access to model 'gpt-6.1-sol'."}}"""
+        for ((early, late) in listOf(validation to backendDenied, null to validation, backendDenied to validation)) {
+            val peer = LivePeer()
+            val model = "gpt-live-1.1"
+            val handshake = VoiceRtcHandshake(peer, json, VoiceEngine.LIVE, VoiceRtcSignaling.OPENAI_LIVE,
+                model, config) { true }
+            handshake.connect { offer -> VoiceTicket("webrtc", sdp = offer) }
+            var retired = 0
+            var last: JsonObject? = null
+            val frames = ArrayDeque(listOfNotNull(early, started(model, "responses")))
+            handshake.configure({ frames.removeFirst() }, { last = it }, linked = true,
+                responsesUnavailable = { retired++ })
+            assertEquals(JsonPrimitive("session.started"), last?.get("type"))
+            VoiceRtcMediaGate(peer, { true }) { handshake.captureReady }.start(muted = false)
+            assertEquals(if (early == null) 0 else 1, retired)
+            handshake.event(late, linked = true, envelope = { _, _ -> fail("Backend rejection must not reach its writer") },
+                responsesUnavailable = { retired++ })
+            assertEquals(1, retired)
+            val nested = """{"type":"response.event","delegation_id":"d1","event":{"type":"response.created","response":{"id":"r1"}}}"""
+            handshake.event(nested, linked = true, envelope = { _, _ -> fail("Retired writer must not receive Responses events") })
+            val spoken = handshake.event(outputFrame, linked = true, envelope = { _, _ -> })
+            assertEquals("Hello", spoken.transcript.single().text)
+            assertTrue(peer.captureEnabled && peer.playbackEnabled)
+            assertTrue(peer.sent.isEmpty())
+        }
+    }
+
+    @Test fun selectedLiveModelDenialAndSessionAuthFailuresStillFailClosed() = runBlocking {
+        val frames = listOf(
+            """{"type":"error","error":{"type":"invalid_request_error","code":"invalid_request_error","message":"Project proj_fixture does not have access to model 'gpt-live-1.1'."}}""" to VoiceFailure.Reason.MODEL_ACCESS_DENIED,
+            """{"type":"error","error":{"type":"authentication_error","code":"invalid_api_key"}}""" to VoiceFailure.Reason.CONNECTION,
+        )
+        for ((error, reason) in frames) {
+            val peer = LivePeer()
+            val handshake = VoiceRtcHandshake(peer, json, VoiceEngine.LIVE, VoiceRtcSignaling.OPENAI_LIVE,
+                "gpt-live-1.1", JsonObject(config - "wake_policy" - "idle_timeout_s")) { true }
+            handshake.connect { offer -> VoiceTicket("webrtc", sdp = offer) }
+            try {
+                handshake.configure({ error }, { fail("Rejected startup must not reach the backend") },
+                    linked = true, responsesUnavailable = { fail("This is not a backend-only rejection") })
+                fail("Rejected startup must not enable media")
+            } catch (failure: VoiceFailure) { assertEquals(reason, failure.reason) }
+            assertFalse(handshake.captureReady)
+        }
+    }
+
+    private fun started(model: String, delegation: String) =
+        """{"type":"session.started","session":{"id":"sess_live_owned","model":"$model","delegation":{"type":"$delegation"}}}"""
+
+    private val outputFrame = """{"type":"session.output_transcript.delta","event_id":"output1","delta":"Hello","start_ms":1,"end_ms":2}"""
+
+    private inner class LivePeer : VoiceRtcPeer {
+        var captureEnabled = false
+        var playbackEnabled = false
+        val sent = mutableListOf<JsonObject>()
+        override fun createEvents(spec: VoiceRtcChannelSpec) = Unit
+        override suspend fun offer() = sdp
+        override suspend fun answer(sdp: String) = Unit
+        override suspend fun connected() = Unit
+        override suspend fun eventsOpen() = Unit
+        override fun send(event: JsonObject) = sent.add(event)
+        override fun capture(enabled: Boolean) { captureEnabled = enabled }
+        override fun remoteAudio(enabled: Boolean) { playbackEnabled = enabled }
+    }
+
     @Test fun oneLiveKeyConfiguresEmbeddedResponsesWithoutSeparateTextRequestAndClosesOnce() = runBlocking {
         val engine = FixtureEngine { request ->
             assertEquals("api.openai.com", request.url.host)

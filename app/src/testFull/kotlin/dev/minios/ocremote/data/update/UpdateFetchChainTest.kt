@@ -71,6 +71,62 @@ class UpdateFetchChainTest {
     }
 
     @Test
+    fun `published 2 0 0 universal feed still works for the new client`() = runBlocking {
+        withFixture(supportedAbis = listOf("x86_64", "x86"), respond = { request ->
+            assertEquals(RICH_URL, request.url.toString())
+            Response(richManifest(version = "2.0.0", code = 33))
+        }) { fixture ->
+            val release = requireNotNull(fixture.repository.fetchUpdate())
+            assertTrue(UpdatePolicy.isInstallable(release))
+            assertNull(release.apkAbi)
+            assertEquals("2.0.0", release.versionName)
+            assertEquals(listOf(RICH_URL), fixture.engine.requests)
+        }
+    }
+
+    @Test
+    fun `future manifest selects x86 by device order without any other requests`() = runBlocking {
+        withFixture(supportedAbis = listOf("x86_64", "x86", "arm64-v8a"), respond = { request ->
+            assertEquals(RICH_URL, request.url.toString())
+            Response(abiManifest())
+        }) { fixture ->
+            val release = requireNotNull(fixture.repository.fetchUpdate())
+            assertTrue(UpdatePolicy.isInstallable(release))
+            assertEquals("x86_64", release.apkAbi)
+            assertEquals(abiApkUrl("x86_64"), release.apkUrl)
+            assertEquals("b".repeat(64), release.sha256)
+            assertEquals(listOf(RICH_URL), fixture.engine.requests)
+        }
+    }
+
+    @Test
+    fun `unsupported device gets discovery rather than a legacy alias or another ABI`() = runBlocking {
+        val version = "99.0.0"
+        val tagUrl = TAG_URL.replace("1.15.0", version)
+        val manifestUrl = TAG_MANIFEST_URL.replace("1.15.0", version)
+        withFixture(supportedAbis = listOf("riscv64"), respond = { request ->
+            when (request.url.toString()) {
+                RICH_URL, manifestUrl -> Response(abiManifest())
+                tagUrl -> Response(releaseJson(version = version, assets = listOf(
+                    apkAsset(name = "oc-remote-$version-arm64-v8a.apk", url = abiApkUrl("arm64-v8a")),
+                    apkAsset(name = "oc-remote-$version.apk", url = APK_URL.replace("1.15.0", version)),
+                    manifestAsset(url = manifestUrl),
+                ).joinToString(",")))
+                else -> throw AssertionError("Unexpected request: ${request.url}")
+            }
+        }) { fixture ->
+            val release = requireNotNull(fixture.repository.fetchUpdate())
+            assertFalse(UpdatePolicy.isInstallable(release))
+            assertEquals(version, release.versionName)
+            assertEquals(Int.MAX_VALUE, release.versionCode)
+            assertNull(release.apkUrl)
+            assertNull(release.sha256)
+            assertEquals("Release notes", release.releaseNotes)
+            assertEquals(listOf(RICH_URL, tagUrl, manifestUrl), fixture.engine.requests)
+        }
+    }
+
+    @Test
     fun `invalid asset digest name URL state or size leaves discovery safe`() = runBlocking {
         val invalidAssets = listOf(
             apkAsset(digest = "null"),
@@ -274,11 +330,11 @@ class UpdateFetchChainTest {
 
     @Test
     fun `older raw response cannot downgrade newer cached update in repository state or storage`() = runBlocking {
-        withFixture { fixture ->
+        withFixture(supportedAbis = listOf("arm64-v8a")) { fixture ->
             // Deliberately above this checkout's BuildConfig, to exercise Available publication.
             val cached = requireNotNull(UpdatePolicy.manifestToRelease(json.decodeFromString<UpdateManifestDto>(
-                richManifest(version = "99.0.0", code = Int.MAX_VALUE),
-            )))
+                abiManifest(),
+            ), listOf("arm64-v8a")))
             fixture.store.edit { it[CACHE_KEY] = json.encodeToString(AvailableUpdate.serializer(), cached) }
             fixture.repository.restore()
             fixture.repository.check(manual = true)
@@ -311,13 +367,14 @@ class UpdateFetchChainTest {
     fun `recovered asset remains installable through state publication and cache restore`() = runBlocking {
         val version = "99.0.0"
         val tagUrl = TAG_URL.replace("1.15.0", version)
-        withFixture(respond = { request ->
+        withFixture(supportedAbis = listOf("x86", "arm64-v8a"), respond = { request ->
             when (request.url.toString()) {
                 RICH_URL -> Response(status = 503)
                 RAW_URL -> Response(rawManifest(version, Int.MAX_VALUE))
-                tagUrl -> Response(releaseJson(version = version, assets = apkAsset(
-                    name = "oc-remote-$version.apk", url = APK_URL.replace("1.15.0", version),
-                )))
+                tagUrl -> Response(releaseJson(version = version, assets = listOf(
+                    apkAsset(name = "oc-remote-$version-arm64-v8a.apk", url = abiApkUrl("arm64-v8a")),
+                    apkAsset(name = "oc-remote-$version-x86.apk", url = abiApkUrl("x86")),
+                ).joinToString(",")))
                 else -> throw AssertionError("Unexpected request: ${request.url}")
             }
         }) { fixture ->
@@ -325,6 +382,8 @@ class UpdateFetchChainTest {
             val release = (fixture.repository.state.value as UpdateState.Available).release
             assertTrue(UpdatePolicy.isInstallable(release))
             assertNull(release.packageName)
+            assertEquals("x86", release.apkAbi)
+            assertEquals(abiApkUrl("x86"), release.apkUrl)
             assertEquals(Int.MAX_VALUE, release.versionCode)
             assertEquals(SHA256, release.sha256)
             assertTrue(requireNotNull(fixture.store.data.value[LAST_ATTEMPT_KEY]) > 0L)
@@ -332,6 +391,24 @@ class UpdateFetchChainTest {
             fixture.repository.restore()
             assertEquals(release, (fixture.repository.state.value as UpdateState.Available).release)
             assertEquals(listOf(RICH_URL, RAW_URL, tagUrl), fixture.engine.requests)
+        }
+    }
+
+    @Test
+    fun `cached APK for another ABI is not restored or downloaded`() = runBlocking {
+        val arm = requireNotNull(UpdatePolicy.manifestToRelease(
+            json.decodeFromString<UpdateManifestDto>(abiManifest()), listOf("arm64-v8a"),
+        ))
+        withFixture(supportedAbis = listOf("x86_64")) { fixture ->
+            fixture.store.edit { it[CACHE_KEY] = json.encodeToString(AvailableUpdate.serializer(), arm) }
+            fixture.repository.restore()
+            val release = (fixture.repository.state.value as UpdateState.Available).release
+            assertEquals(arm.versionName, release.versionName)
+            assertNull(release.apkAbi)
+            assertNull(release.apkUrl)
+            fixture.repository.prepareInstall(arm)
+            assertTrue(fixture.repository.state.value is UpdateState.Error)
+            assertTrue(fixture.engine.requests.isEmpty())
         }
     }
 
@@ -479,13 +556,14 @@ class UpdateFetchChainTest {
     private suspend fun withFixture(
         releaseBody: String = releaseJson(),
         manifestBody: String = richManifest(),
+        supportedAbis: List<String> = emptyList(),
         respond: suspend (HttpRequestData) -> Response = { defaultResponse(it, releaseBody, manifestBody) },
         block: suspend (Fixture) -> Unit,
     ) {
         val engine = UpdateEngine(respond)
         HttpClient(engine) { install(HttpTimeout) }.use { client ->
             val store = MemoryStore()
-            val repository = UpdateRepository(ContextWrapper(null), client, json, store)
+            val repository = UpdateRepository(ContextWrapper(null), client, json, store, supportedAbis)
             block(Fixture(repository, store, engine))
         }
     }
@@ -515,6 +593,18 @@ class UpdateFetchChainTest {
          "packageName":"$packageName",
          "apkUrl":"https://github.com/crim50n/oc-remote/releases/download/v$version/oc-remote-$version.apk",
          "sha256":"$SHA256"}
+    """.trimIndent()
+
+    private fun abiApkUrl(abi: String) =
+        "https://github.com/crim50n/oc-remote/releases/download/v99.0.0/oc-remote-99.0.0-$abi.apk"
+
+    private fun abiManifest() = """
+        {"versionName":"99.0.0","versionCode":${Int.MAX_VALUE},
+         "releaseUrl":"https://github.com/crim50n/oc-remote/releases/tag/v99.0.0",
+         "apkByAbi":{
+             "arm64-v8a":{"apkUrl":"${abiApkUrl("arm64-v8a")}","sha256":"$SHA256"},
+             "x86_64":{"apkUrl":"${abiApkUrl("x86_64")}","sha256":"${"b".repeat(64)}"}
+         }}
     """.trimIndent()
 
     private fun releaseJson(

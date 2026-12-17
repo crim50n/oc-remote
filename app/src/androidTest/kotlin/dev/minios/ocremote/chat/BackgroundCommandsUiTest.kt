@@ -13,7 +13,7 @@ import dev.minios.ocremote.data.api.BackgroundCommandsApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.domain.model.BackgroundCommand
 import dev.minios.ocremote.domain.model.ServerShellJob
-import dev.minios.ocremote.domain.model.SubagentJob
+import dev.minios.ocremote.domain.model.BackgroundSubagentRow
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Rule
@@ -21,6 +21,15 @@ import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.unit.dp
+
+internal fun expectedWorkBadge(agents: Int, shells: Int): String {
+    val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+    val counts = buildList {
+        if (agents > 0) add(resources.getQuantityString(R.plurals.chat_background_subagent_count, agents, agents))
+        if (shells > 0) add("${resources.getString(R.string.background_work_shell_label)} · $shells")
+    }
+    return counts.joinToString(" · ")
+}
 
 /** Production popup and command controller with fake server data and no process execution. */
 class BackgroundCommandsUiTest {
@@ -62,7 +71,7 @@ class BackgroundCommandsUiTest {
                 BackgroundCommandFixture(state, strings, controller)
             }
         }
-        compose.onNodeWithTag("background-work-activity").assertTextContains("1 command").performClick()
+        compose.onNodeWithTag("background-work-activity").assertTextContains(expectedWorkBadge(0, 1)).performClick()
         compose.onNodeWithTag("background-work-command-job").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, outputReads) }
         compose.onNodeWithTag("background-work-command-job").performClick()
@@ -275,9 +284,7 @@ class BackgroundCommandsUiTest {
         val status = mutableStateOf("completed")
         val agents = mutableIntStateOf(0)
         val job = BackgroundCommand("job", "parent", "shell", "build", null, "running", 1)
-        val agent = SubagentJob(
-            "agent", "parent", "child", "build", "Inspect", null, "running", 1, null,
-        )
+        val agent = BackgroundSubagentRow("child", "build", "Inspect")
         compose.setContent {
             MaterialTheme {
                 BackgroundWorkActivityRow(List(agents.intValue) { agent },
@@ -291,7 +298,7 @@ class BackgroundCommandsUiTest {
             compose.onNodeWithTag("background-work-activity").assertDoesNotExist()
         }
         compose.runOnIdle { status.value = "running"; agents.intValue = 1 }
-        compose.onNodeWithTag("background-work-activity").assertIsDisplayed().assertTextContains("1 subagent · 1 command")
+        compose.onNodeWithTag("background-work-activity").assertIsDisplayed().assertTextContains(expectedWorkBadge(1, 1))
         compose.runOnIdle { status.value = "completed" }
         compose.onNodeWithTag("background-work-activity").assertIsDisplayed().assertTextContains("1 subagent")
     }

@@ -15,6 +15,24 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.io.IOException
 
+internal val BackgroundCommand.isExplicitlySettled: Boolean
+    get() = status == "completed" || status == "error" || status == "cancelled"
+
+/** An old running row, a same-tick conflict, or a duplicate live generation is not a current run. */
+internal fun List<BackgroundCommand>.currentBackgroundCommandRun(): BackgroundCommand? {
+    val active = singleOrNull { it.isRunning } ?: return null
+    return active.takeIf { all { it === active || (it.isExplicitlySettled && it.started < active.started) } }
+}
+
+internal fun List<BackgroundCommand>.matchesBackgroundCommandCancellation(expected: BackgroundCommand): Boolean {
+    val active = currentBackgroundCommandRun() ?: return false
+    if (!active.sameRunAs(expected)) return false
+    // Stock V2 shell jobs are keyed by the generated shell ID. A retained terminal job can
+    // be another registration of that same shell, not evidence that an arbitrary ID is safe to reuse.
+    return all { it === active || (active.id == active.shellId && active.id.startsWith("sh_") &&
+        it.sessionId == active.sessionId && it.shellId == active.shellId && it.command == active.command) }
+}
+
 /** V2 background shell jobs, their captured output, and scoped job cancellation. */
 class BackgroundCommandsApi(
     private val client: HttpClient,
@@ -63,9 +81,11 @@ class BackgroundCommandsApi(
         }
     }
 
-    /** Null is unsupported, empty is an authoritative empty snapshot. All statuses are requested. */
+    /** The selected session owns the standalone commands; settled descendant commands remain history. */
     suspend fun list(conn: ServerConnection, parentSessionId: String): List<BackgroundCommand>? {
-        val jobs = list(conn, parentSessionId, strict = false) ?: return null
+        val jobs = list(conn, parentSessionId, strict = false)?.filter {
+            it.sessionId == parentSessionId || it.isExplicitlySettled
+        } ?: return null
         val owners = verifyOwners(conn, parentSessionId, jobs.map { it.sessionId }.toSet())
         return jobs.mapNotNull { job ->
             if (job.sessionId == parentSessionId) job
@@ -155,7 +175,7 @@ class BackgroundCommandsApi(
         admit: () -> Boolean,
     ): CancelResult {
         // Dot path segments can be normalized by URL clients/proxies. They are not target IDs.
-        if (!job.isRunning || listOf(job.id, job.shellId, job.sessionId, parentSessionId).any {
+        if (!job.isRunning || job.sessionId != parentSessionId || listOf(job.id, job.shellId, parentSessionId).any {
                 it.isBlank() || it == "." || it == ".."
             }) return CancelResult.NOT_VERIFIED
         val transport = exactTransport ?: return CancelResult.UNSUPPORTED
@@ -165,8 +185,8 @@ class BackgroundCommandsApi(
         // Read job status last. Neither shell status nor the potentially stale dialog is proof
         // the exact job is still running. The server can still finish it between GET and POST.
         val jobs = transport.list(conn, parentSessionId, strict = true) ?: return CancelResult.UNSUPPORTED
-        val fresh = jobs.filter { it.id == job.id }.singleOrNull()
-        if (fresh == null || !fresh.isRunning || !fresh.sameRunAs(job)) return CancelResult.NOT_VERIFIED
+        if (!jobs.filter { it.id == job.id }.matchesBackgroundCommandCancellation(job))
+            return CancelResult.NOT_VERIFIED
         val path = "${conn.baseUrl}/api/experimental/job/${job.id.encodeURLPathPart()}/cancel"
         return transport.client.withOwnedStreamCall { owner ->
             currentCoroutineContext().ensureActive()

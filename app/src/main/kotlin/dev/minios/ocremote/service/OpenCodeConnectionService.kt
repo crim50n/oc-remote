@@ -17,19 +17,28 @@ import android.os.SystemClock
 import dev.minios.ocremote.logging.AppLogger as Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import dev.minios.ocremote.BuildConfig
 import dev.minios.ocremote.MainActivity
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.api.OpenCodeApi
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.ServerProtocol
+import dev.minios.ocremote.data.api.ServerProtocolRegistry
 import dev.minios.ocremote.data.api.SseClient
+import dev.minios.ocremote.data.repository.AssistantReply
+import dev.minios.ocremote.data.repository.BackgroundDelivery
 import dev.minios.ocremote.data.repository.ServerAuthenticationAttempt
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
+import dev.minios.ocremote.data.repository.SessionUnreadRepository
 import dev.minios.ocremote.data.repository.SettingsRepository
-import dev.minios.ocremote.domain.model.Message
-import dev.minios.ocremote.domain.model.Part
+import dev.minios.ocremote.data.repository.isPortableSyncServerUrl
+import dev.minios.ocremote.domain.model.SessionStatus
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SseEvent
@@ -42,8 +51,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.io.IOException
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
@@ -54,6 +65,8 @@ private const val NOTIFICATION_CHANNEL_TASKS_SILENT_ID = "opencode_tasks_silent"
 private const val NOTIFICATION_CHANNEL_PERMISSIONS_ID = "opencode_permissions"
 private const val PERSISTENT_NOTIFICATION_ID = 1001
 private const val WAKELOCK_TAG = "OpenCodeRemote::SSEConnection"
+private const val REQUIRES_USER_CONNECT = "requires_user_connect"
+private const val CONNECTION_REQUEST_PREFIX = "requested:"
 
 // Reconnect timing
 private const val RECONNECT_BASE_DELAY_MS = 1_000L   // 1 second
@@ -122,11 +135,12 @@ private data class ServerConnectionState(
     val conn: ServerConnection,
     val sseJob: Job,
     val authenticationAttempt: ServerAuthenticationAttempt?,
-    val isConnected: Boolean = false
+    val isConnected: Boolean = false,
+    val turnAlerts: TurnAlerts = TurnAlerts(),
 )
 
 /**
- * Foreground Service for maintaining OpenCode SSE connections to multiple servers.
+ * Owns OpenCode SSE connections for visible clients and background notification fallback.
  *
  * This service:
  * - Maintains persistent SSE connections to one or more servers simultaneously
@@ -137,8 +151,8 @@ private data class ServerConnectionState(
  * - Shows an InboxStyle persistent notification summarising connected servers
  * - Groups event notifications by server
  *
- * The connections stay alive until the user explicitly disconnects each server
- * (or uses "Disconnect All").
+ * A push-ready profile keeps its connection intent while backgrounded without
+ * keeping its SSE stream or requiring a foreground-service notification.
  */
 @AndroidEntryPoint
 class OpenCodeConnectionService : Service() {
@@ -177,37 +191,65 @@ class OpenCodeConnectionService : Service() {
     @Inject
     lateinit var permissionNotifications: PermissionNotifications
 
+    @Inject lateinit var pushTransport: PushTransport
+    @Inject lateinit var sessionUnread: SessionUnreadRepository
+    @Inject internal lateinit var pushOperations: ConnectionPushOperations
+    @Inject internal lateinit var pushAlertsLedger: PushAlertsLedgerStore
+    @Inject internal lateinit var sharedAlertCards: SharedAlertCards
+
     @Inject lateinit var voiceCalls: dev.minios.ocremote.data.voice.VoiceCallRuntime
 
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var timedOut = false
-    private val timeoutPreferences by lazy { getSharedPreferences("connection_lifecycle", Context.MODE_PRIVATE) }
-    private val configurationsReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private var timedOut = false
+    private val lifecyclePreferences by lazy { getSharedPreferences(CONNECTION_LIFECYCLE_PREFERENCES, Context.MODE_PRIVATE) }
+    private val configurationsReady = CompletableDeferred<Unit>()
     private var acceptedConfigurations: Map<String, ServerConfig> = emptyMap()
     private val acceptedConnectionRevisions = MutableStateFlow<Map<String, String?>>(emptyMap())
+    /** Desired profiles include suspended streams, but never a retired saved revision. */
+    private val requestedConnections = mutableMapOf<String, ServerConfig>()
+    private val requestEpochs = mutableMapOf<String, Any>()
+    private val suspendedStreams = mutableSetOf<String>()
+    private val intentionallySuspendedJobs = Collections.newSetFromMap(WeakHashMap<Job, Boolean>())
+    private val failedStreams = mutableSetOf<String>()
+    /** A readiness snapshot by ID must not be used by a replacement before the old target is dropped. */
+    private val pendingPushRetirements = mutableMapOf<String, Any>()
+    private var appVisible = false
+    @Volatile private var backgroundDelivery = BackgroundDelivery.AUTO
+    private var latestStartId: Int? = null
+    private var keepAliveRequested = false
+    private val processLifecycleObserver = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) = setAppVisible(true)
+
+        override fun onStop(owner: LifecycleOwner) {
+            // STOP observers run in reverse order. Let the push observer switch its delivery gate
+            // before stopping SSE, and read the current state in case the UI already returned.
+            serviceScope.launch(Dispatchers.Main) {
+                setAppVisible(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+            }
+        }
+    }
     private val foregroundStarts by lazy {
         ForegroundConnectionStarts(serviceScope, this,
-            acknowledge = ::ensureForegroundStarted,
+            // Only onStartCommand knows which calls used startForegroundService.
+            acknowledge = {},
             awaitConfigurations = { configurationsReady.await() },
             accept = { requested ->
                 exactSavedConnectionOwner(requested, acceptedConfigurations.values)?.let { server ->
                     timedOut = false
-                    timeoutPreferences.edit().putBoolean("requires_user_connect", false).apply()
-                    explicitlyDisconnectedServerIds.remove(server.id)
-                    connectInternal(server)
+                    lifecyclePreferences.edit().putBoolean(REQUIRES_USER_CONNECT, false)
+                        .remove(DISCONNECT_REQUEST_PREFIX + server.id)
+                        .apply {
+                            if (isPortableSyncServerUrl(server.url) && !server.localConnectionRevision.isNullOrBlank()) {
+                                putString(CONNECTION_REQUEST_PREFIX + server.id, server.localConnectionRevision)
+                            }
+                        }
+                        .apply()
+                    requestConnection(server)
+                    reconcileTransports()
                 }
             },
-            stopIfIdle = {
-                if (connections.isEmpty()) {
-                    releaseWakeLock()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    notificationManager.cancel(PERSISTENT_NOTIFICATION_ID)
-                    lastPersistentNotificationState = null
-                    foregroundStarted = false
-                    stopSelf()
-                }
-            },
+            stopIfIdle = ::settleServiceLifetime,
             onFailure = { Log.e(TAG, "Connection start could not resolve configuration", it) },
         )
     }
@@ -215,11 +257,9 @@ class OpenCodeConnectionService : Service() {
     /** All active/pending server connections keyed by serverId. */
     private val connections = ConcurrentHashMap<String, ServerConnectionState>()
 
-    private var autoConnectJob: Job? = null
     @Volatile
     private var recoveryJob: Job? = null
     private val reconciliationJobs = ServerReconciliationJobs(serviceScope, this) { connections[it]?.sseJob }
-    private val explicitlyDisconnectedServerIds = ConcurrentHashMap.newKeySet<String>()
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile
     private var backgroundWakeLockEnabled = false
@@ -278,9 +318,6 @@ class OpenCodeConnectionService : Service() {
     private val _connectingServerIds = MutableStateFlow<Set<String>>(emptySet())
     val connectingServerIds: StateFlow<Set<String>> = _connectingServerIds.asStateFlow()
 
-    /** Dedup response-ready notifications per session by last assistant message ID. */
-    private val lastNotifiedAssistantMessageBySession = ConcurrentHashMap<String, String>()
-
     inner class LocalBinder : Binder() {
         fun getService(): OpenCodeConnectionService = this@OpenCodeConnectionService
     }
@@ -309,17 +346,24 @@ class OpenCodeConnectionService : Service() {
         }
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
 
-        autoConnectJob = serviceScope.launch {
-            autoConnectConfiguredServers()
+        timedOut = lifecyclePreferences.getBoolean(REQUIRES_USER_CONNECT, false)
+        val processLifecycle = ProcessLifecycleOwner.get().lifecycle
+        appVisible = processLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        processLifecycle.addObserver(processLifecycleObserver)
+        serviceScope.launch {
+            pushTransport.ready.collect {
+                synchronized(this@OpenCodeConnectionService) { reconcileTransports() }
+            }
+        }
+        serviceScope.launch {
+            settingsRepository.backgroundDelivery.collect { backgroundDelivery = it }
         }
         serviceScope.launch {
             settingsRepository.backgroundWakeLock.collect { enabled ->
-                if (backgroundWakeLockEnabled == enabled) return@collect
-                backgroundWakeLockEnabled = enabled
-                if (enabled && connections.isNotEmpty()) {
-                    acquireWakeLock()
-                } else if (!enabled) {
-                    releaseWakeLock()
+                synchronized(this@OpenCodeConnectionService) {
+                    if (backgroundWakeLockEnabled == enabled) return@collect
+                    backgroundWakeLockEnabled = enabled
+                    updateWakeLock()
                 }
                 Log.i(TAG, "Background WakeLock ${if (enabled) "enabled" else "disabled"}")
             }
@@ -345,38 +389,55 @@ class OpenCodeConnectionService : Service() {
                     ServerTerminalRegistry.retireChangedProfiles(
                         acceptedConfigurations.values, currentConfigurations.values,
                     )
+                    val previousConfigurations = acceptedConfigurations
                     acceptedConfigurations = currentConfigurations
                     serverConnectionStateRepository.updateConfigurations(acceptedConfigurations.values.toList())
-                    connections.values.toList().forEach { state ->
-                        val current = acceptedConfigurations[state.config.id]
-                        if (current == null || current.localConnectionRevision != state.config.localConnectionRevision ||
-                            ServerConnection.from(current.url, current.username, current.password) != state.conn
-                        ) {
-                            permissionNotifications.configurationChanged(state.config.id)
-                            disconnect(state.config.id)
-                            eventReducer.clearForServer(state.config.id)
+                    previousConfigurations.values.forEach { previous ->
+                        if (exactSavedConnectionOwner(previous, currentConfigurations.values) == null) {
+                            retireConfiguration(previous.id)
                         }
                     }
+                    if (!configurationsReady.isCompleted && !timedOut) {
+                        acceptedConfigurations.values.filter { server ->
+                            restoresConnectionIntent(
+                                server,
+                                lifecyclePreferences.getString(CONNECTION_REQUEST_PREFIX + server.id, null),
+                                lifecyclePreferences.getBoolean(DISCONNECT_REQUEST_PREFIX + server.id, false),
+                            )
+                        }.forEach(::requestConnection)
+                    }
                     acceptedConnectionRevisions.value = acceptedConfigurations.mapValues { it.value.localConnectionRevision }
+                    configurationsReady.complete(Unit)
+                    reconcileTransports()
                 }
-                configurationsReady.complete(Unit)
             }
         }
     }
 
+    @Synchronized
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         val action = intent?.action
+        if (action == ACTION_KEEP_ALIVE) keepAliveRequested = false
         val serverId = when (action) {
             ACTION_CONNECT, ACTION_DISCONNECT -> intent?.getStringExtra(EXTRA_SERVER_ID)
             else -> null
         }
-        if (timedOut && action != ACTION_CONNECT && (action != ACTION_DISCONNECT || serverId == null)) {
-            stopSelf(startId)
+        // A startForegroundService call must be acknowledged even if this command is rejected.
+        if (intent?.getBooleanExtra(EXTRA_FOREGROUND_START, false) == true) {
+            try {
+                ensureForegroundStarted()
+            } catch (e: IllegalStateException) {
+                // Promotion can still be denied if the app loses its exemption before delivery.
+                if (stopSelfResult(startId)) latestStartId = null
+                Log.w(TAG, "Unable to acknowledge foreground service start", e)
+            }
+        }
+        if (timedOut && action != ACTION_CONNECT && action != ACTION_DISCONNECT && action != ACTION_EXIT) {
+            foregroundStarts.finishIfIdle()
             return START_NOT_STICKY
         }
         if (BuildConfig.DEBUG) Log.d(TAG, "Service started, action=$action")
-        // Every foreground start is acknowledged before configuration IO, including rejected IDs.
-        ensureForegroundStarted()
 
         @Suppress("DEPRECATION")
         val completion = when (action) {
@@ -389,12 +450,12 @@ class OpenCodeConnectionService : Service() {
                 voiceCalls.state.value?.id?.let(voiceCalls::end)
                 notificationManager.cancelAll()
                 sendBroadcast(Intent(ACTION_APP_EXIT).setPackage(packageName))
-                disconnectAll()
+                exitConnections()
             }
             ACTION_DISCONNECT -> {
                 if (serverId != null) {
                     Log.i(TAG, "Disconnect requested for server $serverId")
-                    disconnect(serverId)
+                    disconnectExplicitly(serverId)
                 }
                 foregroundStarts.finishIfIdle()
                 completion?.send(0, null)
@@ -406,7 +467,7 @@ class OpenCodeConnectionService : Service() {
                 if (!configurationsReady.isCompleted) serverRepository.retrySavedServerRead()
                 foregroundStarts.startSaved(serverId.orEmpty(), onFinished = {
                     val admitted = revision != null && serverId != null && synchronized(this) {
-                        connections[serverId]?.config?.localConnectionRevision == revision
+                        requestedConnections[serverId]?.localConnectionRevision == revision
                     }
                     completion?.send(if (admitted) RESULT_CONNECTION_ADMITTED else 0, null)
                 }) { id ->
@@ -422,8 +483,9 @@ class OpenCodeConnectionService : Service() {
                     }
                 }
             }
-            // A restart without a command lets auto-connect settle before removing an orphan FGS.
-            null -> foregroundStarts.start(null) { autoConnectJob?.join() }
+            // Wait for the initial registry on a restart, or finish a requested started lease.
+            null -> foregroundStarts.start(null)
+            ACTION_KEEP_ALIVE -> reconcileTransports()
             else -> foregroundStarts.finishIfIdle()
         }
 
@@ -439,23 +501,28 @@ class OpenCodeConnectionService : Service() {
         synchronized(this) {
             timedOut = true
             foregroundStarts.cancelPending()
-            timeoutPreferences.edit().putBoolean("requires_user_connect", true).commit()
-            autoConnectJob?.cancel()
+            lifecyclePreferences.edit().putBoolean(REQUIRES_USER_CONNECT, true).commit()
             recoveryJob?.cancel()
-            disconnectAllInternal(stopService = true)
+            failedStreams.addAll(requestedConnections.keys)
+            clearSseStreams()
             serverConnectionStateRepository.updateConnectedServerIds(emptySet())
             serverConnectionStateRepository.updateConnectingServerIds(emptySet())
+            stopForegroundLease()
+            stopSelf()
+            latestStartId = null
+            keepAliveRequested = false
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     override fun onDestroy() {
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(processLifecycleObserver)
         synchronized(this) {
             serviceScope.cancel()
-            disconnectAllInternal(stopService = false)
+            clearSseStreams()
+            stopForegroundLease()
         }
         serverConnectionStateRepository.updateConnectedServerIds(emptySet())
+        serverConnectionStateRepository.updateConnectingServerIds(emptySet())
         unregisterReceiver(notificationDismissalReceiver)
         unregisterReceiver(wakeReceiver)
         connectivityManager.unregisterNetworkCallback(networkCallback)
@@ -466,7 +533,50 @@ class OpenCodeConnectionService : Service() {
     // ============ Connection ownership ============
 
     @Synchronized
-    private fun connectInternal(requested: ServerConfig) {
+    private fun setAppVisible(visible: Boolean) {
+        if (appVisible == visible) return
+        appVisible = visible
+        reconcileTransports()
+    }
+
+    /** Called under the service lock; selecting a transport never changes connection intent. */
+    private fun reconcileTransports() {
+        if (!timedOut && serviceScope.isActive) {
+            val ready = pushReadyServerIds()
+            for (server in requestedConnections.values) {
+                if (server.id in failedStreams) continue
+                if (connectionTransport(server, appVisible, ready) == ConnectionTransport.PUSH) {
+                    connections[server.id]?.let {
+                        suspendedStreams.add(server.id)
+                        intentionallySuspendedJobs.add(it.sseJob)
+                    }
+                    stopSseStream(server.id)
+                } else {
+                    connectInternal(server, preload = server.id !in suspendedStreams)
+                    suspendedStreams.remove(server.id)
+                }
+            }
+        }
+        // Promote a newly admitted fallback immediately, even if another command is still pending.
+        if (backgroundSseConnections().isNotEmpty()) {
+            startForegroundLease()
+        } else {
+            foregroundStarts.finishIfIdle()
+        }
+        updatePersistentNotification()
+        updateWakeLock()
+    }
+
+    private fun requestConnection(requested: ServerConfig) {
+        val server = exactSavedConnectionOwner(requested, acceptedConfigurations.values) ?: return
+        requestedConnections[server.id] = server
+        requestEpochs.getOrPut(server.id, ::Any)
+        failedStreams.remove(server.id)
+        if (isPortableSyncServerUrl(server.url)) pushOperations.sync(server)
+    }
+
+    @Synchronized
+    private fun connectInternal(requested: ServerConfig, preload: Boolean) {
         if (timedOut || !serviceScope.isActive) return
         val server = exactSavedConnectionOwner(requested, acceptedConfigurations.values) ?: return
         // Each saved profile owns its stream and reducer even if it shares another profile's URL.
@@ -481,16 +591,13 @@ class OpenCodeConnectionService : Service() {
             ServerConnectionState(
                 config = server,
                 conn = conn,
-                sseJob = startSseConnection(server, conn),
+                sseJob = startSseConnection(server, conn, preload),
                 authenticationAttempt = serverConnectionStateRepository.beginAuthenticationAttempt(server),
                 isConnected = false,
             ).also { replacement = it }
         }
         val state = replacement
-        if (state == null) {
-            if (BuildConfig.DEBUG) Log.d(TAG, "Already connected to server ${server.id}, skipping")
-            return
-        }
+        if (state == null) return
         replaced?.let {
             it.sseJob.cancel()
             reconciliationJobs.cancel(server.id)
@@ -500,109 +607,130 @@ class OpenCodeConnectionService : Service() {
 
         if (BuildConfig.DEBUG) Log.d(TAG, "Connecting to configured server")
 
-        ensureForegroundStarted()
-        acquireWakeLock()
         _connectingServerIds.update { it + server.id }
-        updatePersistentNotification()
         state.sseJob.start()
     }
 
-    /**
-     * Disconnect from a single server.
-     */
-    @Synchronized
-    private fun disconnect(serverId: String) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "Disconnecting server $serverId")
-
-        explicitlyDisconnectedServerIds.add(serverId)
+    private fun disconnectExplicitly(serverId: String) {
+        lifecyclePreferences.edit().remove(CONNECTION_REQUEST_PREFIX + serverId)
+            .putBoolean(DISCONNECT_REQUEST_PREFIX + serverId, true).apply()
+        retireConnectionIntent(serverId)
         foregroundStarts.cancelPending(serverId)
+        dropPushTarget(serverId)
+    }
+
+    private fun retireConfiguration(serverId: String) {
+        lifecyclePreferences.edit().remove(CONNECTION_REQUEST_PREFIX + serverId).apply()
+        retireConnectionIntent(serverId)
+        // Do not cancel a pending revision-scoped Connect for the replacement profile.
+        dropPushTarget(serverId)
+        permissionNotifications.configurationChanged(serverId)
+        eventReducer.clearForServer(serverId)
+    }
+
+    private fun retireConnectionIntent(serverId: String) {
+        requestedConnections.remove(serverId)
+        requestEpochs.remove(serverId)
+        suspendedStreams.remove(serverId)
+        failedStreams.remove(serverId)
         serverConnectionStateRepository.retireAuthentication(serverId)
-        val state = connections.remove(serverId)
-        if (state == null) {
-            foregroundStarts.finishIfIdle()
-            return
+        stopSseStream(serverId)
+        eventReducer.clearTransientForServer(serverId)
+    }
+
+    private fun dropPushTarget(serverId: String) {
+        val retirement = Any()
+        pendingPushRetirements[serverId] = retirement
+        pushOperations.disconnect(serverId) {
+            synchronized(this) {
+                if (pendingPushRetirements.remove(serverId, retirement) && serviceScope.isActive) {
+                    reconcileTransports()
+                }
+            }
         }
+    }
+
+    private fun stopSseStream(serverId: String) {
+        val state = connections.remove(serverId) ?: return
         state.sseJob.cancel()
         reconciliationJobs.cancel(serverId)
-
+        serverConnectionStateRepository.retireAuthentication(serverId)
         _connectedServerIds.update { it - serverId }
         _connectingServerIds.update { it - serverId }
-
-        clearConnectionTransientState(state)
-
-        if (connections.isEmpty()) {
-            foregroundStarts.finishIfIdle()
-        } else {
-            updatePersistentNotification()
-        }
+        ServerTerminalRegistry.connectionStopped(state.config, state.sseJob)
     }
 
-    /**
-     * Disconnect from all servers and stop the service.
-     */
-    private fun disconnectAll() {
-        disconnectAllInternal(stopService = true)
+    private fun exitConnections() {
+        // Include push-suspended profiles and saved auto-connects, not just live streams.
+        val ids = requestedConnections.keys.toSet() + acceptedConfigurations.values
+            .filter(ServerConfig::autoConnect).map(ServerConfig::id)
+        foregroundStarts.cancelPending()
+        ids.forEach(::disconnectExplicitly)
+        clearSseStreams()
+        foregroundStarts.finishIfIdle()
     }
 
-    @Synchronized
-    private fun disconnectAllInternal(stopService: Boolean) {
-        if (BuildConfig.DEBUG) Log.d(TAG, "Disconnecting all servers")
-        if (stopService) {
-            autoConnectJob?.cancel()
-            foregroundStarts.cancelPending()
-        }
-
-        val states = connections.values.toList()
-        for (state in states) {
-            state.sseJob.cancel()
+    private fun clearSseStreams() {
+        connections.keys.toList().forEach { id ->
+            stopSseStream(id)
+            eventReducer.clearTransientForServer(id)
         }
         reconciliationJobs.cancelAll()
-        connections.clear()
-
-        _connectedServerIds.value = emptySet()
-        _connectingServerIds.value = emptySet()
-
-        for (state in states) {
-            serverConnectionStateRepository.retireAuthentication(state.config.id)
-            clearConnectionTransientState(state)
-        }
-
         releaseWakeLock()
+    }
 
-        if (stopService) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            lastPersistentNotificationState = null
-            foregroundStarted = false
-            stopSelf()
+    private fun pushReadyServerIds(): Set<String> = pushTransport.ready.value - pendingPushRetirements.keys
+
+    private fun backgroundSseConnections(): List<ServerConnectionState> {
+        val ready = pushReadyServerIds()
+        return connections.values.filter {
+            connectionTransport(it.config, appVisible, ready) == ConnectionTransport.BACKGROUND_SSE
         }
     }
 
-    private suspend fun autoConnectConfiguredServers() {
-        if (timeoutPreferences.getBoolean("requires_user_connect", false)) return
-        configurationsReady.await()
+    private fun settleServiceLifetime() {
+        if (backgroundSseConnections().isNotEmpty()) {
+            startForegroundLease()
+            updatePersistentNotification()
+            updateWakeLock()
+            return
+        }
+        stopForegroundLease()
+        releaseWakeLock()
+        if (connections.isEmpty() && !keepAliveRequested) {
+            latestStartId?.let { if (stopSelfResult(it)) latestStartId = null }
+        }
+    }
+
+    private fun startForegroundLease() {
         try {
-            val autoConnectServers = unambiguousSavedProfiles(serverRepository.servers.first())
-                .values.filter { it.autoConnect }
-            if (autoConnectServers.isEmpty()) return
-            Log.i(TAG, "Auto-connecting ${autoConnectServers.size} server(s)")
-            autoConnectServers.forEach { server ->
-                if (server.id !in explicitlyDisconnectedServerIds) connectInternal(server)
+            // A bound-only service can be destroyed on the last unbind, even if promoted.
+            if (latestStartId == null && !keepAliveRequested) {
+                startService(Intent(this, OpenCodeConnectionService::class.java).setAction(ACTION_KEEP_ALIVE))
+                keepAliveRequested = true
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to auto-connect servers", e)
+            ensureForegroundStarted()
+        } catch (e: IllegalStateException) {
+            // E.g. push registration expired after the process went to the background.
+            // Android can deny promotion then; retry when the app returns to the foreground.
+            Log.w(TAG, "Foreground connection service not allowed in current app state", e)
         }
     }
 
-    @Synchronized
     private fun ensureForegroundStarted() {
         if (foregroundStarted) return
         startForeground(PERSISTENT_NOTIFICATION_ID, createPersistentNotification())
-        lastPersistentNotificationState = connections.values
+        lastPersistentNotificationState = backgroundSseConnections()
             .map { Triple(it.config.id, it.config.displayName, it.isConnected) }
             .sortedBy { it.first }
         foregroundStarted = true
+    }
+
+    private fun stopForegroundLease() {
+        if (!foregroundStarted) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        foregroundStarted = false
+        lastPersistentNotificationState = null
     }
 
     /**
@@ -620,6 +748,14 @@ class OpenCodeConnectionService : Service() {
         } == true
 
     // ============ WakeLock ============
+
+    private fun updateWakeLock() {
+        if (foregroundStarted && backgroundWakeLockEnabled && backgroundSseConnections().isNotEmpty()) {
+            acquireWakeLock()
+        } else {
+            releaseWakeLock()
+        }
+    }
 
     private fun acquireWakeLock() {
         if (!backgroundWakeLockEnabled) return
@@ -650,7 +786,9 @@ class OpenCodeConnectionService : Service() {
         if (timedOut) return
         // Unlocking the screen must not reset a healthy SSE epoch and invalidate an active call.
         // VoiceCallService already holds the CPU awake; actual stream failures still reconnect.
-        if (!recoverConnectionOnWake(backgroundWakeLockEnabled, voiceCalls.hasForegroundLease) || connections.isEmpty()) return
+        if (!recoverConnectionOnWake(backgroundWakeLockEnabled, voiceCalls.hasForegroundLease) ||
+            backgroundSseConnections().isEmpty()
+        ) return
         if (recoveryJob?.isActive == true) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastRecoveryAt < RECOVERY_DEBOUNCE_MS) return
@@ -658,7 +796,7 @@ class OpenCodeConnectionService : Service() {
 
         recoveryJob = serviceScope.launch {
             synchronized(this@OpenCodeConnectionService) {
-            val states = connections.values.toList()
+            val states = backgroundSseConnections()
             if (states.isEmpty() || !recoverConnectionOnWake(backgroundWakeLockEnabled, voiceCalls.hasForegroundLease)) return@launch
             Log.i(TAG, "Recovering ${states.size} connection(s) after $reason")
             for (state in states) {
@@ -735,14 +873,21 @@ class OpenCodeConnectionService : Service() {
                 }
 
                 try {
+                    var replies = SessionReplyStream(System.currentTimeMillis())
                     sseClient.connectToGlobalEvents(
                         conn = conn,
                         onOpen = {
+                            replies = SessionReplyStream(System.currentTimeMillis())
                             if (connections[server.id]?.sseJob === currentJob) {
                                 api.notifyServerCatalogChanged(conn)
                                 updateServerConnected(server.id, true, currentJob)
                                 attempt = 0
                                 failureStartedAt = null
+                                if (!preload || ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2) {
+                                    // Returning from push or reconnecting V2 needs a fresh snapshot
+                                    // even if the server doesn't emit a separate server.connected.
+                                    reconciliationJobs.start(server.id, currentJob) { reconcileServerState(server, conn) }
+                                }
                             }
                         },
                     )
@@ -754,8 +899,11 @@ class OpenCodeConnectionService : Service() {
                                 attempt = 0
                                 failureStartedAt = null
                             }
-                            processEvent(server, event, scoped.directory, scoped.workspaceId)
-                            if (event is SseEvent.ServerConnected) {
+                            processEvent(server, event, scoped.directory, scoped.workspaceId, currentJob)
+                            trackUnreadEvent(server, conn, currentJob, replies, event)
+                            if (preload && event is SseEvent.ServerConnected &&
+                                ServerProtocolRegistry.knownProtocol(conn) != ServerProtocol.V2
+                            ) {
                                 reconciliationJobs.start(server.id, currentJob) { reconcileServerState(server, conn) }
                             }
                         }
@@ -834,15 +982,33 @@ class OpenCodeConnectionService : Service() {
                 val localSessions = eventReducer.sessions.value.associateBy { it.id }
                 val sessions = api.listSessions(conn, directory)
                 val changedSessions = sessionsNeedingMessageReconciliation(localSessions, sessions)
+                val modern = ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2
+                val recovery = if (modern) sessionUnread.v2RecoveryCandidates(server, sessions) else emptyList()
+                val recoverIds = recovery.mapTo(hashSetOf()) { it.id }
                 publish { eventReducer.setSessions(server.id, sessions) }
-                changedSessions.forEach { session ->
+                val recovered = mutableMapOf<String, AssistantReply?>()
+                (recovery + changedSessions).distinctBy(Session::id).take(MAX_RECONCILED_MESSAGE_SESSIONS).forEach { session ->
                     try {
-                        val messages = api.listMessages(conn, session.id, limit = 50, directory = directory)
+                        val messages = if (modern) {
+                            api.listMessagesPage(conn, session.id, limit = 50, directory = directory,
+                                workspaceId = session.workspaceId).messages
+                        } else api.listMessages(conn, session.id, limit = 50, directory = directory)
+                        if (session.id in recoverIds) {
+                            val current = eventReducer.sessions.value.firstOrNull { it.id == session.id }
+                            if (current != null && (current.time.busy ?: 0) <= (session.time.idle ?: 0)) {
+                                recovered[session.id] = session.recoveredAssistantReply(messages)
+                            }
+                        }
                         publish { eventReducer.mergeMessages(session.id, messages) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         Log.w(TAG, "[${server.displayName}] Message reconciliation failed for ${session.id}", e)
+                    }
+                }
+                if (modern) {
+                    sessionUnread.reconcileV2Sessions(server, sessions, recovered, deferRecovery = true) {
+                        reconciliationContext.isActive
                     }
                 }
                 val statuses = api.listSessionStatuses(conn, directory)
@@ -900,6 +1066,9 @@ class OpenCodeConnectionService : Service() {
     private fun cleanupTerminatedConnection(serverId: String, job: Job, authenticationRejected: Boolean = false) {
         val state = connections[serverId] ?: return
         if (!job.isActive || state.sseJob !== job || !connections.remove(serverId, state)) return
+        // Suspension is reversible, but an exhausted/terminal SSE attempt still needs an
+        // explicit retry in this process, like it did before push transport was available.
+        failedStreams.add(serverId)
         serverConnectionStateRepository.finishAuthenticationAttempt(state.authenticationAttempt, authenticationRejected)
         reconciliationJobs.cancel(serverId)
 
@@ -907,15 +1076,9 @@ class OpenCodeConnectionService : Service() {
         _connectingServerIds.update { it - serverId }
         clearConnectionTransientState(state)
 
-        if (connections.isEmpty()) {
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            lastPersistentNotificationState = null
-            foregroundStarted = false
-            stopSelf()
-        } else {
-            updatePersistentNotification()
-        }
+        foregroundStarts.finishIfIdle()
+        updatePersistentNotification()
+        updateWakeLock()
     }
 
     @Synchronized
@@ -951,6 +1114,46 @@ class OpenCodeConnectionService : Service() {
 
     // ============ Event Processing ============
 
+    private suspend fun trackUnreadEvent(
+        server: ServerConfig,
+        conn: ServerConnection,
+        owner: Job,
+        stream: SessionReplyStream,
+        event: SseEvent,
+    ) {
+        fun current() = owner.isActive && connections[server.id]?.sseJob === owner
+        if (!current()) return
+        val reducer = eventReducer.forServer(server.id)
+        fun session(sessionId: String) = reducer.sessions.value.firstOrNull { it.id == sessionId }
+        val v2 = ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2
+        val reply = stream.receive(
+            event, v2, ::session, { reducer.messages.value[it].orEmpty() }, { reducer.parts.value[it].orEmpty() },
+        )
+        if (event is SseEvent.SessionDeleted) {
+            sessionUnread.forgetSession(server, event.info.id, ::current)
+            return
+        }
+        if (v2) {
+            val observedSession = when (event) {
+                is SseEvent.SessionCreated -> session(event.info.id)
+                is SseEvent.SessionUpdated -> session(event.info.id)
+                is SseEvent.SessionIdle -> if (event.outcome != null) session(event.sessionId) else null
+                is SseEvent.SessionError -> event.sessionId?.let(::session)
+                else -> null
+            }
+            if (observedSession != null) {
+                sessionUnread.reconcileV2Sessions(
+                    server, listOf(observedSession), deferRecovery = event is SseEvent.SessionUpdated, current = ::current,
+                )
+            } else if (event is SseEvent.SessionIdle && event.timestamp != null && event.outcome != null) {
+                sessionUnread.noteV2Terminal(server, event.sessionId, event.timestamp, event.outcome, ::current)
+            } else if (event is SseEvent.SessionError && event.sessionId != null && event.timestamp != null) {
+                sessionUnread.noteV2Terminal(server, event.sessionId, event.timestamp, "failed", ::current)
+            }
+        }
+        if (reply != null) sessionUnread.recordReply(server, reply, ::current)
+    }
+
     /**
      * Check if a session is a child/sub-agent session (has parentID set).
      * Child sessions should not trigger user-facing notifications,
@@ -961,7 +1164,9 @@ class OpenCodeConnectionService : Service() {
         return session?.parentId != null
     }
 
-    private fun processEvent(server: ServerConfig, event: SseEvent, directory: String?, workspaceId: String?) {
+    @Synchronized
+    private fun processEvent(server: ServerConfig, event: SseEvent, directory: String?, workspaceId: String?, owner: Job) {
+        val connection = connections[server.id]?.takeIf { it.sseJob === owner } ?: return
         eventReducer.processEvent(event, server.id, directory, workspaceId)
         if (event is SseEvent.ServerCatalogChanged) getServerConnection(server)?.let { conn ->
             serviceScope.launch {
@@ -974,55 +1179,39 @@ class OpenCodeConnectionService : Service() {
         }
 
         when (event) {
-            is SseEvent.SessionIdle -> {
-                if (isChildSession(server.id, event.sessionId)) return
-                serviceScope.launch {
-                    if (!settingsRepository.notificationsEnabled.first()) return@launch
-
-                    // Give reducer a brief moment to receive trailing message/part events.
-                    delay(250)
-                    if (!connections.containsKey(server.id)) return@launch
-
-                    val assistantMessageId = latestNotifiableAssistantMessageId(server.id, event.sessionId)
-                    if (assistantMessageId == null) {
-                        if (BuildConfig.DEBUG) {
-                            Log.d(TAG, "[${server.displayName}] Skip response-ready: no assistant text output (${event.sessionId})")
-                        }
-                        return@launch
-                    }
-
-                    val previousNotified = lastNotifiedAssistantMessageBySession.put(
-                        "${server.id}:${event.sessionId}",
-                        assistantMessageId,
-                    )
-                    if (previousNotified == assistantMessageId) {
-                        if (BuildConfig.DEBUG) {
-                            Log.d(TAG, "[${server.displayName}] Skip duplicate response-ready (${event.sessionId}, msg=$assistantMessageId)")
-                        }
-                        return@launch
-                    }
-
-                    Log.i(TAG, "[${server.displayName}] Session idle -> Response ready for ${event.sessionId}")
-                        showTaskCompleteNotification(server, event.sessionId)
-                }
-            }
+            is SseEvent.SessionStatus -> if (event.status != SessionStatus.Idle &&
+                eventReducer.forServer(server.id).sessionStatuses.value[event.sessionId] == event.status
+            ) connection.turnAlerts.reset(event.sessionId)
+            is SseEvent.NextStepStarted -> connection.turnAlerts.reset(event.sessionId)
+            is SseEvent.SessionIdle -> scheduleTurnAlert(connection, event.sessionId, directory, workspaceId, idle = event)
             is SseEvent.PermissionAsked -> {
                 if (isChildSession(server.id, event.sessionId)) return
-                showPermissionNotification(server, event, directory, workspaceId)
+                postSseAttention(connection, event.sessionId, event.id) {
+                    showPermissionNotification(server, event, directory, workspaceId)
+                }
             }
-            is SseEvent.PermissionReplied -> permissionNotifications.resolved(server.id, event.sessionId, event.requestId)
+            is SseEvent.PermissionReplied -> {
+                permissionNotifications.resolved(server.id, event.sessionId, event.requestId)
+                clearSseAttention(connection, event.requestId)
+            }
             is SseEvent.SessionMoved -> permissionNotifications.resolved(server.id, event.sessionId)
-            is SseEvent.SessionDeleted -> permissionNotifications.resolved(server.id, event.info.id)
+            is SseEvent.SessionDeleted -> {
+                connection.turnAlerts.reset(event.info.id)
+                permissionNotifications.resolved(server.id, event.info.id)
+            }
             is SseEvent.QuestionAsked -> {
                 if (isChildSession(server.id, event.sessionId)) return
                 Log.i(TAG, "[${server.displayName}] Question asked for session ${event.sessionId}")
                 val questionText = event.questions.firstOrNull()?.question ?: getString(R.string.notification_has_question, getString(R.string.notification_new_session))
-                showQuestionNotification(server, event.sessionId, questionText)
+                postSseAttention(connection, event.sessionId, event.id) { marker ->
+                    showQuestionNotification(server, event.sessionId, questionText, marker)
+                }
             }
+            is SseEvent.QuestionReplied -> clearSseAttention(connection, event.requestId)
+            is SseEvent.QuestionRejected -> clearSseAttention(connection, event.requestId)
             is SseEvent.SessionError -> {
-                if (event.sessionId != null && isChildSession(server.id, event.sessionId)) return
-                Log.i(TAG, "[${server.displayName}] Session error: ${event.error.message}")
-                showErrorNotification(server, event.sessionId, event.error.message)
+                if (event.sessionId != null) scheduleTurnAlert(connection, event.sessionId, directory, workspaceId, failure = event)
+                else showErrorNotification(server, null, event.error.message)
             }
             else -> { }
         }
@@ -1037,26 +1226,6 @@ class OpenCodeConnectionService : Service() {
     private fun getSessionInfo(serverId: String, sessionId: String): Pair<String?, String?> {
         val session = eventReducer.forServer(serverId).sessions.value.find { it.id == sessionId }
         return Pair(session?.title, session?.directory)
-    }
-
-    private fun latestNotifiableAssistantMessageId(serverId: String, sessionId: String): String? {
-        val eventReducer = this.eventReducer.forServer(serverId)
-        val sessionMessages = eventReducer.messages.value[sessionId] ?: return null
-        val latestAssistant = sessionMessages
-            .asReversed()
-            .firstOrNull { it is Message.Assistant } as? Message.Assistant ?: return null
-
-        if (!latestAssistant.error?.message.isNullOrBlank()) return latestAssistant.id
-
-        val parts = eventReducer.parts.value[latestAssistant.id] ?: return null
-        val hasTextOutput = parts.any { part ->
-            when (part) {
-                is Part.Text -> part.text.isNotBlank()
-                is Part.Reasoning -> part.text.isNotBlank()
-                else -> false
-            }
-        }
-        return if (hasTextOutput) latestAssistant.id else null
     }
 
     private fun getProjectName(directory: String?): String? {
@@ -1079,10 +1248,12 @@ class OpenCodeConnectionService : Service() {
         const val ACTION_DISCONNECT = "dev.minios.ocremote.DISCONNECT"
         const val ACTION_EXIT = "dev.minios.ocremote.EXIT"
         const val ACTION_APP_EXIT = "dev.minios.ocremote.APP_EXIT"
+        private const val ACTION_KEEP_ALIVE = "dev.minios.ocremote.CONNECTION_KEEP_ALIVE"
         const val EXTRA_SERVER_ID = "server_id"
         const val EXTRA_SESSION_ID = "sessionId"
         internal const val EXTRA_COMMAND_COMPLETED = "connection_admission_completed"
         internal const val EXTRA_CONNECTION_REVISION = "expected_connection_revision"
+        internal const val EXTRA_FOREGROUND_START = "started_as_foreground"
         internal const val RESULT_CONNECTION_ADMITTED = 1
 
         internal fun sessionNotificationIntent(context: Context, serverId: String, sessionId: String?): Intent =
@@ -1172,7 +1343,7 @@ class OpenCodeConnectionService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val visibleConnections = connections.values.sortedBy { it.config.id }
+        val visibleConnections = backgroundSseConnections().sortedBy { it.config.id }
         val serverCount = visibleConnections.size
         val connectedCount = visibleConnections.count { it.isConnected }
 
@@ -1228,7 +1399,7 @@ class OpenCodeConnectionService : Service() {
         // lock as teardown. Android associates the same untagged ID with this existing FGS,
         // so republishing via notify() neither starts the service nor re-enters foreground.
         if (!foregroundStarted || timedOut || !serviceScope.isActive ||
-            connections.values.none { it.sseJob.isActive }
+            backgroundSseConnections().none { it.sseJob.isActive }
         ) return
         if (!notificationManager.areNotificationsEnabled()) return
         val channel = notificationManager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) ?: return
@@ -1243,16 +1414,8 @@ class OpenCodeConnectionService : Service() {
 
     @Synchronized
     private fun updatePersistentNotification(restoreDismissed: Boolean = false) {
-        if (connections.isEmpty()) {
-            if (foregroundStarted) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                foregroundStarted = false
-            }
-            notificationManager.cancel(PERSISTENT_NOTIFICATION_ID)
-            lastPersistentNotificationState = null
-            return
-        }
-        val state = connections.values
+        if (!foregroundStarted) return
+        val state = backgroundSseConnections()
             .map { Triple(it.config.id, it.config.displayName, it.isConnected) }
             .sortedBy { it.first }
         if (!restoreDismissed && state == lastPersistentNotificationState) return
@@ -1263,32 +1426,174 @@ class OpenCodeConnectionService : Service() {
 
     // ============ Event Notifications (grouped by server) ============
 
-    private suspend fun showTaskCompleteNotification(server: ServerConfig, sessionId: String) {
-        val (sessionTitle, _) = getSessionInfo(server.id, sessionId)
-        val body = sessionTitle?.takeIf { it.isNotBlank() } ?: getString(R.string.notification_new_session)
-
-        val pendingIntent = createSessionPendingIntent(server.id, sessionId, eventNotificationId(server.id, sessionId, 0))
-
-        val silent = settingsRepository.silentNotifications.first()
-        val channelId = if (silent) NOTIFICATION_CHANNEL_TASKS_SILENT_ID else NOTIFICATION_CHANNEL_TASKS_ID
-
-        val notifId = eventNotificationId(server.id, sessionId, 0)
-        val builder = NotificationCompat.Builder(this, channelId)
-            .setContentTitle(getString(R.string.notification_response_ready))
-            .setContentText(body)
-            .setSubText(server.displayName)
-            .setSmallIcon(R.drawable.ic_oc_remote_notification)
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
-            .setGroup("server_${server.id}")
-
-        if (!silent) {
-            builder.setDefaults(NotificationCompat.DEFAULT_ALL)
-                .setVibrate(longArrayOf(0, 500, 200, 500))
+    private fun sharedSseRevision(connection: ServerConnectionState): String? =
+        connection.config.localConnectionRevision?.takeIf {
+            pushTransport.configured && backgroundDelivery != BackgroundDelivery.PERSISTENT &&
+                isPortableSyncServerUrl(connection.config.url) &&
+                ServerProtocolRegistry.knownProtocol(connection.conn) == dev.minios.ocremote.data.api.ServerProtocol.V2
         }
 
-        postEventNotification(server, sessionId, notifId, builder.build())
+    private fun postSseAttention(
+        connection: ServerConnectionState,
+        sessionId: String,
+        requestId: String,
+        post: (PushAlertMarker?) -> Unit,
+    ) {
+        val revision = sharedSseRevision(connection)
+        if (revision == null || requestId.isBlank()) {
+            post(null)
+            return
+        }
+        val serverId = connection.config.id
+        val key = pushAlertKey(serverId, revision, requestId)
+        val now = System.currentTimeMillis()
+        try {
+            pushAlertsLedger.show(SharedAlertKey(key, attention = true), now, now) {
+                post(PushAlertMarker(key, now, serverId, sessionId))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to publish shared SSE attention: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun clearSseAttention(connection: ServerConnectionState, requestId: String) {
+        val revision = sharedSseRevision(connection) ?: return
+        if (requestId.isBlank()) return
+        val server = connection.config
+        val key = pushAlertKey(server.id, revision, requestId)
+        val now = System.currentTimeMillis()
+        try {
+            pushAlertsLedger.clear(setOf(key), now, now, forceAttention = true) {
+                sharedAlertCards.clear(server, revision, it)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to clear shared SSE attention: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun scheduleTurnAlert(
+        connection: ServerConnectionState,
+        sessionId: String,
+        directory: String?,
+        workspaceId: String?,
+        idle: SseEvent.SessionIdle? = null,
+        failure: SseEvent.SessionError? = null,
+    ) {
+        val server = connection.config
+        val reducer = eventReducer.forServer(server.id)
+        val timestamp = (idle?.timestamp ?: failure?.timestamp)?.takeIf { it > 0 }
+        val known = reducer.sessions.value.firstOrNull { it.id == sessionId }
+        if (sessionId.isBlank() || known?.parentId != null || known?.isArchived == true) return
+        if (known != null && timestamp != null && known.time.idle != timestamp) return
+        val token = connection.turnAlerts.reserve(sessionId, failure != null || idle?.outcome != null) ?: return
+        if (idle?.outcome == "interrupted" || failure?.error?.name in setOf("MessageAbortedError", "AbortError")) return
+        val rev = sharedSseRevision(connection)
+        val now = System.currentTimeMillis()
+        val marker = timestamp?.takeIf { rev != null && timelyPush(it, now) && validPushSessionId(sessionId) }?.let {
+            PushAlertMarker(pushAlertKey(server.id, checkNotNull(rev), sessionId), it, server.id, sessionId)
+        }
+        val requestEpoch = requestEpochs[server.id]
+        fun canPublish(): Boolean =
+            connections[server.id]?.sseJob === connection.sseJob && connection.sseJob.isActive ||
+                marker != null && requestEpoch != null && requestEpochs[server.id] === requestEpoch &&
+                connection.sseJob in intentionallySuspendedJobs && !timedOut && server.id !in failedStreams
+        fun consumeIfSeen(viewed: Boolean): Boolean {
+            if (marker == null) return viewed
+            return try {
+                pushAlertsLedger.consumeIf(SharedAlertKey(marker.key), marker.time, System.currentTimeMillis()) {
+                    viewed || !SessionNotificationCoordinator.postUnlessActive(server.id, sessionId) {}
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to remember SSE turn visibility: ${e.javaClass.simpleName}")
+                viewed
+            }
+        }
+        if (marker != null && consumeIfSeen((known?.time?.viewed ?: 0) >= marker.time)) return
+        serviceScope.launch {
+            // Text and part events can arrive just after the terminal execution event.
+            delay(250)
+            if (!settingsRepository.notificationsEnabled.first()) return@launch
+            val silent = settingsRepository.silentNotifications.first()
+            if (!synchronized(this@OpenCodeConnectionService) { canPublish() }) return@launch
+            // A partial preload must not turn an unknown subagent into a public-facing root.
+            val session = reducer.sessions.value.firstOrNull { it.id == sessionId } ?: try {
+                withTimeoutOrNull(4_000) { api.getSession(connection.conn, sessionId, directory, workspaceId) }
+                    ?: return@launch
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Cannot verify notification session", e)
+                return@launch
+            }
+            if (session.id != sessionId || session.parentId != null || session.isArchived) return@launch
+            if (timestamp != null && ((session.time.idle ?: 0) > timestamp || (session.time.busy ?: 0) > timestamp)) return@launch
+            if (timestamp != null && (session.time.viewed ?: 0) >= timestamp) {
+                synchronized(this@OpenCodeConnectionService) {
+                    if (canPublish()) consumeIfSeen(viewed = true)
+                }
+                return@launch
+            }
+            val status = reducer.sessionStatuses.value[sessionId]
+            val messages = reducer.messages.value[sessionId].orEmpty()
+            val turn = if (idle != null) {
+                if (reducer.pendingInteractions.value.any { it.sessionId == sessionId }) return@launch
+                completedTurn(idle, session, status, messages, reducer.parts.value) ?: return@launch
+            } else {
+                if (failure == null || status != SessionStatus.Idle || reducer.sessionErrors.value[sessionId] != failure.error) return@launch
+                val label = getString(R.string.notification_session_error)
+                val reason = turnPreview(failure.error.message)
+                val text = reason?.let { "$label: ${it.text}" } ?: label
+                CompletedTurn("error:${timestamp ?: messages.lastOrNull()?.id}:${failure.error.hashCode()}",
+                    TurnPreview(text, reason?.let { "$label\n${it.expanded}" } ?: label))
+            }
+            val text = turn.preview?.text ?: getString(R.string.notification_task_complete)
+            val path = session.directory.ifBlank { directory }
+            val source = listOfNotNull(server.displayName, getProjectName(path)?.ifBlank { null }).distinct().joinToString(" · ")
+            val group = turnGroup(server.id, path)
+            val reply = if (session.directory.isBlank() || settingsRepository.confirmBeforeSend.first()) null else
+                ServerProtocolRegistry.knownProtocol(connection.conn)?.let { protocol ->
+                    turnReplyTarget(server.id, sessionId, path, session.workspaceId, connection.conn, protocol)
+                }
+            val notification = buildTurnNotification(
+                this@OpenCodeConnectionService, if (silent) NOTIFICATION_CHANNEL_TASKS_SILENT_ID else NOTIFICATION_CHANNEL_TASKS_ID,
+                session.title?.takeIf { it.isNotBlank() } ?: getString(R.string.notification_new_session),
+                source, text, turn.preview?.expanded ?: text, failure != null, silent, group,
+                createSessionPendingIntent(server.id, sessionId, eventNotificationId(server.id, sessionId, 0)),
+                reply = reply,
+            )
+            synchronized(this@OpenCodeConnectionService) {
+                if (!canPublish() || !connection.turnAlerts.claim(sessionId, token, turn.identity)) return@launch
+                val post: () -> Unit = {
+                    SessionNotificationCoordinator.postUnlessActive(server.id, sessionId) {
+                        if (marker != null) {
+                            SessionNotificationCoordinator.clearPushCards(
+                                this@OpenCodeConnectionService, setOf(pushAlertTag(marker.key)),
+                            )
+                            marker.attach(notification)
+                        }
+                        sharedAlertCards.trackSseTurn(turnTag(server.id, sessionId), marker)
+                        postTurnNotification(notificationManager, server.id, sessionId, group, notification) {
+                            NotificationCompat.Builder(this@OpenCodeConnectionService, NOTIFICATION_CHANNEL_TASKS_SILENT_ID)
+                                .setSmallIcon(R.drawable.ic_oc_remote_notification)
+                                .setContentTitle(source)
+                                .setContentText(getString(R.string.notification_group_summary))
+                                .setGroup(group)
+                                .setGroupSummary(true)
+                                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                                .setSilent(true)
+                                .build()
+                        }
+                    }
+                }
+                if (marker == null) post()
+                else try {
+                    pushAlertsLedger.show(SharedAlertKey(marker.key), marker.time, System.currentTimeMillis(), publish = post)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Unable to publish shared SSE turn: ${e.javaClass.simpleName}")
+                }
+            }
+        }
     }
 
     private fun showPermissionNotification(
@@ -1313,7 +1618,7 @@ class OpenCodeConnectionService : Service() {
         }
     }
 
-    private fun showQuestionNotification(server: ServerConfig, sessionId: String, questionText: String) {
+    private fun showQuestionNotification(server: ServerConfig, sessionId: String, questionText: String, marker: PushAlertMarker?) {
         val (sessionTitle, directory) = getSessionInfo(server.id, sessionId)
         val displayTitle = sessionTitle ?: getString(R.string.notification_new_session)
         val projectName = getProjectName(directory)
@@ -1339,7 +1644,16 @@ class OpenCodeConnectionService : Service() {
             .setGroup("server_${server.id}")
             .build()
 
-        postEventNotification(server, sessionId, notifId, notification)
+        if (marker == null) {
+            postEventNotification(server, sessionId, notifId, notification)
+        } else {
+            SessionNotificationCoordinator.postUnlessActive(server.id, sessionId) {
+                marker.attach(notification)
+                val tag = pushAlertTag(marker.key)
+                notificationManager.notify(tag, TURN_ID, notification)
+                SessionNotificationCoordinator.trackPushCard(tag, server.id, sessionId)
+            }
+        }
     }
 
     private fun showErrorNotification(server: ServerConfig, sessionId: String?, error: String) {

@@ -2,9 +2,11 @@ package dev.minios.ocremote.ui.screens.chat
 
 import dev.minios.ocremote.data.api.BackgroundCommandsApi
 import dev.minios.ocremote.data.api.ServerConnection
+import dev.minios.ocremote.data.api.currentBackgroundCommandRun
+import dev.minios.ocremote.data.api.matchesBackgroundCommandCancellation
 import dev.minios.ocremote.domain.model.BackgroundCommand
+import dev.minios.ocremote.domain.model.BackgroundSubagentRow
 import dev.minios.ocremote.domain.model.ServerShellJob
-import dev.minios.ocremote.domain.model.SubagentJob
 
 internal data class BackgroundCommandKey(val id: String, val sessionId: String, val shellId: String, val started: Long) {
     val saveableKey get() = "${id.length}:$id${sessionId.length}:$sessionId${shellId.length}:$shellId:$started"
@@ -18,6 +20,7 @@ internal data class BackgroundCommandItem(
     val observed: Boolean = true,
     val shell: ServerShellJob? = null,
     val ownerDirectory: String? = null,
+    val ambiguousObservation: Boolean = false,
 ) {
     val status: BackgroundCommandStatus get() = when {
         // The list can drop a consumed job, but an explicitly observed cancellation is terminal.
@@ -29,10 +32,9 @@ internal data class BackgroundCommandItem(
         }
         shell?.status == "timeout" -> BackgroundCommandStatus.FAILED
         shell?.status == "killed" -> BackgroundCommandStatus.CANCELLED
-        !observed -> BackgroundCommandStatus.UNKNOWN
-        job.isRunning -> BackgroundCommandStatus.RUNNING
         job.status == "completed" -> BackgroundCommandStatus.COMPLETED
         job.status == "error" -> BackgroundCommandStatus.FAILED
+        observed && !ambiguousObservation && job.isRunning -> BackgroundCommandStatus.RUNNING
         else -> BackgroundCommandStatus.UNKNOWN
     }
 }
@@ -75,23 +77,37 @@ internal data class BackgroundCommandsState(
     val cancelConfirmation: BackgroundCommandCancellationTarget? = null,
     val cancellationStatuses: Map<BackgroundCommandKey, BackgroundCommandCancellationStatus> = emptyMap(),
 ) {
-    // The observer can retain a previous incarnation of the same job ID as history.
-    // Present the currently observed incarnation first; never arm a row by ID alone.
-    val overviewItems get() = items.sortedWith(
-        compareByDescending<BackgroundCommandItem> { it.observed }.thenByDescending { it.job.started },
-    ).distinctBy { it.job.id }.sortedByDescending { it.job.started }
+    // The popover has one row slot per job ID. Use the exact active generation when proven,
+    // otherwise keep the most recent observation and the existing explicit history.
+    val overviewItems get() = items.groupBy { it.job.id }.values.mapNotNull { runs ->
+        runs.currentItem() ?: runs.maxWithOrNull(
+            compareBy<BackgroundCommandItem> { it.observed }
+                .thenBy { it.job.started }.thenBy { !it.job.isRunning },
+        )
+    }.sortedByDescending { it.job.started }
 
-    val runningItems get() = if (connected && supported == true) overviewItems.filter {
-        it.status == BackgroundCommandStatus.RUNNING
-    } else emptyList()
+    val runningItems get() = if (connected && supported == true) items.groupBy { it.job.id }.values
+        .mapNotNull { it.currentItem() }.sortedByDescending { it.job.started } else emptyList()
 
     val runningCount get() = runningItems.size
 
-    fun verifiedRunning(key: BackgroundCommandKey): BackgroundCommandItem? =
-        items.singleOrNull {
-            it.job.key == key && it.observed && it.job.isRunning &&
-                it.shell?.status == "running" && !it.ownerDirectory.isNullOrBlank()
-        }?.takeIf { item -> items.count { it.observed && it.job.id == item.job.id } == 1 }
+    fun verifiedRunning(key: BackgroundCommandKey): BackgroundCommandItem? {
+        val observed = items.filter { it.observed && it.job.id == key.id }
+        val item = observed.currentItem() ?: return null
+        return item.takeIf {
+            it.job.key == key && it.shell?.status == "running" && !it.ownerDirectory.isNullOrBlank() &&
+                observed.map { it.job }.matchesBackgroundCommandCancellation(it.job)
+        }
+    }
+
+    private fun List<BackgroundCommandItem>.currentItem(): BackgroundCommandItem? {
+        // A repeated UI item is one row. Ambiguity recorded at API ingress still wins,
+        // and cancellation checks every original observation independently.
+        val observed = filter { it.observed }.distinct()
+        if (observed.any { it.ambiguousObservation }) return null
+        val active = observed.map { it.job }.currentBackgroundCommandRun() ?: return null
+        return observed.singleOrNull { it.job === active && it.status == BackgroundCommandStatus.RUNNING }
+    }
 
     fun canCancel(key: BackgroundCommandKey): Boolean =
         open && selected == key && connected && supported == true && cancellationSupported == true &&
@@ -106,11 +122,11 @@ internal fun showBackgroundCommandActivity(sessionLoaded: Boolean, terminalMode:
 
 internal fun backgroundCommandOwnerLabels(
     state: BackgroundCommandsState,
-    agents: List<SubagentJob>,
+    agents: List<BackgroundSubagentRow>,
     sessionId: String,
     currentSession: String,
 ): Map<String, String> {
-    val agentTitles = agents.associate { it.childSessionId to it.title?.trim()?.takeIf(String::isNotEmpty) }
+    val agentTitles = agents.associate { it.sessionId to it.title?.trim()?.takeIf(String::isNotEmpty) }
     val titles = state.overviewItems.groupBy { it.job.sessionId }.mapValues { (id, items) ->
         if (id == sessionId) currentSession
         else agentTitles[id] ?: items.firstNotNullOfOrNull { it.job.ownerTitle?.trim()?.takeIf(String::isNotEmpty) }
@@ -128,11 +144,13 @@ internal fun backgroundCommandOwnerLabels(
     }
 }
 
-/** Missing jobs are not a completion event. Keep a bounded recent history with unknown status. */
+/** Keep bounded recent history; absence never invents completion. */
 internal fun mergeBackgroundCommands(previous: List<BackgroundCommandItem>, jobs: List<BackgroundCommand>) =
-    jobs.distinctBy { it.key }.map { job ->
+    jobs.groupBy { it.key }.values.map { observations ->
+        val job = observations.firstOrNull { !it.isRunning } ?: observations.first()
         val old = previous.firstOrNull { it.job.sameRunAs(job) }
-        BackgroundCommandItem(job, shell = old?.shell, ownerDirectory = old?.ownerDirectory)
+        BackgroundCommandItem(job, shell = old?.shell, ownerDirectory = old?.ownerDirectory,
+            ambiguousObservation = observations.size > 1 && observations.any { it.isRunning })
     } + previous.filter { old -> jobs.none { it.key == old.job.key } }
         .sortedByDescending { it.job.started }.take(64).map { it.copy(observed = false) }
 

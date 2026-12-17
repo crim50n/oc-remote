@@ -59,6 +59,8 @@ sealed class SseEvent {
     data object ServerCatalogChanged : SseEvent()
     data class ArtifactsChanged(val directory: String?) : SseEvent()
     data class SessionDetailsChanged(val sessionId: String?) : SseEvent()
+    internal data class BackgroundJobRunning(val sessionId: String, val shell: Boolean) : SseEvent()
+    internal data class BackgroundJobEnded(val run: BackgroundJobRun, val shell: Boolean) : SseEvent()
 
     @Serializable
     data class SessionAgentSelected(val sessionId: String, val agent: String, val timestamp: Long = 0) : SseEvent()

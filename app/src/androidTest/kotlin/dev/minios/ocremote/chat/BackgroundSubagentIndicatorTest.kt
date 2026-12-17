@@ -10,7 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
-import dev.minios.ocremote.domain.model.SubagentJob
+import dev.minios.ocremote.domain.model.BackgroundSubagentRow
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
@@ -27,7 +27,7 @@ class BackgroundSubagentIndicatorTest {
             MaterialTheme {
                 if (count.value == 0) SessionActivityRow(emptyList())
                 BackgroundWorkActivityRow(List(count.value) { index ->
-                    SubagentJob("job-$index", "parent", "child-$index", "build", "Task", null, "running", 1, null)
+                    BackgroundSubagentRow("child-$index", "build", "Task")
                 }, BackgroundCommandsState(), remember { BackgroundWorkPanelState() })
             }
         }

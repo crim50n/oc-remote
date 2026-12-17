@@ -1,12 +1,16 @@
 package dev.minios.ocremote.ui.navigation
 
+import androidx.compose.runtime.remember
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
+import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.SavedServerRegistry
+import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.screens.about.AboutScreen
+import dev.minios.ocremote.ui.screens.server.ChatMcpScope
 import dev.minios.ocremote.ui.screens.server.ServerExtensionsScreen
 import dev.minios.ocremote.ui.screens.server.ServerMcpScreen
 import dev.minios.ocremote.ui.screens.server.ServerModelFilterScreen
@@ -58,6 +62,7 @@ internal fun NavGraphBuilder.serverSettingsDestinations(
     nav: NavHostController,
     servers: Flow<SavedServerRegistry>,
     recovery: SavedServerRecovery,
+    events: ServerEventStore,
     isConnected: (String) -> Boolean,
     isConnecting: (String) -> Boolean,
     connect: (NavBackStackEntry, ServerConfig) -> Unit,
@@ -109,5 +114,30 @@ internal fun NavGraphBuilder.serverSettingsDestinations(
             onConnectServer = { connect(entry, server) },
             onNavigateBack = back,
         )
+    }
+    serverDestination(Screen.ChatMcp, servers, back, recovery) { entry, server ->
+        val sessionId = entry.arguments?.getString(ServerRouteArgument.SESSION_ID.key)
+        val directory = entry.arguments?.getString(ServerRouteArgument.DIRECTORY.key)?.takeIf(::validChatMcpDirectory)
+        val profileRevision = entry.arguments?.getString(ServerRouteArgument.PROFILE_REVISION.key)
+        val locationRevision = entry.arguments?.getString(ServerRouteArgument.LOCATION_REVISION.key)?.toLongOrNull()
+        val backToChat: () -> Unit = {
+            if (nav.currentBackStackEntry?.id == entry.id) nav.popBackStack()
+        }
+        if (sessionId.isNullOrBlank() || directory == null || locationRevision == null || locationRevision < 0L ||
+            profileRevision.isNullOrBlank() || profileRevision != server.localConnectionRevision
+        ) {
+            NavigationUnavailable(R.string.workspace_context_unavailable, backToChat)
+        } else {
+            val scope = remember(server.id, sessionId, directory, locationRevision, events) {
+                ChatMcpScope(sessionId, directory, locationRevision, events.forServer(server.id))
+            }
+            ServerMcpScreen(
+                sessionScope = scope,
+                isServerConnected = isConnected(server.id),
+                isServerConnecting = isConnecting(server.id),
+                onConnectServer = { if (scope.isCurrent()) connect(entry, server) },
+                onNavigateBack = backToChat,
+            )
+        }
     }
 }

@@ -1,24 +1,27 @@
 # Full and Google Play distributions
 
 OC Remote has one shared Kotlin app with two distribution flavors. **Full** is the existing
-GitHub APK; **Play** is a separate app identity intended for Google Play distribution. Creating
+GitHub edition; **Play** is a separate app identity intended for Google Play distribution. Creating
 a bundle or passing CI does not establish Play policy approval or publish a store listing.
 
 ## Choose a build
 
 | Variant | Application ID | Target SDK | Exact output under `app/build/outputs/` |
 | --- | --- | --- | --- |
-| `fullDebug` | `dev.minios.ocremote.debug` | 34 | `apk/full/debug/app-full-debug.apk` |
-| `fullRelease` | `dev.minios.ocremote` | 34 | `apk/full/release/app-full-release.apk` when signed |
-| `playDebug` | `dev.minios.ocremote.play.debug` | 36 | `apk/play/debug/app-play-debug.apk` |
+| `fullDebug` | `dev.minios.ocremote.debug` | 36 | `apk/full/debug/app-full-universal-debug.apk` |
+| `fullRelease` | `dev.minios.ocremote` | 36 | `apk/full/release/app-full-<abi>-release.apk` when signed (four APKs) |
+| `playDebug` | `dev.minios.ocremote.play.debug` | 36 | `apk/play/debug/app-play-universal-debug.apk` |
 | `playRelease` AAB | `dev.minios.ocremote.play` | 36 | `bundle/playRelease/app-play-release.aab` |
-| `playRelease` test APK | `dev.minios.ocremote.play` | 36 | `apk/play/release/app-play-release.apk` when signed |
+| `playRelease` test APK | `dev.minios.ocremote.play` | 36 | `apk/play/release/app-play-universal-release.apk` when signed |
 
 All variants compile against SDK 36, require Android 8.0/API 26 or newer, and use JDK 17,
 AGP 8.10.1 and the Gradle 8.11.1 wrapper. Debug variants use debug keys and can coexist with
-the release apps. The shared version is **2.0.0 / 33**; preparing these flavors does
-not create a new release. Future releases must increment the shared version code and respect
+the release apps. The shared version is **2.1.0 / 34**. Future releases must increment the shared version code and respect
 the highest version code already uploaded for the Play package.
+
+Full release APKs are installable on their own: `arm64-v8a`, `armeabi-v7a`, `x86`, and
+`x86_64`. There is no universal Full release APK after 2.0.0. Both debug APKs and the
+Play test APK remain universal; the Play AAB continues to delegate APK generation to Play.
 
 ### Capability differences
 
@@ -115,7 +118,8 @@ It has no release secrets and does not create a release.
 
 Tag runs and manual **release** build and validate **both** signed release distributions,
 including the Play test APK. Manual release is restricted to `master`; tags must match the
-Gradle version. The root `update.json` must match the shared version and GitHub release URL.
+Gradle version. The root `update.json` contains only discovery fields and must match the shared
+version and GitHub release URL. Full-only tags `v2.0.0` and `v2.1.0` are excluded from this workflow.
 Configure the GitHub **release** environment with branch/tag restrictions and any desired
 review protection, then supply these secrets and variables there (or at repository level):
 
@@ -140,17 +144,23 @@ key or publish an unsigned bundle as signed. Matching full/upload certificates a
 unless an operator deliberately sets `ALLOW_SHARED_PLAY_UPLOAD_CERTIFICATE=true`; even then
 the separate Play secrets must be explicitly populated.
 
-After all gates pass, the workflow retains a CI artifact and creates/updates the GitHub
+After all gates pass, the workflow retains both distributions (including the Play AAB
+and Play test APK) in a CI artifact and creates/updates the GitHub
 release with these exact assets:
 
-- `oc-remote-<version>.apk` — full APK, original package/signing identity.
-- `oc-remote-play-<version>.aab` — upload-signed Play bundle.
-- `oc-remote-play-<version>.apk` — upload-key-signed Play test APK.
-- `update.json` — **full only**: full APK URL, package, version and SHA-256.
-- `SHA256SUMS` — checksums for the three binaries and the generated feed.
+- `oc-remote-<version>-<abi>.apk` — four standalone Full APKs, all with the original package and signing identity.
+- `update.json` — **Full only**: release/version and `apkByAbi`, with each APK’s exact URL and SHA-256.
+- `SHA256SUMS` — checksums for the four Full APKs and the generated feed.
 
 The source-root feed is not rewritten by CI. Existing release tags are never moved.
 There is **no Play publishing step, service-account credential, or automatic store rollout**.
+
+The published 2.0.0 updater only accepts `oc-remote-<version>.apk` for an in-app download.
+Future feeds leave its old top-level APK/package/checksum fields absent, so it can still
+show the release and open it in a browser, but must not be sent an APK for any single ABI
+under the old name. Install the matching Full APK once over 2.0.0 without uninstalling;
+the new updater chooses the best available APK in Android’s supported ABI order on
+subsequent updates. Devices without a compatible asset only get the link to the release.
 
 ### Artifact and native-library gates
 
@@ -164,9 +174,9 @@ There is **no Play publishing step, service-account credential, or automatic sto
   service remains declared; timeout/lifecycle behavior requires separate app/device tests.
 - APK signature verification; release signer pinning; AAB validation and verified JAR upload
   signature. Debug AABs are explicitly exempt from upload-key identity checks.
-- ELF program headers in packaged native libraries: supported ARM/x86 32-bit ELF structure,
-  and AArch64/x86-64 `PT_LOAD` alignment/congruence of at least 16 KiB. Missing 64-bit libraries,
-  invalid/unsupported ELF and unsupported packaging fail rather than skip verification.
+- Each Full release APK must be standalone and contain native libraries only for its named ABI.
+  The verifier checks ARM/x86 32-bit ELF structure and AArch64/x86-64 `PT_LOAD`
+  alignment/congruence of at least 16 KiB. Universal APKs and Play bundles must contain all four ABIs.
 - Uncompressed 64-bit APK library offsets plus SDK Build Tools **36.0.0**
   `zipalign -c -P 16 -v 4`. AAB `uncompressNativeLibraries` must be enabled with
   `PAGE_ALIGNMENT_16K`. AAB ZIP entry offsets themselves are not APK page-alignment evidence.
@@ -181,16 +191,17 @@ for `zipalign -P`; CI explicitly uses 36.0.0):
 
 ```bash
 python3 scripts/ci_verify_android.py verify \
-  app/build/outputs/apk/play/debug/app-play-debug.apk \
-  --flavor play --debug --version 2.0.0 --version-code 33 \
+  app/build/outputs/apk/play/debug/app-play-universal-debug.apk \
+  --flavor play --debug --version 2.1.0 --version-code 34 \
   --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" \
   --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" \
   --zipalign "$ANDROID_HOME/build-tools/36.0.0/zipalign"
 ```
 
 Use the matching shared version from `python3 scripts/ci_release.py metadata`. For an AAB, supply
-`--bundletool /absolute/path/to/verified-bundletool.jar`; release verification also requires
-`--signer-sha256` with the expected upload certificate. There is no unsigned-release acceptance
+`--bundletool /absolute/path/to/verified-bundletool.jar`. For a Full release APK, supply the matching
+`--abi`. Release verification also requires `--signer-sha256` with the expected Full or Play
+upload certificate, depending on the flavor. There is no unsigned-release acceptance
 option. Build the smoke bundle with `./gradlew :app:bundlePlayDebug`, then verify its exact
 `app/build/outputs/bundle/playDebug/app-play-debug.aab` path with `--flavor play --debug`.
 

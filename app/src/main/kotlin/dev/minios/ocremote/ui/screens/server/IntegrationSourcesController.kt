@@ -34,6 +34,7 @@ class IntegrationSourcesController(
     private val connected: () -> Boolean,
     private val configurationRevision: () -> Long = { 0L },
     private val canOpen: () -> Boolean = { false },
+    private val profileCurrent: () -> Boolean = { true },
 ) {
     private val _state = MutableStateFlow(IntegrationSourcesUiState())
     val state = _state.asStateFlow()
@@ -41,7 +42,7 @@ class IntegrationSourcesController(
     private var job: Job? = null
     private var invalidated = false
     val auth = McpOAuthController(scope, api, conn, connected, onCompleted = { catalogChanged() },
-        configurationRevision = configurationRevision)
+        configurationRevision = configurationRevision, profileCurrent = profileCurrent)
 
     fun open() {
         if (!_state.value.visible && !canOpen()) return
@@ -63,8 +64,16 @@ class IntegrationSourcesController(
     }
 
     fun connectionChanged(available: Boolean) {
-        if (!available) { cancel(); auth.close() }
+        auth.connectionChanged(available)
+        if (!available) cancel()
         else if (_state.value.visible) refresh()
+    }
+
+    fun profileChanged() {
+        cancel()
+        auth.invalidate()
+        _state.update { it.copy(loaded = false, integrations = emptyList(), error = false,
+            added = false, availability = FeatureAvailability.UNKNOWN) }
     }
 
     fun setUrl(value: String) {
@@ -96,11 +105,11 @@ class IntegrationSourcesController(
 
     private fun load(add: Boolean) {
         val snapshot = _state.value
-        if (!snapshot.visible || snapshot.busy || !connected()) return
+        if (!snapshot.visible || snapshot.busy || !connected() || !profileCurrent()) return
         val token = ++generation
         val revision = configurationRevision()
         val directory = snapshot.directory.trim().ifEmpty { null }
-        fun current() = token == generation && connected() && revision == configurationRevision()
+        fun current() = token == generation && connected() && revision == configurationRevision() && profileCurrent()
         _state.update { it.copy(busy = true, error = false) }
         job = scope.launch {
             try {

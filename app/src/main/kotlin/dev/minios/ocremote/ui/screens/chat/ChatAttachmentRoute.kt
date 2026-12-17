@@ -41,6 +41,15 @@ internal class ChatSharedAttachmentDelivery(
     val uris: List<Uri>,
     val onHandled: (Uri) -> Unit,
     val onConsumed: () -> Unit,
+    val text: String? = null,
+    val onTextHandled: () -> Unit = {},
+    val isCurrent: () -> Boolean = { true },
+)
+
+/** The composer owns the effect so it can update the editor before import suspends. */
+internal class ChatSharedDraftImport(
+    val id: String,
+    val importIntoDraft: suspend ((String) -> Unit) -> Unit,
 )
 
 internal class ChatAttachmentInput(
@@ -55,6 +64,7 @@ internal class ChatAttachmentInput(
     val consumeLocationDraft: () -> Unit,
     val remove: (Int) -> Unit,
     val clearPreviews: () -> Unit,
+    val sharedDraft: ChatSharedDraftImport?,
 )
 
 @Composable
@@ -244,16 +254,23 @@ internal fun rememberChatAttachmentInput(
         }
     }
 
-    suspend fun importUris(uris: List<Uri>, source: UriSource, onHandled: (Uri) -> Unit = {}): List<String> {
+    suspend fun importUris(
+        uris: List<Uri>,
+        source: UriSource,
+        isCurrent: () -> Boolean = { true },
+        onHandled: (Uri) -> Unit = {},
+    ): List<String> {
         val comparisons = mutableListOf<AttachmentComparison>()
         var rejected = 0
         for (uri in uris) {
             coroutineContext.ensureActive()
+            if (!isCurrent()) return emptyList()
             try {
                 // GetContent and some share providers grant only temporary access.
                 runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 val prepared = prepareChatAttachment(resolver, uri, optimization)
                 coroutineContext.ensureActive()
+                if (!isCurrent()) return emptyList()
                 if (prepared == null) {
                     rejected++
                 } else {
@@ -266,6 +283,7 @@ internal fun rememberChatAttachmentInput(
                 if (source != UriSource.PHOTOS) Log.w("ChatAttachment", "Could not import attachment (${e.javaClass.simpleName})")
                 rejected++
             }
+            if (!isCurrent()) return emptyList()
             onHandled(uri)
         }
         return buildList {
@@ -323,13 +341,20 @@ internal fun rememberChatAttachmentInput(
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         onPickerResult(uris, UriSource.DOCUMENTS)
     }
-    // Partial acknowledgements may change the pending URI list without starting that delivery again.
-    LaunchedEffect(viewModel, share?.id) {
-        if (share != null) {
-            val messages = importUris(share.uris, UriSource.SHARE, share.onHandled)
+    val sharedDraft = share?.let { delivery ->
+        ChatSharedDraftImport(delivery.id) { onTextAppended ->
+            if (!delivery.isCurrent()) return@ChatSharedDraftImport
+            delivery.text?.let { text ->
+                // Persist and acknowledge the text together so rotation during URI I/O
+                // restores the merged draft, not another copy of the caption.
+                onTextAppended(viewModel.appendSharedDraftText(text))
+                delivery.onTextHandled()
+            }
+            val messages = importUris(delivery.uris, UriSource.SHARE, delivery.isCurrent, delivery.onHandled)
             coroutineContext.ensureActive()
-            share.onConsumed()
-            completedShareId = share.id
+            if (!delivery.isCurrent()) return@ChatSharedDraftImport
+            delivery.onConsumed()
+            completedShareId = delivery.id
             // Neither releasing Send nor clearing this delivery depends on dismissing a snackbar.
             showImportNotices(messages)
         }
@@ -388,6 +413,7 @@ internal fun rememberChatAttachmentInput(
             }
         },
         clearPreviews = { attachments.clear() },
+        sharedDraft = sharedDraft,
     )
 }
 

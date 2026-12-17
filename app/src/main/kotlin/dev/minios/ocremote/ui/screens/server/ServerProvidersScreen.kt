@@ -5,8 +5,7 @@ import com.composables.icons.lucide.*
 import dev.minios.ocremote.logging.AppLogger as Log
 import android.widget.Toast
 import dev.minios.ocremote.BuildConfig
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,7 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,16 +45,9 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalUriHandler
 import dev.minios.ocremote.ui.navigation.serverViewModel
 import androidx.lifecycle.Lifecycle
@@ -187,7 +177,8 @@ fun ServerProvidersScreen(
     LaunchedEffect(uiState.pendingOauth?.providerId, uiState.pendingOauth?.fallbackFromHeadless, oauthBrowserOpened) {
         val pending = uiState.pendingOauth ?: return@LaunchedEffect
         if (pending.fallbackFromHeadless && !oauthBrowserOpened && pending.authorization.url.isNotBlank()) {
-            oauthBrowserOpened = runCatching { uriHandler.openUri(pending.authorization.url) }.isSuccess
+            val url = dev.minios.ocremote.data.api.nativeFormExternalUrl(pending.authorization.url)
+            oauthBrowserOpened = url != null && runCatching { uriHandler.openUri(url) }.isSuccess
             if (!oauthBrowserOpened) Toast.makeText(context, R.string.websearch_open_error, Toast.LENGTH_LONG).show()
         }
     }
@@ -227,22 +218,19 @@ fun ServerProvidersScreen(
         AppSettingsDialog(
             title = stringResource(R.string.server_settings_connect_provider, provider.providerName),
             onDismissRequest = cancel,
-            actions = { AppSecondaryButton(onClick = cancel) { Text(stringResource(R.string.cancel)) } },
+            modalClose = cancel,
         ) {
-            methods.forEachIndexed { idx, method ->
-                AppPrimaryButton(
-                    onClick = {
+            ServerSettingCard(inDialog = true) {
+                methods.forEachIndexed { idx, method ->
+                    if (idx > 0) ServerSettingDivider()
+                    AuthMethodRow(method.label, method.type, isServerConnected && !uiState.isSaving) {
                         if (method.type == "api") {
                             connectProvider = null
                             apiKeyProvider = provider
                         } else {
                             viewModel.startProviderOauth(provider.providerId, idx)
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = isServerConnected && !uiState.isSaving,
-                ) {
-                    Text(method.label)
+                    }
                 }
             }
             if (uiState.oauthProxyHint) ServerSettingNote(stringResource(R.string.server_settings_oauth_proxy_hint))
@@ -253,7 +241,7 @@ fun ServerProvidersScreen(
     apiKeyProvider?.let { provider ->
         val canSubmit = isServerConnected && apiKey.isNotBlank() && !uiState.isSaving
         val submit = {
-            if (canSubmit) viewModel.connectProviderApi(provider.providerId, apiKey) {
+            if (canSubmit) viewModel.connectProviderApi(provider.providerId, apiKey.trim()) {
                 if (apiKeyProvider === provider) {
                     apiKeyProvider = null
                     apiKey = ""
@@ -268,8 +256,8 @@ fun ServerProvidersScreen(
         AppSettingsDialog(
             title = stringResource(R.string.server_settings_api_key_title, provider.providerName),
             onDismissRequest = cancel,
+            modalClose = cancel,
             actions = {
-                AppSecondaryButton(onClick = cancel) { Text(stringResource(R.string.cancel)) }
                 AppPrimaryButton(onClick = submit, enabled = canSubmit) { Text(stringResource(R.string.connect)) }
             },
         ) {
@@ -281,6 +269,7 @@ fun ServerProvidersScreen(
                 submitEnabled = canSubmit,
                 onSubmit = submit,
                 visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 enabled = !uiState.isSaving,
                 colors = if (isAmoled) {
                     androidx.compose.material3.OutlinedTextFieldDefaults.colors(
@@ -295,9 +284,6 @@ fun ServerProvidersScreen(
     }
 
     uiState.pendingOauth?.let { pending ->
-        val deviceCode = remember(pending.authorization.instructions) {
-            extractOAuthDeviceCode(pending.authorization.instructions)
-        }
         val cancel = {
             oauthCode = ""
             viewModel.cancelProviderOauth()
@@ -316,77 +302,11 @@ fun ServerProvidersScreen(
             },
         ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (deviceCode != null) {
-                        // Show localized hint + prominent code chip
-                        Text(
-                            text = stringResource(R.string.server_settings_oauth_device_code_hint),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isAmoled) {
-                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.3f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (isAmoled) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    clipboard.setText(AnnotatedString(deviceCode))
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.server_settings_oauth_code_copied),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = context.getString(R.string.server_settings_oauth_copy_code)
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = deviceCode,
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 2.sp,
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                    textAlign = TextAlign.Center,
-                                )
-                                Icon(
-                                    Lucide.Copy,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    } else if (pending.authorization.method != "code" && pending.authorization.url.isNotBlank()) {
-                        Text(
-                            text = stringResource(R.string.server_settings_oauth_browser_hint),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    } else if (pending.authorization.instructions.isNotBlank()) {
-                        // No structured data extracted — show raw instructions as fallback
-                        Text(
-                            text = pending.authorization.instructions,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    ProviderBrowserStep(
+                        pending.authorization.instructions, pending.authorization.url,
+                        manual = pending.authorization.method == "code",
+                        onOpened = { oauthBrowserOpened = true },
+                    )
                     if (pending.fallbackFromHeadless) {
                         Text(
                             text = stringResource(R.string.server_settings_oauth_headless_fallback),
@@ -394,26 +314,13 @@ fun ServerProvidersScreen(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         )
                     }
-                    if (pending.authorization.url.isNotBlank()) {
-                        AppPrimaryButton(
-                            onClick = {
-                                oauthBrowserOpened = runCatching { uriHandler.openUri(pending.authorization.url) }.isSuccess
-                                if (!oauthBrowserOpened) Toast.makeText(context, R.string.websearch_open_error, Toast.LENGTH_LONG).show()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(stringResource(R.string.server_settings_oauth_open_browser))
-                        }
-                        TextButton(onClick = { clipboard.setText(AnnotatedString(pending.authorization.url)) }) {
-                            Text(stringResource(R.string.chat_copy))
-                        }
-                    }
                     if (pending.authorization.method == "code") {
                         dev.minios.ocremote.ui.components.HardwareSubmitTextField(
                             value = oauthCode,
                             onValueChange = { oauthCode = it },
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text(stringResource(R.string.server_settings_oauth_code_placeholder)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
                             enabled = !uiState.isSaving,
                             submitEnabled = isServerConnected && oauthCode.isNotBlank() && !uiState.isSaving,
                             onSubmit = { viewModel.completeProviderOauth(oauthCode) },
@@ -681,11 +588,6 @@ internal fun LazyListScope.providerAccountItems(
             }
         }
     }
-}
-
-private fun extractOAuthDeviceCode(instructions: String): String? {
-    val codePattern = Regex("\\b[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+\\b")
-    return codePattern.find(instructions)?.value
 }
 
 @Composable

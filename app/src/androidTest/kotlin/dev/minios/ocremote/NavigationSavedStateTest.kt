@@ -1,5 +1,6 @@
 package dev.minios.ocremote
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.compose.material3.Text
@@ -19,6 +20,7 @@ import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.ui.navigation.Screen
 import dev.minios.ocremote.ui.navigation.ServerRouteArgument
 import dev.minios.ocremote.ui.navigation.SharedDraftNavigation
+import dev.minios.ocremote.ui.navigation.pageTabForEntry
 import dev.minios.ocremote.ui.navigation.serverDestination
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -67,6 +69,49 @@ class NavigationSavedStateTest {
     private fun NavHostController.graphOrNull() = runCatching { graph }.getOrNull()
 
     @Test
+    fun restoredScopedMcpRetainsDirectoryAndReturnsToTheOriginatingChat() {
+        val directory = "/worktree/A %2B & #"
+        val server = ServerConfig("profile-b", "https://fixture.example", localConnectionRevision = "revision")
+        val restoration = mutableStateOf<Bundle?>(null)
+        lateinit var nav: NavHostController
+        compose.setContent {
+            key(restoration.value != null) {
+                nav = rememberNavController()
+                if (nav.graphOrNull() == null) restoration.value?.let(nav::restoreState)
+                NavHost(nav, startDestination = Screen.Home.route) {
+                    composable(Screen.Home.route) { Text("Fixture home") }
+                    composable(Screen.Chat.routePattern, arguments = Screen.Chat.arguments) { Text("Fixture chat") }
+                    composable(Screen.ChatMcp.routePattern, arguments = Screen.ChatMcp.arguments) { Text("Fixture MCP") }
+                }
+            }
+        }
+        compose.runOnIdle {
+            nav.navigate(Screen.Chat.createRoute(server.id, "same-id", ownerTabKey = "profile-b:parent"))
+            nav.navigate(requireNotNull(Screen.ChatMcp.createRoute(server.id, "same-id", directory, server.localConnectionRevision, 7)))
+        }
+        compose.onNodeWithText("Fixture MCP").assertIsDisplayed()
+        compose.runOnIdle { restoration.value = requireNotNull(nav.saveState()) }
+        compose.onNodeWithText("Fixture MCP").assertIsDisplayed()
+        compose.runOnIdle {
+            val mcpEntry = requireNotNull(nav.currentBackStackEntry)
+            val args = requireNotNull(mcpEntry.arguments)
+            assertEquals(server.id, args.getString(ServerRouteArgument.SERVER_ID.key))
+            assertEquals("same-id", args.getString(ServerRouteArgument.SESSION_ID.key))
+            assertEquals(directory, args.getString(ServerRouteArgument.DIRECTORY.key))
+            assertEquals("revision", args.getString(ServerRouteArgument.PROFILE_REVISION.key))
+            assertEquals("7", args.getString(ServerRouteArgument.LOCATION_REVISION.key))
+            val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+            assertNull(pageTabForEntry(mcpEntry, listOf(server), context))
+            assertTrue(nav.popBackStack())
+            val chatArgs = requireNotNull(nav.currentBackStackEntry?.arguments)
+            assertEquals(server.id, chatArgs.getString(ServerRouteArgument.SERVER_ID.key))
+            assertEquals("same-id", chatArgs.getString(ServerRouteArgument.SESSION_ID.key))
+            assertEquals("profile-b:parent", chatArgs.getString(ServerRouteArgument.OWNER_TAB_KEY.key))
+        }
+        compose.onNodeWithText("Fixture chat").assertIsDisplayed()
+    }
+
+    @Test
     fun changingOrRemovingSelectedProfileRetiresItsOwnerWithoutOpeningSameUrlProfile() {
         val endpoint = "https://fixture.example"
         val a = ServerConfig(id = "profile-a", url = endpoint, password = "marker-a")
@@ -108,7 +153,11 @@ class NavigationSavedStateTest {
         val uri = Uri.parse("content://fixture/attachment")
         compose.setContent { shares = SharedDraftNavigation.remember() }
         compose.runOnIdle {
-            shares.receive(listOf(uri, uri, Uri.parse("file:///fixture/not-granted")))
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(
+                Intent.EXTRA_STREAM, arrayListOf(uri, uri, Uri.parse("file:///fixture/not-granted")),
+            )
+            val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+            shares.receive(requireNotNull(intent.sharedDraft(context, "first-delivery")))
             shares.select("profile-b")
             shares.sessionCreated("profile-a", "same-session")
             assertNull(shares.forSession("profile-a", "same-session"))
@@ -117,7 +166,7 @@ class NavigationSavedStateTest {
             val first = requireNotNull(shares.forSession("profile-b", "same-session"))
             assertEquals(listOf(uri), first.uris)
 
-            shares.receive(listOf(uri))
+            shares.receive(SharedAttachmentIntent("second-delivery", listOf(uri)))
             shares.select("profile-b", "same-session")
             shares.clear(first.id)
             val second = requireNotNull(shares.forSession("profile-b", "same-session"))
@@ -135,11 +184,11 @@ class NavigationSavedStateTest {
         val entryId = "sessions-entry"
         compose.setContent { shares = SharedDraftNavigation.remember() }
         compose.runOnIdle {
-            shares.receive(listOf(first), id = "previous-delivery")
+            shares.receive(SharedAttachmentIntent("previous-delivery", listOf(first)))
             shares.select(serverId, creationEntryId = entryId)
             val earlierRequest = requireNotNull(shares.creationDeliveryId(serverId, entryId))
 
-            shares.receive(listOf(latest), id = "replacement-delivery")
+            shares.receive(SharedAttachmentIntent("replacement-delivery", listOf(latest)))
             shares.select(serverId, creationEntryId = entryId)
             shares.sessionCreated(serverId, "old-request", entryId, earlierRequest)
             shares.sessionCreated(serverId, "unshared-request", entryId)

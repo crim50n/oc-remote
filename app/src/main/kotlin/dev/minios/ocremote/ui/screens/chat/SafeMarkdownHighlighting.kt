@@ -108,7 +108,13 @@ private fun SafeMarkdownHighlightedCode(
         Modifier.horizontalScroll(rememberScrollState())
     }
     val annotatedCode = remember(code, language, highlights) {
-        buildSafeHighlightedAnnotatedString(code, language, highlights)
+        val highlighted = buildSafeHighlightedAnnotatedString(code, language, highlights)
+        buildAnnotatedString {
+            append(highlighted)
+            if (highlighted.isNotEmpty()) {
+                addStringAnnotation(QuoteCodeLanguageAnnotation, language.orEmpty(), 0, highlighted.length)
+            }
+        }
     }
 
     MarkdownCodeBackground(

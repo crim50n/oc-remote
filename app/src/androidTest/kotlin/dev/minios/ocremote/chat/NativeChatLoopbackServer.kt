@@ -12,6 +12,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.EOFException
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -74,6 +75,7 @@ internal class NativeChatLoopbackServer(
     private val nextHistoryHold = AtomicReference<HeldRequest?>()
     private val olderHistoryHold = AtomicReference<HeldRequest?>()
     private val nextHistoryStatus = AtomicReference<String?>()
+    private val nextPromptStatus = AtomicReference<String?>()
     private val nextRevertStageHold = AtomicReference<HeldRequest?>()
     private var rejectRevert = false
     private val workers = Executors.newCachedThreadPool { task ->
@@ -202,7 +204,14 @@ internal class NativeChatLoopbackServer(
             try {
                 if (serveRevertScenario(socket, request, revertImages)) return
             } catch (error: java.net.SocketException) {
-                if (!revertMetadataReadCancelled(request, error)) throw error
+                if (!backgroundReadCancelled(request, error)) throw error
+                return
+            }
+        }
+
+        if (request.method == "POST" && request.uri.path == "$SESSION_PATH/prompt") {
+            nextPromptStatus.getAndSet(null)?.let { status ->
+                respond(socket, status, """{"type":"invalid","message":"Rejected quote fixture"}""")
                 return
             }
         }
@@ -232,20 +241,25 @@ internal class NativeChatLoopbackServer(
         try {
             respond(socket, status, response)
         } catch (error: java.net.SocketException) {
-            // Recreating the revert fixture's ViewModel cancels its metadata polls. Keep write
-            // failures strict for reverts, prompts, SSE and all ordinary fixture scenarios.
-            if (!revertMetadataReadCancelled(request, error)) throw error
+            // Recreating the revert ViewModel or remounting the quote composer cancels reads
+            // from the old chat composition. Prompt writes and SSE stay strict.
+            if (!backgroundReadCancelled(request, error)) {
+                throw IOException("Native fixture response interrupted for ${request.method} ${request.uri.path}", error)
+            }
         }
     }
 
-    private fun revertMetadataReadCancelled(request: Request, error: java.net.SocketException): Boolean =
-        revertImages != null && request.method == "GET" && request.uri.path in setOf(
+    private fun backgroundReadCancelled(request: Request, error: java.net.SocketException): Boolean {
+        val quoting = synchronized(monitor) { quoteSource != null }
+        return (revertImages != null || quoting) && request.method == "GET" && (request.uri.path in setOf(
             SESSION_PATH, "/api/agent", "/api/command", "/api/model", "/api/model/default", "/api/config",
             "/api/provider", "/api/permission/request", "/api/form", "/api/session/active",
             "$SESSION_PATH/inbox", "/api/session", "/api/experimental/job",
             "/session/$SESSION_ID", "/session/$SESSION_ID/children",
             "/session/status", "/command", "/provider", "/agent", "/config", "/permission", "/question",
-        ) && error.message in setOf("Broken pipe", "Connection reset by peer")
+        ) || quoting && request.uri.path == "$SESSION_PATH/message") &&
+            error.message in setOf("Broken pipe", "Connection reset by peer")
+    }
 
     private fun respond(socket: Socket, status: String, body: String, contentType: String = "application/json") {
         respond(socket, status, body.toByteArray(Charsets.UTF_8), contentType)
@@ -384,7 +398,7 @@ internal class NativeChatLoopbackServer(
         "GET" to "$SESSION_PATH/message" -> history(request).also { historyResponses += it }
         "GET" to "$SESSION_PATH/inbox" -> {
             val item = prompt?.takeUnless { delivered }?.let {
-                """{"id":${it["id"]},"sessionID":"$SESSION_ID","type":"user","delivery":"steer","payload":{"text":${it["text"]}},"time":{"created":2000}}"""
+                """{"id":${it["id"]},"sessionID":"$SESSION_ID","type":"user","delivery":"steer","payload":{"text":${it["text"]},"metadata":${it["metadata"]}},"time":{"created":2000}}"""
             }
             val external = externalInbox.values.map {
                 """{"id":"${it.id}","sessionID":"$SESSION_ID","type":"user","delivery":"${it.delivery}","payload":${it.payload},"time":{"created":${it.created}}}"""
@@ -408,7 +422,7 @@ internal class NativeChatLoopbackServer(
         "GET" to "/api/experimental/job" -> {
             val params = request.uri.rawQuery.orEmpty().split('&').toSet()
             check("sessionID=$SESSION_ID" in params && "descendants=true" in params)
-            check("kind=subagent" in params || "kind=shell" in params)
+            check(params.none { it.startsWith("kind=") } || "kind=shell" in params)
             """{"data":[]}"""
         }
         "GET" to "/api/provider" -> """{"data":[{"id":"fixture","name":"Loopback only","activation":"enabled"}]}"""
@@ -434,7 +448,7 @@ internal class NativeChatLoopbackServer(
             prompt = json.parseToJsonElement(request.body).jsonObject.also {
                 check(it.getValue("id").jsonPrimitive.content.isNotBlank())
             }
-            emit("session.inbox.enqueued", """{"sessionID":"$SESSION_ID","inboxID":${prompt!!["id"]},"item":{"type":"user","delivery":"steer","payload":{"text":${prompt!!["text"]}}}}""")
+            emit("session.inbox.enqueued", """{"sessionID":"$SESSION_ID","inboxID":${prompt!!["id"]},"item":{"type":"user","delivery":"steer","payload":{"text":${prompt!!["text"]},"metadata":${prompt!!["metadata"]}}}}""")
             "{}"
         }
         "POST" to "$SESSION_PATH/interrupt" -> {
@@ -452,12 +466,15 @@ internal class NativeChatLoopbackServer(
     private var timelineSize = 0
     private var emptyHistory = false
     private var pagedShellHistory = false
+    private var quoteSource: String? = null
 
     fun seedFooterTestInput(text: String) = synchronized(monitor) { footerTestText = text }
     fun seedTimeline(size: Int) = synchronized(monitor) { timelineSize = size }
     fun seedPagedShellHistory() = synchronized(monitor) { pagedShellHistory = true }
     fun serveEmptyHistory() = synchronized(monitor) { emptyHistory = true }
     fun failNextHistory() { check(nextHistoryStatus.compareAndSet(null, "500 Internal Server Error")) }
+    fun rejectNextPrompt() { check(nextPromptStatus.compareAndSet(null, "422 Unprocessable Entity")) }
+    fun seedQuoteSource(markdown: String) = synchronized(monitor) { quoteSource = markdown }
 
     /** Until interrupt, no REST response contains the answer: displaying it proves SSE delivery. */
     private fun history(request: Request): String {
@@ -470,7 +487,10 @@ internal class NativeChatLoopbackServer(
         footerTestText?.let {
             messages += """{"id":"$FOOTER_TEST_ID","type":"user","text":${JsonPrimitive(it)},"time":{"created":1500}}"""
         }
-        if (delivered) messages += """{"id":${prompt!!["id"]},"type":"user","agent":"build","text":${prompt!!["text"]},"time":{"created":2000}}"""
+        quoteSource?.let {
+            messages += """{"id":"msg_fixture_quote_source","type":"assistant","time":{"created":1600,"completed":1700},"content":[{"type":"text","text":${JsonPrimitive(it)}}]}"""
+        }
+        if (delivered) messages += """{"id":${prompt!!["id"]},"type":"user","agent":"build","text":${prompt!!["text"]},"metadata":${prompt!!["metadata"]},"time":{"created":2000}}"""
         if (interrupted) messages += """{"id":"$ANSWER_ID","type":"assistant","agent":"build","model":{"providerID":"fixture","id":"controlled"},"time":{"created":3000,"completed":4000},"finish":"stop","content":[{"type":"text","text":"$STREAMED_TEXT"}]}"""
         if (recovered) messages += """{"id":"msg_recovered","type":"user","text":"$RECOVERED_TEXT","time":{"created":5000}}"""
         return """{"data":[${messages.joinToString(",")}]}"""

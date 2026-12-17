@@ -194,6 +194,9 @@ internal fun SessionTabsSheet(
                                         }
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (tab is SessionTab && tab.sessionId in dev.minios.ocremote.ui.components.LocalUnreadSessions.current[tab.serverId].orEmpty()) {
+                                        dev.minios.ocremote.ui.components.UnreadReplyDot()
+                                    }
                                     if (tab.pinned) Icon(Lucide.Pin, stringResource(R.string.tabs_pin), Modifier.size(14.dp),
                                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
                                     Text(session?.title ?: tab.title.ifBlank { tab.key }, modifier = Modifier.weight(1f),

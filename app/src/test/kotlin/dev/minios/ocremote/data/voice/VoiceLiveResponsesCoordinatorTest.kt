@@ -401,7 +401,7 @@ class VoiceLiveResponsesCoordinatorTest {
         assertEquals(1, h.sent.size)
     }
 
-    @Test fun asynchronousResponsesValidationFailureIsFatalAndCannotSelectAnotherBackend() {
+    @Test fun asynchronousResponsesValidationFailureWithoutOwningAnEmbeddedSessionIsStillFatal() {
         try {
             voiceEvent(json, VoiceEngine.LIVE,
                 """{"type":"error","error":{"type":"invalid_request_error","code":"responses_validation_failed","message":"Invalid Responses setup"}}""",

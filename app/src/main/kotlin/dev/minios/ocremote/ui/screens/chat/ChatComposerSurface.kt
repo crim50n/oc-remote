@@ -285,8 +285,12 @@ internal fun ChatInputBar(
     dictationToggleMode: Boolean = false,
     onDictationFailure: (DictationFailure) -> Unit = {},
     onDictationFinal: (String) -> Unit = {},
+    quotes: List<dev.minios.ocremote.data.repository.DraftQuote> = emptyList(),
+    onRemoveQuote: (String) -> Unit = {},
+    onQuoteComment: (String, String?) -> Unit = { _, _ -> },
 ) {
     val isAmoled = isAmoledTheme()
+    val stopColors = dev.minios.ocremote.ui.theme.classicControlColors()
     val isShellMode = inputMode == ChatInputMode.SHELL
     var editorExpanded by remember(dictationSessionKey) { mutableStateOf(false) }
     var composerCoordinates by remember(dictationSessionKey) { mutableStateOf<LayoutCoordinates?>(null) }
@@ -320,7 +324,7 @@ internal fun ChatInputBar(
     val text = textFieldValue.text
     // Keep the action present when Tab takes focus from the empty field to the expand button.
     val showExpand = text.isNotEmpty() || fieldFocused || expandButtonFocused
-    val emptyComposer = text.isEmpty() && attachments.isEmpty() && !isShellMode
+    val emptyComposer = text.isEmpty() && attachments.isEmpty() && quotes.isEmpty() && !isShellMode
     val expanded = if (dictationHoldActive || recording) {
         expandedBeforeDictation
     } else {
@@ -350,7 +354,7 @@ internal fun ChatInputBar(
     val compactHeight = visibleWindow.height < 480.dp
     val suggestionMaxHeight = dev.minios.ocremote.ui.components.composerExtraHeight(visibleWindow.height)
     val placeholder = stringResource(if (isShellMode) R.string.chat_shell_placeholder else R.string.chat_input_hint)
-    val hasDraft = text.isNotBlank() || attachments.isNotEmpty()
+    val hasDraft = text.isNotBlank() || attachments.isNotEmpty() || (!isShellMode && quotes.isNotEmpty())
     val action = if (isServerConnected) {
         composerAction(isBusy, isSending, hasDraft, isShellMode)
     } else {
@@ -511,6 +515,27 @@ internal fun ChatInputBar(
                 .padding(start = 2.dp, end = 4.dp, top = 2.dp, bottom = ComposerControlsGap),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            if (quotes.isNotEmpty() && !isShellMode) {
+                Column(
+                    modifier = Modifier
+                        .padding(start = 12.dp, bottom = 4.dp)
+                        .heightIn(max = if (compactHeight) 84.dp else 156.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    quotes.forEach { quote ->
+                        key(quote.id) {
+                            ChatComposerQuote(
+                                text = quote.text,
+                                comment = quote.comment,
+                                modifier = Modifier.testTag("chat-composer-quote-${quote.id}"),
+                                onRemove = { onRemoveQuote(quote.id) },
+                                onComment = { onQuoteComment(quote.id, it) },
+                            )
+                        }
+                    }
+                }
+            }
             // Image attachment thumbnails
             if (attachments.isNotEmpty()) {
                 LazyRow(
@@ -892,7 +917,7 @@ internal fun ChatInputBar(
                             .padding((ComposerActionTouchSize - ComposerActionCircleSize) / 2)
                             .background(
                                 if (action == ComposerAction.STOP) {
-                                    if (isAmoled) Color.Transparent else MaterialTheme.colorScheme.errorContainer
+                                    if (isAmoled) Color.Transparent else stopColors.errorContainer
                                 } else if (isShellMode && !isSending) {
                                     if (isAmoled) {
                                         Color.Black
@@ -906,12 +931,8 @@ internal fun ChatInputBar(
                             )
                             .then(
                                 if (action == ComposerAction.STOP && isAmoled) {
-                                    Modifier.border(
-                                        width = 1.2.dp,
-                                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.88f),
-                                        shape = CircleShape,
-                                    )
-                                } else if (isShellMode && !isSending) {
+                                    Modifier.border(1.2.dp, stopColors.error.copy(alpha = 0.88f), CircleShape)
+                                } else if (action != ComposerAction.STOP && isShellMode && !isSending) {
                                     Modifier.border(
                                         width = if (isAmoled) 1.2.dp else 1.dp,
                                         color = MaterialTheme.colorScheme.primary.copy(alpha = if (isAmoled) 0.88f else 0.75f),
@@ -937,11 +958,7 @@ internal fun ChatInputBar(
                                 Lucide.Square,
                                 contentDescription = stringResource(R.string.chat_stop),
                                 modifier = Modifier.size(20.dp),
-                                tint = if (isAmoled) {
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.88f)
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                },
+                                tint = if (isAmoled) stopColors.error.copy(alpha = 0.88f) else stopColors.onErrorContainer,
                             )
                         } else if (showVoiceAssistant) {
                             Surface(

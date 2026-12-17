@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.luminance
 import dev.minios.ocremote.domain.model.AppPalette
 
 internal class NamedPaletteColors(
-    palette: AppPalette,
+    private val dark: Boolean,
     private val base: Color,
     private val mantle: Color,
     private val crust: Color,
@@ -21,8 +21,9 @@ internal class NamedPaletteColors(
     private val accent: Color,
     private val warning: Color,
     private val red: Color,
+    private val primaryContainerOverride: Color? = null,
+    private val onPrimaryContainerOverride: Color? = null,
 ) {
-    private val dark = checkNotNull(palette.isDark)
     private val foregroundOnAccent = if (dark) crust else Color.White
     private val foregroundAnchor = if (dark) Color.White else Color.Black
     // Keep the canonical Base and Text on the canvas. Stepped panel colors stay close
@@ -33,7 +34,7 @@ internal class NamedPaletteColors(
         val seed = if (dark) darkColorScheme() else lightColorScheme()
         // Pickers render primary on a 50% primaryContainer highlight. Preserve the
         // canonical accent whenever it is already legible on the actual control surfaces.
-        val accentContainer = base.tint(accent, if (dark) 0.11f else 0.04f)
+        val accentContainer = primaryContainerOverride ?: base.tint(accent, if (dark) 0.11f else 0.04f)
         val selectedPanel = accentContainer.copy(alpha = 0.5f).compositeOver(raised)
         val mutedText = subtext1.readableToward(foregroundAnchor, listOf(raised, foregroundOnAccent))
         val secondaryContainer = base.tint(subtext1, 0.16f)
@@ -43,7 +44,7 @@ internal class NamedPaletteColors(
             primary = accent.readableToward(foregroundAnchor, listOf(raised, accentContainer, selectedPanel, foregroundOnAccent)),
             onPrimary = foregroundOnAccent,
             primaryContainer = accentContainer,
-            onPrimaryContainer = text,
+            onPrimaryContainer = onPrimaryContainerOverride ?: text,
             inversePrimary = accent.readableToward(if (dark) Color.Black else Color.White, listOf(text)),
             secondary = mutedText,
             onSecondary = foregroundOnAccent,
@@ -124,7 +125,7 @@ private fun Color.readableToward(
 
 // Canonical tokens: https://github.com/catppuccin/palette/blob/main/palette.json
 private val Latte = NamedPaletteColors(
-    palette = AppPalette.CATPPUCCIN_LATTE,
+    dark = false,
     base = Color(0xFFEFF1F5), mantle = Color(0xFFE6E9EF), crust = Color(0xFFDCE0E8),
     surface0 = Color(0xFFCCD0DA), text = Color(0xFF4C4F69), subtext1 = Color(0xFF5C5F77),
     overlay2 = Color(0xFF7C7F93), overlay0 = Color(0xFF9CA0B0),
@@ -132,7 +133,7 @@ private val Latte = NamedPaletteColors(
 )
 
 private val Frappe = NamedPaletteColors(
-    palette = AppPalette.CATPPUCCIN_FRAPPE,
+    dark = true,
     base = Color(0xFF303446), mantle = Color(0xFF292C3C), crust = Color(0xFF232634),
     surface0 = Color(0xFF414559), text = Color(0xFFC6D0F5), subtext1 = Color(0xFFB5BFE2),
     overlay2 = Color(0xFF949CBB), overlay0 = Color(0xFF737994),
@@ -140,7 +141,7 @@ private val Frappe = NamedPaletteColors(
 )
 
 private val Macchiato = NamedPaletteColors(
-    palette = AppPalette.CATPPUCCIN_MACCHIATO,
+    dark = true,
     base = Color(0xFF24273A), mantle = Color(0xFF1E2030), crust = Color(0xFF181926),
     surface0 = Color(0xFF363A4F), text = Color(0xFFCAD3F5), subtext1 = Color(0xFFB8C0E0),
     overlay2 = Color(0xFF939AB7), overlay0 = Color(0xFF6E738D),
@@ -148,7 +149,7 @@ private val Macchiato = NamedPaletteColors(
 )
 
 private val Mocha = NamedPaletteColors(
-    palette = AppPalette.CATPPUCCIN_MOCHA,
+    dark = true,
     base = Color(0xFF1E1E2E), mantle = Color(0xFF181825), crust = Color(0xFF11111B),
     surface0 = Color(0xFF313244), text = Color(0xFFCDD6F4), subtext1 = Color(0xFFBAC2DE),
     overlay2 = Color(0xFF9399B2), overlay0 = Color(0xFF6C7086),
@@ -156,26 +157,45 @@ private val Mocha = NamedPaletteColors(
 )
 
 // Dracula: https://spec.draculatheme.com/
-private val Dracula = NamedPaletteColors(
-    palette = AppPalette.DRACULA,
+private val DraculaDark = NamedPaletteColors(
+    dark = true,
     base = Color(0xFF282A36), mantle = Color(0xFF21222C), crust = Color(0xFF191A21),
     surface0 = Color(0xFF44475A), text = Color(0xFFF8F8F2), subtext1 = Color(0xFFBFC4DE),
     overlay2 = Color(0xFF6272A4), overlay0 = Color(0xFF6272A4),
     accent = Color(0xFFBD93F9), warning = Color(0xFFF1FA8C), red = Color(0xFFFF5555),
 )
 
+// Light reference: OpenCode Android 0.8.21, ld4.c/c6c (adapted to Material roles and contrast).
+private val DraculaLight = NamedPaletteColors(
+    dark = false,
+    base = Color(0xFFF9F9F4), mantle = Color(0xFFEEEFE9), crust = Color(0xFFDEDAEA),
+    surface0 = Color(0xFFDADAD8), text = Color(0xFF1B1B2B), subtext1 = Color(0xFF363646),
+    overlay2 = Color(0xFF767681), overlay0 = Color(0xFFAAAAAC),
+    accent = Color(0xFF7C6BF5), warning = Color(0xFF824A05), red = Color(0xFF973657),
+    primaryContainerOverride = Color(0xFFE4E4E1),
+)
+
 // Nord: https://www.nordtheme.com/docs/colors-and-palettes/
-private val Nord = NamedPaletteColors(
-    palette = AppPalette.NORD,
+private val NordDark = NamedPaletteColors(
+    dark = true,
     base = Color(0xFF2E3440), mantle = Color(0xFF272C36), crust = Color(0xFF20242C),
     surface0 = Color(0xFF3B4252), text = Color(0xFFECEFF4), subtext1 = Color(0xFFD8DEE9),
     overlay2 = Color(0xFF81A1C1), overlay0 = Color(0xFF4C566A),
     accent = Color(0xFF88C0D0), warning = Color(0xFFEBCB8B), red = Color(0xFFBF616A),
 )
 
+// Snow Storm for the canvas and Polar Night for the foreground.
+private val NordLight = NamedPaletteColors(
+    dark = false,
+    base = Color(0xFFECEFF4), mantle = Color(0xFFE5E9F0), crust = Color(0xFFD8DEE9),
+    surface0 = Color(0xFFD8DEE9), text = Color(0xFF2E3440), subtext1 = Color(0xFF434C5E),
+    overlay2 = Color(0xFF4C566A), overlay0 = Color(0xFF81A1C1),
+    accent = Color(0xFF5E81AC), warning = Color(0xFFEBCB8B), red = Color(0xFFBF616A),
+)
+
 // Solarized: https://ethanschoonover.com/solarized/
 private val SolarizedLight = NamedPaletteColors(
-    palette = AppPalette.SOLARIZED_LIGHT,
+    dark = false,
     base = Color(0xFFFDF6E3), mantle = Color(0xFFEEE8D5), crust = Color(0xFFEEE8D5),
     surface0 = Color(0xFFEEE8D5), text = Color(0xFF586E75), subtext1 = Color(0xFF657B83),
     overlay2 = Color(0xFF839496), overlay0 = Color(0xFF93A1A1),
@@ -183,31 +203,69 @@ private val SolarizedLight = NamedPaletteColors(
 )
 
 private val SolarizedDark = NamedPaletteColors(
-    palette = AppPalette.SOLARIZED_DARK,
+    dark = true,
     base = Color(0xFF002B36), mantle = Color(0xFF00242D), crust = Color(0xFF001C24),
     surface0 = Color(0xFF073642), text = Color(0xFF93A1A1), subtext1 = Color(0xFF839496),
     overlay2 = Color(0xFF657B83), overlay0 = Color(0xFF586E75),
     accent = Color(0xFF268BD2), warning = Color(0xFFB58900), red = Color(0xFFDC322F),
 )
 
-// Gruvbox dark (medium contrast): https://github.com/morhetz/gruvbox
+// Gruvbox medium contrast: https://github.com/morhetz/gruvbox
 private val GruvboxDark = NamedPaletteColors(
-    palette = AppPalette.GRUVBOX_DARK,
+    dark = true,
     base = Color(0xFF282828), mantle = Color(0xFF222222), crust = Color(0xFF1D2021),
     surface0 = Color(0xFF3C3836), text = Color(0xFFEBDBB2), subtext1 = Color(0xFFD5C4A1),
     overlay2 = Color(0xFFA89984), overlay0 = Color(0xFF928374),
     accent = Color(0xFFFE8019), warning = Color(0xFFFABD2F), red = Color(0xFFFB4934),
 )
 
-internal fun AppPalette.namedPaletteColors(): NamedPaletteColors? = when (this) {
-    AppPalette.DEFAULT -> null
-    AppPalette.CATPPUCCIN_LATTE -> Latte
-    AppPalette.CATPPUCCIN_FRAPPE -> Frappe
-    AppPalette.CATPPUCCIN_MACCHIATO -> Macchiato
-    AppPalette.CATPPUCCIN_MOCHA -> Mocha
-    AppPalette.DRACULA -> Dracula
-    AppPalette.NORD -> Nord
-    AppPalette.SOLARIZED_LIGHT -> SolarizedLight
-    AppPalette.SOLARIZED_DARK -> SolarizedDark
-    AppPalette.GRUVBOX_DARK -> GruvboxDark
+private val GruvboxLight = NamedPaletteColors(
+    dark = false,
+    base = Color(0xFFFBF1C7), mantle = Color(0xFFEBDBB2), crust = Color(0xFFD5C4A1),
+    surface0 = Color(0xFFD5C4A1), text = Color(0xFF3C3836), subtext1 = Color(0xFF504945),
+    overlay2 = Color(0xFF7C6F64), overlay0 = Color(0xFFA89984),
+    accent = Color(0xFFAF3A03), warning = Color(0xFFB57614), red = Color(0xFF9D0006),
+)
+
+// Both modes use a neutral canvas, a separate neutral tool panel and a muted
+// green user bubble. Reserve the stronger mint for controls, not large fills.
+private fun mintDarkPalette(canvas: Color) = NamedPaletteColors(
+    dark = true,
+    base = canvas, mantle = Color(0xFF050C0B), crust = Color(0xFF030806),
+    surface0 = Color(0xFF3B4741), text = Color(0xFFF7F2E8), subtext1 = Color(0xFFBFCFC7),
+    overlay2 = Color(0xFF8DA99C), overlay0 = Color(0xFF617B70),
+    accent = Color(0xFF87EDD4), warning = Color(0xFFF1CA80), red = Color(0xFFFF8F87),
+    primaryContainerOverride = Color(0xFF28483D),
+)
+
+private fun mintLightPalette(
+    canvas: Color,
+    panelTone: Color = Color(0xFFBAC2B9),
+    messageTone: Color = Color(0xFFBCD6C9),
+) = NamedPaletteColors(
+    dark = false,
+    base = canvas, mantle = panelTone, crust = Color(0xFFB1BBB2),
+    surface0 = Color(0xFFCFD5CD), text = Color(0xFF07110F), subtext1 = Color(0xFF40574E),
+    overlay2 = Color(0xFF577267), overlay0 = Color(0xFF91A69B),
+    accent = Color(0xFF006454), warning = Color(0xFF805900), red = Color(0xFFB3261E),
+    primaryContainerOverride = messageTone, onPrimaryContainerOverride = Color(0xFF07110F),
+)
+
+private val OcMintDark = mintDarkPalette(Color(0xFF07110F))
+private val OcMintLight = mintLightPalette(Color(0xFFF3F2EC))
+private val OcMintBlack = mintDarkPalette(Color.Black)
+private val OcMintWhite = mintLightPalette(Color.White, Color(0xFFC9D0C8), Color(0xFFCCE0D5))
+
+internal fun AppPalette.namedPaletteColors(darkTheme: Boolean): NamedPaletteColors? = when (this) {
+    AppPalette.OC_MINT -> if (darkTheme) OcMintDark else OcMintLight
+    AppPalette.OC_MINT_MONO -> if (darkTheme) OcMintBlack else OcMintWhite
+    AppPalette.CUSTOM -> null
+    AppPalette.CLASSIC -> null
+    AppPalette.CATPPUCCIN_FRAPPE -> if (darkTheme) Frappe else Latte
+    AppPalette.CATPPUCCIN_MACCHIATO -> if (darkTheme) Macchiato else Latte
+    AppPalette.CATPPUCCIN_LATTE, AppPalette.CATPPUCCIN_MOCHA -> if (darkTheme) Mocha else Latte
+    AppPalette.DRACULA -> if (darkTheme) DraculaDark else DraculaLight
+    AppPalette.NORD -> if (darkTheme) NordDark else NordLight
+    AppPalette.SOLARIZED_LIGHT, AppPalette.SOLARIZED_DARK -> if (darkTheme) SolarizedDark else SolarizedLight
+    AppPalette.GRUVBOX_DARK -> if (darkTheme) GruvboxDark else GruvboxLight
 }

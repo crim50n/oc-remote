@@ -95,7 +95,8 @@ internal class VoiceLiveResponsesCoordinator(
     }
 
     private fun transcript(root: JsonObject) {
-        val decoded = VoiceLiveClientProtocol().decode(root) as? VoiceLiveClientProtocol.Event.Transcript ?: return
+        val decoded = VoiceLiveClientProtocol().decode(root, allowUnidentifiedTranscript = true)
+            as? VoiceLiveClientProtocol.Event.Transcript ?: return
         val previous = fragments[decoded.id]
         if (previous != null) {
             if (previous.text != decoded.text || previous.user != decoded.user ||

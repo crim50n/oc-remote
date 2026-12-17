@@ -17,7 +17,7 @@ class ServerConnectionCommandsTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val started = mutableListOf<Intent>()
         val context = object : ContextWrapper(instrumentation.targetContext) {
-            override fun startForegroundService(service: Intent): ComponentName? {
+            override fun startService(service: Intent): ComponentName? {
                 started += service
                 return service.component
             }
@@ -47,7 +47,7 @@ class ServerConnectionCommandsTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val starts = mutableListOf<Intent>()
         val context = object : ContextWrapper(instrumentation.targetContext) {
-            override fun startForegroundService(service: Intent): ComponentName? {
+            override fun startService(service: Intent): ComponentName? {
                 starts += service
                 return service.component
             }
@@ -81,5 +81,24 @@ class ServerConnectionCommandsTest {
         finish(0)
         instrumentation.waitForIdleSync()
         assertEquals(listOf("second", "disconnect", "first"), completed)
+    }
+
+    @Test fun restrictedBackgroundStartMarksForegroundAcknowledgement() {
+        val starts = mutableListOf<Intent>()
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val context = object : ContextWrapper(base) {
+            override fun startService(service: Intent): ComponentName? = throw IllegalStateException()
+
+            override fun startForegroundService(service: Intent): ComponentName? {
+                starts += service
+                return service.component
+            }
+        }
+
+        AndroidServerConnectionCommands(context).connect("fallback", null)
+        val start = starts.single()
+        assertEquals(OpenCodeConnectionService.ACTION_CONNECT, start.action)
+        assertEquals("fallback", start.getStringExtra(OpenCodeConnectionService.EXTRA_SERVER_ID))
+        assertTrue(start.getBooleanExtra(OpenCodeConnectionService.EXTRA_FOREGROUND_START, false))
     }
 }

@@ -2,6 +2,8 @@ package dev.minios.ocremote.ui.screens.chat
 
 import dev.minios.ocremote.data.api.PromptPart
 import dev.minios.ocremote.data.api.V2InboxItem
+import dev.minios.ocremote.data.api.promptQuotes
+import dev.minios.ocremote.data.api.quotedDisplayText
 import dev.minios.ocremote.data.repository.PendingPromptRecord
 import dev.minios.ocremote.data.repository.PromptDeliveryInfo
 import dev.minios.ocremote.data.repository.PromptDeliveryState
@@ -43,6 +45,7 @@ internal fun V2InboxInfo.toInboxPreview(inboxId: String): PendingPromptRecord {
         sessionId = sessionId,
         parts = text?.takeIf { it.isNotBlank() }?.let { listOf(PromptPart(type = "text", text = it)) }.orEmpty(),
         createdAt = timestamp,
+        metadata = payload?.get("metadata") as? JsonObject,
     )
 }
 
@@ -57,9 +60,10 @@ internal fun V2InboxItem.toPendingPromptRecord(): PendingPromptRecord? {
         (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     val parts = mutableListOf<PromptPart>()
+    val metadata = payload["metadata"] as? JsonObject
     val text = payload["text"]
     if (text != null && text != JsonNull) {
-        val value = text.stringOrNull() ?: return null
+        val value = metadata.quotedDisplayText() ?: text.stringOrNull() ?: return null
         if (value.isNotBlank()) parts += PromptPart(type = "text", text = value)
     }
     val files = payload["files"]
@@ -88,12 +92,13 @@ internal fun V2InboxItem.toPendingPromptRecord(): PendingPromptRecord? {
             parts += PromptPart(type = "agent", text = name)
         }
     }
-    if (parts.isEmpty()) return null
+    if (parts.isEmpty() && metadata.promptQuotes().isEmpty()) return null
 
     return PendingPromptRecord(
         messageId = id,
         sessionId = sessionId,
         parts = parts,
         createdAt = time.created,
+        metadata = metadata,
     )
 }

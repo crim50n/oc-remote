@@ -3,6 +3,7 @@ package dev.minios.ocremote.data.api
 import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.data.repository.PromptDeliveryState
 import dev.minios.ocremote.data.repository.V2InboxState
+import dev.minios.ocremote.domain.model.BackgroundJobRun
 import dev.minios.ocremote.domain.model.Part
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
@@ -29,6 +30,21 @@ class V2SseEventParserTest {
         )
         assertEquals(SseEvent.SessionDetailsChanged(null), update("shell"))
         assertEquals(null, update("subagent"))
+    }
+
+    @Test fun terminalJobEventsCarryTheSameOwnerAndGenerationAsTheJobsRead() {
+        fun update(kind: String, status: String) = parseV2SseEvent(json.parseToJsonElement(
+            """{"type":"experimental.job.updated","data":{"info":{"kind":"$kind","id":"job","sessionID":"parent",
+                "childSessionID":"child","status":"$status","time":{"started":12}}}}""",
+        ).jsonObject, json)
+        assertEquals(SseEvent.BackgroundJobEnded(BackgroundJobRun("job", "child", 12), false),
+            update("subagent", "cancelled"))
+        assertEquals(SseEvent.BackgroundJobEnded(BackgroundJobRun("job", "parent", 12), false),
+            update("codemode", "completed"))
+        assertEquals(SseEvent.BackgroundJobEnded(BackgroundJobRun("job", "parent", 12), true),
+            update("shell", "error"))
+        assertEquals(SseEvent.BackgroundJobRunning("parent", false), update("subagent", "running"))
+        assertEquals(SseEvent.BackgroundJobRunning("parent", false), update("image", "running"))
     }
 
     @Test fun skillActivationPreservesItsSyntheticMessage() {

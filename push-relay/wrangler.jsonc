@@ -1,0 +1,20 @@
+{
+    "name": "oc-remote-push-relay",
+    "main": "src/worker.mjs",
+    "compatibility_date": "2026-10-01",
+    "workers_dev": true,
+    "preview_urls": false,
+    "secrets": {
+        "required": ["SEAL_KEY", "FCM_PROJECT_ID", "FCM_CLIENT_EMAIL", "FCM_PRIVATE_KEY"]
+    },
+    "observability": {
+        "enabled": false,
+        "logs": { "enabled": false },
+        "traces": { "enabled": false }
+    },
+    "ratelimits": [
+        { "name": "REGISTER_LIMITER", "namespace_id": "6201", "simple": { "limit": 10, "period": 60 } },
+        { "name": "NOTIFY_LIMITER", "namespace_id": "6202", "simple": { "limit": 20, "period": 60 } },
+        { "name": "NOTIFY_BUDGET", "namespace_id": "6203", "simple": { "limit": 300, "period": 60 } }
+    ]
+}

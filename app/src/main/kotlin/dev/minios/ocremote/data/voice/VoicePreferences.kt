@@ -47,6 +47,7 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
             standbyIdleTimeoutSeconds = values[STANDBY_IDLE_TIMEOUT_SECONDS]?.takeIf {
                 it in VoiceOptions.MIN_IDLE_TIMEOUT_SECONDS..VoiceOptions.MAX_IDLE_TIMEOUT_SECONDS
             } ?: VoiceOptions.DEFAULT_IDLE_TIMEOUT_SECONDS,
+            responsesEnabled = values[RESPONSES_ENABLED] ?: true,
         ))
     }
 
@@ -59,11 +60,11 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
         }
     }
 
-    /** Finishing first-time setup can accept a catalog default, never replace a saved choice. */
+    /** Accept the Live default on Done if no supported exact Live choice is already saved. */
     internal suspend fun modelIfUnset(value: String): String {
-        require(value.isNotBlank() && value.length <= 256)
+        require(supportedLivePhoneModel(value))
         return requireNotNull(store.edit {
-            if (it[PHONE_MODEL] == null) {
+            if (it[PHONE_MODEL]?.let(::supportedLivePhoneModel) != true) {
                 it[PHONE_MODEL] = value
                 it.remove(SOURCE)
                 it.remove(SERVER_MODEL)
@@ -76,6 +77,7 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
             it[VOICE] = value.voice
             it[STANDBY_ENABLED] = value.standbyEnabled
             it[STANDBY_IDLE_TIMEOUT_SECONDS] = value.standbyIdleTimeoutSeconds
+            it[RESPONSES_ENABLED] = value.responsesEnabled
             it.remove(SOURCE)
             it.remove(SERVER_MODEL)
         }
@@ -128,6 +130,7 @@ class VoicePreferences internal constructor(private val store: DataStore<Prefere
         val VOICE = stringPreferencesKey("voice")
         val STANDBY_ENABLED = booleanPreferencesKey("standby_enabled")
         val STANDBY_IDLE_TIMEOUT_SECONDS = intPreferencesKey("standby_idle_timeout_seconds")
+        val RESPONSES_ENABLED = booleanPreferencesKey("responses_enabled")
         val REASONING_SOURCE = stringPreferencesKey("reasoning_source")
         val REASONING_SERVER_MODEL = stringPreferencesKey("reasoning_server_model")
         val REASONING_PHONE_MODEL = stringPreferencesKey("reasoning_phone_model")
@@ -143,3 +146,7 @@ data class VoicePreferenceSelection(
     val phoneModel: String? = null,
     val options: VoiceOptions = VoiceOptions(),
 )
+
+/** An old family alias or retired phone route is not an API model ID for the Live-only picker. */
+internal fun VoicePreferenceSelection.forPhoneLive(): VoicePreferenceSelection =
+    copy(phoneModel = phoneModel?.takeIf(::supportedLivePhoneModel))

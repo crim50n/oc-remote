@@ -1,10 +1,14 @@
 import java.io.FileInputStream
+import java.net.URI
 import java.util.Properties
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.VariantOutputConfiguration.OutputType
 import java.util.zip.ZipFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import com.android.build.api.variant.ResValue
+import groovy.json.JsonSlurper
 
 plugins {
     id("com.android.application")
@@ -23,8 +27,8 @@ android {
         applicationId = "dev.minios.ocremote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "2.0.0"
+        versionCode = 34
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -45,6 +49,13 @@ android {
             targetSdk = 36
             buildConfigField("boolean", "IS_PLAY", "true")
         }
+    }
+
+    splits.abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        isUniversalApk = true
     }
 
     val hasPropertiesFile = file("keystore/signing.properties").exists()
@@ -113,6 +124,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     packaging {
@@ -126,11 +138,51 @@ android {
     }
 }
 
+// Firebase client configuration is optional. Only wire the matching Android package;
+// Full, Play and debug have distinct application IDs.
+val pushRelay = providers.gradleProperty("OC_PUSH_RELAY").orElse(providers.environmentVariable("OC_PUSH_RELAY"))
+    .orNull.orEmpty().trimEnd('/')
+val firebaseConfig = file(providers.gradleProperty("OC_FIREBASE_CONFIG").orElse("google-services.json").get())
+    .takeIf { it.isFile && pushRelay.isNotEmpty() }?.let {
+    require(URI(pushRelay).run {
+        scheme == "https" && !host.isNullOrBlank() && userInfo == null && query == null && fragment == null && path.isEmpty()
+    }) { "OC_PUSH_RELAY must be an HTTPS origin" }
+    JsonSlurper().parse(it) as Map<*, *>
+}
+androidComponents.onVariants { variant ->
+    val client = (firebaseConfig?.get("client") as? List<*>)?.filterIsInstance<Map<*, *>>()?.singleOrNull {
+        val info = it["client_info"] as Map<*, *>
+        (info["android_client_info"] as? Map<*, *>)?.get("package_name") == variant.applicationId.get()
+    }
+    fun pushString(name: String, value: Any?) {
+        require(value is String && value.isNotBlank()) { "Missing Firebase option: $name" }
+        variant.resValues.put(variant.makeResValueKey("string", name), ResValue(value, null))
+    }
+    if (client != null) {
+        val project = firebaseConfig!!["project_info"] as Map<*, *>
+        pushString("google_app_id", (client["client_info"] as Map<*, *>)["mobilesdk_app_id"])
+        pushString("google_api_key", ((client["api_key"] as List<*>).first() as Map<*, *>)["current_key"])
+        pushString("gcm_defaultSenderId", project["project_number"])
+        pushString("project_id", project["project_id"])
+    }
+    pushString("oc_push_relay", if (client != null) pushRelay else "disabled")
+    val fullRelease = variant.name == "fullRelease"
+    // APK splits are configured module-wide; publish only the appropriate outputs per variant.
+    // This does not change AAB packaging or the shared package/version/signing configuration.
+    variant.outputs.forEach { output ->
+        output.enabled.set(if (fullRelease) output.outputType == OutputType.ONE_OF_MANY
+            else output.outputType != OutputType.ONE_OF_MANY)
+    }
+}
+
 dependencies {
     // Android Core
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+    implementation("androidx.lifecycle:lifecycle-process:2.8.4")
+    implementation("com.google.firebase:firebase-messaging:24.1.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
     implementation("androidx.activity:activity-compose:1.9.1")
 
     // Compose

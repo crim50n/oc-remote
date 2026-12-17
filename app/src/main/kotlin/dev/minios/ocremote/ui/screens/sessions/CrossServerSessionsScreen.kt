@@ -365,6 +365,7 @@ private fun CrossServerSessionCard(
     ) {
         SessionCardContent(
             session = item.session,
+            unread = item.session.id in dev.minios.ocremote.ui.components.LocalUnreadSessions.current[item.server.id].orEmpty(),
             status = item.status,
             isFavorite = item.isFavorite,
             category = item.category.takeIf { dev.minios.ocremote.ui.components.LocalSessionFeatures.current.categories },

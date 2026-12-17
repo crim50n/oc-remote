@@ -107,9 +107,16 @@ internal fun NativeFormCard(form: JsonObject, position: String?,
 }
 
 @Composable
-private fun NativeFormField(field: JsonObject, answers: List<String>, enabled: Boolean, invalid: Boolean,
+internal fun NativeFormField(field: JsonObject, answers: List<String>, enabled: Boolean, invalid: Boolean,
     onAnswer: (List<String>) -> Unit, submit: (() -> Unit)? = null,
+    externalLink: (@Composable (String) -> Unit)? = null,
+    choice: (@Composable (String, Boolean, String?, Boolean, () -> Unit) -> Unit)? = null,
 ) {
+    @Composable
+    fun Choice(label: String, selected: Boolean, description: String? = null, multiple: Boolean = false, onClick: () -> Unit) {
+        if (choice != null) choice(label, selected, description, multiple, onClick)
+        else QuestionChoiceRow(label, selected, enabled, description, multiple, onClick)
+    }
     val type = field.formText("type")!!
     val uriHandler = LocalUriHandler.current
     var custom by remember(field) { mutableStateOf("") }
@@ -133,23 +140,23 @@ private fun NativeFormField(field: JsonObject, answers: List<String>, enabled: B
         }
         when (type) {
             "external" -> {
-                TextButton(onClick = { nativeFormExternalUrl(field.formText("url"))?.let(uriHandler::openUri) }, enabled = enabled) {
+                val url = nativeFormExternalUrl(field.formText("url"))
+                if (externalLink != null && url != null) externalLink(url)
+                else TextButton(onClick = { url?.let(uriHandler::openUri) }, enabled = enabled) {
                     Text(stringResource(R.string.form_open_external))
                 }
-                QuestionChoiceRow(
+                Choice(
                     label = stringResource(R.string.form_external_done),
                     selected = answers == listOf("true"),
                     multiple = true,
-                    enabled = enabled,
                     onClick = { onAnswer(if (answers == listOf("true")) emptyList() else listOf("true")) },
                 )
             }
             "boolean" -> Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("true" to R.string.form_yes, "false" to R.string.form_no).forEach { (value, label) ->
-                    QuestionChoiceRow(
+                    Choice(
                         label = stringResource(label),
                         selected = answers == listOf(value),
-                        enabled = enabled,
                         onClick = {
                             onAnswer(if (answers == listOf(value) && !field.formBool("required")) emptyList() else listOf(value))
                         },
@@ -166,12 +173,11 @@ private fun NativeFormField(field: JsonObject, answers: List<String>, enabled: B
                     ) {
                         options.forEach { option ->
                             val value = option.formText("value")!!
-                            QuestionChoiceRow(
+                            Choice(
                                 label = option.formText("label") ?: value,
                                 description = option.formText("description"),
                                 selected = value in answers,
                                 multiple = multiple,
-                                enabled = enabled,
                                 onClick = {
                                     onAnswer(if (multiple) {
                                         if (value in answers) answers - value else answers + value

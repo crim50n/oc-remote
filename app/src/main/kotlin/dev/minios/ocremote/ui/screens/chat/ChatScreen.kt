@@ -341,6 +341,7 @@ internal fun ChatScreen(
     isServerConnected: Boolean,
     isServerConnecting: Boolean,
     onConnectServer: () -> Unit,
+    onAssistantReplyRendered: (RenderedAssistantReply?) -> Unit,
 ) {
     val chatHistoryHandoff = rememberChatHistoryHandoff(state.workspaceKey)
     val uiState = state.conversation
@@ -362,15 +363,25 @@ internal fun ChatScreen(
     val showHistorySkeleton = coldHistory && (connecting || loadingHistory)
     val showTitleSkeleton = !uiState.sessionLoaded && (connecting || loadingHistory)
     val refreshingHistory = loadingHistory && (uiState.messages.isNotEmpty() || historyLoaded)
-    var inputText by remember {
+    var inputText by remember(state.workspaceKey) {
         mutableStateOf(TextFieldValue(state.composer.savedText, TextRange(state.composer.savedText.length)))
     }
     var composerDraftRevision by remember { mutableIntStateOf(0) }
     // Listen for revert events that should restore text to the input field
     LaunchedEffect(composer.revertedDrafts) {
-        composer.revertedDrafts.collect { payload ->
+        composer.revertedDrafts.collect {
+            // A share may have appended to the draft since a recovery event was queued.
+            val text = composer.currentDraftText()
             composerDraftRevision++
-            inputText = TextFieldValue(payload.text, TextRange(payload.text.length))
+            inputText = TextFieldValue(text, TextRange(text.length))
+        }
+    }
+    val sharedDraft = attachments.sharedDraft
+    // Partial acknowledgements update the pending content without restarting this delivery.
+    LaunchedEffect(state.workspaceKey, sharedDraft?.id) {
+        sharedDraft?.importIntoDraft?.invoke { text ->
+            composerDraftRevision++
+            inputText = TextFieldValue(text, TextRange(text.length))
         }
     }
     val listState = rememberLazyListState()
@@ -397,6 +408,13 @@ internal fun ChatScreen(
         showColdHistory && isServerConnected && it.armed && haveDrawnSkeleton && uiState.messages.isNotEmpty()
     }
     val showHistoryOverlay = showColdHistory && (showHistorySkeleton || (chatHistoryHandoff.armed && haveDrawnSkeleton))
+    val latestReply = remember(timeline.messages) { timeline.messages.latestRenderedAssistantReply() }
+    SideEffect {
+        onAssistantReplyRendered(latestReply.takeIf {
+            isServerConnected && !isTerminalMode && !tabsOverlayVisible && !showHistorySkeleton &&
+                !showHistoryOverlay && timeline === uiState
+        })
+    }
     // The timeline reclaims the banner inset on connection. The cold drawing layer
     // starts behind the banner, so its exit uncovers placeholders already in place.
     var bannerHeightPx by remember(state.workspaceKey, desktopTabsVisible) { mutableIntStateOf(0) }
@@ -477,7 +495,7 @@ internal fun ChatScreen(
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val backgroundCommandStrings = BackgroundCommandsStrings(
-        title = stringResource(R.string.background_commands_title),
+        title = stringResource(R.string.background_work_shell_label),
         running = stringResource(R.string.jobs_ux_running),
         completed = stringResource(R.string.background_commands_completed),
         succeeded = stringResource(R.string.background_commands_succeeded),
@@ -1038,6 +1056,7 @@ internal fun ChatScreen(
             deleteVisible = uiState.sessionLoaded && state.dialogs.menu.target?.isVoiceReasoning != true,
             deleteEnabled = !state.dialogs.sessionDeletionActive && session.canOpen(SessionMenuAction.DELETE),
             backgroundWorkVisible = state.sessionId.isNotBlank(),
+            mcpVisible = uiState.sessionLoaded,
         )
     }
     if (showSessionCapabilities) SessionCapabilitiesDialog(
@@ -1152,6 +1171,7 @@ internal fun ChatScreen(
         LocalMediaImageLoader provides documents.loadMediaImage,
         LocalMediaSaveRequest provides documents.saveMedia,
         LocalMediaConnected provides isServerConnected,
+        LocalChatQuoteRequest provides composer.addDraftQuote.takeUnless { isTerminalMode || state.dialogs.sessionDeletionActive },
         androidx.compose.ui.platform.LocalUriHandler provides markdownLinks,
     ) {
     Scaffold(
@@ -1308,6 +1328,9 @@ internal fun ChatScreen(
             val renderedDraftRevision = composerDraftRevision
             ChatInputBar(
                 textFieldValue = inputText,
+                quotes = state.composer.quotes,
+                onRemoveQuote = composer.removeDraftQuote,
+                onQuoteComment = composer.commentOnDraftQuote,
                 onTextFieldValueChange = { newValue ->
                     // An IME selection/composition update may still target the draft we just sent.
                     if (renderedDraftRevision != composerDraftRevision) return@ChatInputBar
@@ -1351,6 +1374,7 @@ internal fun ChatScreen(
                     if (sideQuestion != null) {
                         val issue = when {
                             !state.supportsV2 -> R.string.side_question_unavailable
+                            state.composer.quotes.isNotEmpty() -> R.string.side_question_draft_kept
                             attachments.items.isNotEmpty() || confirmedFilePaths.isNotEmpty() -> R.string.side_question_attachments
                             else -> null
                         }
@@ -1418,7 +1442,7 @@ internal fun ChatScreen(
                                 source = att.source,
                             )
                         }
-                        if (composer.send(allParts, attachmentParts)) {
+                        if (composer.send(rawText, allParts, attachmentParts) == ChatComposerSendResult.SCHEDULED) {
                             composerDraftRevision++
                             inputText = TextFieldValue("")
                             attachments.clearPreviews()

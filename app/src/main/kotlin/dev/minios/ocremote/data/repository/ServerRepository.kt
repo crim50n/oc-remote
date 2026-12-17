@@ -488,7 +488,15 @@ class ServerRepository @Inject constructor(
                 ?.localConnectionRevision?.takeIf { it.isNotBlank() }
             server.copy(localConnectionRevision = oldRevision ?: UUID.randomUUID().toString())
         }
-        if (revised != current) preferences[serversKey] = json.encodeToString(revised)
+        if (revised != current) {
+            val revisions = revised.associate { it.id to it.localConnectionRevision }
+            current.forEach { profile ->
+                if (profile.id !in revisions || revisions[profile.id] != profile.localConnectionRevision) {
+                    preferences.remove(sessionUnreadKey(profile.id))
+                }
+            }
+            preferences[serversKey] = json.encodeToString(revised)
+        }
         return revised
     }
 

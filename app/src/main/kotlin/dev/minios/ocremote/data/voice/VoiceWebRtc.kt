@@ -26,9 +26,17 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
         model: String? = null,
         audioActivity: (VoiceAudioLevels) -> Unit = {},
         inferenceState: (VoiceLiveInferenceState) -> Unit = {},
+        responsesUnavailable: () -> Unit = {},
     ): Nothing = withContext(Dispatchers.Default) {
         val mediaScope = this
-        fun live() = current() && attachment?.isCurrent != false
+        val responsesRetired = java.util.concurrent.atomic.AtomicBoolean()
+        fun live() = current() && (responsesRetired.get() || attachment?.isCurrent != false)
+        fun retireResponses() {
+            // The provider confirms this is a backend configuration error, not a closed
+            // audio session. Release the sole tool/text writer without ending its peer.
+            attachment?.retireResponses { responsesRetired.set(true) }
+            if (responsesRetired.get()) responsesUnavailable()
+        }
         if (!live()) throw CancellationException("Voice configuration changed")
         val events = Channel<String>(64)
         val gathered = CompletableDeferred<Unit>()
@@ -233,13 +241,14 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
                     // Publish command readiness only once the validated session's writer is running.
                     if (!state.commandsReady && live()) inferenceState(state)
                 },
-                transcript = { if (live()) transcript(it) })
+                transcript = { if (live()) transcript(it) },
+                responsesUnavailable = ::retireResponses)
             if (!live()) throw CancellationException("Voice configuration changed")
             if (engine == VoiceEngine.LIVE) closeHandshake.sessionReady()
-            attachment?.let {
+            attachment?.takeUnless { responsesRetired.get() }?.let {
                 mediaScope.launch(VoiceTrace(VoiceStage.DELEGATION_MEDIA), start = CoroutineStart.UNDISPATCHED) {
                     voiceStage(VoiceStage.DELEGATION_MEDIA) { it.pump { batch -> batch.all(rtcPeer::send) } }
-                    mediaScope.cancel("Voice tool ended session")
+                    if (!responsesRetired.get()) mediaScope.cancel("Voice tool ended session")
                 }
             }
             if (!live()) throw CancellationException("Voice configuration changed")
@@ -250,7 +259,8 @@ internal class VoiceWebRtc(private val context: Context, private val json: Json)
                 // Handshake errors above and standalone calls retain their fail-closed behavior.
                 val event = handshake.event(raw, attachment != null,
                     { root, rejection -> attachment?.receive(root, rejection) }, rejectionCapture,
-                    inferenceState = { if (live()) inferenceState(it) })
+                    inferenceState = { if (live()) inferenceState(it) },
+                    responsesUnavailable = ::retireResponses)
                 event.transcript.forEach { if (live()) transcript(it) }
             } }
             throw VoiceFailure(VoiceFailure.Reason.CONNECTION)

@@ -49,6 +49,17 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     private val catalogCache = ConcurrentHashMap<CatalogContext, CatalogEntry>()
     private val catalogLocks = ConcurrentHashMap<CatalogContext, Mutex>()
 
+    // Current MCP and integration endpoints use a deep-object location query.
+    // Keep the directory header for servers predating that contract.
+    private fun io.ktor.client.request.HttpRequestBuilder.scopedDirectory(path: String, directory: String?) {
+        directoryHeader(directory)
+        if (!directory.isNullOrBlank() && (path == "/api/mcp" || path.startsWith("/api/mcp/") ||
+                path.startsWith("/api/experimental/mcp/") || path.startsWith("/api/experimental/client-mcp") ||
+                path.startsWith("/api/integration/"))) {
+            parameter("location[directory]", directory)
+        }
+    }
+
     suspend fun request(
         conn: ServerConnection, path: String, method: HttpMethod = HttpMethod.Get,
         body: JsonElement? = null, directory: String? = null,
@@ -57,7 +68,7 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         client.prepareRequest("${conn.baseUrl}$path") {
             this.method = method
             conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
-            directoryHeader(directory)
+            scopedDirectory(path, directory)
             query.forEach { (key, value) -> value?.let { parameter(key, it) } }
             headers.forEach { (key, value) -> header(key, value) }
             body?.let { contentType(ContentType.Application.Json); setBody(it) }
@@ -128,7 +139,7 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     ): JsonElement = client.prepareRequest("${conn.baseUrl}$path") {
         this.method = method
         conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
-        directoryHeader(directory)
+        scopedDirectory(path, directory)
         headers.forEach { (name, value) -> header(name, value) }
         query.forEach { (key, value) -> value?.let { parameter(key, it) } }
         body?.let { contentType(ContentType.Application.Json); setBody(it) }
@@ -512,10 +523,11 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
 
     suspend fun prompt(conn: ServerConnection, sessionId: String, messageId: String, parts: List<PromptPart>,
         model: ModelSelection?, agent: String?, variant: String?,
+        metadata: JsonObject? = null,
     ) {
         agent?.let { action(conn, sessionId, "agent", buildJsonObject { put("agent", it) }) }
         model?.let { switchModel(conn, sessionId, it, variant) }
-        action(conn, sessionId, "prompt", v2PromptBody(messageId, parts))
+        action(conn, sessionId, "prompt", v2PromptBody(messageId, parts, metadata))
     }
 
     suspend fun switchModel(conn: ServerConnection, sessionId: String, model: ModelSelection, variant: String?) {
@@ -633,9 +645,12 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         return if (default == null) catalog else catalog.copy(default = mapOf(default.str("providerID") to default.str("id")))
     }
 
-    private suspend fun <T> catalogMutation(conn: ServerConnection, directory: String?, operation: suspend () -> T): T {
+    private suspend fun <T> catalogMutation(
+        conn: ServerConnection, directory: String?, canMutate: () -> Boolean = { true }, operation: suspend () -> T,
+    ): T {
         val context = CatalogContext(conn, directory)
         return catalogLocks.getOrPut(context) { Mutex() }.withLock {
+            if (!canMutate()) throw kotlinx.coroutines.CancellationException("Provider connection changed")
             try {
                 operation()
             } finally {
@@ -671,7 +686,8 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         val socket = try {
             client.webSocketSession {
                 url("$base/api/experimental/client-mcp")
-                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }; directoryHeader(directory)
+                conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
+                scopedDirectory("/api/experimental/client-mcp", directory)
                 parameter("name", name); parameter("ticket", ticket)
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -691,7 +707,14 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     suspend fun beginMcpOAuth(conn: ServerConnection, integrationId: String, methodId: String, answer: JsonObject?, directory: String?): dev.minios.ocremote.domain.model.McpOAuthChallenge {
         val result = payload(conn, "/api/integration/${id(integrationId)}/connect/oauth", HttpMethod.Post,
             buildJsonObject { put("methodID", methodId); answer?.let { put("answer", it) } }, directory).data().jsonObject
-        return dev.minios.ocremote.domain.model.McpOAuthChallenge(result.str("url"), result.str("mode"), result.str("instructions"), result.str("attemptID"))
+        val mode = result.str("mode")
+        val attemptId = result.str("attemptID")
+        check(mode in setOf("auto", "code") && attemptId.isNotBlank()) { "Invalid OAuth attempt" }
+        return dev.minios.ocremote.domain.model.McpOAuthChallenge(
+            result.str("url"), mode, result.str("instructions"), attemptId,
+            paste = (result["paste"] as? JsonPrimitive)?.booleanOrNull == true,
+            notice = result.str("notice"),
+        )
     }
     suspend fun mcpOAuthStatus(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?): dev.minios.ocremote.domain.model.McpOAuthStatus =
         json.decodeFromJsonElement(payload(conn, "/api/integration/${id(integrationId)}/connect/oauth/${id(attemptId)}", directory = directory).data())
@@ -744,12 +767,14 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
             val method = it.jsonObject
             val type = method.str("type")
             if (type !in setOf("key", "oauth", "external", "command")) null
-            else dev.minios.ocremote.domain.model.McpOAuthMethod(method.str("id"), method.str("label").ifBlank { type }, method["form"] as? JsonArray, type)
+            else decodeIntegrationMethod(method)
         })
     }
 
     suspend fun connectIntegrationMethod(conn: ServerConnection, integrationId: String, method: dev.minios.ocremote.domain.model.McpOAuthMethod,
-        answer: JsonObject?, key: String?, directory: String?): dev.minios.ocremote.domain.model.McpOAuthChallenge {
+        answer: JsonObject?, key: String?, directory: String?, canMutate: () -> Boolean = { true },
+    ): dev.minios.ocremote.domain.model.McpOAuthChallenge {
+        if (!canMutate()) throw kotlinx.coroutines.CancellationException("Integration connection changed")
         require(method.type in setOf("key", "external", "command", "oauth"))
         if (method.type == "oauth") return beginMcpOAuth(conn, integrationId, method.id, answer, directory)
         val path = "/api/integration/${id(integrationId)}/connect/${method.type}"
@@ -760,9 +785,11 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
         }
         if (method.type == "command") {
             val attempt = payload(conn, path, HttpMethod.Post, body, directory).data().jsonObject
-            return dev.minios.ocremote.domain.model.McpOAuthChallenge("", "command", attemptId = attempt.str("attemptID"))
+            val attemptId = attempt.str("attemptID")
+            check(attemptId.isNotBlank()) { "Invalid command attempt" }
+            return dev.minios.ocremote.domain.model.McpOAuthChallenge("", "command", attemptId = attemptId)
         }
-        catalogMutation(conn, directory) { request(conn, path, HttpMethod.Post, body, directory) }
+        catalogMutation(conn, directory, canMutate) { request(conn, path, HttpMethod.Post, body, directory) }
         return dev.minios.ocremote.domain.model.McpOAuthChallenge("", "complete")
     }
 
@@ -778,17 +805,20 @@ internal class OpenCodeV2Api(private val client: HttpClient, private val json: J
     suspend fun credentials(conn: ServerConnection): List<dev.minios.ocremote.domain.model.ServerCredential> =
         json.decodeFromJsonElement(payload(conn, "/api/credential").data())
 
-    suspend fun renameCredential(conn: ServerConnection, credentialId: String, label: String) = catalogMutation(conn, null) {
-        request(conn, "/api/credential/${id(credentialId)}", HttpMethod.Patch, buildJsonObject { put("label", label) })
-    }
+    suspend fun renameCredential(conn: ServerConnection, credentialId: String, label: String, canMutate: () -> Boolean = { true }) =
+        catalogMutation(conn, null, canMutate) {
+            request(conn, "/api/credential/${id(credentialId)}", HttpMethod.Patch, buildJsonObject { put("label", label) })
+        }
 
-    suspend fun activateCredential(conn: ServerConnection, credentialId: String) = catalogMutation(conn, null) {
-        request(conn, "/api/credential/${id(credentialId)}/activate", HttpMethod.Post)
-    }
+    suspend fun activateCredential(conn: ServerConnection, credentialId: String, canMutate: () -> Boolean = { true }) =
+        catalogMutation(conn, null, canMutate) {
+            request(conn, "/api/credential/${id(credentialId)}/activate", HttpMethod.Post)
+        }
 
-    suspend fun removeCredential(conn: ServerConnection, credentialId: String) = catalogMutation(conn, null) {
-        request(conn, "/api/credential/${id(credentialId)}", HttpMethod.Delete)
-    }
+    suspend fun removeCredential(conn: ServerConnection, credentialId: String, canMutate: () -> Boolean = { true }) =
+        catalogMutation(conn, null, canMutate) {
+            request(conn, "/api/credential/${id(credentialId)}", HttpMethod.Delete)
+        }
 
     suspend fun authMethods(conn: ServerConnection, directory: String? = null): Map<String, List<ProviderAuthMethod>> {
         val integrations = payload(conn, "/api/integration", directory = directory).data().jsonArray.associateBy { it.jsonObject.str("id") }
@@ -1180,9 +1210,11 @@ internal class V2LimitedInputStream(input: InputStream, private val maxBytes: Lo
     }
 }
 
-internal fun v2PromptBody(messageId: String, parts: List<PromptPart>): JsonObject = buildJsonObject {
+internal fun v2PromptBody(messageId: String, parts: List<PromptPart>, metadata: JsonObject? = null): JsonObject = buildJsonObject {
     put("id", messageId)
-    put("text", parts.filter { it.type == "text" }.mapNotNull { it.text }.joinToString("\n"))
+    val text = parts.filter { it.type == "text" }.mapNotNull { it.text }.joinToString("\n")
+    put("text", formatQuotedPrompt(metadata.quotedDisplayText() ?: text, metadata.promptQuotes()))
+    metadata?.let { put("metadata", it) }
     put("delivery", "steer"); put("resume", true)
     putJsonArray("files") {
         parts.filter { it.type == "file" }.forEach { part -> add(buildJsonObject {

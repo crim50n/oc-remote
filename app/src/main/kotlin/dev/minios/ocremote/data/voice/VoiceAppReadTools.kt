@@ -54,6 +54,14 @@ class VoiceAppReadTools @Inject constructor(
         return if (snapshot.connected && snapshot.matchesConfiguration) ServerRead(conn, snapshot) else null
     }
 
+    /** A global call can default inventory reads only when there is one connected saved server. */
+    internal suspend fun soleConnectedServer(grant: VoiceAssistantGrant): String? =
+        servers.servers.first().filter { server ->
+            grant.allowsServer(server.id) && connections.connectionSnapshot(
+                server.id, ServerConnection.from(server.url, server.username, server.password),
+            ).let { it.connected && it.matchesConfiguration }
+        }.singleOrNull()?.id
+
     private suspend fun serverUnchanged(serverId: String, read: ServerRead): Boolean {
         val configured = servers.servers.first().singleOrNull { it.id == serverId } ?: return false
         return ServerConnection.from(configured.url, configured.username, configured.password) == read.connection &&
@@ -333,7 +341,7 @@ class VoiceAppReadTools @Inject constructor(
             current = { callCurrent() && current(scope) }).toString()
     }
 
-    private suspend fun sessionObservation(scope: Scope): VoiceSessionWaitSnapshot {
+    private suspend fun sessionObservation(scope: Scope, includeReply: Boolean = true): VoiceSessionWaitSnapshot {
         val session = api.getSession(scope.connection, scope.session.id, scope.session.directory)
         require(session.id == scope.session.id && session.parentId == null && !session.isArchived &&
             !session.isVoiceReasoning && session.directory == scope.session.directory &&
@@ -347,7 +355,7 @@ class VoiceAppReadTools @Inject constructor(
             .count { it.sessionId == session.id }
         val questions = api.listPendingQuestions(scope.connection, scope.session.directory)
             .count { it.sessionId == session.id }
-        val reply = if (status == SessionStatus.Idle && permissions == 0 && questions == 0) {
+        val reply = if (includeReply && status == SessionStatus.Idle && permissions == 0 && questions == 0) {
             val page = api.listMessagesPage(scope.connection, session.id, 8,
                 directory = scope.session.directory)
             require(page.messages.size <= 8 && page.messages.all { message ->
@@ -363,13 +371,28 @@ class VoiceAppReadTools @Inject constructor(
     internal suspend fun execute(
         name: String, args: JsonObject, defaultServerId: String, defaultSessionId: String?,
     ): String {
-        require(name in setOf("read_session", "list_requests"))
+        require(name in setOf("read_session", "list_requests", "session_status"))
         VoiceAssistantProtocol.validate(name, args)
         val scope = resolve(args, defaultServerId, defaultSessionId)
             ?: return error("unknown_or_disconnected_session")
         val response = try {
             withTimeoutOrNull(20_000L) {
                 when (name) {
+                    "session_status" -> {
+                        val state = sessionObservation(scope, includeReply = false)
+                        buildJsonObject {
+                            put("status", "ok")
+                            put("server_id", scope.serverId)
+                            put("session_id", scope.session.id)
+                            put("work_status", when (state.status) {
+                                SessionStatus.Busy -> "running"
+                                SessionStatus.Idle -> "idle"
+                                is SessionStatus.Retry -> "retry"
+                            })
+                            put("pending_permissions", state.permissions)
+                            put("pending_questions", state.questions)
+                        }
+                    }
                     "read_session" -> {
                         val messageId = args["message_id"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content
                         val offset = args["offset"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.int ?: 0

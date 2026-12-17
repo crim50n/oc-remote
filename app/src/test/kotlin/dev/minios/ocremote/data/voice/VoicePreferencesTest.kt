@@ -94,7 +94,8 @@ class VoicePreferencesTest {
             val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) { file }
             try { block(VoicePreferences(store)) } finally { owner.cancelAndJoin() }
         }
-        val chosen = VoiceOptions(voice = "noeul", standbyEnabled = false, standbyIdleTimeoutSeconds = 60)
+        val chosen = VoiceOptions(voice = "noeul", standbyEnabled = false, standbyIdleTimeoutSeconds = 60,
+            responsesEnabled = false)
         open {
             assertEquals(VoiceOptions(), it.read().options)
             it.model("gpt-live-1")
@@ -127,6 +128,29 @@ class VoicePreferencesTest {
             assistant.model("gpt-live-1.1")
             assertEquals("gpt-live-1.1", settings.modelIfUnset("gpt-live-1"))
             assertEquals(VoicePreferenceSelection("gpt-live-1.1", options), settings.read())
+        } finally {
+            owner.cancelAndJoin()
+        }
+    }
+
+    @Test fun staleFamilyAliasesAndRetiredRoutesDoNotOverrideTheExactLiveModel(): Unit = runBlocking {
+        val owner = SupervisorJob()
+        val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(owner + Dispatchers.IO)) {
+            temporary.root.resolve("voice-aliases.preferences_pb")
+        }
+        try {
+            val settings = VoicePreferences(store)
+            for (legacy in listOf("gpt-live", "gpt-realtime-2.1", "gpt-live-1.1-preview")) {
+                settings.model(legacy)
+                assertNull(settings.read().forPhoneLive().phoneModel)
+                // Merely reading the Live settings never overwrites the original legacy value.
+                assertEquals(legacy, settings.read().phoneModel)
+                assertEquals("gpt-live-1.1", settings.modelIfUnset(DEFAULT_PHONE_LIVE_MODEL))
+                assertEquals("gpt-live-1.1", settings.read().forPhoneLive().phoneModel)
+            }
+            settings.model("gpt-live-1")
+            assertEquals("gpt-live-1", settings.modelIfUnset(DEFAULT_PHONE_LIVE_MODEL))
+            assertEquals("gpt-live-1", settings.read().forPhoneLive().phoneModel)
         } finally {
             owner.cancelAndJoin()
         }

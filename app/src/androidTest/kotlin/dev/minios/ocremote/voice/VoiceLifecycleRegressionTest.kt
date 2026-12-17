@@ -6,8 +6,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -17,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -29,13 +26,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
-import dev.minios.ocremote.data.voice.OPENAI_TEXT_ENDPOINT
-import dev.minios.ocremote.data.voice.PhoneModelDiscovery
+import dev.minios.ocremote.data.voice.DEFAULT_PHONE_LIVE_MODEL
+import dev.minios.ocremote.data.voice.OpenAiPhoneVoiceApi
 import dev.minios.ocremote.data.voice.PhoneVoiceKey
 import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoicePreferences
 import dev.minios.ocremote.di.NetworkModule
-import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.ui.screens.server.VoicePhase
 import dev.minios.ocremote.ui.screens.server.VoiceScreen
 import dev.minios.ocremote.ui.screens.server.VoiceSessionOwner
@@ -67,72 +63,58 @@ import java.io.IOException
 import java.net.Proxy
 import java.util.UUID
 
-/** Actual VoiceScreen, ViewModel, key store, and OkHttp. Only the phone catalog host is a fixture. */
+/** Actual VoiceScreen, ViewModel, and key store. Any provider request is refused by the fixture. */
 @RunWith(AndroidJUnit4::class)
 class VoiceLifecycleRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun unavailableModelCannotBeSelectedOrStartedAndDismissedViewModelLeavesHttpHealthy() = withFixture { fixture ->
-        fixture.assertHttpHealthy("before-voice")
-        fixture.endpoint.pauseModelResponse().use {
+    fun unsupportedSavedAliasNeverBecomesTheWireModelAndSetupNeedsNoProviderRequest() =
+        withFixture(savedModel = "gpt-live") { fixture ->
+            fixture.assertHttpHealthy("before-voice")
             show(fixture)
-            awaitKeyDuringCatalog(fixture)
-        }
-        awaitCatalog(fixture)
-        assertEquals("Initial open must load the saved-key catalog once", 1, fixture.catalogRequests)
+            awaitReady(fixture)
+            assertNull(fixture.vm.setup.value.preferredModel)
+            val done = compose.onNodeWithTag("voiceSetupDone")
+            done.assertIsEnabled()
+            compose.onNodeWithText(DEFAULT_PHONE_LIVE_MODEL).performScrollTo().performClick()
+            compose.onNode(hasText(DEFAULT_PHONE_LIVE_MODEL) and hasAnyAncestor(hasTestTag("voiceSettingsChoices")))
+                .assertIsDisplayed().assertIsEnabled()
+            compose.onNode(hasText("gpt-live") and hasAnyAncestor(hasTestTag("voiceSettingsChoices")))
+                .assertDoesNotExist()
+            compose.onNode(hasContentDescription(compose.activity.getString(R.string.close)) and
+                hasAnyAncestor(hasTestTag("voiceSettingsDialog"))).performClick()
+            compose.runOnIdle {
+                fixture.vm.selectModel("gpt-live")
+                assertEquals(DEFAULT_PHONE_LIVE_MODEL, fixture.vm.controller.state.value.selected)
+            }
 
-        compose.onNodeWithTag("voiceSavedModelUnavailable").performScrollTo().assertIsDisplayed()
-        val done = compose.onNodeWithTag("voiceSetupDone")
-        done.assertIsNotEnabled().performTouchInput { click() }
-        compose.onNodeWithText(SAVED_MODEL).performScrollTo().performClick()
-        compose.onNodeWithText(VoiceLoopbackCatalog.MODEL).assertIsDisplayed().assertIsEnabled()
-        // The saved ID remains visible on the field, but cannot be picked from this catalog.
-        compose.onNode(hasText(SAVED_MODEL) and hasAnyAncestor(hasTestTag("voiceSettingsChoices")))
-            .assertDoesNotExist()
-        compose.onNode(hasContentDescription(compose.activity.getString(R.string.close)) and
-            hasAnyAncestor(hasTestTag("voiceSettingsDialog"))).performClick()
-        compose.runOnIdle {
-            fixture.vm.selectModel(SAVED_MODEL)
-            fixture.vm.requestStart { throw AssertionError("An unavailable model cannot request microphone permission") }
-            assertEquals(VoicePhase.IDLE, fixture.vm.controller.state.value.phase)
-            assertFalse(fixture.vm.canStart())
-            assertFalse(fixture.vm.controller.state.value.permissionDenied)
-        }
+            done.performClick()
+            compose.onNodeWithTag("voiceCompactEnd").assertIsDisplayed().assertIsEnabled()
+            compose.runOnIdle {
+                assertEquals(DEFAULT_PHONE_LIVE_MODEL, fixture.vm.setup.value.preferredModel)
+                assertTrue(fixture.vm.canStart())
+            }
 
-        compose.onNodeWithText(SAVED_MODEL).performScrollTo().performClick()
-        compose.onNodeWithText(VoiceLoopbackCatalog.MODEL).performClick()
-        // Initial setup closes automatically when the selected model becomes usable.
-        done.assertDoesNotExist()
-        compose.onNodeWithTag("voiceCompactEnd").assertIsDisplayed().assertIsEnabled()
-        compose.runOnIdle {
-            assertEquals(VoiceLoopbackCatalog.MODEL, fixture.vm.controller.state.value.selected)
-            fixture.vm.selectModel(SAVED_MODEL)
-            assertEquals(VoiceLoopbackCatalog.MODEL, fixture.vm.controller.state.value.selected)
+            compose.onNodeWithTag("voiceCompactClose").performClick()
+            compose.onNodeWithTag("voiceCallControls").assertDoesNotExist()
+            compose.runOnIdle { assertFalse(fixture.vm.controller.state.value.visible) }
+            fixture.assertHttpHealthy("after-dialog-dismiss")
+            clearViewModel(fixture)
+            fixture.assertHttpHealthy("after-dismiss-and-clear")
         }
-
-        compose.onNodeWithTag("voiceCompactClose").performClick()
-        compose.onNodeWithTag("voiceCallControls").assertDoesNotExist()
-        compose.runOnIdle { assertFalse(fixture.vm.controller.state.value.visible) }
-        fixture.assertHttpHealthy("after-dialog-dismiss")
-        clearViewModel(fixture)
-        fixture.assertHttpHealthy("after-dismiss-and-clear")
-        assertEquals("Selecting a model and dismissing must not issue another catalog GET", 1, fixture.catalogRequests)
-    }
 
     @Test
-    fun androidStopCancelsInFlightCatalogAndResumeRestartsOnlyCatalogWhileSharedHttpSurvivesDispose() =
+    fun androidStopInvalidatesPermissionAndResumeRestoresReadinessWithoutProviderRequests() =
         withFixture { fixture ->
             fixture.assertHttpHealthy("before-background")
-            fixture.endpoint.holdNextModels.set(true)
-            // An ordinary launch with a saved key can show the call panel while loading.
-            // Open explicit setup to exercise its refresh action throughout the lifecycle.
-            runBlocking(Dispatchers.Main.immediate) { fixture.vm.changeSetup() }
             show(fixture)
-            fixture.endpoint.awaitHeldRequest()
-            awaitKeyDuringCatalog(fixture)
-            val refresh = compose.onNodeWithTag("voiceSetupRefresh")
-            refresh.assertIsDisplayed().assertIsNotEnabled()
+            awaitReady(fixture)
+            val permissionToken = compose.runOnIdle {
+                var token: Long? = null
+                fixture.vm.requestStart { token = it }
+                requireNotNull(token)
+            }
 
             // Real Activity ON_STOP, not a synthetic LifecycleRegistry.
             compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -141,26 +123,22 @@ class VoiceLifecycleRegressionTest {
                     fixture.vm.controller.state.first { it.phase == VoicePhase.IDLE && !it.credentialReady }
                 }
             }
-            fixture.endpoint.awaitCancellation()
             val stopped = fixture.vm.controller.state.value
             assertTrue(stopped.visible)
-            assertFalse(stopped.loaded)
-            assertTrue(stopped.models.isEmpty())
             assertNull(stopped.error)
-            assertEquals("No catalog retry while the Activity is stopped", 1, fixture.catalogRequests)
             fixture.assertHttpHealthy("after-android-stop")
 
-            fixture.endpoint.pauseModelResponse().use {
-                compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-                awaitKeyDuringCatalog(fixture)
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            awaitReady(fixture)
+            compose.runOnIdle {
+                fixture.vm.permissionResult(permissionToken, true)
+                assertEquals(VoicePhase.IDLE, fixture.vm.controller.state.value.phase)
+                assertTrue(fixture.vm.canStart())
+                fixture.vm.changeSetup()
             }
-            awaitCatalog(fixture, requestCount = 2)
-            assertEquals("Resume retries the canceled catalog once", 2, fixture.catalogRequests)
-            compose.onNodeWithTag("voiceSetupDone").assertIsNotEnabled()
-            refresh.assertIsDisplayed().assertIsEnabled().performClick()
-            awaitCatalog(fixture, requestCount = 3)
-            assertEquals(3, fixture.catalogRequests)
-            compose.onNodeWithTag("voiceSetupDone").assertIsNotEnabled()
+            compose.onNodeWithTag("voiceSetupRefresh").assertIsDisplayed().assertIsEnabled().performClick()
+            awaitReady(fixture)
+            compose.onNodeWithTag("voiceSetupDone").assertIsEnabled()
             clearViewModel(fixture)
             fixture.assertHttpHealthy("after-background-and-clear")
         }
@@ -176,28 +154,18 @@ class VoiceLifecycleRegressionTest {
         }
     }
 
-    // Hold the response until the owner's independent key inspection has notified the controller.
-    // Otherwise an unusually fast loopback reply can beat readiness and trigger a second refresh.
-    private fun awaitKeyDuringCatalog(fixture: Fixture) = runBlocking {
-        withTimeout(TIMEOUT_MS) {
-            fixture.vm.controller.state.first { it.phase == VoicePhase.LOADING && it.credentialReady }
-        }
-    }
-
-    private fun awaitCatalog(fixture: Fixture, requestCount: Int = 1) {
+    private fun awaitReady(fixture: Fixture) {
         compose.waitUntil(TIMEOUT_MS) {
             val state = fixture.vm.controller.state.value
-            fixture.catalogRequests >= requestCount && state.loaded && state.credentialReady && state.phase == VoicePhase.IDLE
+            state.loaded && state.credentialReady && state.phase == VoicePhase.IDLE
         }
         fixture.endpoint.assertHealthy()
-        fixture.assertCatalogEngineActive()
         compose.runOnIdle {
             val state = fixture.vm.controller.state.value
             assertNull(state.error)
-            assertEquals(SAVED_MODEL, state.selected)
-            assertEquals(VoiceLoopbackCatalog.MODEL, state.models.single().model)
-            assertTrue(state.models.single().available)
-            assertFalse(state.canStart)
+            assertEquals(DEFAULT_PHONE_LIVE_MODEL, state.selected)
+            assertTrue(state.models.any { it.model == DEFAULT_PHONE_LIVE_MODEL && it.available })
+            assertTrue(state.canStart)
         }
     }
 
@@ -207,13 +175,12 @@ class VoiceLifecycleRegressionTest {
         fixture.clearViewModel()
     }
 
-    private fun withFixture(test: (Fixture) -> Unit) {
-        Fixture().use { fixture ->
+    private fun withFixture(savedModel: String = DEFAULT_PHONE_LIVE_MODEL, test: (Fixture) -> Unit) {
+        Fixture(savedModel).use { fixture ->
             try {
                 test(fixture)
                 fixture.endpoint.assertHealthy()
-                assertTrue("Setup or resume must never start provider audio",
-                    fixture.endpoint.requests.none { it.startsWith("POST ") })
+                assertEquals("Setup or resume must not access the provider", 0, fixture.providerRequests.get())
             } finally {
                 // Resume before asking Compose to settle; stopped activities do not produce frames.
                 compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
@@ -222,14 +189,14 @@ class VoiceLifecycleRegressionTest {
         }
     }
 
-    private class Fixture : AutoCloseable {
+    private class Fixture(savedModel: String) : AutoCloseable {
         val endpoint = VoiceLoopbackCatalog()
-        val catalogRequests get() = endpoint.requests.count { it == "GET ${VoiceLoopbackCatalog.MODELS_PATH}" }
+        val providerRequests = java.util.concurrent.atomic.AtomicInteger()
         val render = mutableStateOf(true)
         private val json = NetworkModule.provideJson()
         private val shared = NetworkModule.provideHttpClient(json)
         private val sharedEngineJob = requireNotNull(shared.engine.coroutineContext[Job])
-        private val catalogEngine = CompletableDeferred<HttpClientEngine>()
+        private val providerEngine = CompletableDeferred<HttpClientEngine>()
         private val privateFiles = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,
             "voice-lifecycle-${UUID.randomUUID()}").apply { mkdirs() }
         private val context = object : ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
@@ -242,47 +209,33 @@ class VoiceLifecycleRegressionTest {
         })
         private val store = ViewModelStore()
         val vm = runBlocking {
-            preferences.model(SAVED_MODEL)
+            preferences.model(savedModel)
             PhoneVoiceKey.fromUserInput(VoiceLoopbackCatalog.KEY.toCharArray()).use { PhoneVoiceKeyStore(context).save(it) }
             withContext(Dispatchers.Main.immediate) {
                 VoiceViewModel(json, ServerConnectionStateRepository(), SavedStateHandle(), context,
                     preferences = preferences).also { vm ->
-                    // Keep the owner's real discovery, HTTP stack and disposal path. Replace the
-                    // adapter before opening UI so the sole provider GET is sent only to loopback.
+                    // Fail closed on any provider request, while the app HTTP client goes to loopback.
                     val owner = VoiceViewModel::class.java.getDeclaredField("owner").apply { isAccessible = true }.get(vm)
-                    val field = VoiceSessionOwner::class.java.getDeclaredField("modelDiscovery").apply { isAccessible = true }
-                    (field.get(owner) as PhoneModelDiscovery).close()
-                    field.set(owner, PhoneModelDiscovery(json, loopbackEngineFactory()))
+                    val field = VoiceSessionOwner::class.java.getDeclaredField("phoneApi").apply { isAccessible = true }
+                    (field.get(owner) as OpenAiPhoneVoiceApi).close()
+                    field.set(owner, OpenAiPhoneVoiceApi(json, isolatedEngineFactory()))
                     store.put("voice", vm)
                 }
             }
         }
         private val vmJob = requireNotNull(vm.viewModelScope.coroutineContext[Job])
 
-        private fun loopbackEngineFactory() = object : HttpClientEngineFactory<OkHttpConfig> {
+        private fun isolatedEngineFactory() = object : HttpClientEngineFactory<OkHttpConfig> {
             override fun create(block: OkHttpConfig.() -> Unit): HttpClientEngine = OkHttp.create {
                 block()
                 config {
                     proxy(Proxy.NO_PROXY)
-                    addInterceptor { chain ->
-                        val request = chain.request()
-                        if (request.method != "GET" || request.url.toString() != "$OPENAI_TEXT_ENDPOINT/models") {
-                            throw IOException("Unexpected provider request in voice lifecycle fixture")
-                        }
-                        // Keep the official HTTPS URL for Ktor's transport guard. OkHttp's
-                        // Play guards also accept the exact numeric loopback destination.
-                        val loopback = "${endpoint.url}${VoiceLoopbackCatalog.MODELS_PATH}"
-                        check(DistributionPolicy.allowsTransport(loopback))
-                        chain.proceed(request.newBuilder().url(loopback).build())
+                    addInterceptor {
+                        providerRequests.incrementAndGet()
+                        throw IOException("Unexpected provider request in voice lifecycle fixture")
                     }
                 }
-            }.also { check(catalogEngine.complete(it)) }
-        }
-
-        fun assertCatalogEngineActive() = runBlocking {
-            val engine = withTimeout(TIMEOUT_MS) { catalogEngine.await() }
-            assertNotSame("Catalog must own a separate native engine", shared.engine, engine)
-            assertTrue(requireNotNull(engine.coroutineContext[Job]).isActive)
+            }.also { check(providerEngine.complete(it)) }
         }
 
         fun assertHttpHealthy(stage: String) = runBlocking {
@@ -301,10 +254,12 @@ class VoiceLifecycleRegressionTest {
             assertTrue("ViewModelStore.clear must cancel the real voice scope", vmJob.isCancelled)
             withTimeout(TIMEOUT_MS) {
                 vmJob.join()
-                if (catalogEngine.isCompleted) {
-                    val engineJob = requireNotNull(catalogEngine.await().coroutineContext[Job])
+                if (providerEngine.isCompleted) {
+                    val engine = providerEngine.await()
+                    assertNotSame("Provider must own a separate native engine", shared.engine, engine)
+                    val engineJob = requireNotNull(engine.coroutineContext[Job])
                     engineJob.join()
-                    assertFalse("VM.onCleared must close the catalog engine", engineJob.isActive)
+                    assertFalse("VM.onCleared must close the provider engine", engineJob.isActive)
                 }
             }
         }
@@ -326,6 +281,5 @@ class VoiceLifecycleRegressionTest {
 
     private companion object {
         const val TIMEOUT_MS = 5_000L
-        const val SAVED_MODEL = "gpt-live-1.1"
     }
 }

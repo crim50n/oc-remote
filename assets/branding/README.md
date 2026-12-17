@@ -2,7 +2,7 @@
 
 The editable source is `oc-remote-mark.svg`: two paths and the `data-background` palette attribute.
 
-- Background: `#07110F`, near black with a mint tint.
+- Background: `#000000`, pure black.
 - Upper half: `#F7F2E8`.
 - Lower half: `#87EDD4`.
 - No gray inset or outline.

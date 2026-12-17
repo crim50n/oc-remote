@@ -52,6 +52,22 @@ private fun equalFormValues(first: JsonElement, second: JsonElement?): Boolean {
     return !a.isString && !b.isString && a.doubleOrNull != null && a.doubleOrNull == b.doubleOrNull
 }
 
+/** Check a canonical answer at the request boundary as well as in the form UI. */
+internal fun validNativeFormAnswer(fields: JsonArray, answer: JsonObject): Boolean = runCatching {
+    val form = buildJsonObject { put("fields", fields) }
+    if (!supportsNativeForm(form)) return false
+    val values = nativeFormFields(form).map { field ->
+        when (val value = answer[field.formText("key")]) {
+            null -> emptyList()
+            is JsonArray -> value.map { it.jsonPrimitive.content }
+            else -> listOf(value.jsonPrimitive.content)
+        }
+    }
+    val evaluation = evaluateNativeForm(form, values)
+    evaluation.invalid.isEmpty() && evaluation.answer.keys == answer.keys &&
+        evaluation.answer.all { (key, value) -> equalFormValues(value, answer[key]) }
+}.getOrDefault(false)
+
 internal fun evaluateNativeForm(form: JsonObject, answers: List<List<String>>): NativeFormEvaluation {
     val fields = nativeFormFields(form)
     require(fields.size == answers.size)

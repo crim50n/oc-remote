@@ -175,6 +175,70 @@ class ServerProviderIntegrationsTest {
         }
     }
 
+    @Test fun deviceSignInSurvivesStreamHandoffAndRefreshesTheSavedAccount() = runBlocking {
+        val firstStatus = CompletableDeferred<Unit>()
+        val approved = AtomicBoolean(false)
+        val credentialAvailable = AtomicBoolean(false)
+        val method = """{"id":"device","type":"oauth","label":"Device login"}"""
+        val providerIntegration = """{"id":"shared-login","name":"Shared","connections":[],"methods":[$method]}"""
+        val path = "/api/integration/shared-login/connect/oauth"
+        fixture({ request ->
+            when (request.url.encodedPath) {
+                "/api/integration" -> FixtureResponse("""{"data":[$providerIntegration]}""")
+                "/api/integration/shared-login" -> FixtureResponse("""{"data":$providerIntegration}""")
+                path -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    FixtureResponse("""{"data":{"attemptID":"device-attempt","url":"https://login.example/device","mode":"auto","instructions":"Enter code: TEST-CODE"}}""")
+                }
+                "$path/device-attempt" -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    firstStatus.complete(Unit)
+                    if (approved.get()) {
+                        credentialAvailable.set(true)
+                        FixtureResponse("""{"data":{"status":"complete"}}""")
+                    } else FixtureResponse("""{"data":{"status":"pending"}}""")
+                }
+                "/api/credential" -> if (credentialAvailable.get()) {
+                    FixtureResponse("""{"data":[{"id":"device-credential","integrationID":"shared-login","label":"Signed in","active":true,"value":{"type":"oauth"}}]}""")
+                } else FixtureResponse("""{"data":[]}""")
+                else -> v2Response(request)
+            }
+        }) {
+            val vm = vm()
+            withContext(Dispatchers.Main) { connection.updateConnectedServerIds(setOf("server")) }
+            val accountScope = vm.loaded().accountScope!!
+            val auth = vm.integrationAuth
+            withContext(Dispatchers.Main) {
+                auth.setActive(true)
+                vm.addProviderAccount("shared-login", accountScope)
+            }
+            val ready = withTimeout(5000) { auth.state.first { !it.busy && it.methods.isNotEmpty() } }
+            withContext(Dispatchers.Main) { auth.select(ready.methods.single()) }
+            withTimeout(5000) { firstStatus.await() }
+            withContext(Dispatchers.Main) {
+                assertFalse(auth.state.value.challenge!!.paste)
+                auth.complete("TEST-CODE") // For the browser, never for the app's completion endpoint.
+                auth.setActive(false)
+                connection.updateConnectedServerIds(emptySet())
+            }
+            withTimeout(5000) { vm.uiState.first { it.accountScope == null } }
+            assertTrue(auth.state.value.visible)
+            assertEquals("device-attempt", auth.state.value.challenge?.attemptId)
+            withContext(Dispatchers.Main) {
+                auth.setActive(true)
+                approved.set(true)
+                connection.updateConnectedServerIds(setOf("server"))
+            }
+            withTimeout(5000) {
+                vm.uiState.first { it.accountScope != null && !it.isLoading &&
+                    it.accountGroups.any { group -> group.accounts.any { account -> account.id == "device-credential" } } }
+            }
+            assertFalse(auth.state.value.visible)
+            assertNull(auth.state.value.challenge)
+            assertEquals(listOf(path), engine.requests.filter { it.method != HttpMethod.Get }.map { it.url.encodedPath })
+        }
+    }
+
     @Test fun metadataFailuresAndHiddenModelRebuildDoNotCompleteMainLoadEarly() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

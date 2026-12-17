@@ -50,9 +50,9 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
           set -euo pipefail
-          python3 scripts/ci_verify_android.py verify app/build/outputs/apk/full/debug/app-full-debug.apk \
+          python3 scripts/ci_verify_android.py verify app/build/outputs/apk/full/debug/app-full-universal-debug.apk \
             --flavor full --debug --version "$VERSION" --version-code "$VERSION_CODE"
-          python3 scripts/ci_verify_android.py verify app/build/outputs/apk/play/debug/app-play-debug.apk \
+          python3 scripts/ci_verify_android.py verify app/build/outputs/apk/play/debug/app-play-universal-debug.apk \
             --flavor play --debug --version "$VERSION" --version-code "$VERSION_CODE"
           python3 scripts/ci_verify_android.py verify app/build/outputs/bundle/playDebug/app-play-debug.aab \
             --flavor play --debug --version "$VERSION" --version-code "$VERSION_CODE" --bundletool "$RUNNER_TEMP/bundletool.jar"
@@ -62,8 +62,8 @@ jobs:
         with:
           name: oc-remote-debug-smoke-${{ github.sha }}
           path: |
-            app/build/outputs/apk/full/debug/app-full-debug.apk
-            app/build/outputs/apk/play/debug/app-play-debug.apk
+            app/build/outputs/apk/full/debug/app-full-universal-debug.apk
+            app/build/outputs/apk/play/debug/app-play-universal-debug.apk
             app/build/outputs/bundle/playDebug/app-play-debug.aab
           if-no-files-found: error
           retention-days: 7

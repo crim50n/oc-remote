@@ -6,7 +6,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import dev.minios.ocremote.domain.model.BackgroundCommand
-import dev.minios.ocremote.domain.model.SubagentJob
+import dev.minios.ocremote.domain.model.BackgroundSubagentRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -64,12 +64,13 @@ class BackgroundWorkPopupPositionTest {
     }
 
     @Test fun singletonBadgeOpensOverviewAndKeepsImeModeWithoutASelection() {
-        val agents = listOf(SubagentJob("agent", "parent", "child", "build", "Task", null, "running", 1, null))
+        val agents = listOf(BackgroundSubagentRow("child", "build", "Task"))
         val commands = BackgroundCommandsState(
             connected = true, supported = true,
             items = listOf(BackgroundCommandItem(BackgroundCommand("job", "parent", "shell", "check", null, "running", 1))),
         )
-        for ((visibleAgents, visibleCommands) in listOf(agents to BackgroundCommandsState(), emptyList<SubagentJob>() to commands)) {
+        for ((visibleAgents, visibleCommands) in listOf(agents to BackgroundCommandsState(),
+            emptyList<BackgroundSubagentRow>() to commands)) {
             val panel = BackgroundWorkPanelState()
             panel.openBadge(visibleAgents, visibleCommands, keepIme = true)
             val shown = panel.presentation

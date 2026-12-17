@@ -44,6 +44,8 @@ class NavigationArgumentTest {
             Triple(Screen.ServerProviders, Screen.ServerProviders.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerModelFilter, Screen.ServerModelFilter.createRoute("id"), listOf("serverId")),
             Triple(Screen.ServerMcp, Screen.ServerMcp.createRoute("id"), listOf("serverId")),
+            Triple(Screen.ChatMcp, requireNotNull(Screen.ChatMcp.createRoute("id", "session", "/dir", "rev", 0)),
+                listOf("serverId", "sessionId", "directory", "profileRevision", "locationRevision")),
             Triple(Screen.ServerExtensions, Screen.ServerExtensions.createRoute("id"), listOf("serverId")),
             Triple(Screen.Chat, Screen.Chat.createRoute("id", "child", ownerTabKey = "id:root"),
                 listOf("serverId", "sessionId", "openTerminal", "ownerTabKey")),
@@ -57,6 +59,22 @@ class NavigationArgumentTest {
             assertEquals(keys, screen.routePattern.queryKeys())
             assertEquals(keys, route.queryKeys())
         }
+    }
+
+    @Test
+    fun `chat mcp requires a directory and saved profile revision without changing the server settings route`() {
+        assertNull(Screen.ChatMcp.createRoute("profile", "session", "", "revision", 0))
+        assertNull(Screen.ChatMcp.createRoute("profile", "session", "/path\nbroken", "revision", 0))
+        assertNull(Screen.ChatMcp.createRoute("profile", "session", "/path", null, 0))
+        assertNull(Screen.ChatMcp.createRoute("profile", "", "/path", "revision", 0))
+        assertEquals(
+            "chat_mcp?serverId=profile%2B1&sessionId=session%2F1&directory=%2Fwork%2Fcheckout%20%252B%20%26%20%23%20" +
+                "&profileRevision=revision&locationRevision=7",
+            Screen.ChatMcp.createRoute("profile+1", "session/1", "/work/checkout %2B & # ", "revision", 7),
+        )
+        val global = PageTab(WorkspacePage.MCP, "MCP servers", "profile+1")
+        val profile = ServerConfig("profile+1", "https://fixture.test")
+        assertEquals("server_mcp?serverId=profile%2B1", workspacePageRoute(global, listOf(profile)))
     }
 
     @Test

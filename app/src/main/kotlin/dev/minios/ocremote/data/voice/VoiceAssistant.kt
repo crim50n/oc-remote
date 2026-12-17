@@ -208,8 +208,12 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                 putJsonObject("server_id") { putJsonArray("type") { add("string"); add("null") } }
                 putJsonObject("session_id") { putJsonArray("type") { add("string"); add("null") } }
             }, listOf("server_id", "session_id")),
-        function("session_status", "Read current linked session status and selected coding route. " +
-            "This is not a task submission.", buildJsonObject {}, emptyList()),
+        function("session_status", "Read a session's current work status and pending inputs without submitting a task. " +
+            "Use exact server_id and session_id from session discovery.",
+            buildJsonObject {
+                for (field in listOf("server_id", "session_id"))
+                    putJsonObject(field) { putJsonArray("type") { add("string"); add("null") } }
+            }, listOf("server_id", "session_id")),
         function("list_servers", "List configured servers and their display names without credentials.",
             buildJsonObject {}, emptyList()),
         function("list_sessions", "List root sessions from the connected server. V2 returns an " +
@@ -457,6 +461,30 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             }
         }
 
+    /** Responses accepts omitted fields. Only advertise defaults the native dispatcher implements. */
+    fun embeddedTool(tool: JsonObject): JsonObject {
+        val name = tool.getValue("name").jsonPrimitive.content
+        val optional = when (name) {
+            "read_session", "session_status", "list_requests", "list_sessions", "list_projects",
+            "search_sessions" -> normalizedReadOnlyArguments(name, JsonObject(emptyMap()),
+                useOriginalReader = false).keys - "query"
+            "wait_for_session" -> setOf("task_id", "timeout_ms")
+            "send_message" -> setOf("delivery")
+            else -> emptySet()
+        }
+        val parameters = tool.getValue("parameters").jsonObject
+        val required = parameters.getValue("required").jsonArray.filterNot { it.jsonPrimitive.content in optional }
+        return JsonObject(tool + mapOf(
+            "strict" to JsonPrimitive(false),
+            "parameters" to JsonObject(parameters + ("required" to JsonArray(required))),
+        ))
+    }
+
+    fun normalizedEmbeddedArguments(name: String, args: JsonObject, useOriginalReader: Boolean): JsonObject =
+        if (name == "send_message" && "delivery" !in args)
+            JsonObject(args + ("delivery" to JsonPrimitive("steer")))
+        else normalizedReadOnlyArguments(name, args, useOriginalReader)
+
     fun input(input: VoiceReasoningInput): JsonObject {
         require(input.utterance.isNotBlank() && input.utterance.length <= VoiceLiveClientProtocol.MAX_UTTERANCE)
         require(input.references.size <= 6)
@@ -493,9 +521,10 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
      * fields, but may never supply unknown keys or acquire an implicit write target.
      * All mutation tools keep their exact original argument contract.
      */
-    fun normalizedReadOnlyArguments(name: String, args: JsonObject): JsonObject {
+    fun normalizedReadOnlyArguments(name: String, args: JsonObject, useOriginalReader: Boolean = true): JsonObject {
         val fields = when (name) {
             "read_session" -> setOf("server_id", "session_id", "cursor", "limit", "message_id", "offset")
+            "session_status" -> if (useOriginalReader && args.isEmpty()) return args else setOf("server_id", "session_id")
             "wait_for_session" -> setOf("server_id", "session_id", "task_id", "timeout_ms")
             "list_requests" -> setOf("server_id", "session_id")
             "list_sessions" -> setOf("server_id", "filter", "limit", "cursor")
@@ -506,7 +535,7 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             else -> return args
         }
         if (!fields.containsAll(args.keys)) return args // Reject unknown fields in validate.
-        if (name == "read_session" && args.keys.all { it == "cursor" })
+        if (useOriginalReader && name == "read_session" && args.keys.all { it == "cursor" })
             return buildJsonObject { put("cursor", args["cursor"] ?: JsonNull) }
         return buildJsonObject {
             fields.forEach { field ->
@@ -534,10 +563,11 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
             return
         }
         when (name) {
-            "read_session", "list_requests" -> {
-                // Historical one-argument read_session calls remain valid for already-running
+            "read_session", "list_requests", "session_status" -> {
+                // Historical original-only status and one-argument read calls remain valid for
                 // assistant sessions. Newly advertised tools use explicit nullable scope fields.
-                val legacy = name == "read_session" && arguments.keys == setOf("cursor")
+                val legacy = name == "read_session" && arguments.keys == setOf("cursor") ||
+                    name == "session_status" && arguments.isEmpty()
                 if (!legacy) {
                     val required = if (name == "read_session") setOf("server_id", "session_id", "cursor", "limit")
                         else setOf("server_id", "session_id")
@@ -577,7 +607,7 @@ Return a useful spoken summary, normally a few sentences. Never output the tool 
                     }
                 }
             }
-            "session_status", "list_servers", "local_runtime_status", "start_local_server",
+            "list_servers", "local_runtime_status", "start_local_server",
             "stop_local_server", "restart_local_server", "end_call", "send_call_log" -> require(arguments.isEmpty())
             "connect_server", "disconnect_server", "reconnect_server" -> {
                 require(arguments.keys == setOf("server_id"))

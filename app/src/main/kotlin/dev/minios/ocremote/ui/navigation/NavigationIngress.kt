@@ -52,15 +52,16 @@ internal sealed interface SessionNotificationResolution {
 
 internal suspend fun resolveSessionNotification(
     event: SessionDeepLink,
+    isPushTarget: (String, String) -> Boolean = { _, _ -> false },
     read: suspend () -> List<ServerConfig>,
 ): SessionNotificationResolution {
-    val target = NotificationSessionTarget(event.serverId, event.sessionId)
-    if (!isNotificationId(target.serverId) || !isNotificationId(target.sessionId)) {
+    val target = NotificationSessionTarget(event.serverId, event.sessionId, event.profileRevision)
+    if (!isNotificationId(target.serverId) || !isNotificationId(target.sessionId) || !target.stillSelected(isPushTarget)) {
         return SessionNotificationResolution.Missing
     }
     return try {
         val server = notificationSessionServer(target, read())
-        if (server == null) SessionNotificationResolution.Missing
+        if (server == null || !target.stillSelected(isPushTarget)) SessionNotificationResolution.Missing
         else SessionNotificationResolution.Found(target, usesManagedLocalConnect(server, DistributionPolicy.LOCAL_RUNTIME))
     } catch (error: IOException) {
         Log.e("NavigationIngress", "Unable to read saved servers for session notification",
@@ -77,21 +78,25 @@ internal fun SessionNotificationIngress(
     isForegroundNow: () -> Boolean,
     read: suspend () -> List<ServerConfig>,
     retrySavedServerRead: () -> Unit,
+    isPushTarget: (String, String) -> Boolean = { _, _ -> false },
     onOpen: (NotificationSessionTarget, Boolean) -> Unit,
 ) {
     val pending by deliveries.pending.collectAsState()
     val readRegistry by rememberUpdatedState(read)
+    val currentPushTarget by rememberUpdatedState(isPushTarget)
     val open by rememberUpdatedState(onOpen)
     var failed by remember(deliveries) { mutableStateOf<SessionNotificationDelivery.Attempt?>(null) }
     LaunchedEffect(deliveries, pending, foreground) {
         val attempt = pending?.takeIf { foreground && it != failed } ?: return@LaunchedEffect
-        val result = resolveSessionNotification(attempt.link, readRegistry)
+        val result = resolveSessionNotification(attempt.link, currentPushTarget, readRegistry)
         withContext(Dispatchers.Main.immediate) {
             ensureActive()
             if (!isForegroundNow()) return@withContext
             when (result) {
                 is SessionNotificationResolution.Found -> {
-                    if (deliveries.consume(attempt)) open(result.target, result.requiresExplicitLocalConnect)
+                    if (deliveries.consume(attempt) && result.target.stillSelected(currentPushTarget)) {
+                        open(result.target, result.requiresExplicitLocalConnect)
+                    }
                 }
                 SessionNotificationResolution.Missing -> deliveries.consume(attempt)
                 SessionNotificationResolution.ReadUnavailable -> failed = attempt

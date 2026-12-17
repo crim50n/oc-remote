@@ -15,6 +15,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.*
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.api.promptQuotes
+import dev.minios.ocremote.data.api.quotedDisplayText
+import dev.minios.ocremote.data.repository.PendingPromptRecord
 import dev.minios.ocremote.ui.components.AppDropdownMenu
 import dev.minios.ocremote.ui.components.AppDropdownMenuItem
 import dev.minios.ocremote.ui.components.AppSecondaryButton
@@ -23,7 +26,7 @@ import dev.minios.ocremote.ui.components.AppSettingsDialogLayout
 /** Local recovery is important, but it must not reserve a scrolling panel above the composer. */
 @Composable
 internal fun UncertainPromptBar(
-    records: List<dev.minios.ocremote.data.repository.PendingPromptRecord>,
+    records: List<PendingPromptRecord>,
     onCopy: (String) -> Unit, onDiscard: (String) -> Unit,
 ) {
     if (records.isEmpty()) return
@@ -71,7 +74,7 @@ internal fun UncertainPromptBar(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = androidx.compose.ui.Alignment.Top) {
-                            Text(record.parts.mapNotNull { it.text }.joinToString("\n")
+                            Text(pendingPromptPreview(record)
                                 .ifBlank { stringResource(R.string.chat_inbox_attachments) },
                                 modifier = Modifier.weight(1f).padding(vertical = 10.dp),
                                 style = MaterialTheme.typography.bodySmall)
@@ -95,6 +98,14 @@ internal fun UncertainPromptBar(
                 }
             }
         }
+    }
+}
+
+private fun pendingPromptPreview(record: PendingPromptRecord): String {
+    val text = record.parts.mapNotNull { it.text }.joinToString("\n")
+    val metadata = record.metadata
+    return (metadata.quotedDisplayText() ?: text).ifBlank {
+        metadata.promptQuotes().joinToString("\n\n") { it.text }
     }
 }
 

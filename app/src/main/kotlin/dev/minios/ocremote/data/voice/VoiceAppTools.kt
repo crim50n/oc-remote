@@ -31,7 +31,7 @@ class VoiceAppTools @Inject constructor(
             "reply_permission", "answer_question", "dismiss_question",
             "new_session_draft", "create_session", "list_models", "switch_model",
             "interrupt_session",
-            "read_session", "list_requests",
+            "read_session", "list_requests", "session_status",
             "list_queued", "steer_queued", "cancel_queued",
             "list_servers", "list_sessions", "search_sessions", "list_projects",
             "pin_session", "unpin_session", "open_session", "send_message", "wait_for_session",
@@ -70,6 +70,8 @@ class VoiceAppTools @Inject constructor(
     internal suspend fun viewedContext(location: VoiceAppLocation, grant: VoiceAssistantGrant? = null) =
         reads.viewedContext(if (grant == null) location else scopedVoiceAppLocation(location, grant))
 
+    internal suspend fun soleConnectedServer(grant: VoiceAssistantGrant) = reads.soleConnectedServer(grant)
+
     /** Only phone-hosted independent assistant sources may obtain app-global controls. */
     internal fun globalActions(currentCall: () -> Boolean) =
         globalFactory?.open(currentCall)
@@ -95,7 +97,9 @@ class VoiceAppTools @Inject constructor(
         callCurrent: () -> Boolean = { true },
         grant: VoiceAssistantGrant = defaultServerId?.let {
             VoiceAssistantGrant(VoiceAssistantScope.SERVER, it)
-        } ?: VoiceAssistantGrant(VoiceAssistantScope.APPLICATION)): String {
+        } ?: VoiceAssistantGrant(VoiceAssistantScope.APPLICATION),
+        viewedReadTarget: VoiceViewedSession? = null,
+    ): String {
         VoiceAssistantProtocol.validate(name, args)
         if (!callCurrent()) return failure("call_closed")
         val savedServers = servers.servers.first().filter { grant.allowsServer(it.id) }
@@ -116,7 +120,7 @@ class VoiceAppTools @Inject constructor(
             grant.allowsSession(it.serverId, it.sessionId)
         }
         val scopeSession = grant.sessionId ?: originalSessionId.takeIf { serverId == defaultServerId }
-        val sessionTools = setOf("read_session", "list_requests", "list_models", "switch_model",
+        val sessionTools = setOf("read_session", "list_requests", "session_status", "list_models", "switch_model",
             "interrupt_session", "list_queued", "steer_queued", "cancel_queued", "pin_session",
             "unpin_session", "open_session", "send_message", "wait_for_session", "reply_permission",
             "answer_question", "dismiss_question", "capture_app_screenshot")
@@ -128,6 +132,8 @@ class VoiceAppTools @Inject constructor(
             projectCatalogue -> null
             name in setOf("list_queued", "steer_queued", "cancel_queued") ->
                 view?.takeIf { it.serverId == serverId }?.sessionId ?: scopeSession
+            name in setOf("read_session", "list_requests", "session_status") ->
+                viewedReadTarget?.takeIf { it.serverId == serverId }?.sessionId ?: scopeSession
             else -> scopeSession
         }
         if (name in sessionTools && selectedSession != null &&
@@ -153,7 +159,7 @@ class VoiceAppTools @Inject constructor(
                 val lease = queueLease ?: return failure("queue_tools_not_enabled")
                 lease.execute(name, routed)
             }
-            "read_session", "list_requests" -> {
+            "read_session", "list_requests", "session_status" -> {
                 val answer = reads.execute(name, routed, serverId, scopeSession)
                 if (name == "list_requests") interactions?.observeListRequests(answer)
                 answer
@@ -211,6 +217,7 @@ class VoiceAppTools @Inject constructor(
                         filtered.forEach { item ->
                             val key = serverId + ":" + item.id
                             add(buildJsonObject {
+                                put("server_id", serverId)
                                 put("session_id", item.id)
                                 put("title", item.title?.take(200)?.let(::JsonPrimitive) ?: JsonNull)
                                 put("project", item.directory.take(350))
@@ -312,7 +319,7 @@ class VoiceAppTools @Inject constructor(
                 if (found == null) return failure("unknown_server")
                 val sessionId = args.getValue("session_id").jsonPrimitive.content
                 // Explicit target; never fall back to whatever session happens to be visible.
-                scopedTasks.send(serverId, sessionId, args.getValue("text").jsonPrimitive.content,
+                scopedTasks.sendAndObserveAdmission(serverId, sessionId, args.getValue("text").jsonPrimitive.content,
                     args.getValue("delivery").jsonPrimitive.content)
             }
             "wait_for_session" -> {
@@ -334,6 +341,7 @@ class VoiceAppTools @Inject constructor(
                 }
                 val verified = if (cached == null) reads.resolvedRootSession(serverId, sessionId) else null
                 val match = cached ?: verified?.session ?: return failure("unknown_session")
+                if (!callCurrent() || !voiceAdmissionCurrent()()) return failure("new_input_before_admission")
                 when (navigation.open(serverId, match.id, verifiedRemoteRoot = verified != null)) {
                     true -> buildJsonObject {
                         put("status", "ok"); put("action", "open_session")
@@ -355,6 +363,10 @@ class VoiceAppTools @Inject constructor(
     private fun failure(reason: String) = buildJsonObject {
         put("status", "failed")
         put("reason", reason)
+        when (reason) {
+            "explicit_server_required" -> put("instruction", "Use list_servers to find an exact server_id.")
+            "explicit_session_required" -> put("instruction", "Use list_sessions or search_sessions to find an exact session_id.")
+        }
     }.toString()
 }
 

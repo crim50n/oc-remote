@@ -29,7 +29,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.BackgroundCommand
 import dev.minios.ocremote.domain.model.SessionStatus
-import dev.minios.ocremote.domain.model.SubagentJob
+import dev.minios.ocremote.domain.model.BackgroundSubagentRow
 import dev.minios.ocremote.ui.screens.chat.BackgroundCommandItem
 import dev.minios.ocremote.ui.screens.chat.BackgroundCommandsState
 import dev.minios.ocremote.ui.screens.chat.BackgroundCommandsStrings
@@ -52,7 +52,7 @@ class ReadingChatActivityTest {
     private val conversation = mutableStateOf(ChatUiState(
         sessionLoaded = true,
         activeBackgroundSubagents = listOf(
-            SubagentJob("job", "root", "child", "build", "Inspect", "Inspect", "running", 1, null),
+            BackgroundSubagentRow("child", "build", "Inspect"),
         ),
     ))
     private val runningCommand = BackgroundCommand("command", "root", "shell", "build", null, "running", 1)

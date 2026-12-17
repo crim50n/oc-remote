@@ -4,7 +4,7 @@ import dev.minios.ocremote.data.api.BackgroundCommandsApi
 import dev.minios.ocremote.data.api.ServerConnection
 import dev.minios.ocremote.domain.model.BackgroundCommand
 import dev.minios.ocremote.domain.model.ServerShellJob
-import dev.minios.ocremote.domain.model.SubagentJob
+import dev.minios.ocremote.domain.model.BackgroundSubagentRow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -68,12 +68,12 @@ class BackgroundCommandsTest {
             BackgroundCommandItem(job(), shell = shell(job(), "timeout")).status)
     }
 
-    @Test fun sameAgentTypeAndCommandAreShownOncePerJobWithDistinctOwnerLabels() = runTest {
-        val first = job("job-a").copy(sessionId = "child-a")
-        val second = job("job-b").copy(sessionId = "child-b")
+    @Test fun completedDescendantHistoryKeepsOwnerLabelsWithoutIncreasingRunningCount() = runTest {
+        val first = job("job-a", status = "completed").copy(sessionId = "child-a")
+        val second = job("job-b", status = "completed").copy(sessionId = "child-b")
         val local = job("job-root").copy(sessionId = "parent")
         val agents = listOf("child-a" to "Check tablet", "child-b" to "Check phone").map { (id, task) ->
-            SubagentJob("agent-$id", "parent", id, "build", task, task, "running", 1, null)
+            BackgroundSubagentRow(id, "build", task)
         }
         val backend = object : Backend() {
             override suspend fun retainedOwners(binding: BackgroundCommandsBinding, candidates: Set<String>) = emptySet<String>()
@@ -82,7 +82,7 @@ class BackgroundCommandsTest {
         controller.bind(binding())
         runCurrent()
         val state = controller.state.value
-        assertEquals(3, state.runningCount)
+        assertEquals(listOf(local.key), state.runningItems.map { it.job.key })
         assertEquals(mapOf("child-a" to "Check tablet", "child-b" to "Check phone", "parent" to "Current session"),
             backgroundCommandOwnerLabels(state, agents, "parent", "Current session"))
         backend.jobs = listOf(first)
@@ -260,6 +260,43 @@ class BackgroundCommandsTest {
         runCurrent()
         assertEquals(completed.key, controller.state.value.selected)
         assertEquals("page-0", controller.state.value.output?.output)
+    }
+
+    @Test fun newestRunRemainsVisibleAndCancellableAlongsideOlderSettledRegistrationsOfTheSameShell() {
+        val active = job(started = 10)
+        val old = active.copy(started = 4, status = "completed", completed = 9)
+        val verified = BackgroundCommandItem(active, shell = shell(active), ownerDirectory = "/child")
+        for (items in listOf(listOf(BackgroundCommandItem(old), verified), listOf(verified, BackgroundCommandItem(old)))) {
+            val state = BackgroundCommandsState(items = items, connected = true, supported = true, open = true,
+                selected = active.key, cancellationSupported = true)
+            assertEquals(listOf(verified), state.overviewItems)
+            assertEquals(listOf(verified), state.runningItems)
+            assertTrue(state.canCancel(active.key))
+            assertNull(state.verifiedRunning(old.key))
+            val consumed = mergeBackgroundCommands(items, listOf(active)).single { it.job.key == old.key }
+            assertFalse(consumed.observed)
+            assertEquals(BackgroundCommandStatus.COMPLETED, consumed.status)
+        }
+    }
+
+    @Test fun conflictingRunsCannotIncreaseTheActiveCountOrArmStop() {
+        val active = job(started = 10)
+        val verified = BackgroundCommandItem(active, shell = shell(active), ownerDirectory = "/child")
+        val state = BackgroundCommandsState(items = listOf(verified), connected = true, supported = true, open = true,
+            selected = active.key, cancellationSupported = true)
+        for (other in listOf(active.copy(started = 4), active.copy(started = 11), active.copy(status = "completed"),
+            active.copy(status = "completed", started = 11), active.copy(started = 4, status = "future"))) {
+            val ambiguous = state.copy(items = listOf(verified, BackgroundCommandItem(other)))
+            assertEquals(0, ambiguous.runningCount)
+            assertFalse(ambiguous.canCancel(active.key))
+        }
+        val duplicate = state.copy(items = mergeBackgroundCommands(state.items, listOf(active, active)))
+        assertEquals(0, duplicate.runningCount)
+        assertFalse(duplicate.canCancel(active.key))
+        val replaced = state.copy(items = listOf(verified,
+            BackgroundCommandItem(active.copy(started = 4, status = "completed", shellId = "sh_different"))))
+        assertEquals(1, replaced.runningCount)
+        assertFalse(replaced.canCancel(active.key))
     }
 
     @Test fun delayedOldServerSnapshotCannotPublishAfterRebind() = runTest {

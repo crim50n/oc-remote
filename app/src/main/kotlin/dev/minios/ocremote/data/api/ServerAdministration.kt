@@ -243,8 +243,8 @@ internal class ServerAdministration(
 
     suspend fun connectIntegrationMethod(
         conn: ServerConnection, integrationId: String, method: McpOAuthMethod,
-        answer: JsonObject?, key: String?, directory: String?,
-    ) = v2.connectIntegrationMethod(conn, integrationId, method, answer, key, directory)
+        answer: JsonObject?, key: String?, directory: String?, canMutate: () -> Boolean,
+    ) = v2.connectIntegrationMethod(conn, integrationId, method, answer, key, directory, canMutate)
 
     suspend fun integrationCommandStatus(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) =
         v2.integrationCommandStatus(conn, integrationId, attemptId, directory)
@@ -262,21 +262,21 @@ internal class ServerAdministration(
         return v2.credentials(conn)
     }
 
-    suspend fun renameCredential(conn: ServerConnection, id: String, label: String) {
+    suspend fun renameCredential(conn: ServerConnection, id: String, label: String, canMutate: () -> Boolean) {
         check(isV2(conn))
-        v2.renameCredential(conn, id, label)
+        v2.renameCredential(conn, id, label, canMutate)
         notifyServerCatalogChanged(conn)
     }
 
-    suspend fun activateCredential(conn: ServerConnection, id: String) {
+    suspend fun activateCredential(conn: ServerConnection, id: String, canMutate: () -> Boolean) {
         check(isV2(conn))
-        v2.activateCredential(conn, id)
+        v2.activateCredential(conn, id, canMutate)
         notifyServerCatalogChanged(conn)
     }
 
-    suspend fun removeCredential(conn: ServerConnection, id: String) {
+    suspend fun removeCredential(conn: ServerConnection, id: String, canMutate: () -> Boolean) {
         check(isV2(conn))
-        v2.removeCredential(conn, id)
+        v2.removeCredential(conn, id, canMutate)
         notifyServerCatalogChanged(conn)
     }
 

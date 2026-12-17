@@ -47,6 +47,13 @@ def elf(alignment=16384, vaddr=0, machine=183):
     return ident + header + load
 
 
+def elf32(machine):
+    ident = b"\x7fELF\x01\x01\x01" + bytes(9)
+    header = struct.pack("<HHIIIIIHHHHHH", 3, machine, 1, 0, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+    load = struct.pack("<IIIIIIII", 1, 0, 0, 0, 84, 84, 5, 4096)
+    return ident + header + load
+
+
 class ManifestChecks(unittest.TestCase):
     def check(self, root, flavor="play", debug=False, base=True):
         return verify.check_manifest(ET.tostring(root), flavor, debug, "1.15.0", 32, base)
@@ -71,6 +78,17 @@ class ManifestChecks(unittest.TestCase):
             root.find(selector).set(attribute, value)
             with self.subTest(attribute=attribute), self.assertRaises(ValueError):
                 self.check(root)
+
+    def test_standalone_apk_rejects_split_manifests(self):
+        for attribute in ("split", "configForSplit"):
+            root = manifest("full")
+            root.set(attribute, "config.arm64_v8a")
+            with self.assertRaisesRegex(ValueError, "standalone"):
+                verify.check_manifest(ET.tostring(root), "full", False, "1.15.0", 32, standalone=True)
+        root = manifest("full")
+        root.find("application").set(verify.ANDROID + "isSplitRequired", "true")
+        with self.assertRaisesRegex(ValueError, "standalone"):
+            verify.check_manifest(ET.tostring(root), "full", False, "1.15.0", 32, standalone=True)
 
     def test_forbidden_permissions_including_sdk23_tag(self):
         for permission in verify.PLAY_FORBIDDEN:
@@ -152,6 +170,24 @@ class NativeChecks(unittest.TestCase):
                 pass
             with self.assertRaisesRegex(ValueError, "cannot be skipped"):
                 verify.check_native_archive(path, apk=False)
+
+    def test_exact_abi_allows_32_bit_without_allowing_mixed_or_wrong_archives(self):
+        with tempfile.TemporaryDirectory(dir=FIXTURE_PARENT) as directory:
+            path = Path(directory) / "fixture.apk"
+            for abi, (elf_class, machine) in verify.ANDROID_ABIS.items():
+                with self.subTest(abi=abi):
+                    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr(f"lib/{abi}/libfixture.so",
+                                         elf(machine=machine) if elf_class == 2 else elf32(machine))
+                    verify.check_native_archive(path, apk=True, expected_abis={abi})
+                    wrong_abi = "x86" if abi != "x86" else "arm64-v8a"
+                    with self.assertRaisesRegex(ValueError, "Expected exactly native ABIs"):
+                        verify.check_native_archive(path, apk=True, expected_abis={wrong_abi})
+                    with zipfile.ZipFile(path, "a", compression=zipfile.ZIP_DEFLATED) as archive:
+                        archive.writestr("lib/x86/libadditional.so" if abi != "x86" else "lib/armeabi-v7a/libadditional.so",
+                                         elf32(3 if abi != "x86" else 40))
+                    with self.assertRaisesRegex(ValueError, "Expected exactly native ABIs"):
+                        verify.check_native_archive(path, apk=True, expected_abis={abi})
 
     def test_actual_bundletool_json_shape_and_bad_flags(self):
         config = {"optimizations": {"uncompressNativeLibraries": {
@@ -235,16 +271,17 @@ class SigningChecks(unittest.TestCase):
 
 
 class ReleaseMetadataChecks(unittest.TestCase):
-    def test_metadata_guards_and_full_only_feed_hash(self):
+    def test_metadata_guards_and_discovery_only_source(self):
         with tempfile.TemporaryDirectory(dir=FIXTURE_PARENT) as directory:
             root = Path(directory)
             (root / "app").mkdir()
-            (root / "app/build.gradle.kts").write_text('versionName = "1.15.0"\nversionCode = 32\n')
-            source_feed = {"versionName": "1.15.0", "versionCode": 32,
-                           "releaseUrl": "https://github.com/crim50n/oc-remote/releases/tag/v1.15.0"}
+            gradle = root / "app/build.gradle.kts"
+            gradle.write_text('versionName = "2.0.1"\nversionCode = 34\n')
+            source_feed = {"versionName": "2.0.1", "versionCode": 34,
+                           "releaseUrl": "https://github.com/crim50n/oc-remote/releases/tag/v2.0.1"}
             (root / "update.json").write_text(json.dumps(source_feed))
             env = {"GITHUB_REPOSITORY": "crim50n/oc-remote", "GITHUB_REF_TYPE": "tag",
-                   "GITHUB_REF_NAME": "v1.15.0", "GITHUB_EVENT_NAME": "push"}
+                   "GITHUB_REF_NAME": "v2.0.1", "GITHUB_EVENT_NAME": "push"}
             with patch.dict(os.environ, env, clear=True):
                 release.validate_metadata(root, publish=True)
                 with patch.dict(os.environ, {"GITHUB_REF_NAME": "v1.14.0"}):
@@ -256,19 +293,62 @@ class ReleaseMetadataChecks(unittest.TestCase):
                         release.validate_metadata(root, publish=True)
                 source_feed["packageName"] = "dev.minios.ocremote.play"
                 (root / "update.json").write_text(json.dumps(source_feed))
-                with self.assertRaisesRegex(ValueError, "full-only"):
+                with self.assertRaisesRegex(ValueError, "only discovery fields"):
                     release.validate_metadata(root, publish=True)
-                (root / "release-artifacts").mkdir()
-                (root / "release-artifacts/oc-remote-play-1.15.0.apk").write_bytes(b"Play")
-                with self.assertRaisesRegex(ValueError, "Missing staged full APK"):
-                    release.write_feed(root)
-                full = root / "release-artifacts/oc-remote-1.15.0.apk"
-                full.write_bytes(b"Full")
-                release.write_feed(root)
-                feed = json.loads((root / "release-artifacts/update.json").read_text())
-                self.assertEqual("dev.minios.ocremote", feed["packageName"])
-                self.assertEqual(verify.sha256(full), feed["sha256"])
-                self.assertTrue(feed["apkUrl"].endswith("/oc-remote-1.15.0.apk"))
+                gradle.write_text('versionName = "2.0.0"\nversionCode = 33\n')
+                with self.assertRaisesRegex(ValueError, "v2.0.0 stays unchanged"):
+                    release.validate_metadata(root, publish=True)
+
+    def test_stage_only_exact_verified_outputs_and_per_abi_hashes(self):
+        with tempfile.TemporaryDirectory(dir=FIXTURE_PARENT) as directory:
+            root = Path(directory)
+            outputs = root / "app/build/outputs"
+            full = outputs / "apk/full/release"
+            full.mkdir(parents=True)
+            (root / "app/build.gradle.kts").write_text('versionName = "2.0.1"\nversionCode = 34\n')
+            abi_names = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            env = {"GITHUB_REPOSITORY": "crim50n/oc-remote", "FULL_SIGNING_CERT_SHA256": "a" * 64,
+                   "PLAY_UPLOAD_CERT_SHA256": "b" * 64}
+            with patch.dict(os.environ, env, clear=True), patch.object(release, "verify_artifact") as verification:
+                # Missing or universal files fail before verification or publishing.
+                with self.assertRaisesRegex(ValueError, "exactly four"):
+                    release.verify_and_stage(root, "bundletool.jar")
+                for abi in abi_names:
+                    (full / f"app-full-{abi}-release.apk").write_bytes(abi.encode())
+                unexpected = full / "app-full-universal-release.apk"
+                unexpected.touch()
+                with self.assertRaisesRegex(ValueError, "no universal"):
+                    release.verify_and_stage(root, "bundletool.jar")
+                verification.assert_not_called()
+                unexpected.unlink()
+                for play in (outputs / "bundle/playRelease/app-play-release.aab",
+                             outputs / "apk/play/release/app-play-universal-release.apk"):
+                    play.parent.mkdir(parents=True)
+                    play.write_bytes(b"Play")
+                verification.side_effect = ValueError("bad signature")
+                with self.assertRaisesRegex(ValueError, "bad signature"):
+                    release.verify_and_stage(root, "bundletool.jar")
+                staged = root / "release-artifacts"
+                self.assertFalse(staged.exists())
+                verification.reset_mock(side_effect=True)
+                release.verify_and_stage(root, "bundletool.jar")
+                self.assertEqual(6, verification.call_count)
+                self.assertEqual(list(abi_names), [
+                    call.kwargs["abi"] for call in verification.call_args_list if call.args[1] == "full"
+                ])
+                feed = json.loads((staged / "update.json").read_text())
+                self.assertEqual({"versionName", "versionCode", "releaseUrl", "apkByAbi"}, feed.keys())
+                self.assertEqual(set(abi_names), feed["apkByAbi"].keys())
+                for abi, entry in feed["apkByAbi"].items():
+                    name = f"oc-remote-2.0.1-{abi}.apk"
+                    self.assertEqual(abi.encode(), (staged / name).read_bytes())
+                    self.assertEqual(verify.sha256(staged / name), entry["sha256"])
+                    self.assertEqual(f"https://github.com/crim50n/oc-remote/releases/download/v2.0.1/{name}",
+                                     entry["apkUrl"])
+                checksums = set((staged / "SHA256SUMS").read_text().splitlines())
+                self.assertEqual(7, len(checksums))
+                self.assertEqual({f"{verify.sha256(path)}  {path.name}"
+                                  for path in staged.iterdir() if path.name != "SHA256SUMS"}, checksums)
 
 
 if __name__ == "__main__":

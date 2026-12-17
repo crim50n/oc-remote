@@ -18,7 +18,7 @@ Chat with your agent, explore your workspace, and open a real terminal from your
 </p>
 
 <p>
-  <a href="https://github.com/crim50n/oc-remote/releases/latest"><img src="https://img.shields.io/badge/Download_APK-2563eb?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download the latest Android APK" /></a>
+  <a href="https://github.com/crim50n/oc-remote/releases/latest"><img src="https://img.shields.io/badge/Choose_an_APK-2563eb?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Choose a Full APK on GitHub Releases" /></a>
   <a href="#get-started"><img src="https://img.shields.io/badge/Quick_Start-1e293b?style=for-the-badge" alt="Quick start guide" /></a>
   <a href="https://github.com/crim50n/oc-remote/issues"><img src="https://img.shields.io/badge/Report_an_Issue-1e293b?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Report an issue on GitHub" /></a>
 </p>
@@ -106,9 +106,11 @@ Connect to your own remote servers, or run OpenCode on-device through **Termux**
 
 ### 1. Install the app
 
-[Download the latest APK](https://github.com/crim50n/oc-remote/releases/latest) from GitHub Releases and open it on your Android device. If prompted, allow installation from the browser or file manager you used.
+[Open the latest GitHub release](https://github.com/crim50n/oc-remote/releases/latest) and expand **Assets**. Releases after 2.0.0 provide one standalone Full APK per architecture, named `oc-remote-<version>-<abi>.apk`. Install just one: `arm64-v8a` (64-bit ARM, most modern phones), `armeabi-v7a` (32-bit ARM), `x86_64` (64-bit Intel), or `x86` (32-bit Intel). If unsure, run `adb shell getprop ro.product.cpu.abilist` and choose the first listed ABI with an APK. Open the APK and, if prompted, allow installation from the browser or file manager you used.
 
-The **full** GitHub download is named `oc-remote-<version>.apk`. Its future updates can be checked from **About**. Automatic discovery also runs when you return to the app, subject to a 24-hour interval between completed checks; manual checks bypass the interval. **What's new** opens the release notes inside the app, with offline access after loading and a download/install button that stays visible while reading. In-app downloads are verified against their SHA-256, package/version, and signing certificate before Android's installer opens.
+**Upgrading from 2.0.0?** Its updater can show the new release but cannot pick an APK by ABI. In **About**, tap **View release** (or open GitHub Releases directly) and install the matching APK over the existing app; do not uninstall first. The published 2.0.0 release still has its original universal APK.
+
+The new Full updater selects a compatible APK automatically when you check in **About** and opens the release page if it cannot find one. Automatic discovery also runs when you return to the app, subject to a 24-hour interval between completed checks; manual checks bypass the interval. **What's new** opens the release notes inside the app, with offline access after loading. After you request an in-app download, the app verifies its SHA-256, package, version, and signing certificate before opening Android's installer.
 
 ### Choose a distribution
 
@@ -164,6 +166,7 @@ downloaded automatically during startup.
 ### Chat, Files, and Context
 
 - **Native Material 3 chat:** streaming responses, GFM Markdown, syntax-highlighted code, tables, copy actions, and scroll behavior that respects manual scrolling.
+- **Quotes and drafts:** select part of a reply to quote and comment on it. Share text, links or photos from Android into an existing draft, then review it before sending.
 - **Reading mode:** translucent, blurred chat panels hide as you scroll toward newer messages and return on reverse scrolling or Back. Session activity remains visible, with optional hiding of Android system bars.
 - **Background work:** open the activity badge or the chat menu to see subagents and commands together. Select a command to read its output or cancel it, or a subagent to open its chat. Completed commands stay in history.
 - **Useful tool cards:** expandable results, selectable shell output, diffs, and a headers-only mode to reduce rendering memory.
@@ -181,6 +184,7 @@ downloaded automatically during startup.
 - **V2 web search:** choose a directory and search provider, then browse paged results and open their links externally.
 - **Voice assistant:** find sessions, send tasks, and ask about progress by voice. Minimize a call to a draggable orb or open its saved transcript. Explicitly started calls can continue offscreen with ongoing notification End/Mute controls; calls never restart recording after process death.
 - **Linked voice coding:** choose the coding session that receives a task. GPT-Live delegation uses the voice credential for reasoning; the coding session keeps its own provider and credentials. Permission requests and form replies require on-screen confirmation.
+- **Phone-key GPT-Live:** keep **App tools and typed messages** on to find, inspect, open, and message your OpenCode sessions. The Live service manages its embedded delegator; no separate reasoning key or configuration is needed in OC Remote. The provider must accept that embedded capability, and session operations use your saved OpenCode connection. Turn the option off only if you want voice and captions without app tools.
 - **GUI plugin host:** the session menu includes bundled Context statistics in both distributions. Full also offers Server plugin mode: select an active plugin and explicitly load/reload a compatible read-only window bundle. The sandbox supports session-header slots and a limited side panel; desktop main-process APIs and unsupported modules are rejected.
 - **V2 pairing:** paste a link from `opencode pair` in Add server, or enter its code with the server URL. Redeem it, then save the server with the returned credentials.
 - **Attachments and Android sharing:** send images, PDFs, text, source code, and configuration files from your device or another app.
@@ -236,7 +240,8 @@ input honors bracketed-paste mode and requests no keyboard prediction or autocor
 ### Projects and Sessions
 
 - **Multiple servers:** connect simultaneously, reorder remote cards, and cancel pending connections.
-- **Project organization:** search and group sessions, revisit recent directories, and handle Windows and Unicode project paths.
+- **Session list:** filter by unread replies or work in progress. Sort by last activity, creation date, title, or unread first. Favorites keep their manual order. Use the list menu for server settings and the chat menu for MCP.
+- **Project organization:** search titles, categories and paths, group sessions by project, and revisit recent directories. Collapsed projects show how many sessions have unread replies.
 - **Cross-server Favorites:** reorder sessions, filter by custom categories, and keep offline favorites visible.
 - **Session tabs:** switch between sessions across servers, pin and reorder tabs, close other tabs or tabs to the right, and restore from a saved history of the last 100 closed tabs. Wide windows use a browser-style strip with hover details and mouse context menus; narrow windows show session tabs in a fullscreen switcher. Ctrl+Tab / Ctrl+Shift+Tab switch tabs, Ctrl+W closes a tab, and Ctrl+Shift+T restores one when connected terminal input does not own focus. Closing tabs never deletes sessions or stops the agent.
 - **Session actions:** search source prompts when forking, compact, review, rename, revert, delete, and export JSON. Copy the ID or ordinary server link of the displayed main/child session, or choose In app / External browser for Open in Web. Public Share/Unshare actions are retired.
@@ -262,10 +267,20 @@ The tab strip shrinks tabs to fit before enabling scrolling, and keeps the add b
 | Appearance | Interaction | Connections |
 | :--- | :--- | :--- |
 | Light, dark, system, and true-black AMOLED themes | Adjustable chat and terminal fonts, code wrapping, and compact messages | Reconnect policies, background WakeLock, and keep-screen-on controls |
-| Material You dynamic colors on Android 12+ | Configurable haptic duration/amplitude and a test action | Completion notifications with optional silent delivery |
+| Material You dynamic colors on Android 12+ | Configurable haptic duration/amplitude and a test action | Expandable reply previews grouped by project, silent delivery, and inline replies when send confirmation is off |
 | **15 languages** | Reasoning expansion, turn dividers, and send confirmation | Local runtime authentication, LAN binding, proxy, and startup settings |
 
+OC Mint Mono is the default palette. Customize individual colors in the theme builder, preview light and dark modes, and export your palette.
+
 Favorites, categories, and session tabs can each be disabled without deleting saved data. Power-related controls are grouped together in Settings. Toggle image compression from the session menu; resolution and quality remain in Settings. AMOLED uses black panels, file tiles, menus, and notification surfaces with contrasting borders.
+
+**Settings → Notifications → Background notifications** controls how session alerts arrive:
+
+- **Automatic** uses encrypted push on registered servers and keeps a live connection for the rest. The connection notification remains while any server needs it.
+- **Push only** removes the need for a persistent background connection. Servers that cannot register will not deliver background alerts in this mode.
+- **Persistent connection** uses live events without Google Play services.
+
+Push requires a [configured build](push-relay/ANDROID.md), Google Play services, Android notification permission and a server with the experimental push API. Without build configuration, Automatic uses a persistent connection and Push only is unavailable. Replies still need direct access to your server. Voice calls, file transfers and local runtimes have their own background requirements.
 
 **Settings → Advanced → Experimental features** is off by default. Enable it for additional
 API-only interfaces such as schedules, artifacts, standalone generation/search,
@@ -319,8 +334,8 @@ Use **JDK 17** and Android SDK **36**, or open the project in **Android Studio**
 ./gradlew :app:assembleFullDebug :app:assemblePlayDebug
 
 # Install either or both debug variants on a connected test device
-adb install -r app/build/outputs/apk/full/debug/app-full-debug.apk
-adb install -r app/build/outputs/apk/play/debug/app-play-debug.apk
+adb install -r app/build/outputs/apk/full/debug/app-full-universal-debug.apk
+adb install -r app/build/outputs/apk/play/debug/app-play-universal-debug.apk
 
 # Run each variant's unit tests and lint
 ./gradlew :app:testFullDebugUnitTest :app:testPlayDebugUnitTest \

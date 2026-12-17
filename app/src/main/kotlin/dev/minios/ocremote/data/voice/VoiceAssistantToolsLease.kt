@@ -45,13 +45,29 @@ internal class VoiceAssistantToolsLease private constructor(
                 VoiceAssistantGrant(VoiceAssistantScope.SERVER, it)
             } ?: VoiceAssistantGrant(VoiceAssistantScope.APPLICATION),
             allowApplicationActions: Boolean = true,
+            embeddedSessionTools: Boolean = false,
         ): VoiceAssistantToolsLease {
             if (!current()) throw CancellationException("Voice tools configuration changed")
             // LIVE's original delegate and all explicit session writes share one registry.
             // Each actual target still owns its audited bridge and immutable replay ledger.
-            val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val originalServerId = target?.serverId ?: defaultServerId
             val originalTarget = AtomicReference<VoiceCodingTarget?>(target)
+            fun viewed() = appLocation()?.let { scopedVoiceAppLocation(it, grant, codingCurrent()) }
+            val discoveryTools = setOf("list_servers", "list_sessions", "search_sessions", "list_projects")
+            val viewReadTools = setOf("read_session", "list_requests", "session_status")
+            suspend fun soleDiscoveryServer(): String? {
+                if (!embeddedSessionTools || defaultServerId != null || grant.serverId != null) return null
+                return try {
+                    withTimeoutOrNull(1_000) { appTools?.soleConnectedServer(grant) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    dev.minios.ocremote.logging.AppLogger.w("Voice", "Voice discovery default unavailable")
+                    null
+                }
+            }
+            val discoveryServerIdAtStart = soleDiscoveryServer()
+            val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             suspend fun resolveOriginal(): VoiceCodingTarget {
                 if (!codingCurrent()) throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
                 val selected = resolveTarget?.invoke() ?: originalTarget.get()?.let { captured ->
@@ -105,13 +121,24 @@ internal class VoiceAssistantToolsLease private constructor(
                 }
                 // The old one-argument reader remains bound to its immutable original coding
                 // target. Extended reads use explicit app-session routing, never prompt admission.
-                else if (name in VoiceAppTools.NAMES &&
-                    (name != "read_session" || args.keys != setOf("cursor"))) {
+                else if (name in VoiceAppTools.NAMES && when (name) {
+                    "read_session" -> args.keys != setOf("cursor")
+                    "session_status" -> appTools != null && args.isNotEmpty()
+                    else -> true
+                }) {
                     val app = appTools ?: throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.UNSUPPORTED)
                     if (name != "send_call_log" && !actionCurrent())
                         throw VoiceDelegationFailure(VoiceDelegationFailure.Reason.STALE_SCOPE)
+                    val view = if (embeddedSessionTools && name in viewReadTools) viewed() else null
+                    val viewedReadTarget = view?.visibleSession ?: view?.lastViewedSession
+                        ?.takeIf { view.page == VoiceAppPage.VOICE }
+                    // A viewed session can supply the whole read target; it cannot supply
+                    // the server half of a model-supplied ID that could exist on two servers.
+                    val viewedServer = viewedReadTarget?.serverId
+                        ?.takeIf { args["session_id"] == null || args["session_id"] == JsonNull }
                     val currentServer = args["server_id"]?.takeUnless { it == JsonNull }
-                        ?.jsonPrimitive?.content ?: grant.serverId ?: defaultServerId
+                        ?.jsonPrimitive?.content ?: grant.serverId ?: viewedServer ?: defaultServerId
+                        ?: if (name in discoveryTools) soleDiscoveryServer() else null
                     val allowed = currentServer?.takeIf(grant::allowsServer)
                     val queues = allowed?.let { id -> callLease(queueLeases, id) {
                         app.queueLease(id, originalFor(id).orEmpty(), ::actionCurrent)
@@ -119,12 +146,7 @@ internal class VoiceAssistantToolsLease private constructor(
                     val actions = allowed?.let { id -> callLease(sessionActions, id) {
                         app.sessionActions(id, originalFor(id), ::actionCurrent, grant) { createdServer, session, text ->
                             scopedTasks?.let { registry ->
-                                val receipt = registry.send(createdServer, session, text, "steer")
-                                val data = runCatching { json.parseToJsonElement(receipt).jsonObject }.getOrNull()
-                                val taskId = data?.get("task_id")?.jsonPrimitive?.content
-                                if (data?.get("status") == JsonPrimitive("queued") && taskId != null)
-                                    registry.waitForAdmission(taskId, createdServer, session)
-                                else receipt
+                                registry.sendAndObserveAdmission(createdServer, session, text, "steer")
                             }
                         }
                     } }
@@ -133,7 +155,8 @@ internal class VoiceAssistantToolsLease private constructor(
                     } }
                     app.execute(name, args, currentServer, scopedTasks,
                         currentServer?.let(::originalFor), queues, actions, approvals,
-                        globalActions, if (name == "send_call_log") current else ::actionCurrent, grant)
+                        globalActions, if (name == "send_call_log") current else ::actionCurrent, grant,
+                        viewedReadTarget = viewedReadTarget)
                 } else {
                 val original = resolveOriginal()
                 if (!grant.allowsSession(original.serverId, original.sessionId))
@@ -169,7 +192,6 @@ internal class VoiceAssistantToolsLease private constructor(
                     else registry.send(originalServer, originalSession, text, "steer")
                 }
             }
-            fun viewed() = appLocation()?.let { scopedVoiceAppLocation(it, grant, codingCurrent()) }
             return VoiceAssistantToolsLease(
                 execute, submitOriginal, scopedTasks?.notices ?: emptyFlow(),
                 captureInput = { input ->
@@ -182,6 +204,14 @@ internal class VoiceAssistantToolsLease private constructor(
                             put("scope", grant.scope.name.lowercase())
                             put("server_id", grant.serverId?.let(::JsonPrimitive) ?: JsonNull)
                             put("session_id", grant.sessionId?.let(::JsonPrimitive) ?: JsonNull)
+                        }
+                        if (embeddedSessionTools) {
+                            (grant.serverId ?: defaultServerId ?: discoveryServerIdAtStart)
+                                ?.let { put("default_discovery_server_id", it) }
+                            if (originalServerId != null && originalSessionId != null) putJsonObject("original_linked_session") {
+                                put("server_id", originalServerId)
+                                put("session_id", originalSessionId)
+                            }
                         }
                         viewed()?.let { put("applicationView", voiceAppLocationContext(it)) }
                     }

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.data.api.ServerProtocol
 import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.domain.model.WebOpeningPreference
 import dev.minios.ocremote.ui.components.LocalAmoledTheme
 import dev.minios.ocremote.ui.components.WebOpeningChoiceDialog
@@ -211,7 +212,7 @@ class WebOpeningDialogTest {
         var primary = Color.Unspecified
         var chevron = Color.Unspecified
         compose.setContent {
-            OpenCodeTheme(darkTheme = true, amoledDark = amoled.value, accentColor = accent.value) {
+            OpenCodeTheme(darkTheme = true, amoledDark = amoled.value, palette = AppPalette.CLASSIC, accentColor = accent.value) {
                 val container = appDialogContainerColor()
                 val activePrimary = MaterialTheme.colorScheme.primary
                 val activeChevron = MaterialTheme.colorScheme.onSurfaceVariant

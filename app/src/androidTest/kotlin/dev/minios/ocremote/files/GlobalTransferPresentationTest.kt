@@ -16,8 +16,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -313,7 +313,7 @@ class GlobalTransferPresentationTest {
             }
             compose.onNodeWithText(text(R.string.global_transfers_details)).performClick()
             documents.forEach { (name, _) -> compose.onNodeWithText(name).assertIsDisplayed() }
-            val remove = hasText(text(R.string.global_transfers_dismiss))
+            val remove = hasContentDescription(text(R.string.global_transfers_dismiss))
             compose.onAllNodes(remove).assertCountEquals(2)
             compose.onNodeWithContentDescription(text(R.string.downloads_delete_local)).assertDoesNotExist()
             f.captureAmoledDownloads("01-two-downloads")
@@ -365,7 +365,7 @@ class GlobalTransferPresentationTest {
             }
             val rollback = f.blockCatalogueRemoval(id)
             try {
-                compose.onNodeWithText(text(R.string.global_transfers_dismiss)).performClick()
+                compose.onNodeWithContentDescription(text(R.string.global_transfers_dismiss)).performClick()
                 val failure = text(R.string.global_transfers_action_failed)
                 compose.waitUntil(10_000) { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("retry.conf").assertIsDisplayed()
@@ -377,7 +377,7 @@ class GlobalTransferPresentationTest {
             compose.runOnIdle { current.value = f.manager }
             assertTrue(f.manager.downloads.value.any { it.id == id && it.available })
             compose.onNodeWithText("retry.conf").assertIsDisplayed()
-            compose.onNodeWithText(text(R.string.global_transfers_dismiss)).performClick()
+            compose.onNodeWithContentDescription(text(R.string.global_transfers_dismiss)).performClick()
             compose.waitUntil(10_000) {
                 f.manager.downloads.value.isEmpty() &&
                     compose.onAllNodesWithText("retry.conf").fetchSemanticsNodes().isEmpty()
@@ -403,7 +403,7 @@ class GlobalTransferPresentationTest {
                 MaterialTheme { GlobalFileTransfers(f.manager, true, {}) { TransferEntry("Workspace") } }
             }
             compose.onNodeWithContentDescription(text(R.string.downloads_delete_local)).assertIsDisplayed()
-            compose.onNodeWithText(text(R.string.global_transfers_dismiss)).assertDoesNotExist()
+            compose.onNodeWithContentDescription(text(R.string.global_transfers_dismiss)).assertDoesNotExist()
             assertFalse(f.manager.removeFromList(file))
             assertEquals("cache=owned\n", context.contentResolver.openInputStream(Uri.parse(file.uri))!!
                 .bufferedReader().use { it.readText() })

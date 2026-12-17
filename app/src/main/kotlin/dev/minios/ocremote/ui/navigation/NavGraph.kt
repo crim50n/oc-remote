@@ -65,6 +65,7 @@ import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.domain.model.ServerConfig
 import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionCategory
+import dev.minios.ocremote.service.isPushTarget
 import dev.minios.ocremote.ui.screens.home.HomeScreen
 import dev.minios.ocremote.ui.screens.home.HomeServerForm
 import dev.minios.ocremote.ui.screens.home.HomeViewModel
@@ -112,10 +113,10 @@ internal data class SharePickerServerPreferences(
 internal fun shouldReopenSharePicker(
     waitingForConnection: Boolean,
     pickerVisible: Boolean,
-    hasPendingAttachments: Boolean,
+    hasPendingShare: Boolean,
     targetSessionId: String?,
     hasConnectedServers: Boolean,
-): Boolean = waitingForConnection && !pickerVisible && hasPendingAttachments &&
+): Boolean = waitingForConnection && !pickerVisible && hasPendingShare &&
     targetSessionId == null && hasConnectedServers
 
 internal fun buildSharePickerItems(
@@ -274,8 +275,7 @@ internal fun NavGraph(
     // ============ Share Target Picker state ============
     var showSharePicker by rememberSaveable { mutableStateOf(false) }
     val shares = SharedDraftNavigation.remember()
-    val pendingShareUris = shares.delivery?.uris.orEmpty()
-    val pendingShareSessionId = shares.delivery?.sessionId
+    val pendingShare = shares.delivery
     var reopenSharePickerAfterConnect by rememberSaveable { mutableStateOf(false) }
     var addServerRequest by remember { mutableIntStateOf(0) }
     fun requestAddServer() {
@@ -355,7 +355,10 @@ internal fun NavGraph(
 
     val currentPage = pageTabForEntry(currentEntry, sharePickerServers, context)
 
-    fun chatTabKey(entry: androidx.navigation.NavBackStackEntry?): String? {
+    fun chatTabKey(destination: androidx.navigation.NavBackStackEntry?): String? {
+        val entry = if (destination?.destination?.route == Screen.ChatMcp.routePattern &&
+            destination.id == navController.currentBackStackEntry?.id
+        ) navController.previousBackStackEntry else destination
         if (entry?.destination?.route != Screen.Chat.routePattern) return null
         val args = entry.arguments ?: return null
         val serverId = args.getString(ServerRouteArgument.SERVER_ID.key) ?: return null
@@ -494,7 +497,9 @@ internal fun NavGraph(
         }
     }
 
-    // Listen for shared attachments
+    // The intent collector outlives the first saved-server read.
+    val latestShareServers by rememberUpdatedState(sharePickerServers)
+    // Receive external content into the same target selection for text and attachments.
     LaunchedEffect(sharedAttachmentsFlow) {
         sharedAttachmentsFlow.collect { event ->
             sharedAttachmentsFlow.resetReplayCache()
@@ -502,7 +507,7 @@ internal fun NavGraph(
                 onExternalIntentHandled(event.deliveryId)
                 return@collect
             }
-            shares.receive(event.uris, event.deliveryId)
+            shares.receive(event)
             onExternalIntentHandled(event.deliveryId)
             if (shares.delivery?.id != event.deliveryId) return@collect
             showSharePicker = false
@@ -517,7 +522,7 @@ internal fun NavGraph(
                     ?.arguments?.getString(ServerRouteArgument.SERVER_ID.key)
                 if (!currentSessionId.isNullOrBlank() && currentServerId != null &&
                     currentServerId in currentConnectedServerIds &&
-                    exactNavigationServer(sharePickerServers, currentServerId) != null) {
+                    exactNavigationServer(latestShareServers, currentServerId) != null) {
                     shares.select(currentServerId, currentSessionId)
                     return@collect
                 }
@@ -528,19 +533,18 @@ internal fun NavGraph(
         }
     }
 
-    // Keep a shared attachment pending while the user connects a server from Home.
+    // Keep the share pending while the user connects a server from Home.
     LaunchedEffect(
         reopenSharePickerAfterConnect,
         showSharePicker,
-        pendingShareUris,
-        pendingShareSessionId,
+        pendingShare,
         connectedServerIds,
     ) {
         if (shouldReopenSharePicker(
                 waitingForConnection = reopenSharePickerAfterConnect,
                 pickerVisible = showSharePicker,
-                hasPendingAttachments = pendingShareUris.isNotEmpty(),
-                targetSessionId = pendingShareSessionId,
+                hasPendingShare = pendingShare?.hasContent == true,
+                targetSessionId = pendingShare?.sessionId,
                 hasConnectedServers = connectedServerIds.isNotEmpty(),
             )
         ) {
@@ -566,10 +570,13 @@ internal fun NavGraph(
         },
         read = { serverRepository.servers.first() },
         retrySavedServerRead = serverRepository::retrySavedServerRead,
+        isPushTarget = { serverId, revision -> isPushTarget(context, serverId, revision) },
     ) { target, requiresExplicitLocalConnect ->
         // Notification taps always open native chat. The web preference belongs to the chat menu.
         // Avoid an offline SSE retry loop hiding the explicit managed-runtime Connect action.
-        if (!requiresExplicitLocalConnect) connectionCommands.connect(target.serverId)
+        // A selected push profile resumes through the normal foreground lifecycle. A pending
+        // tap must not issue an explicit Connect that can override a disconnect during admission.
+        if (target.profileRevision == null && !requiresExplicitLocalConnect) connectionCommands.connect(target.serverId)
         navController.leaveChildSessions()
         val route = Screen.Chat.createRoute(target.serverId, target.sessionId)
         val entry = navController.currentBackStackEntry
@@ -636,7 +643,7 @@ internal fun NavGraph(
     }
 
     NavigationWindow { desktopTabs ->
-        if (showSharePicker && pendingShareUris.isNotEmpty()) {
+        if (showSharePicker && pendingShare?.hasContent == true) {
             ShareTargetPickerDialog(
                 servers = sharePickerServers,
                 sessions = sharePickerSessions,
@@ -650,7 +657,7 @@ internal fun NavGraph(
                 },
                 favoriteOrder = if (sessionFeatures.favorites) sharePickerFavoriteOrder else emptyList(),
                 categories = if (sessionFeatures.categories) sharePickerCategories else emptyList(),
-                attachmentCount = pendingShareUris.size,
+                attachmentCount = pendingShare.uris.size,
                 onSelectSession = { server, session ->
                     showSharePicker = false
                     reopenSharePickerAfterConnect = false
@@ -846,6 +853,7 @@ internal fun NavGraph(
                     }
                     serverSettingsDestinations(
                         navController, savedServers, recovery,
+                        events = eventReducer,
                         isConnected = { it in currentConnectedServerIds },
                         isConnecting = { it in currentConnectingServerIds },
                         connect = { entry, server -> connectExplicit(entry, server) },
@@ -950,9 +958,9 @@ internal fun NavGraph(
 }
 
 /**
- * Dialog shown when attachments are shared into the app via ACTION_SEND.
+ * Dialog shown when content is shared into the app via ACTION_SEND.
  * Lists recent sessions from servers that have SSE data loaded,
- * grouped by server. User taps a session to open it with the shared attachment(s).
+ * grouped by server. User taps a session to add the shared content to its draft.
  */
 @Composable
 internal fun ShareTargetPickerDialog(
@@ -1089,7 +1097,7 @@ internal fun ShareTargetPickerDialog(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            Text(
+                            if (attachmentCount > 0) Text(
                                 text = stringResource(R.string.share_no_servers_body),
                                 modifier = Modifier.fillMaxWidth(),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -1165,7 +1173,7 @@ internal fun ShareTargetPickerDialog(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = if (compactChrome) 4.dp else 12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (items.isEmpty()) item { SharePickerEmptyState(query.isBlank()) }
+                            if (items.isEmpty()) item { SharePickerEmptyState(query.isBlank(), attachmentCount > 0) }
                             items(items, key = { "session:${it.server.id}/${it.session.id}" }) { item ->
                                 SharePickerResultRow(item, activeServers.size > 1, dateFormat, isAmoled) {
                                     onSelectSession(item.server, item.session)
@@ -1205,13 +1213,15 @@ private fun SharePickerColumn(modifier: Modifier, content: @Composable ColumnSco
 private fun SharePickerHeading(attachmentCount: Int, modifier: Modifier, compact: Boolean = false) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 3.dp)) {
         Text(
-            text = stringResource(R.string.share_send_attachments_to),
+            text = stringResource(
+                if (attachmentCount > 0) R.string.share_send_attachments_to else R.string.voice_choose_session,
+            ),
             style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             maxLines = if (compact) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
+        if (attachmentCount > 0) Text(
             text = if (attachmentCount == 1) stringResource(R.string.attachment_count_single)
                 else stringResource(R.string.attachment_count_multiple, attachmentCount),
             style = MaterialTheme.typography.bodySmall,
@@ -1223,7 +1233,7 @@ private fun SharePickerHeading(attachmentCount: Int, modifier: Modifier, compact
 }
 
 @Composable
-private fun SharePickerEmptyState(noQuery: Boolean) {
+private fun SharePickerEmptyState(noQuery: Boolean, hasAttachments: Boolean) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1240,7 +1250,7 @@ private fun SharePickerEmptyState(noQuery: Boolean) {
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        if (noQuery) Text(
+        if (noQuery && hasAttachments) Text(
             text = stringResource(R.string.share_create_session_body),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

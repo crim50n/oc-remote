@@ -15,6 +15,13 @@ data class UpdateManifestDto(
     val packageName: String? = null,
     val apkUrl: String? = null,
     val sha256: String? = null,
+    val apkByAbi: Map<String, UpdateApkDto>? = null,
+)
+
+@Serializable
+data class UpdateApkDto(
+    val apkUrl: String,
+    val sha256: String,
 )
 
 @Serializable
@@ -47,6 +54,7 @@ data class AvailableUpdate(
     val sha256: String? = null,
     val releaseNotes: String? = null,
     val publishedAt: String? = null,
+    val apkAbi: String? = null,
 )
 
 sealed interface UpdateState {
@@ -62,6 +70,8 @@ sealed interface UpdateState {
 object UpdatePolicy {
     internal const val APPLICATION_ID = "dev.minios.ocremote"
     internal const val MAX_APK_BYTES = 250L * 1024 * 1024
+    private val knownAbis = setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+    private val sha256Pattern = Regex("^[0-9a-fA-F]{64}$")
 
     internal fun withReleaseNotes(release: AvailableUpdate, dto: GitHubReleaseDto): AvailableUpdate {
         require(!dto.draft && !dto.prerelease && dto.tagName == "v${release.versionName}" && dto.htmlUrl == release.releaseUrl)
@@ -72,21 +82,31 @@ object UpdatePolicy {
 
     const val RELEASE_URL_PREFIX = "https://$REPOSITORY_HOST/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/tag/"
 
-    fun manifestToRelease(dto: UpdateManifestDto): AvailableUpdate? {
+    fun manifestToRelease(dto: UpdateManifestDto, supportedAbis: List<String> = emptyList()): AvailableUpdate? {
         val versionName = dto.versionName.takeIf(::isValidVersionName) ?: return null
         if (dto.versionCode <= 0) return null
-        // Manifests must supply the complete rich contract, or discovery fields only.
         val supplied = listOf(dto.packageName, dto.apkUrl, dto.sha256)
+        val release = AvailableUpdate(versionName, dto.versionCode, dto.releaseUrl)
+            .takeIf(::hasValidReleaseUrl) ?: return null
+        val apks = dto.apkByAbi
+        if (apks != null) {
+            // Legacy readers ignore apkByAbi and must see discovery fields only.
+            if (supplied.any { it != null } || apks.isEmpty()) return null
+            if (apks.any { (abi, apk) ->
+                    abi !in knownAbis || apk.apkUrl != expectedApkUrl(versionName, abi) ||
+                        !apk.sha256.matches(sha256Pattern)
+                }) return null
+            val abi = supportedAbis.firstOrNull { it in apks } ?: return release
+            val apk = apks.getValue(abi)
+            return release.copy(apkUrl = apk.apkUrl, sha256 = apk.sha256.lowercase(), apkAbi = abi)
+                .takeIf(::isInstallable)
+        }
         if (supplied.any { it != null } && supplied.any { it == null }) return null
-        val release = AvailableUpdate(
-            versionName = versionName,
-            versionCode = dto.versionCode,
-            releaseUrl = dto.releaseUrl,
+        return release.copy(
             packageName = dto.packageName,
             apkUrl = dto.apkUrl,
             sha256 = dto.sha256?.lowercase(),
-        )
-        return release.takeIf(::hasValidReleaseUrl)?.takeIf(::hasValidRichMetadata)
+        ).takeIf(::hasValidRichMetadata)
     }
 
     fun githubToRelease(dto: GitHubReleaseDto): AvailableUpdate? {
@@ -106,6 +126,10 @@ object UpdatePolicy {
     fun isInstallable(release: AvailableUpdate): Boolean {
         return hasValidReleaseUrl(release) && hasValidRichMetadata(release) && release.apkUrl != null
     }
+
+    internal fun forDevice(release: AvailableUpdate, supportedAbis: List<String>): AvailableUpdate =
+        if (release.apkAbi == null || release.apkAbi in supportedAbis) release
+        else release.copy(packageName = null, apkUrl = null, sha256 = null, apkAbi = null)
 
     fun isInstallableOrDiscoveryOnly(release: AvailableUpdate): Boolean {
         return hasValidReleaseUrl(release) && (release.versionCode == null || release.versionCode > 0) &&
@@ -131,30 +155,41 @@ object UpdatePolicy {
 
     private fun releaseTag(versionName: String) = "v$versionName"
 
+    private fun usesLegacyApkName(release: AvailableUpdate): Boolean =
+        compareSemVer(release.versionName, "2.0.0") <= 0 && (release.versionCode ?: 0) in 1..33
+
     private fun hasValidRichMetadata(release: AvailableUpdate): Boolean {
-        val supplied = listOf(release.packageName, release.apkUrl, release.sha256)
+        val supplied = listOf(release.packageName, release.apkUrl, release.sha256, release.apkAbi)
         if (supplied.all { it == null }) return true
         // GitHub assets attest the bytes, not the Android package or version code. A code
         // must come from a manifest; an absent package is checked against APPLICATION_ID
         // when inspecting the APK, never inferred into the release metadata.
         return (release.packageName == null || release.packageName == APPLICATION_ID) &&
             (release.versionCode ?: 0) > 0 &&
-            release.apkUrl == expectedApkUrl(release.versionName) &&
-            release.sha256?.matches(Regex("^[0-9a-fA-F]{64}$")) == true
+            (release.apkAbi?.let { it in knownAbis } ?: usesLegacyApkName(release)) &&
+            release.apkUrl == expectedApkUrl(release.versionName, release.apkAbi) &&
+            release.sha256?.matches(sha256Pattern) == true
     }
 
-    internal fun withGitHubApk(release: AvailableUpdate, dto: GitHubReleaseDto): AvailableUpdate {
+    internal fun withGitHubApk(
+        release: AvailableUpdate,
+        dto: GitHubReleaseDto,
+        supportedAbis: List<String>,
+    ): AvailableUpdate {
         val enriched = withReleaseNotes(release, dto) // Exact tag, URL and stable published release only.
         if ((release.versionCode ?: 0) <= 0) return enriched
-        val asset = dto.assets.singleOrNull {
-            it.name == "oc-remote-${release.versionName}.apk"
-        } ?: return enriched
-        if (!isValidAsset(asset, "oc-remote-${release.versionName}.apk", expectedApkUrl(release.versionName), MAX_APK_BYTES)) {
-            return enriched
+        val candidates = if (usesLegacyApkName(release)) listOf(null) else supportedAbis.filter { it in knownAbis }
+        for (abi in candidates) {
+            val name = apkFileName(release.versionName, abi)
+            val url = expectedApkUrl(release.versionName, abi)
+            val asset = dto.assets.singleOrNull { it.name == name } ?: continue
+            if (!isValidAsset(asset, name, url, MAX_APK_BYTES)) continue
+            val digest = asset.digest?.takeIf { it.startsWith("sha256:") }
+                ?.removePrefix("sha256:")?.takeIf(sha256Pattern::matches)?.lowercase() ?: continue
+            val candidate = enriched.copy(apkUrl = url, sha256 = digest, apkAbi = abi)
+            if (isInstallable(candidate)) return candidate
         }
-        val digest = asset.digest?.takeIf { it.matches(Regex("^sha256:[0-9a-fA-F]{64}$")) }
-            ?.removePrefix("sha256:")?.lowercase() ?: return enriched
-        return enriched.copy(apkUrl = asset.browserDownloadUrl, sha256 = digest).takeIf(::isInstallable) ?: enriched
+        return enriched
     }
 
     internal fun manifestAssetUrl(release: AvailableUpdate, dto: GitHubReleaseDto): String? {
@@ -169,9 +204,12 @@ object UpdatePolicy {
         asset.name == name && asset.browserDownloadUrl == url && asset.state == "uploaded" &&
             asset.size?.let { it in 1..maxBytes } == true
 
-    private fun expectedApkUrl(versionName: String): String {
+    internal fun apkFileName(versionName: String, abi: String?): String =
+        "oc-remote-$versionName${abi?.let { "-$it" }.orEmpty()}.apk"
+
+    private fun expectedApkUrl(versionName: String, abi: String?): String {
         return "https://$REPOSITORY_HOST/$REPOSITORY_OWNER/$REPOSITORY_NAME/releases/download/" +
-            "${releaseTag(versionName)}/oc-remote-$versionName.apk"
+            "${releaseTag(versionName)}/${apkFileName(versionName, abi)}"
     }
 
     private fun isValidVersionName(version: String): Boolean {

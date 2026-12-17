@@ -174,10 +174,15 @@ internal class SessionHistory(
         onProgress(bytesWritten)
     }
 
-    suspend fun message(conn: ServerConnection, sessionId: String, messageId: String): MessageWithParts {
+    suspend fun message(
+        conn: ServerConnection, sessionId: String, messageId: String,
+        directory: String? = null, workspaceId: String? = null,
+    ): MessageWithParts {
         if (isV2(conn)) return v2.message(conn, sessionId, messageId)
         return httpClient.get("${conn.baseUrl}/session/$sessionId/message/$messageId") {
             conn.authHeader?.let { header("Authorization", it) }
+            directoryHeader(directory)
+            workspaceId?.let { parameter("workspace", it) }
         }.body()
     }
 

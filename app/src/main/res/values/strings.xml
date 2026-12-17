@@ -264,6 +264,18 @@
     <string name="sessions_open_project">Open project</string>
     <string name="search_sessions">Search sessions…</string>
     <string name="sessions_no_search_results">No matching sessions</string>
+    <string name="sessions_sort_filter">Sort and filter sessions</string>
+    <string name="sessions_sort_updated">Recently updated</string>
+    <string name="sessions_sort_created">Newest first</string>
+    <string name="sessions_sort_title">By title</string>
+    <string name="sessions_sort_unread">Unread first</string>
+    <string name="sessions_filter_all">All sessions</string>
+    <string name="sessions_filter_unread">Unread</string>
+    <string name="sessions_filter_running">In progress</string>
+    <string name="sessions_unread_reply">Unread reply</string>
+    <string name="sessions_unread_count">Sessions with unread replies: %1$d</string>
+    <string name="sessions_no_unread">No unread replies</string>
+    <string name="sessions_none_running">No sessions in progress</string>
     <string name="sessions_project_summary">%1$s · %2$d sessions</string>
     <string name="sessions_new_in_project">New session in this project</string>
     <string name="sessions_view_recent">Show recent sessions</string>
@@ -334,6 +346,14 @@
     <string name="chat_history_loading">Loading conversation…</string>
     <string name="chat_server_disconnected">Server disconnected</string>
     <string name="chat_copy">Copy</string>
+    <!-- Verb: add the selected text as a quotation (e.g. «Цитировать» in Russian). -->
+    <string name="chat_quote_action">Quote</string>
+    <string name="chat_quote_remove">Remove quote</string>
+    <string name="chat_quote_add_comment">Add comment…</string>
+    <string name="chat_quote_edit_comment">Edit comment</string>
+    <string name="chat_quote_comment_hint">Add an optional comment…</string>
+    <string name="chat_quote_show_full">Show full quote</string>
+    <string name="chat_quote_with_comment">Comment: %1$s</string>
     <string name="chat_revert">Revert</string>
     <string name="chat_revert_title">Revert message?</string>
     <string name="chat_revert_message">This will undo this message and all subsequent messages. File changes will be reversed.</string>
@@ -569,6 +589,101 @@
     <string name="settings_accent_purple">Purple</string>
     <string name="settings_accent_green">Green</string>
     <string name="settings_color_palette">Color palette</string>
+    <string name="settings_palette_oc_mint" translatable="false">OC Mint</string>
+    <!-- The previous built-in palette, shown alongside OC Mint and other color palettes. -->
+    <string name="settings_palette_classic">Classic</string>
+    <string name="settings_palette_custom">Custom theme</string>
+    <string name="settings_theme_builder">Theme builder</string>
+    <string name="settings_theme_builder_desc">Customize light and dark colors separately</string>
+    <string name="settings_theme_builder_preview">Chat preview</string>
+    <string name="settings_theme_builder_canvas">Canvas</string>
+    <string name="settings_theme_builder_outgoing">Outgoing message</string>
+    <string name="settings_theme_builder_assistant">Assistant message</string>
+    <!-- A read-only color value, e.g. Color: #87EDD4. -->
+    <string name="settings_theme_builder_hex">Color: %1$s</string>
+    <string name="settings_theme_builder_use_color">Use color</string>
+    <string name="settings_theme_builder_quick_colors">Quick colors</string>
+    <string name="settings_theme_builder_color_area">Saturation and brightness</string>
+    <!-- A disclosure for the precise color controls. In Russian, use «Точная настройка». -->
+    <string name="settings_theme_builder_sliders">Fine adjustment</string>
+    <string name="settings_theme_builder_fine_expanded">Expanded</string>
+    <string name="settings_theme_builder_fine_collapsed">Collapsed</string>
+    <string name="settings_theme_builder_copy_color">Copy color code</string>
+    <string name="settings_theme_builder_color_copied">Color code copied</string>
+    <string name="settings_theme_builder_hue">Hue</string>
+    <string name="settings_theme_builder_saturation">Saturation</string>
+    <string name="settings_theme_builder_brightness">Brightness</string>
+    <string name="settings_theme_builder_white">White</string>
+    <string name="settings_theme_builder_warm_white">Warm white</string>
+    <string name="settings_theme_builder_gray">Gray</string>
+    <string name="settings_theme_builder_charcoal">Charcoal</string>
+    <string name="settings_theme_builder_black">Black</string>
+    <string name="settings_theme_builder_start_from">Start from a theme</string>
+    <!-- A fixed palette's name followed by the only mode it replaces, e.g. Dracula — Dark only. -->
+    <string name="settings_theme_builder_template_mode">%1$s — %2$s only</string>
+    <string name="settings_theme_builder_wallpaper_notice">Saving and applying your custom theme will turn off wallpaper colors.</string>
+    <string name="settings_theme_builder_reset">Reset draft</string>
+    <string name="settings_theme_builder_copy">Copy palette</string>
+    <string name="settings_theme_builder_copied">Palette copied</string>
+    <string name="settings_theme_editor_discard_confirm">Discard the unsaved theme changes?</string>
+    <string name="settings_theme_editor_replace_confirm">This would replace colors you’ve edited in the draft.</string>
+    <string name="settings_theme_editor_reset_confirm">Reset this draft to the colors it had when opened?</string>
+    <string name="settings_theme_editor_color_discard_confirm">Discard the unconfirmed color?</string>
+    <string name="settings_theme_editor_preview_original">Original</string>
+    <string name="settings_theme_editor_share">Share palette</string>
+    <string name="settings_theme_editor_share_failed">Couldn’t open the share sheet.</string>
+    <string name="settings_theme_builder_apply">Save and apply</string>
+    <string name="settings_theme_builder_save_failed">Couldn’t save the theme. Try again.</string>
+    <string name="settings_theme_builder_adjusted">Controls use %1$s for contrast. Your original accent is saved.</string>
+    <string name="settings_theme_builder_amoled">Used when dark mode and AMOLED are both on. The canvas and message backgrounds stay black.</string>
+    <string name="settings_theme_builder_amoled_mode" translatable="false">AMOLED</string>
+    <string name="settings_theme_builder_advanced">Advanced colors</string>
+    <string name="settings_theme_builder_low_contrast">Some foreground colors may be hard to read on their backgrounds.</string>
+    <string name="settings_theme_builder_role_contrast">This color may be hard to distinguish from its paired color.</string>
+    <string name="settings_theme_builder_group_surfaces">Surfaces and outlines</string>
+    <string name="settings_theme_builder_group_primary">Primary and inverse colors</string>
+    <string name="settings_theme_builder_group_secondary">Secondary colors</string>
+    <string name="settings_theme_builder_group_tertiary">Tertiary colors</string>
+    <string name="settings_theme_builder_group_errors">Error colors</string>
+    <string name="settings_theme_builder_group_semantic">App status colors</string>
+    <string name="settings_theme_builder_group_outgoing">Outgoing message colors</string>
+    <string name="settings_theme_builder_group_assistant">Assistant message colors</string>
+    <!-- A group and a role, e.g. Secondary colors: Container. -->
+    <string name="settings_theme_role_qualified">%1$s: %2$s</string>
+    <string name="settings_theme_role_main">Main color</string>
+    <string name="settings_theme_role_foreground">Text and icons</string>
+    <string name="settings_theme_role_container">Container</string>
+    <string name="settings_theme_role_container_text">Text and icons on container</string>
+    <string name="settings_theme_role_background">App background</string>
+    <string name="settings_theme_role_background_text">Text on app background</string>
+    <string name="settings_theme_role_canvas_text">Text on canvas</string>
+    <string name="settings_theme_role_panel">Muted surface</string>
+    <string name="settings_theme_role_panel_text">Text on muted surface</string>
+    <string name="settings_theme_role_tint">Elevation tint</string>
+    <string name="settings_theme_role_bright">Bright surface</string>
+    <string name="settings_theme_role_dim">Dim surface</string>
+    <string name="settings_theme_role_lowest">Lowest surface container</string>
+    <string name="settings_theme_role_low">Low surface container</string>
+    <string name="settings_theme_role_middle">Medium surface container</string>
+    <string name="settings_theme_role_high">High surface container</string>
+    <string name="settings_theme_role_highest">Highest surface container</string>
+    <string name="settings_theme_role_outline">Outline</string>
+    <string name="settings_theme_role_outline_variant">Subtle outline</string>
+    <string name="settings_theme_role_scrim">Modal overlay</string>
+    <string name="settings_theme_role_inverse_surface">Inverse surface</string>
+    <string name="settings_theme_role_inverse_text">Text on inverse surface</string>
+    <string name="settings_theme_role_inverse_accent">Accent on inverse surface</string>
+    <string name="settings_theme_role_status_primary">Inactive transfers and diff headings</string>
+    <string name="settings_theme_role_status_tertiary">Session status</string>
+    <string name="settings_theme_role_message_text">Message text</string>
+    <string name="settings_theme_role_message_link">Link</string>
+    <string name="settings_theme_role_message_mention">Session link</string>
+    <string name="settings_theme_role_message_link_style">Formatted link text</string>
+    <string name="settings_theme_role_message_code">Inline code</string>
+    <string name="settings_theme_role_message_warning">Warning text</string>
+    <string name="settings_theme_role_message_error">Error text</string>
+    <string name="settings_theme_role_message_muted">Message details</string>
+    <string name="settings_theme_role_inherited">Inherit from message text</string>
     <string name="settings_palette_latte" translatable="false">Catppuccin Latte</string>
     <string name="settings_palette_frappe" translatable="false">Catppuccin Frappé</string>
     <string name="settings_palette_macchiato" translatable="false">Catppuccin Macchiato</string>
@@ -578,6 +693,8 @@
     <string name="settings_palette_solarized_light" translatable="false">Solarized Light</string>
     <string name="settings_palette_solarized_dark" translatable="false">Solarized Dark</string>
     <string name="settings_palette_gruvbox_dark" translatable="false">Gruvbox Dark</string>
+    <string name="settings_palette_solarized" translatable="false">Solarized</string>
+    <string name="settings_palette_gruvbox" translatable="false">Gruvbox</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_system">System default</string>
     <string name="settings_notifications">Notifications</string>
@@ -589,6 +706,15 @@
     <string name="settings_font_size_medium">Medium</string>
     <string name="settings_font_size_large">Large</string>
     <string name="settings_notifications_desc">Notify when agent completes a task</string>
+    <string name="settings_delivery">Background notifications</string>
+    <string name="delivery_auto">Automatic</string>
+    <string name="delivery_push">Push only</string>
+    <string name="delivery_persistent">Persistent connection</string>
+    <string name="delivery_auto_desc">Use encrypted push when available. Other servers stay connected with an ongoing notification.</string>
+    <string name="delivery_push_desc">No ongoing connection notification. Servers without push cannot send background alerts.</string>
+    <string name="delivery_persistent_desc">Keep a live connection with an ongoing notification. Works without Google Play services.</string>
+    <string name="delivery_no_config">Push is not configured in this build. Automatic mode uses a persistent connection.</string>
+    <string name="delivery_status">Push registered on %1$d of %2$d connected servers</string>
 
     <string name="settings_initial_messages">Messages to load initially</string>
     <string name="settings_history_response_limit">History response memory limit</string>
@@ -704,7 +830,16 @@
     <string name="server_settings_oauth_title">Connect %1$s</string>
     <string name="server_settings_oauth_open_browser">Open in browser</string>
     <string name="server_settings_oauth_code_placeholder">Paste authorization code</string>
-    <string name="server_settings_oauth_complete">Complete</string>
+    <string name="server_settings_oauth_complete">Finish signing in</string>
+    <string name="provider_auth_copy_link">Copy sign-in link</string>
+    <string name="provider_auth_redirect_hint">If the page fails to load after sign-in, paste its full address here.</string>
+    <string name="provider_auth_redirect">Redirect address</string>
+    <string name="provider_auth_run">Run on server</string>
+    <string name="provider_auth_paste_code">After signing in, paste the authorization code or callback URL here.</string>
+    <string name="provider_auth_command_wait">Waiting for the server to finish signing in</string>
+    <string name="provider_auth_key_error">Could not connect. Check the API key and try again.</string>
+    <string name="provider_auth_status_error">Could not check the sign-in status. Retry to check this attempt again.</string>
+    <string name="provider_auth_retry">Sign-in failed or expired. Choose a method to try again.</string>
     <string name="server_settings_oauth_copy_code">Copy code</string>
     <string name="server_settings_oauth_code_copied">Code copied</string>
     <string name="server_settings_oauth_device_code_hint">Enter this code on the website:</string>
@@ -769,6 +904,8 @@
     <string name="notification_status_connected">Connected</string>
     <string name="notification_status_connecting">Connecting…</string>
     <string name="notification_response_ready">Response ready</string>
+    <string name="notification_reply">Reply</string>
+    <string name="notification_reply_unconfirmed">Could not confirm delivery. Open the session to check before sending again.</string>
     <string name="notification_new_session">New session</string>
     <string name="notification_needs_permission_project">%1$s in %2$s needs permission</string>
     <string name="notification_needs_permission">%1$s needs permission</string>
@@ -2182,6 +2319,9 @@ Tokens: ~%4$d -&gt; ~%5$d</string>
     <string name="voice_output_voice_hint">The selected voice is used for new calls.</string>
     <string name="voice_auto_standby_label">Automatic standby</string>
     <string name="voice_auto_standby_description">After %1$d seconds of inactivity, processing pauses without ending the call. Speak to resume.</string>
+    <string name="voice_responses_label">App tools and typed messages</string>
+    <string name="voice_responses_description">Allow GPT-Live to use a separate reasoning model inside the call. Turn this off for spoken calls that use only the selected voice model.</string>
+    <string name="voice_responses_unavailable">Voice only. App tools and typed messages are unavailable for this call.</string>
     <string name="voice_standby_short">Standby</string>
     <string name="voice_standby_waiting_for_speech">Speak to start. You can type once the conversation begins.</string>
     <string name="voice_standby_ready">Speak to resume the conversation. Text remains available.</string>

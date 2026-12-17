@@ -421,7 +421,7 @@ private val providerCodes = setOf(
     "server_error", "session_expired", "token_expired",
     "UNAUTHENTICATED", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED", "INVALID_ARGUMENT",
     "NOT_FOUND", "UNAVAILABLE", "INTERNAL",
-    "conversation_already_has_active_response",
+     "conversation_already_has_active_response", "responses_validation_failed",
 )
 
 /** Exact allowlist: even plausible-looking arbitrary provider codes may contain credentials. */
@@ -450,8 +450,17 @@ internal fun voiceProviderFailure(root: JsonObject): VoiceFailure {
  */
 private val projectModelAccessDenied = Regex(
     "^Project (?:`[A-Za-z0-9_.:-]{1,256}`|[A-Za-z0-9_.:-]{1,256}) does not have access to model " +
-        "(?:`[A-Za-z0-9_./:-]{1,256}`|'[A-Za-z0-9_./:-]{1,256}'|\"[A-Za-z0-9_./:-]{1,256}\")\\.?$",
+        "(`([A-Za-z0-9_./:-]{1,256})`|'([A-Za-z0-9_./:-]{1,256})'|\"([A-Za-z0-9_./:-]{1,256})\")\\.?$",
 )
+
+/** Inspect only the bounded known message shape; never expose or persist the reported model/project. */
+internal fun rejectsEmbeddedLiveModel(error: JsonObject): Boolean {
+    val message = (error["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+    if (error["type"] != JsonPrimitive("invalid_request_error") ||
+        error["code"] != JsonPrimitive("invalid_request_error") || message.length > 1024) return false
+    val match = projectModelAccessDenied.matchEntire(message.trim()) ?: return false
+    return (2..4).any { match.groupValues[it] == VoiceLiveResponsesConfig.INTERNAL_MODEL }
+}
 
 /** Generic hints stay diagnostic-only; only the exact MODEL_ACCESS_DENIED signature is policy input. */
 private fun voiceProviderDetail(error: JsonObject?): VoiceProviderDetail {

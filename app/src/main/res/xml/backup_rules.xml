@@ -1,2 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources />
+<full-backup-content>
+    <exclude domain="sharedpref" path="push_targets.xml" />
+    <exclude domain="sharedpref" path="connection_lifecycle.xml" />
+</full-backup-content>

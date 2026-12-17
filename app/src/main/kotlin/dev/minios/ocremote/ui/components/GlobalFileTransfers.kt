@@ -273,18 +273,14 @@ private fun DownloadItem(
             Text(if (metadata.isNotEmpty()) metadata else stringResource(R.string.downloads_local_saved),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            FlowRow(
-                modifier = if (canRemove) Modifier.fillMaxWidth() else Modifier,
-                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
-            ) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TransferActionButton(stringResource(R.string.workspace_open_file), Lucide.ExternalLink, onClick = onOpen)
                 TransferActionButton(stringResource(R.string.workspace_share_file), Lucide.Share2, onClick = onShare)
                 TransferActionButton(stringResource(R.string.downloads_save_as), Lucide.Save, onClick = onSaveAs)
                 if (canDelete) TransferActionButton(stringResource(R.string.downloads_delete_local), Lucide.Trash2,
                     destructive = true, onClick = onDelete)
-                else if (canRemove) TextButton(onClick = onRemove, enabled = !removing) {
-                    Text(stringResource(R.string.global_transfers_dismiss))
-                }
+                else if (canRemove) TransferActionButton(stringResource(R.string.global_transfers_dismiss),
+                    Lucide.ListMinus, enabled = !removing, onClick = onRemove)
             }
         }
     }

@@ -29,7 +29,9 @@ import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.components.ConnectionIndicator
 import dev.minios.ocremote.ui.components.LoadingIndicator
 import dev.minios.ocremote.ui.components.LoadingLine
+import dev.minios.ocremote.ui.components.LocalSettingsTabNavigation
 import dev.minios.ocremote.ui.components.ServerConnectionBanner
+import dev.minios.ocremote.ui.navigation.NavigationUnavailable
 
 @Composable
 fun ServerMcpScreen(
@@ -37,8 +39,16 @@ fun ServerMcpScreen(
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
-    viewModel: ServerMcpViewModel = serverViewModel(ServerMcpViewModel.Factory::create),
+    sessionScope: ChatMcpScope? = null,
+    viewModel: ServerMcpViewModel = serverViewModel { factory: ServerMcpViewModel.Factory, server ->
+        factory.create(server, sessionScope)
+    },
 ) {
+    val scopeInvalidated by viewModel.scopeInvalidated.collectAsState()
+    if (scopeInvalidated) {
+        NavigationUnavailable(R.string.workspace_context_unavailable, onNavigateBack)
+        return
+    }
     val state by viewModel.uiState.collectAsState()
     val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
     val clientBridge by viewModel.clientBridge.collectAsState()
@@ -59,7 +69,8 @@ fun ServerMcpScreen(
     McpSettingsContent(
         state = state, clientBridge = clientBridge, additionalApiFeatures = additionalApiFeatures,
         connected = isServerConnected, connecting = isServerConnecting, onBack = onNavigateBack,
-        onReconnect = onConnectServer, onRefresh = viewModel::refresh, onDirectory = viewModel::setDirectory,
+        onReconnect = onConnectServer, onRefresh = viewModel::refresh,
+        onDirectory = if (sessionScope == null) viewModel::setDirectory else null,
         onAdd = if (additionalApiFeatures && viewModel.canOpenRuntime) ({ viewModel.showRuntimeEditor(true) }) else null,
         onResources = viewModel::loadResources, onConnect = viewModel::connect, onDisconnect = viewModel::disconnect,
         onAuthenticate = viewModel::authenticate, onPrepareRemoval = viewModel::prepareRuntimeRemoval,
@@ -79,7 +90,7 @@ internal fun McpSettingsContent(
     onBack: () -> Unit,
     onReconnect: () -> Unit,
     onRefresh: () -> Unit,
-    onDirectory: (String) -> Unit,
+    onDirectory: ((String) -> Unit)?,
     onAdd: (() -> Unit)?,
     onResources: () -> Unit,
     onConnect: (String) -> Unit,
@@ -100,10 +111,14 @@ internal fun McpSettingsContent(
         if (!idle || !additionalApiFeatures || !state.v2) overflow = false
     }
     val query = search.trim()
-    val showBridge = state.v2 && (additionalApiFeatures || clientBridge.enabled) &&
+    // The Android bridge is owned per server. The chat page must not relocate or stop it.
+    val showBridge = onDirectory != null && state.v2 && (additionalApiFeatures || clientBridge.enabled) &&
         (clientBridge.name.contains(query, true) || stringResource(R.string.client_mcp_title).contains(query, true))
-    val servers = remember(state.servers, query) {
-        state.servers.filter { it.name.contains(query, true) || it.title?.contains(query, true) == true }
+    val hiddenBridge = clientBridge.name.takeIf { onDirectory == null && it.isNotBlank() }
+    val servers = remember(state.servers, query, hiddenBridge) {
+        state.servers.filter {
+            it.name != hiddenBridge && (it.name.contains(query, true) || it.title?.contains(query, true) == true)
+        }
     }
     val commandName = state.loadingName?.takeIf { connected && it != state.connectingName && !state.runtimeVisible }
     val connectingName = state.connectingName?.takeIf { connected }
@@ -126,7 +141,11 @@ internal fun McpSettingsContent(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            ServerSettingsTopBar(stringResource(R.string.server_mcp_title), onBack) {
+            ServerSettingsTopBar(
+                stringResource(R.string.server_mcp_title),
+                onBack,
+                showBack = onDirectory == null || !LocalSettingsTabNavigation.current,
+            ) {
                 if (onAdd != null) IconButton(onClick = onAdd, enabled = idle) {
                     Icon(Lucide.Plus, stringResource(R.string.mcp_runtime_add))
                 }

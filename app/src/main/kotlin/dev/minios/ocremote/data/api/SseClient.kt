@@ -783,8 +783,24 @@ internal fun parseV2SseEvent(
         "rpc.opencode.goal.changed" -> SseEvent.SessionDetailsChanged(sessionId)
         "reference.updated" -> SseEvent.SessionDetailsChanged(null)
         "shell.created", "shell.exited", "shell.deleted" -> SseEvent.SessionDetailsChanged(null)
-        "experimental.job.updated" ->
-            if ((obj("info")["kind"] as? JsonPrimitive)?.contentOrNull == "shell") SseEvent.SessionDetailsChanged(null) else null
+        "experimental.job.updated" -> {
+            val info = obj("info")
+            fun text(key: String) = (info[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+            val kind = text("kind")
+            val shell = kind == "shell"
+            val id = text("id")
+            val jobSession = text("sessionID")
+            val owner = if (kind == "subagent") text("childSessionID") else jobSession
+            val started = ((info["time"] as? JsonObject)?.get("started") as? JsonPrimitive)
+                ?.takeUnless { it.isString }?.longOrNull
+            if (kind in familyBackgroundJobKinds && text("status") in setOf("completed", "error", "cancelled") &&
+                id != null && owner != null && started != null
+            ) SseEvent.BackgroundJobEnded(BackgroundJobRun(id, owner, started), shell)
+            else if (kind in familyBackgroundJobKinds && text("status") == "running" && jobSession != null)
+                SseEvent.BackgroundJobRunning(jobSession, shell)
+            else if (shell) SseEvent.SessionDetailsChanged(null) else null
+        }
         "server.connected" -> SseEvent.ServerConnected
         "filesystem.changed" -> SseEvent.FileSystemChanged(
             (payload["location"] as? JsonObject)?.get("directory")?.jsonPrimitive?.contentOrNull.orEmpty(),

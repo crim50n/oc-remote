@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import dev.minios.ocremote.R
 import dev.minios.ocremote.domain.model.ApiFeature
 import dev.minios.ocremote.domain.model.Session
@@ -104,6 +105,7 @@ internal fun ChatRoute(
     onNavigateToChildSession: (String) -> Unit = {},
     onOpenInWebView: (String) -> Unit = {},
     onOpenWorkspace: (String, String?) -> Unit = { _, _ -> },
+    onOpenMcp: (String, Long) -> Boolean = { _, _ -> false },
     onOpenServerFile: (String, String, String?) -> Unit = { _, _, _ -> },
     onManageModels: () -> Unit = {},
     onVoiceControl: (VoiceSessionLaunch) -> Unit = {},
@@ -234,6 +236,7 @@ internal fun ChatRoute(
             preferences = preferences,
             composer = ChatComposerState(
                 savedText = viewModel.draftText.collectAsState().value,
+                quotes = viewModel.draftQuotes.collectAsState().value,
                 fileSearchResults = viewModel.fileSearchResults.collectAsState().value,
                 confirmedFilePaths = viewModel.confirmedFilePaths.collectAsState().value,
                 uncertainPrompts = viewModel.uncertainPrompts.collectAsState().value,
@@ -293,6 +296,16 @@ internal fun ChatRoute(
                     }))
                 }
                 SessionMenuAction.EXTENSIONS -> viewModel.openExtensions()
+                SessionMenuAction.MCP -> if (isCurrentEntry()) {
+                    viewModel.sessionMenu.contextChanged()
+                    val target = viewModel.sessionMenu.state.value.target
+                    // The observed session directory is authoritative unless a separate workspace must be routed.
+                    if (target == null || !target.connected || !target.workspaceId.isNullOrBlank() ||
+                        !onOpenMcp(target.directory, target.locationRevision)
+                    ) {
+                        notice(context.getString(R.string.workspace_context_unavailable))
+                    }
+                }
                 SessionMenuAction.COMPRESS_IMAGES -> viewModel.setCompressImageAttachments(!optimization.enabled)
                 SessionMenuAction.FILES -> {
                     scope.launch {
@@ -348,6 +361,21 @@ internal fun ChatRoute(
             rename = viewModel::renameSession,
         )
 
+        var renderedReply by remember(viewModel) { mutableStateOf<RenderedAssistantReply?>(null) }
+        val terminal by viewModel.replyTerminalEvidence.collectAsState(initial = null)
+        val replyConnected by viewModel.replyConnection.collectAsState(initial = false)
+        val canReadReplies = isServerConnected && replyConnected && isActiveEntry && !deletion.deleting && !deletion.deleted &&
+            historyLoaded && conversation.sessionLoaded && !conversation.isLoading &&
+            conversation.error == null && historyError == null
+        val currentReadEntry by rememberUpdatedState(isCurrentEntry)
+        LaunchedEffect(lifecycle, viewModel, canReadReplies, renderedReply, terminal) {
+            val reply = renderedReply ?: return@LaunchedEffect
+            if (!canReadReplies) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                withFrameNanos { }
+                if (currentReadEntry()) viewModel.markRenderedReplyRead(reply, terminal)
+            }
+        }
         ChatScreen(
             state = state,
             attachments = attachments,
@@ -356,14 +384,18 @@ internal fun ChatRoute(
             markdownLinks = markdownLinks,
             composer = ChatComposerActions(
                 revertedDrafts = viewModel.revertedDraftEvent,
+                currentDraftText = { viewModel.draftText.value },
                 updateDraftText = viewModel::updateDraftText,
+                addDraftQuote = { if (isActiveEntry && isCurrentEntry()) viewModel.addDraftQuote(it) },
+                removeDraftQuote = viewModel::removeDraftQuote,
+                commentOnDraftQuote = viewModel::commentOnDraftQuote,
                 clearDraft = viewModel::clearDraft,
                 confirmPath = viewModel::confirmFilePath,
                 clearConfirmedPaths = viewModel::clearConfirmedPaths,
                 searchFiles = viewModel::searchFilesForMention,
                 clearFileSearch = viewModel::clearFileSearch,
                 getSessionDirectory = viewModel::getSessionDirectory,
-                send = viewModel::sendMessage,
+                send = viewModel::sendComposerMessage,
                 stop = viewModel::abortSession,
                 runShell = viewModel::runShellCommand,
                 executeCommand = { command, result -> viewModel.executeCommand(command, onResult = result) },
@@ -411,6 +443,7 @@ internal fun ChatRoute(
             isServerConnected = isServerConnected,
             isServerConnecting = isServerConnecting,
             onConnectServer = onConnectServer,
+            onAssistantReplyRendered = { renderedReply = it },
         )
         if (isActiveEntry) deletion.confirmation?.let { confirmation ->
             SessionDeleteDialog(

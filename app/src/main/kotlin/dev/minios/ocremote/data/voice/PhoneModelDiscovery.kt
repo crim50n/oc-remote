@@ -94,8 +94,23 @@ internal fun supportedRealtimePhoneModel(model: String): Boolean =
     model.length <= 256 && model.matches(Regex("gpt-realtime(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?"))
 
 /** Live revisions are explicit protocol choices, not an inferred model-name family. */
+internal const val DEFAULT_PHONE_LIVE_MODEL = "gpt-live-1.1"
+private val phoneLiveModelIds = listOf(DEFAULT_PHONE_LIVE_MODEL, "gpt-live-1")
+
 internal fun supportedLivePhoneModel(model: String): Boolean =
-    model == "gpt-live-1" || model == "gpt-live-1.1"
+    model in phoneLiveModelIds
+
+/**
+ * The native Live route supports these exact, documented IDs. A key can create a session
+ * without having model-list permissions. Availability here is route support, not key access;
+ * the first user-authorized create checks whether the selected credential can use the model.
+ */
+internal fun phoneLiveModels(): VoiceModels = VoiceModels(
+    phoneLiveModelIds.map {
+        VoiceModel(it, "openai", listOf("webrtc"), true, VoiceCatalogOrigin.IMPLEMENTED_PHONE_ROUTE)
+    },
+    default = DEFAULT_PHONE_LIVE_MODEL,
+)
 
 internal fun supportedPhoneVoiceModel(model: String): Boolean =
     supportedLivePhoneModel(model) || supportedRealtimePhoneModel(model)

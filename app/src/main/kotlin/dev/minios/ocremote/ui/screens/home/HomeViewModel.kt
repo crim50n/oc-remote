@@ -51,6 +51,7 @@ import dev.minios.ocremote.domain.model.LocalRuntimePresence
 import dev.minios.ocremote.domain.model.hasSameConnectionIdentity
 import dev.minios.ocremote.distribution.DistributionPolicy
 import dev.minios.ocremote.service.AndroidServerConnectionCommands
+import dev.minios.ocremote.service.hasUserDisconnected
 import dev.minios.ocremote.service.OpenCodeConnectionService
 import dev.minios.ocremote.service.CONFIGURATION_ADMISSION_TIMEOUT_MS
 import dev.minios.ocremote.ui.screens.chat.ServerTerminalRegistry
@@ -1082,7 +1083,9 @@ class HomeViewModel @Inject constructor(
 
     private fun connectDiscoveredLocalClient(server: ServerConfig, explicitStart: Boolean = false) {
         val profile = server.savedProfileRevision() ?: return
-        if (!explicitStart && localClientAutoConnectProfile == profile) return
+        if (!explicitStart && (localClientAutoConnectProfile == profile || hasUserDisconnected(getApplication(), profile.id))) {
+            return
+        }
         if (_uiState.value.servers.singleOrNull { it.id == profile.id }?.savedProfileRevision() != profile) return
         // Home re-entry/resume can probe the runtime again. Only a new discovery or explicit Start
         // should dispatch; a rejected SSE admission is not a reason to replay on rotation or Back.

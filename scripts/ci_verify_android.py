@@ -18,6 +18,8 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 BUNDLETOOL_VERSION = "1.18.2"
 # Digest published on the google/bundletool GitHub release asset, not a moving URL.
 BUNDLETOOL_SHA256 = "378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584"
+ANDROID_ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86": (1, 3), "x86_64": (2, 62)}
+MAX_UPDATE_APK_BYTES = 250 * 1024 * 1024
 PLAY_FORBIDDEN = {
     "android.permission.REQUEST_INSTALL_PACKAGES",
     "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
@@ -64,7 +66,7 @@ def download_bundletool(destination):
     print(f"Verified bundletool {BUNDLETOOL_VERSION}: {BUNDLETOOL_SHA256}")
 
 
-def check_manifest(xml, flavor, debug, version, version_code, base=True):
+def check_manifest(xml, flavor, debug, version, version_code, base=True, standalone=False):
     root = ET.fromstring(xml)
     package = "dev.minios.ocremote" + (".play" if flavor == "play" else "")
     package += ".debug" if debug else ""
@@ -80,6 +82,11 @@ def check_manifest(xml, flavor, debug, version, version_code, base=True):
         require(sdk.get(ANDROID + "minSdkVersion") == "26", "Manifest minSdkVersion mismatch")
     application = root.find("application")
     require(application is not None, "Missing application")
+    if standalone:
+        split_flags = {root.get(ANDROID + "isSplitRequired"), application.get(ANDROID + "isSplitRequired")}
+        require(not root.get("split") and not root.get("configForSplit") and
+                split_flags <= {None, "false", "0", "0x0", "0x00000000"} and
+                root.find("uses-split") is None, "APK must install standalone")
     if base:
         require((application.get(ANDROID + "debuggable") == "true") == debug,
                 "Unexpected debuggable flag")
@@ -134,9 +141,7 @@ def check_elf(data, name, abi=None):
     require(machine in ({3, 40} if elf_class == 1 else {62, 183}),
             f"{name}: unsupported Android ELF machine {machine}")
     if abi is not None:
-        supported = {"armeabi-v7a": (1, 40), "x86": (1, 3),
-                     "arm64-v8a": (2, 183), "x86_64": (2, 62)}
-        require(supported.get(abi) == (elf_class, machine), f"{name}: unsupported/mismatched ABI {abi}")
+        require(ANDROID_ABIS.get(abi) == (elf_class, machine), f"{name}: unsupported/mismatched ABI {abi}")
     phoff, phentsize, phnum = header[4], header[8], header[9]
     fmt = endian + ("IIIIIIII" if elf_class == 1 else "IIQQQQQQ")
     require(phnum not in (0, 0xffff) and phentsize == struct.calcsize(fmt),
@@ -161,8 +166,9 @@ def check_elf(data, name, abi=None):
     return elf_class
 
 
-def check_native_archive(path, apk):
+def check_native_archive(path, apk, expected_abis=None):
     counts = {1: 0, 2: 0}
+    abis = set()
     with zipfile.ZipFile(path) as archive:
         require(len(archive.namelist()) == len(set(archive.namelist())), "Duplicate ZIP entries")
         for entry in archive.infolist():
@@ -170,7 +176,9 @@ def check_native_archive(path, apk):
                 continue
             require(re.fullmatch(r"lib/[^/]+/[^/]+\.so" if apk else r"[^/]+/lib/[^/]+/[^/]+\.so",
                                  entry.filename), f"Unexpected native library path: {entry.filename}")
-            elf_class = check_elf(archive.read(entry), entry.filename, entry.filename.split("/")[-2])
+            abi = entry.filename.split("/")[-2]
+            elf_class = check_elf(archive.read(entry), entry.filename, abi)
+            abis.add(abi)
             counts[elf_class] += 1
             if apk and elf_class == 2 and entry.compress_type == zipfile.ZIP_STORED:
                 with Path(path).open("rb") as source:
@@ -180,8 +188,12 @@ def check_native_archive(path, apk):
                 name_size, extra_size = struct.unpack_from("<HH", local, 26)
                 offset = entry.header_offset + 30 + name_size + extra_size
                 require(offset % 16384 == 0, f"{entry.filename}: ZIP offset not 16 KiB aligned")
-    require(counts[2] > 0, "Expected 64-bit native libraries; native validation cannot be skipped")
-    print(f"{path}: native ELF64={counts[2]} (16 KiB checked), ELF32={counts[1]} (structure checked)")
+    if expected_abis is not None:
+        require(abis == expected_abis, f"Expected exactly native ABIs {sorted(expected_abis)}, got {sorted(abis)}")
+    else:
+        require(counts[2] > 0, "Expected 64-bit native libraries; native validation cannot be skipped")
+    print(f"{path}: ABIs={','.join(sorted(abis))}; ELF64={counts[2]} (16 KiB checked), "
+          f"ELF32={counts[1]} (structure checked)")
 
 
 def verify_apk_signature(path, apksigner, expected):
@@ -216,22 +228,28 @@ def check_bundle_config(text):
             "AAB BundleConfig must enable native libraries with PAGE_ALIGNMENT_16K")
 
 
-def verify(args):
-    path = Path(args.artifact)
+def verify_artifact(path, flavor, version, version_code, *, debug=False, signer_sha256=None, bundletool=None,
+                    abi=None, apkanalyzer="apkanalyzer", apksigner="apksigner", zipalign="zipalign"):
+    path = Path(path)
     require(path.is_file(), f"Missing exact artifact: {path}")
-    require(args.debug or args.signer_sha256, "Release artifacts require --signer-sha256")
+    require(debug or signer_sha256, "Release artifacts require --signer-sha256")
+    full_release_apk = path.suffix == ".apk" and flavor == "full" and not debug
+    require((abi in ANDROID_ABIS if full_release_apk else abi is None),
+            "Expected --abi for a Full release APK only")
     if path.suffix == ".apk":
-        xml = run(args.apkanalyzer, "manifest", "print", str(path))
-        check_manifest(xml, args.flavor, args.debug, args.version, args.version_code)
-        verify_apk_signature(path, args.apksigner, args.signer_sha256)
-        check_native_archive(path, apk=True)
+        if full_release_apk:
+            require(0 < path.stat().st_size <= MAX_UPDATE_APK_BYTES, "Full APK exceeds update size limit")
+        xml = run(apkanalyzer, "manifest", "print", str(path))
+        check_manifest(xml, flavor, debug, version, version_code, standalone=True)
+        verify_apk_signature(path, apksigner, signer_sha256)
+        check_native_archive(path, apk=True, expected_abis={abi} if abi else ANDROID_ABIS.keys())
         # SDK 35+ supports -P; an old/unsupported zipalign fails instead of skipping.
-        run(args.zipalign, "-c", "-P", "16", "-v", "4", str(path))
+        run(zipalign, "-c", "-P", "16", "-v", "4", str(path))
     else:
         require(path.suffix == ".aab", "Expected .apk or .aab")
-        require(bool(args.bundletool), "AAB verification requires --bundletool")
-        require(sha256(args.bundletool) == BUNDLETOOL_SHA256, "Untrusted bundletool bytes")
-        tool = ("java", "-jar", args.bundletool)
+        require(bool(bundletool), "AAB verification requires --bundletool")
+        require(sha256(bundletool) == BUNDLETOOL_SHA256, "Untrusted bundletool bytes")
+        tool = ("java", "-jar", bundletool)
         run(*tool, "validate", f"--bundle={path}")
         with zipfile.ZipFile(path) as archive:
             modules = sorted(name.split("/")[0] for name in archive.namelist()
@@ -239,16 +257,15 @@ def verify(args):
         require("base" in modules, "AAB is missing its base module manifest")
         for module in modules:
             xml = run(*tool, "dump", "manifest", f"--bundle={path}", f"--module={module}")
-            check_manifest(xml, args.flavor, args.debug, args.version, args.version_code,
-                           base=module == "base")
+            check_manifest(xml, flavor, debug, version, version_code, base=module == "base")
         check_bundle_config(run(*tool, "dump", "config", f"--bundle={path}"))
-        check_native_archive(path, apk=False)
-        if args.signer_sha256:
-            verify_bundle_signature(path, args.signer_sha256)
+        check_native_archive(path, apk=False, expected_abis=ANDROID_ABIS.keys())
+        if signer_sha256:
+            verify_bundle_signature(path, signer_sha256)
         else:
-            require(args.debug, "Unsigned release bundles are not accepted")
+            require(debug, "Unsigned release bundles are not accepted")
             print("Debug bundle: upload-key signature check intentionally not requested")
-    print(f"PASS {path}: {args.flavor}{'Debug' if args.debug else 'Release'} artifact checks")
+    print(f"PASS {path}: {flavor}{'Debug' if debug else 'Release'} artifact checks ({path.stat().st_size} bytes)")
 
 
 def main():
@@ -257,11 +274,12 @@ def main():
     download = commands.add_parser("bundletool")
     download.add_argument("destination")
     check = commands.add_parser("verify")
-    check.add_argument("artifact")
+    check.add_argument("path")
     check.add_argument("--flavor", choices=("full", "play"), required=True)
     check.add_argument("--debug", action="store_true")
     check.add_argument("--version", required=True)
     check.add_argument("--version-code", type=int, required=True)
+    check.add_argument("--abi", choices=ANDROID_ABIS)
     check.add_argument("--signer-sha256")
     check.add_argument("--bundletool")
     check.add_argument("--apkanalyzer", default="apkanalyzer")
@@ -271,7 +289,9 @@ def main():
     if args.command == "bundletool":
         download_bundletool(args.destination)
     else:
-        verify(args)
+        options = vars(args)
+        del options["command"]
+        verify_artifact(**options)
 
 
 if __name__ == "__main__":

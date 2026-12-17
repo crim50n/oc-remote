@@ -116,7 +116,7 @@ import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Terminal
 import com.composables.icons.lucide.X
 import dev.minios.ocremote.R
-import dev.minios.ocremote.domain.model.SubagentJob
+import dev.minios.ocremote.domain.model.BackgroundSubagentRow
 import dev.minios.ocremote.ui.components.AppCardShape
 import dev.minios.ocremote.ui.components.appAmoledBorder
 import dev.minios.ocremote.ui.components.appPopupContainerColor
@@ -174,7 +174,7 @@ internal class BackgroundWorkPanelState {
     }
 
     fun openBadge(
-        agents: List<SubagentJob>,
+        agents: List<BackgroundSubagentRow>,
         commands: BackgroundCommandsState,
         keepIme: Boolean,
     ) {
@@ -201,12 +201,12 @@ internal class BackgroundWorkPanelState {
 
     fun navigate(
         navigation: ChildSessionRequest,
-        agents: List<SubagentJob>,
+        agents: List<BackgroundSubagentRow>,
         onOpenAgent: (String) -> Unit,
     ) {
         if (pending != null && pending !== navigation) return
         pending = null
-        if (!navigation.requireActiveAgent || agents.any { it.childSessionId == navigation.childId }) {
+        if (!navigation.requireActiveAgent || agents.any { it.sessionId == navigation.childId }) {
             onOpenAgent(navigation.childId)
         }
     }
@@ -220,7 +220,7 @@ internal class BackgroundWorkPanelState {
 @Composable
 internal fun rememberChildSessionNavigation(
     panel: BackgroundWorkPanelState,
-    agents: List<SubagentJob>,
+    agents: List<BackgroundSubagentRow>,
     onOpenAgent: (String) -> Unit,
 ): (ChildSessionRequest) -> Unit {
     val view = LocalView.current
@@ -257,7 +257,7 @@ internal fun rememberChildSessionNavigation(
 
 @Composable
 internal fun BackgroundWorkActivityRow(
-    agents: List<SubagentJob>,
+    agents: List<BackgroundSubagentRow>,
     commands: BackgroundCommandsState,
     panel: BackgroundWorkPanelState,
 ) {
@@ -267,7 +267,8 @@ internal fun BackgroundWorkActivityRow(
         pluralStringResource(R.plurals.chat_background_subagent_count, it, it)
     }
     val commandCount = runningCount.takeIf { it > 0 }?.let {
-        pluralStringResource(R.plurals.chat_background_command_count, it, it)
+        stringResource(R.string.chat_background_work_badge_mixed,
+            stringResource(R.string.background_work_shell_label), it.toString())
     }
     val label = when {
         agentCount != null && commandCount != null -> stringResource(R.string.chat_background_work_badge_mixed,
@@ -328,7 +329,7 @@ internal fun Modifier.backgroundWorkEditorOutsideTap(panel: BackgroundWorkPanelS
 @Composable
 internal fun BackgroundWorkOverview(
     panel: BackgroundWorkPanelState,
-    agents: List<SubagentJob>,
+    agents: List<BackgroundSubagentRow>,
     commands: BackgroundCommandsState,
     strings: BackgroundCommandsStrings,
     commandActions: BackgroundCommandPageActions,
@@ -419,7 +420,7 @@ internal fun BackgroundWorkOverview(
 
 @Composable
 private fun BackgroundWorkPopover(
-    agents: List<SubagentJob>,
+    agents: List<BackgroundSubagentRow>,
     commands: BackgroundCommandsState,
     commandStrings: BackgroundCommandsStrings,
     listState: LazyListState,
@@ -644,7 +645,7 @@ internal fun BackgroundWorkIconButton(
 
 @Composable
 private fun BackgroundWorkPopoverContent(
-    agents: List<SubagentJob>,
+    agents: List<BackgroundSubagentRow>,
     commands: BackgroundCommandsState,
     commandStrings: BackgroundCommandsStrings,
     interactive: Boolean,
@@ -677,25 +678,28 @@ private fun BackgroundWorkPopoverContent(
             if (agents.isNotEmpty()) {
                 item(key = "agents") { BackgroundWorkSection(
                     pluralStringResource(R.plurals.chat_background_subagent_count, agents.size, agents.size)) }
-                itemsIndexed(agents, key = { _, job -> "agent:${job.childSessionId}" }) { index, job ->
-                    val name = job.agent.trim().ifBlank { stringResource(R.string.tool_sub_agent) }
-                    val task = job.title?.takeIf { it.isNotBlank() } ?: job.description.takeIf { it.isNotBlank() } ?: name
+                itemsIndexed(agents, key = { _, agent -> "agent:${agent.sessionId}" }) { index, agent ->
+                    val name = agent.agent?.trim()?.takeIf { it.isNotBlank() } ?: stringResource(R.string.tool_sub_agent)
+                    val task = agent.title?.takeIf { it.isNotBlank() } ?: name
                     BackgroundToolRow(
                         title = task,
                         detail = name.takeUnless { it == task },
                         icon = Lucide.Network,
                         enabled = interactive,
-                        runningLabel = stringResource(R.string.subagent_status_running),
+                        runningLabel = stringResource(
+                            if (agent.waiting) R.string.subagent_status_waiting else R.string.subagent_status_running,
+                        ),
                         clickLabel = openLabel,
                         modifier = Modifier.workToolGroupItem(index, agents.lastIndex, groupColor)
-                            .testTag("background-agent-${job.childSessionId}"),
-                        onClick = { onOpenAgent(job.childSessionId) },
+                            .testTag("background-agent-${agent.sessionId}"),
+                        onClick = { onOpenAgent(agent.sessionId) },
                     )
                 }
             }
             if (running.isNotEmpty()) {
                 item(key = "commands") { BackgroundWorkSection(
-                    pluralStringResource(R.plurals.chat_background_command_count, running.size, running.size)) }
+                    stringResource(R.string.chat_background_work_badge_mixed,
+                        stringResource(R.string.background_work_shell_label), running.size.toString())) }
             }
             itemsIndexed(running, key = { _, item -> "command:${item.job.id}" }) { index, item ->
                 BackgroundCommandOverviewRow(item, ownerLabels[item.job.sessionId], interactive, active = true, commandStrings, outputLabel,

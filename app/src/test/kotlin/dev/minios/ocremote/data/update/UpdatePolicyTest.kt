@@ -1,5 +1,7 @@
 package dev.minios.ocremote.data.update
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -128,4 +130,93 @@ class UpdatePolicyTest {
             apkUrl = assetBacked.apkUrl, sha256 = assetBacked.sha256,
         )))
     }
+
+    @Test
+    fun `ABI manifest follows Android preference order and couples each URL to its own checksum`() {
+        val dto = abiManifest()
+        val cases = listOf(
+            listOf("arm64-v8a", "armeabi-v7a") to "arm64-v8a",
+            listOf("armeabi-v7a") to "armeabi-v7a",
+            listOf("x86_64", "x86") to "x86_64",
+            listOf("x86") to "x86",
+            listOf("riscv64", "x86") to "x86",
+        )
+        for ((supported, expected) in cases) {
+            val update = requireNotNull(UpdatePolicy.manifestToRelease(dto, supported))
+            val apk = dto.apkByAbi!!.getValue(expected)
+            assertTrue(UpdatePolicy.isInstallable(update))
+            assertEquals(expected, update.apkAbi)
+            assertEquals(apk.apkUrl, update.apkUrl)
+            assertEquals(apk.sha256, update.sha256)
+        }
+        val x86Only = dto.copy(apkByAbi = mapOf("x86" to dto.apkByAbi!!.getValue("x86")))
+        val x86 = requireNotNull(UpdatePolicy.manifestToRelease(x86Only, listOf("x86_64", "x86")))
+        assertEquals("x86", x86.apkAbi)
+        for (supported in listOf(emptyList(), listOf("riscv64"))) {
+            val update = requireNotNull(UpdatePolicy.manifestToRelease(dto, supported))
+            assertFalse(UpdatePolicy.isInstallable(update))
+            assertEquals(dto.releaseUrl, update.releaseUrl)
+            assertEquals(dto.versionCode, update.versionCode)
+            assertNull(update.apkUrl)
+        }
+    }
+
+    @Test
+    fun `ABI manifest rejects cross ABI URLs foreign assets malformed hashes and mixed contracts`() {
+        val dto = abiManifest()
+        val arm = dto.apkByAbi!!.getValue("arm64-v8a")
+        for (apk in listOf(
+            arm.copy(apkUrl = arm.apkUrl.replace("arm64-v8a", "x86_64")),
+            arm.copy(apkUrl = arm.apkUrl.replace("crim50n", "another-owner")),
+            arm.copy(apkUrl = arm.apkUrl.replace("v2.0.1", "v2.0.2")),
+            arm.copy(apkUrl = arm.apkUrl.replace("-arm64-v8a", "")),
+            arm.copy(apkUrl = "${arm.apkUrl}?download=1"),
+            arm.copy(sha256 = "not-a-sha"),
+        )) {
+            assertNull(UpdatePolicy.manifestToRelease(dto.copy(apkByAbi = mapOf("arm64-v8a" to apk)), listOf("arm64-v8a")))
+        }
+        assertNull(UpdatePolicy.manifestToRelease(dto.copy(apkByAbi = emptyMap())))
+        assertNull(UpdatePolicy.manifestToRelease(dto.copy(packageName = UpdatePolicy.APPLICATION_ID)))
+        assertNull(UpdatePolicy.manifestToRelease(dto.copy(
+            apkByAbi = null,
+            packageName = UpdatePolicy.APPLICATION_ID,
+            apkUrl = arm.apkUrl.replace("-arm64-v8a", ""),
+            sha256 = arm.sha256,
+        )))
+    }
+
+    @Test
+    fun `future feed appears as discovery only to the 2 0 0 manifest decoder`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val dto = abiManifest()
+        val legacy = json.decodeFromString<LegacyManifest>(json.encodeToString(UpdateManifestDto.serializer(), dto))
+        assertEquals(dto.versionName, legacy.versionName)
+        assertTrue(legacy.versionCode > 33)
+        assertEquals(dto.releaseUrl, legacy.releaseUrl)
+        assertNull(legacy.packageName)
+        assertNull(legacy.apkUrl)
+        assertNull(legacy.sha256)
+        assertFalse(dto.apkByAbi!!.values.any { it.apkUrl.endsWith("/oc-remote-${legacy.versionName}.apk") })
+    }
+
+    private fun abiManifest() = UpdateManifestDto(
+        "2.0.1", 34, "https://github.com/crim50n/oc-remote/releases/tag/v2.0.1",
+        apkByAbi = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64").mapIndexed { index, abi ->
+            abi to UpdateApkDto(
+                "https://github.com/crim50n/oc-remote/releases/download/v2.0.1/oc-remote-2.0.1-$abi.apk",
+                "abcd"[index].toString().repeat(64),
+            )
+        }.toMap(),
+    )
+
+    // Field contract at tag v2.0.0 (the published app ignores unknown JSON keys).
+    @Serializable
+    private data class LegacyManifest(
+        val versionName: String,
+        val versionCode: Int,
+        val releaseUrl: String,
+        val packageName: String? = null,
+        val apkUrl: String? = null,
+        val sha256: String? = null,
+    )
 }

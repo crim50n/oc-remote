@@ -52,6 +52,7 @@ import dev.minios.ocremote.ui.navigation.Screen
 import dev.minios.ocremote.ui.navigation.ServerRouteArgument
 import dev.minios.ocremote.ui.navigation.SessionChatChrome
 import dev.minios.ocremote.ui.navigation.SharedDraftNavigation
+import dev.minios.ocremote.SharedAttachmentIntent
 import dev.minios.ocremote.ui.navigation.openSharedSessionCreation
 import dev.minios.ocremote.ui.navigation.serverViewModelKey
 import dev.minios.ocremote.ui.navigation.sessionDestinations
@@ -123,6 +124,43 @@ class WorktreeFollowupUiTest {
     private fun hasEditableValue(expected: String) = SemanticsMatcher("Editable text exactly '$expected'") {
         it.config.getOrNull(SemanticsProperties.EditableText)?.text == expected
     }
+
+    @Test fun unreadSessionFilterAndServerSettingsFollowTheCurrentProfile() =
+        withSessionNavigation(desktop = false, expectWorktreeRequest = false) { nav, fixture ->
+            val options = compose.onNodeWithContentDescription(text(R.string.sessions_sort_filter))
+            compose.onNodeWithContentDescription(text(R.string.sessions_unread_reply)).assertDoesNotExist()
+            compose.runOnIdle {
+                val now = System.currentTimeMillis()
+                fixture.events.setSessions(fixture.server.id, listOf(
+                    session.copy(time = Session.Time(now - 3600000, now - 60000)),
+                    session.copy(id = "docs", title = "API reference", time = Session.Time(now - 7200000, now - 600000)),
+                    session.copy(id = "build", title = "Android build", time = Session.Time(now - 86400000, now - 7200000)),
+                ))
+                fixture.unread.value = mapOf(fixture.server.id to setOf(session.id))
+            }
+            awaitOne(hasText("Android build"))
+            compose.onNodeWithContentDescription(text(R.string.sessions_unread_reply)).assertIsDisplayed()
+            capture("sessions-unread")
+            options.performClick()
+            capture("sessions-sort")
+            action(R.string.sessions_sort_title).performClick()
+            compose.waitUntil(5_000) { fixture.latestSessionListModel?.sessionSort?.value?.name == "TITLE" }
+            options.performClick()
+            action(R.string.sessions_filter_unread).performClick()
+            compose.onNodeWithText(session.title!!).assertIsDisplayed()
+            compose.onNodeWithText("Android build").assertDoesNotExist()
+            compose.runOnIdle { fixture.unread.value = mapOf("other" to setOf(session.id)) }
+            compose.onNodeWithText(text(R.string.sessions_no_unread)).assertIsDisplayed()
+            compose.onNodeWithText(session.title!!).assertDoesNotExist()
+            action(R.string.sessions_filter_unread).performClick()
+            compose.onNodeWithText(session.title!!).assertIsDisplayed()
+            compose.onNodeWithContentDescription(text(R.string.session_import_more)).performClick()
+            action(R.string.server_settings_title).performClick()
+            compose.runOnIdle {
+                assertEquals(Screen.ServerSettings.routePattern, nav.currentDestination?.route)
+                assertEquals(fixture.server.id, nav.currentBackStackEntry?.arguments?.getString(ServerRouteArgument.SERVER_ID.key))
+            }
+        }
 
     @Test fun phoneSessionListNavigatesToAWorktreePageAndRetainsDraftAcrossBackAndReopen() =
         withSessionNavigation(desktop = false) { nav, fixture ->
@@ -298,7 +336,7 @@ class WorktreeFollowupUiTest {
 
             val attachment = Uri.parse("content://fixture/new-attachment")
             val shareOwnerId = compose.runOnIdle {
-                fixture.shares.receive(listOf(attachment), id = "incoming-share")
+                fixture.shares.receive(SharedAttachmentIntent("incoming-share", listOf(attachment)))
                 nav.openSharedSessionCreation(fixture.server.id, fixture.shares)
                 val freshOwner = requireNotNull(nav.currentBackStackEntry)
                 assertEquals(Screen.SessionList.routePattern, freshOwner.destination.route)
@@ -591,6 +629,7 @@ class WorktreeFollowupUiTest {
         desktop: Boolean,
         projects: List<Project> = listOf(first),
         raceSessionCreates: Boolean = false,
+        expectWorktreeRequest: Boolean = true,
         verify: (NavHostController, NavigationFixture) -> Unit,
     ) {
         val fixture = NavigationFixture(projects, raceSessionCreates)
@@ -602,7 +641,7 @@ class WorktreeFollowupUiTest {
             compose.runOnIdle { fixture.nav.navigate(Screen.SessionList.createRoute(fixture.server.id)) }
             awaitOne(hasText(session.title!!))
             verify(fixture.nav, fixture)
-            fixture.assertExpectedRequests()
+            fixture.assertExpectedRequests(expectWorktreeRequest)
         } finally {
             compose.runOnIdle { render.value = false }
             compose.runOnIdle { fixture.close() }
@@ -615,6 +654,7 @@ class WorktreeFollowupUiTest {
 
     /** Shares the production destinations' saved-server binding; no sockets. */
     private inner class NavigationFixture(initialProjects: List<Project>, raceSessionCreates: Boolean) {
+        val unread = mutableStateOf<Map<String, Set<String>>>(emptyMap())
         private val owner = mutableStateOf(NavigationOwner())
         lateinit var nav: NavHostController
             private set
@@ -636,9 +676,10 @@ class WorktreeFollowupUiTest {
                 if (runCatching { controller.graph }.isFailure) generation.restoredState?.let(controller::restoreState)
                 val shareState = SharedDraftNavigation.remember()
                 shares = shareState
-                MaterialTheme {
+                dev.minios.ocremote.ui.theme.OpenCodeTheme(darkTheme = true) {
                     CompositionLocalProvider(
                         LocalSettingsDesktopLayout provides desktop,
+                        dev.minios.ocremote.ui.components.LocalUnreadSessions provides unread.value,
                         LocalViewModelStoreOwner provides generation,
                     ) {
                         NavHost(
@@ -648,6 +689,7 @@ class WorktreeFollowupUiTest {
                             exitTransition = { ExitTransition.None },
                         ) {
                             composable("worktree-fixture-home") { Text("Fixture home") }
+                            composable(Screen.ServerSettings.routePattern, Screen.ServerSettings.arguments) { Text("Settings") }
                             sessionDestinations(
                                 nav = controller,
                                 savedServers = savedServers,
@@ -714,7 +756,7 @@ class WorktreeFollowupUiTest {
         val server = ServerConfig(
             id = "worktree-${UUID.randomUUID()}",
             url = "https://${UUID.randomUUID()}.invalid",
-            name = "Worktree fixture server",
+            name = "Workstation",
             localConnectionRevision = UUID.randomUUID().toString(),
         )
         val savedServers = MutableStateFlow<SavedServerRegistry>(SavedServerRegistry.Available(listOf(server)))
@@ -806,8 +848,8 @@ class WorktreeFollowupUiTest {
                 .also { latestSessionListModel = it }
         }
 
-        fun assertExpectedRequests() {
-            assertTrue("Expected the real worktree API to load: $requests", (HttpMethod.Get to "/api/worktree") in requests)
+        fun assertExpectedRequests(expectWorktreeRequest: Boolean) {
+            if (expectWorktreeRequest) assertTrue("Expected the real worktree API to load: $requests", (HttpMethod.Get to "/api/worktree") in requests)
             assertTrue("Unexpected fixture requests: $requests", requests.all { (method, path) ->
                 if (method == HttpMethod.Post) createRace != null && path == "/api/session"
                 else method == HttpMethod.Get && path in setOf(

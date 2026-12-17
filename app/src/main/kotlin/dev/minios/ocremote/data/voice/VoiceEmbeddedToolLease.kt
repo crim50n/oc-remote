@@ -17,6 +17,8 @@ internal class VoiceEmbeddedToolLease(
     private val context: () -> JsonObject = { buildJsonObject {} },
     val backgroundNotices: Flow<VoiceBackgroundTaskNotice> = emptyFlow(),
     private val release: suspend () -> Unit = {},
+    private val useOriginalReader: Boolean = true,
+    val definitions: JsonArray = JsonArray(VoiceAssistantProtocol.tools),
 ) {
     private class Request(val input: VoiceReasoningInput) {
         val lock = Mutex()
@@ -59,7 +61,7 @@ internal class VoiceEmbeddedToolLease(
                 VoiceRouteTrace.record(VoiceRouteStage.MODEL_TOOL_SELECTED, VoiceRouteOutcome.ACCEPTED,
                     request = request, tool = name)
                 val arguments = try {
-                    VoiceAssistantProtocol.normalizedReadOnlyArguments(name, args).also {
+                    VoiceAssistantProtocol.normalizedEmbeddedArguments(name, args, useOriginalReader).also {
                         VoiceAssistantProtocol.validate(name, it)
                     }
                 } catch (e: CancellationException) {
@@ -129,8 +131,19 @@ internal class VoiceEmbeddedToolLease(
                 "You are the embedded Responses delegator of a GPT-Live voice conversation.")
             .replace("Global connection/runtime controls require application scope and an independent phone assistant.",
                 "Global connection/runtime controls require application scope.")
-            .replace("The independent phone assistant can request global actions over saved server connections",
-                "With application scope, you can request actions over saved server connections")
+            .replace(
+                "Passing null\nidentifiers reads the ORIGINAL session at call start, not a different viewed session.",
+                "An omitted read target uses the current view when available; use exact IDs for all writes.",
+            ) + "\n\n" +
+            """
+When there is no linked original session, you can still manage existing OpenCode sessions.
+Start with list_servers, then list_sessions or search_sessions to get exact IDs, and use those IDs
+for status, history, navigation, or sending a task. Do not claim a session must be linked first.
+The advertised tools and accessScope are the available capabilities, not the current screen.
+If there is no default discovery server or the target is ambiguous, ask which server or session.
+Use delegate only if it is advertised and the user intends the original linked session.
+Use steer unless the user asks to queue the task.
+""".trimIndent()
 
         private fun codingSubmission(name: String, args: JsonObject): Boolean =
             name in setOf("delegate", "send_message", "capture_app_screenshot") ||
@@ -155,9 +168,19 @@ internal class VoiceEmbeddedToolLease(
         ): VoiceEmbeddedToolLease {
             val tools = VoiceAssistantToolsLease.open(target, repository, json, current,
                 resolveTarget, codingCurrent, appLocation, appTools, defaultServerId,
-                callIdentity, originalSessionId, endCall, grant)
+                callIdentity, originalSessionId, endCall, grant, embeddedSessionTools = true)
+            val hasOriginal = target != null || resolveTarget != null
+            val definitions = VoiceAssistantProtocol.tools.filter { tool ->
+                when (tool.getValue("name").jsonPrimitive.content) {
+                    "delegate" -> hasOriginal && appTools != null && callIdentity != null
+                    "read_session", "session_status" -> hasOriginal || appTools != null
+                    "end_call" -> true
+                    else -> appTools != null
+                }
+            }
             return VoiceEmbeddedToolLease(current, tools::execute, tools.submitOriginal,
-                tools::context, tools.backgroundNotices, tools::close)
+                tools::context, tools.backgroundNotices, tools::close, useOriginalReader = appTools == null,
+                definitions = JsonArray(definitions))
         }
     }
 }

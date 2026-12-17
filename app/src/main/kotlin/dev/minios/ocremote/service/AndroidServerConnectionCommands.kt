@@ -41,7 +41,16 @@ class AndroidServerConnectionCommands @Inject constructor(
             }
             intent.putExtra(OpenCodeConnectionService.EXTRA_COMMAND_COMPLETED, completion)
         }
-        ContextCompat.startForegroundService(context, intent)
+        // A visible client does not need a foreground-service start: push-only profiles can
+        // open their SSE streams without ever posting the persistent connection notification.
+        // An exempt background caller still uses the platform's foreground-service path.
+        try {
+            context.startService(intent)
+        } catch (_: IllegalStateException) {
+            ContextCompat.startForegroundService(
+                context, intent.putExtra(OpenCodeConnectionService.EXTRA_FOREGROUND_START, true),
+            )
+        }
     }
 
     companion object {

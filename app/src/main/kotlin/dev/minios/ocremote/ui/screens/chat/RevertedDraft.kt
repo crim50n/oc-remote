@@ -1,7 +1,10 @@
 package dev.minios.ocremote.ui.screens.chat
 
 import dev.minios.ocremote.data.api.mediaReferenceHash
+import dev.minios.ocremote.data.api.PromptQuote
+import dev.minios.ocremote.data.api.promptQuotes
 import dev.minios.ocremote.data.repository.DraftImageDetails
+import dev.minios.ocremote.data.repository.DraftQuote
 import dev.minios.ocremote.data.repository.imageExtensionForMime
 import dev.minios.ocremote.data.repository.readBytesLimited
 import dev.minios.ocremote.domain.model.Message
@@ -20,6 +23,7 @@ data class RevertedDraftPayload(
     val text: String,
     val attachmentUris: List<String> = emptyList(),
     val imageDetails: List<DraftImageDetails?> = emptyList(),
+    val quotes: List<DraftQuote> = emptyList(),
 )
 
 internal val ChatMessage.isRevertibleUserPrompt: Boolean
@@ -30,6 +34,10 @@ internal fun revertedPromptText(message: ChatMessage): String = message.parts
     .filter { it.sessionId == message.message.sessionId && it.messageId == message.message.id }
     .filter { it.synthetic != true && it.ignored != true }
     .joinToString("\n") { it.text }
+
+internal fun ChatMessage.repliedQuotes(): List<PromptQuote> = parts.filterIsInstance<Part.Text>()
+    .filter { it.sessionId == message.sessionId && it.messageId == message.id && it.synthetic != true && it.ignored != true }
+    .flatMap { it.metadata.promptQuotes() }
 
 /** History can hold inline bytes, a client-generated file cache URI, or a V2 media reference. */
 internal suspend fun snapshotRevertedDraft(
@@ -67,7 +75,8 @@ internal suspend fun snapshotRevertedDraft(
         }
         uri to DraftImageDetails(part.mime, part.filename ?: "image.${imageExtensionForMime(part.mime)}", part.source)
     }
-    RevertedDraftPayload(revertedPromptText(message), attachments.map { it.first }, attachments.map { it.second })
+    val quotes = message.repliedQuotes().map { DraftQuote(java.util.UUID.randomUUID().toString(), it.text, it.comment) }
+    RevertedDraftPayload(revertedPromptText(message), attachments.map { it.first }, attachments.map { it.second }, quotes)
 }
 
 // The V2 prompt endpoint accepts up to 20 MB per attachment.

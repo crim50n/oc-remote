@@ -192,6 +192,42 @@ class VoicePreCallTextTest {
         } finally { controller.close(); runCurrent() }
     }
 
+    @Test fun unavailableBackendPreservesTheDraftAndDoesNotEndOrDisableAnotherCall() = runTest {
+        lateinit var controller: VoiceController
+        controller = newController { _, ready ->
+            controller.liveInferenceState(controller.activeCallIdentity()!!, VoiceLiveInferenceState(false, false))
+            ready(); awaitCancellation()
+        }
+        val sent = mutableListOf<String>()
+        controller.textSender = { _, _, text -> sent += text; true }
+        try {
+            controller.textDraft(exact)
+            controller.permissionResult(requireNotNull(controller.permissionRequest(sendDraft = true)), true)
+            runCurrent()
+            val first = requireNotNull(controller.activeCallIdentity())
+            controller.liveResponsesUnavailable(first)
+            controller.liveInferenceState(first, VoiceLiveInferenceState(false, true))
+            runCurrent()
+            val voiceOnly = controller.state.value
+            assertEquals(VoicePhase.ACTIVE, voiceOnly.phase)
+            assertEquals(exact, voiceOnly.textDraft)
+            assertEquals(VoiceTextProblem.UNAVAILABLE, voiceOnly.textProblem)
+            assertFalse(voiceOnly.startTextPending)
+            assertFalse(controller.sendText())
+            assertTrue(sent.isEmpty())
+
+            controller.stop(); runCurrent()
+            controller.permissionResult(requireNotNull(controller.permissionRequest()), true); runCurrent()
+            controller.liveResponsesUnavailable(first)
+            val nextCall = requireNotNull(controller.activeCallIdentity())
+            assertNotEquals(first, nextCall)
+            controller.liveInferenceState(nextCall, VoiceLiveInferenceState(false, true))
+            assertFalse(controller.state.value.liveResponsesUnavailable)
+            assertTrue(controller.sendText())
+            assertEquals(listOf(exact), sent)
+        } finally { controller.close(); runCurrent() }
+    }
+
     @Test fun endingAnUnacknowledgedSubmissionDoesNotRestoreOrReplayItOnTheNextCall() = runTest {
         val controller = newController { _, ready -> ready(); awaitCancellation() }
         val sent = mutableListOf<String>()

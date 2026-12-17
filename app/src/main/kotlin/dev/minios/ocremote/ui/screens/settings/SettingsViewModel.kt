@@ -4,18 +4,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.minios.ocremote.data.repository.LocalServerManager
+import dev.minios.ocremote.data.repository.BackgroundDelivery
 import dev.minios.ocremote.data.repository.SettingsRepository
 import dev.minios.ocremote.data.repository.SyncRepository
 import dev.minios.ocremote.data.repository.SyncState
 import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.domain.model.AppPalette
+import dev.minios.ocremote.domain.model.CustomTheme
+import dev.minios.ocremote.domain.model.InterfaceColors
 import dev.minios.ocremote.domain.model.WebOpeningPreference
 import dev.minios.ocremote.logging.AppLogger as Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+internal enum class CustomThemeSaveState { Idle, Saving, Saved, Failed }
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -78,20 +85,37 @@ class SettingsViewModel @Inject constructor(
         initialValue = SettingsRepository.DEFAULT_DYNAMIC_COLOR,
     )
 
-    val accentColor = settingsRepository.accentColor.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000), AppAccentColor.DEFAULT,
+    val interfaceColors = settingsRepository.interfaceColors.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), InterfaceColors(),
     )
 
-    fun setAccentColor(accentColor: AppAccentColor, onFailure: () -> Unit) {
-        setInterfaceColors(AppPalette.DEFAULT, accentColor, onFailure)
+    val savedCustomTheme = settingsRepository.savedCustomTheme.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), null,
+    )
+
+    private val _customThemeSaveState = MutableStateFlow(CustomThemeSaveState.Idle)
+    internal val customThemeSaveState = _customThemeSaveState.asStateFlow()
+
+    internal fun clearCustomThemeSaveState() {
+        if (_customThemeSaveState.value != CustomThemeSaveState.Saving) {
+            _customThemeSaveState.value = CustomThemeSaveState.Idle
+        }
     }
 
-    val palette = settingsRepository.palette.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000), AppPalette.DEFAULT,
-    )
-
-    fun setPalette(palette: AppPalette, onFailure: () -> Unit) {
-        setInterfaceColors(palette, AppAccentColor.DEFAULT, onFailure)
+    internal fun saveCustomTheme(theme: CustomTheme, replaceWallpaper: Boolean) {
+        if (_customThemeSaveState.value == CustomThemeSaveState.Saving) return
+        _customThemeSaveState.value = CustomThemeSaveState.Saving
+        viewModelScope.launch {
+            try {
+                settingsRepository.saveCustomTheme(theme, replaceWallpaper)
+                _customThemeSaveState.value = CustomThemeSaveState.Saved
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SettingsViewModel", "Unable to save custom theme", e)
+                _customThemeSaveState.value = CustomThemeSaveState.Failed
+            }
+        }
     }
 
     fun setInterfaceColors(palette: AppPalette, accentColor: AppAccentColor, onFailure: () -> Unit) {
@@ -118,6 +142,14 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = true
     )
+
+    val backgroundDelivery = settingsRepository.backgroundDelivery.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), BackgroundDelivery.AUTO,
+    )
+
+    fun setBackgroundDelivery(mode: BackgroundDelivery) {
+        viewModelScope.launch { settingsRepository.setBackgroundDelivery(mode) }
+    }
 
     val initialMessageCount = settingsRepository.initialMessageCount.stateIn(
         scope = viewModelScope,

@@ -246,6 +246,36 @@ fun WorkspaceFilesScreen(
         return
     }
 
+    val selectedPath = preview?.node?.path ?: state.currentPath.ifEmpty { "." }
+    val copyPath = remember(selectedPath, state.directory) {
+        val directory = state.directory
+        // A relative path without a known workspace root is not an absolute server path.
+        if (selectedPath.startsWith('/') || isWindowsServerPath(selectedPath) ||
+            directory.startsWith('/') || isWindowsServerPath(directory)
+        ) runCatching { resolveServerPath(selectedPath, directory) }.getOrNull() else null
+    }
+    val copyPathItem: @Composable () -> Unit = {
+        AppDropdownMenuItem(
+            text = { Text(stringResource(R.string.workspace_copy_path)) },
+            enabled = copyPath != null,
+            leadingIcon = { Icon(Lucide.Copy, null) },
+            onClick = {
+                copyPath?.let {
+                    try {
+                        clipboard.setText(AnnotatedString(it))
+                        if (android.os.Build.VERSION.SDK_INT < 33) {
+                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.chat_copied_clipboard)) }
+                        }
+                    } catch (e: RuntimeException) {
+                        dev.minios.ocremote.logging.AppLogger.e(
+                            "WorkspaceFiles", "Could not copy server path", IllegalStateException(e.javaClass.simpleName),
+                        )
+                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.session_copy_failed)) }
+                    }
+                }
+            },
+        )
+    }
     Scaffold(
         snackbarHost = { dev.minios.ocremote.ui.components.AppSnackbarHost(snackbarHostState) },
         bottomBar = {
@@ -253,14 +283,6 @@ fun WorkspaceFilesScreen(
         },
         topBar = {
             if (preview != null) {
-                val copyPath = remember(preview.node.path, state.directory) {
-                    val filePath = preview.node.path
-                    val directory = state.directory
-                    // An unknown workspace root must not turn a relative file into a fictitious /file.
-                    if (filePath.startsWith('/') || isWindowsServerPath(filePath) ||
-                        directory.startsWith('/') || isWindowsServerPath(directory)
-                    ) runCatching { resolveServerPath(filePath, directory) }.getOrNull() else null
-                }
                 FileViewerChrome(
                     name = preview.node.name,
                     loading = state.isLoading,
@@ -276,30 +298,7 @@ fun WorkspaceFilesScreen(
                     onOpenExternally = openPreview,
                     onDownload = downloadPreview,
                 ) {
-                    AppDropdownMenuItem(
-                        text = { Text(stringResource(R.string.workspace_copy_path)) },
-                        enabled = copyPath != null,
-                        leadingIcon = { Icon(Lucide.Copy, null) },
-                        onClick = {
-                            copyPath?.let {
-                                try {
-                                    clipboard.setText(AnnotatedString(it))
-                                    if (android.os.Build.VERSION.SDK_INT < 33) {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(context.getString(R.string.chat_copied_clipboard))
-                                        }
-                                    }
-                                } catch (e: RuntimeException) {
-                                    dev.minios.ocremote.logging.AppLogger.e(
-                                        "WorkspaceFiles", "Could not copy server file path", IllegalStateException(e.javaClass.simpleName),
-                                    )
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.session_copy_failed))
-                                    }
-                                }
-                            }
-                        },
-                    )
+                    copyPathItem()
                     AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
                         onClick = openDownloads, leadingIcon = { Icon(Lucide.FolderDown, null) })
                     if (!state.fileChanged && state.error == null) {
@@ -349,6 +348,7 @@ fun WorkspaceFilesScreen(
                     Box {
                         IconButton(onClick = { showActions = true }) { Icon(Lucide.EllipsisVertical, stringResource(R.string.more_options)) }
                         AppDropdownMenu(showActions, { showActions = false }) {
+                            copyPathItem()
                             AppDropdownMenuItem(text = { Text(stringResource(R.string.downloads_title)) },
                                 onClick = { showActions = false; openDownloads() },
                                 leadingIcon = { Icon(Lucide.FolderDown, null) })

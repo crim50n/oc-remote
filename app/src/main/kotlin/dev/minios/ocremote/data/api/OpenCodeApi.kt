@@ -88,9 +88,9 @@ class OpenCodeApi @Inject constructor(
     private val sessionActions = SessionActions(httpClient, json, v2, ::isV2)
     private val serverAdministration = ServerAdministration(httpClient, json, v2, ::isV2, ::notifyServerCatalogChanged)
     internal val backgroundCommandsApi by lazy { BackgroundCommandsApi(httpClient, json, cancellationClient = transferClient) }
-    internal suspend fun listSubagentJobs(conn: ServerConnection, parentSessionId: String): List<SubagentJob>? {
+    internal suspend fun listFamilyBackgroundJobs(conn: ServerConnection, parentSessionId: String): List<FamilyBackgroundJob>? {
         if (ServerProtocolRegistry.knownProtocol(conn) != ServerProtocol.V2) return null
-        return listV2SubagentJobs(httpClient, json, conn, parentSessionId)
+        return listV2FamilyBackgroundJobs(httpClient, json, conn, parentSessionId)
     }
     // One-shot generation has its own bounded reader and never enters the chat adapters/reducer.
     private val generation = GenerationApi(httpClient, json)
@@ -236,8 +236,8 @@ class OpenCodeApi @Inject constructor(
     suspend fun addIntegrationSource(conn: ServerConnection, url: String, directory: String?) =
         serverAdministration.addIntegrationSource(conn, url, directory)
     suspend fun connectIntegrationMethod(conn: ServerConnection, integrationId: String, method: McpOAuthMethod,
-        answer: JsonObject?, key: String?, directory: String?) =
-        serverAdministration.connectIntegrationMethod(conn, integrationId, method, answer, key, directory)
+        answer: JsonObject?, key: String?, directory: String?, canMutate: () -> Boolean = { true }) =
+        serverAdministration.connectIntegrationMethod(conn, integrationId, method, answer, key, directory, canMutate)
     suspend fun integrationCommandStatus(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) =
         serverAdministration.integrationCommandStatus(conn, integrationId, attemptId, directory)
     suspend fun cancelIntegrationCommand(conn: ServerConnection, integrationId: String, attemptId: String, directory: String?) =
@@ -245,10 +245,12 @@ class OpenCodeApi @Inject constructor(
     suspend fun invalidateProviderCatalog(conn: ServerConnection, directory: String?) =
         serverAdministration.invalidateProviderCatalog(conn, directory)
     suspend fun credentials(conn: ServerConnection): List<ServerCredential> = serverAdministration.credentials(conn)
-    suspend fun renameCredential(conn: ServerConnection, id: String, label: String) =
-        serverAdministration.renameCredential(conn, id, label)
-    suspend fun activateCredential(conn: ServerConnection, id: String) = serverAdministration.activateCredential(conn, id)
-    suspend fun removeCredential(conn: ServerConnection, id: String) = serverAdministration.removeCredential(conn, id)
+    suspend fun renameCredential(conn: ServerConnection, id: String, label: String, canMutate: () -> Boolean = { true }) =
+        serverAdministration.renameCredential(conn, id, label, canMutate)
+    suspend fun activateCredential(conn: ServerConnection, id: String, canMutate: () -> Boolean = { true }) =
+        serverAdministration.activateCredential(conn, id, canMutate)
+    suspend fun removeCredential(conn: ServerConnection, id: String, canMutate: () -> Boolean = { true }) =
+        serverAdministration.removeCredential(conn, id, canMutate)
     suspend fun shellSettings(conn: ServerConnection): ServerShellSettings = serverAdministration.shellSettings(conn)
     suspend fun setGlobalShell(conn: ServerConnection, shell: String?) = serverAdministration.setGlobalShell(conn, shell)
 
@@ -916,8 +918,10 @@ class OpenCodeApi @Inject constructor(
         workspaceId: String? = null,
     ): MessagePage = sessionHistory.page(conn, sessionId, limit, before, directory, workspaceId)
 
-    suspend fun getMessage(conn: ServerConnection, sessionId: String, messageId: String): MessageWithParts =
-        sessionHistory.message(conn, sessionId, messageId)
+    suspend fun getMessage(
+        conn: ServerConnection, sessionId: String, messageId: String,
+        directory: String? = null, workspaceId: String? = null,
+    ): MessageWithParts = sessionHistory.message(conn, sessionId, messageId, directory, workspaceId)
 
     /**
      * Send a prompt asynchronously (fire-and-forget).
@@ -933,8 +937,10 @@ class OpenCodeApi @Inject constructor(
         model: ModelSelection? = null,
         agent: String? = null,
         variant: String? = null,
-        directory: String? = null
-    ) = sessionActions.promptAsync(conn, sessionId, messageId, parts, model, agent, variant, directory)
+        directory: String? = null,
+        metadata: JsonObject? = null,
+        workspaceId: String? = null,
+    ) = sessionActions.promptAsync(conn, sessionId, messageId, parts, model, agent, variant, directory, metadata, workspaceId)
 
     suspend fun switchSessionModelV2(
         conn: ServerConnection,
@@ -1048,8 +1054,12 @@ class OpenCodeApi @Inject constructor(
         val legacy = startMcpAuth(conn, name, directory)
         return dev.minios.ocremote.domain.model.McpOAuthChallenge(legacy.authorizationUrl, "legacy", state = legacy.oauthState)
     }
-    suspend fun completeMcpOAuth(conn: ServerConnection, name: String, integrationId: String?, attemptId: String?, code: String?, directory: String?) {
-        if (isV2(conn)) v2.completeMcpOAuth(conn, requireNotNull(integrationId), requireNotNull(attemptId), code, directory)
+    suspend fun completeMcpOAuth(conn: ServerConnection, name: String, integrationId: String?, attemptId: String?,
+        code: String?, directory: String?, canMutate: () -> Boolean = { true },
+    ) {
+        val v2Request = isV2(conn)
+        if (!canMutate()) throw kotlinx.coroutines.CancellationException("OAuth attempt changed")
+        if (v2Request) v2.completeMcpOAuth(conn, requireNotNull(integrationId), requireNotNull(attemptId), code, directory)
         else httpClient.preparePost("${conn.baseUrl}/mcp/${name.encodeURLPathPart()}/auth/callback") {
             conn.authHeader?.let { header(HttpHeaders.Authorization, it) }; directoryHeader(directory)
             contentType(ContentType.Application.Json); setBody(buildJsonObject { put("code", requireNotNull(code)) })

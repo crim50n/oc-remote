@@ -8,6 +8,7 @@ import dev.minios.ocremote.data.api.PromptPart
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,6 +28,8 @@ data class PendingPromptRecord(
     val createdAt: Long,
     val serverId: String = "",
     val uncertain: Boolean = false,
+    val metadata: JsonObject? = null,
+    val quotedDraft: Draft? = null,
 )
 
 @Singleton

@@ -19,15 +19,19 @@ internal class VoiceLiveClientProtocol {
         class Acknowledged(val eventId: String?, val thinking: Boolean) : Event
     }
 
-    fun decode(root: JsonObject): Event? = when (root.string("type")) {
+    fun decode(root: JsonObject, allowUnidentifiedTranscript: Boolean = false): Event? = when (root.string("type")) {
         "session.input_transcript.delta", "session.output_transcript.delta" -> {
             val text = root.string("delta") ?: fail()
             if (text.length > MAX_UTTERANCE) fail()
             val start = root.time("start_ms")
             val end = root.time("end_ms")
             if (end < start) fail()
-            Event.Transcript(root.id("event_id"), root.string("type") == "session.input_transcript.delta",
-                text, start, end)
+            val user = root.string("type") == "session.input_transcript.delta"
+            // Some Live envelopes have only transcript direction and timing. Use the same
+            // local ID on replay so a duplicate cannot become a fresh user request.
+            val id = if (allowUnidentifiedTranscript && "event_id" !in root)
+                "transcript:$user:$start:$end" else root.id("event_id")
+            Event.Transcript(id, user, text, start, end)
         }
         "session.delegation.created" -> {
             val delegation = root["delegation"] as? JsonObject ?: fail()

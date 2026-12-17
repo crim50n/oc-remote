@@ -35,6 +35,9 @@ internal class VoiceRtcHandshake(
         (session["wake_policy"] as? JsonObject)?.get("type") == JsonPrimitive("speech")
     private val inference = VoiceLiveInferenceStateTracker(waitsForSpeech)
     val inferenceState get() = inference.state
+    private val directLive = engine == VoiceEngine.LIVE && signaling == VoiceRtcSignaling.OPENAI_LIVE
+    private val delegationMode = (session["delegation"] as? JsonObject)?.get("type")
+    private var responsesRejected = false
     @Volatile private var connectionReady = false
     private var liveReceipt: VoiceLiveSessionReceipt? = null
     @Volatile var configured = false
@@ -78,6 +81,7 @@ internal class VoiceRtcHandshake(
         linked: Boolean = false,
         inferenceState: (VoiceLiveInferenceState) -> Unit = {},
         transcript: (VoiceTranscriptUpdate) -> Unit = {},
+        responsesUnavailable: () -> Unit = {},
     ) = voiceStage(VoiceStage.RTC_SETUP) {
         if (waitsForSpeech && connectionReady) coroutineScope {
             // A quiet, connected session may wait indefinitely for its first speech wake.
@@ -89,10 +93,10 @@ internal class VoiceRtcHandshake(
                     if (!current()) setupScope.cancel("Voice configuration changed")
                 }
             }
-            try { awaitConfigured(receive, envelope, rejectionCapture, linked, inferenceState, transcript) }
+            try { awaitConfigured(receive, envelope, rejectionCapture, linked, inferenceState, transcript, responsesUnavailable) }
             finally { validity.cancel() }
         } else voiceTimeout(25_000) {
-            awaitConfigured(receive, envelope, rejectionCapture, linked, inferenceState, transcript)
+            awaitConfigured(receive, envelope, rejectionCapture, linked, inferenceState, transcript, responsesUnavailable)
         }
     }
 
@@ -103,6 +107,7 @@ internal class VoiceRtcHandshake(
         linked: Boolean,
         inferenceState: (VoiceLiveInferenceState) -> Unit,
         transcript: (VoiceTranscriptUpdate) -> Unit,
+        responsesUnavailable: () -> Unit,
     ) {
         checkCurrent()
         if (engine == VoiceEngine.REALTIME && !peer.send(voiceSetup(engine, model.orEmpty(), session)))
@@ -110,8 +115,10 @@ internal class VoiceRtcHandshake(
         while (true) {
             val raw = receive()
             checkCurrent()
-            val event = voiceEvent(json, engine, raw, rejectionCapture = rejectionCapture)
+            val event = voiceEvent(json, engine, raw, rejectionCapture = rejectionCapture,
+                allowLiveResponsesUnavailable = ownsDirectResponses(linked))
             val root = voiceEnvelope(json, raw)
+            if (retireResponses(event, responsesUnavailable) || ignoreDelegation(root, linked)) continue
             checkLiveMode(root, linked)
             val resumed = root["type"] == JsonPrimitive("session.resumed")
             // Speech-wake readiness can arrive without a resolved session.started payload.
@@ -145,16 +152,43 @@ internal class VoiceRtcHandshake(
         envelope: (JsonObject, VoiceClientRejection?) -> Unit,
         rejectionCapture: VoiceRejectionCapture.Session? = null,
         inferenceState: (VoiceLiveInferenceState) -> Unit = {},
+        responsesUnavailable: () -> Unit = {},
     ): VoiceEvent = voiceBoundary(VoiceStage.RTC_RECEIVE) {
         if (!current()) throw CancellationException("Voice configuration changed")
-        val event = voiceEvent(json, engine, raw, allowLiveRejections = linked, rejectionCapture = rejectionCapture)
+        val event = voiceEvent(json, engine, raw, allowLiveRejections = linked, rejectionCapture = rejectionCapture,
+            allowLiveResponsesUnavailable = ownsDirectResponses(linked))
         val root = voiceEnvelope(json, raw)
+        if (retireResponses(event, responsesUnavailable) || ignoreDelegation(root, linked)) return@voiceBoundary VoiceEvent()
         checkLiveMode(root, linked)
         if (signaling == VoiceRtcSignaling.OPENAI_LIVE && root["type"] == JsonPrimitive("session.started"))
             validateLiveStarted(root) // Also validate a late started after trusted first-resume readiness.
         observeInference(root, inferenceState)
         envelope(root, event.rejection?.atStage(VoiceStage.RTC_RECEIVE))
         event
+    }
+
+    private fun ownsDirectResponses(linked: Boolean) = directLive && linked && delegationMode == JsonPrimitive("responses")
+
+    private fun retireResponses(event: VoiceEvent, responsesUnavailable: () -> Unit): Boolean {
+        val rejection = event.rejection?.takeIf { it.responsesUnavailable } ?: return false
+        if (!responsesRejected) {
+            responsesRejected = true
+            val stage = if (configured) VoiceStage.RTC_RECEIVE else VoiceStage.RTC_SETUP
+            dev.minios.ocremote.logging.AppLogger.i("Voice", "Embedded Live Responses unavailable; keeping audio " +
+                rejection.atStage(stage).diagnostic.fields())
+            responsesUnavailable()
+        }
+        return true
+    }
+
+    private fun ignoreDelegation(root: JsonObject, linked: Boolean): Boolean {
+        if (!directLive) return false
+        val type = (root["type"] as? JsonPrimitive)?.content ?: return false
+        // Never forward backend work after rejection. A voice-only session has no tool owner:
+        // discard benign client delegation metadata instead of treating it as an audio failure.
+        return responsesRejected && (type.startsWith("response.") || type == "session.delegation.created") ||
+            !linked && delegationMode == JsonPrimitive("client") && type == "session.delegation.created" &&
+            (root["delegation"] as? JsonObject)?.get("target") == JsonPrimitive("client")
     }
 
     private fun observeInference(root: JsonObject, changed: (VoiceLiveInferenceState) -> Unit) {
@@ -165,7 +199,7 @@ internal class VoiceRtcHandshake(
 
     private fun checkLiveMode(root: JsonObject, linked: Boolean) {
         if (engine != VoiceEngine.LIVE) return
-        val embedded = (session["delegation"] as? JsonObject)?.get("type") == JsonPrimitive("responses")
+        val embedded = delegationMode == JsonPrimitive("responses")
         if (root["type"] == JsonPrimitive("response.event") && (!linked || !embedded) ||
             !linked && root["type"] == JsonPrimitive("session.delegation.created"))
             throw VoiceFailure(VoiceFailure.Reason.UNSUPPORTED)

@@ -27,14 +27,23 @@ data class Draft(
     val selectedModelId: String? = null,
     val attachmentSources: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
     val imageDetails: List<DraftImageDetails?> = emptyList(),
+    val quotes: List<DraftQuote> = emptyList(),
 ) {
     val isEmpty: Boolean
         get() = text.isBlank() &&
                 imageUris.isEmpty() &&
                 confirmedFilePaths.isEmpty() &&
+                quotes.isEmpty() &&
                 selectedAgent.isNullOrBlank() &&
                 selectedVariant.isNullOrBlank() && selectedModelId.isNullOrBlank()
 }
+
+@Serializable
+data class DraftQuote(
+    val id: String,
+    val text: String,
+    val comment: String? = null,
+)
 
 /** Per-entry metadata: the same bytes/reference may be attached more than once with different names. */
 @Serializable

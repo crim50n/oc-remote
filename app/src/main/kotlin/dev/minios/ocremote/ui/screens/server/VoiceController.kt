@@ -71,15 +71,17 @@ data class VoiceUiState(
     val liveStandby: Boolean = false,
     val liveCommandsReady: Boolean = true,
     val startTextPending: Boolean = false,
+    val liveResponsesUnavailable: Boolean = false,
 ) {
     internal val isPreCall get() = phase == VoicePhase.IDLE || phase == VoicePhase.LOADING
     val canToggleMute get() = isPreCall || phase == VoicePhase.ACTIVE
     // Before a call this is a local preference; in an active call only an observed route is shown.
     val canToggleSpeaker get() = isPreCall || phase == VoicePhase.ACTIVE && speakerAvailable
     internal val canEditText get() = phase == VoicePhase.IDLE ||
-        phase == VoicePhase.ACTIVE && (liveCommandsReady || liveStandby) && !startTextPending
+        phase == VoicePhase.ACTIVE && !liveResponsesUnavailable &&
+            (liveCommandsReady || liveStandby) && !startTextPending
     internal val canSubmitActiveText get() = phase == VoicePhase.ACTIVE && liveCommandsReady &&
-        !startTextPending && !textSending
+        !liveResponsesUnavailable && !startTextPending && !textSending
     val capabilities get() = voiceRouteCapabilities(VoiceEngine.of(selected.orEmpty()), transport)
     val transports: List<String> get() {
         val model = models.firstOrNull { it.model == selected && it.available && !modelCallStatus[it.model].blocked() } ?: return emptyList()
@@ -198,6 +200,17 @@ class VoiceController(
         _state.update { if (identity == activeIdentity && it.phase in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE))
             it.copy(liveStandby = value.standby, liveCommandsReady = value.commandsReady) else it }
         if (identity == activeIdentity && value.standby) _audioLevels.update { it.copy(assistant = 0f) }
+    }
+
+    /** Backend rejection retires call-scoped tools/text, not the Live audio transport. */
+    internal fun liveResponsesUnavailable(identity: VoiceCallIdentity) {
+        if (identity != activeIdentity) return
+        if (startText?.call == identity) {
+            cancelStartText()
+            _state.update { it.copy(textProblem = dev.minios.ocremote.data.voice.VoiceTextProblem.UNAVAILABLE) }
+        }
+        _state.update { it.copy(liveResponsesUnavailable = true, assistantWorking = false,
+            pendingPermissions = emptyList(), pendingQuestions = emptyList()) }
     }
 
     /** A changed startup option invalidates a pending Android permission result, not a catalog read. */
@@ -409,7 +422,7 @@ class VoiceController(
             error = null, codingProblem = null,
             callGeneration = token, textSentCount = 0,
             playbackLimited = false, textSending = false, textProblem = null, assistantWorking = false,
-            liveStandby = false, liveCommandsReady = true,
+            liveStandby = false, liveCommandsReady = true, liveResponsesUnavailable = false,
             muted = preCallMuted, speaker = initialSpeaker, speakerAvailable = false, headphones = false,
             startTextPending = startText != null) }
         fun finishCall(owner: Job) {
@@ -428,7 +441,7 @@ class VoiceController(
             _state.update { it.copy(phase = VoicePhase.IDLE, muted = preCallMuted, speaker = preCallSpeaker,
                 speakerAvailable = false, headphones = false, pendingPermissions = emptyList(),
                 pendingQuestions = emptyList(), textSending = false, assistantWorking = false,
-                liveStandby = false, liveCommandsReady = true, startTextPending = false,
+                liveStandby = false, liveCommandsReady = true, startTextPending = false, liveResponsesUnavailable = false,
                 textProblem = if (it.textSending) VoiceTextProblem.UNCERTAIN else it.textProblem) }
         }
         val operation = scope.launch(trace, start = CoroutineStart.LAZY) {

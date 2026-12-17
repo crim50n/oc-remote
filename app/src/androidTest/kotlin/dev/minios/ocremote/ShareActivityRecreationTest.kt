@@ -1,5 +1,6 @@
 package dev.minios.ocremote
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso
@@ -21,7 +23,11 @@ import org.junit.Test
 class ShareActivityRecreationTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    @Test fun pendingShareSurvivesRecreationButDismissedShareNeedsAnotherDelivery() {
+    @Test fun pendingShareSurvivesRecreationButDismissedShareNeedsAnotherDelivery() = checkRecreation(isText = false)
+
+    @Test fun textShareSurvivesRecreationWithoutImportingItsPreview() = checkRecreation(isText = true)
+
+    private fun checkRecreation(isText: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
@@ -31,8 +37,15 @@ class ShareActivityRecreationTest {
         // ActivityScenario adds CLEAR_TASK to its launch intent in place. Never reuse it for redelivery.
         fun shareIntent() = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_SEND
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://share-fixture/attachment"))
+            val attachment = Uri.parse("content://share-fixture/attachment")
+            if (isText) {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, "https://example.com/shared")
+                clipData = ClipData.newRawUri("Preview", attachment)
+            } else {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, attachment)
+            }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         ActivityScenario.launch<MainActivity>(shareIntent()).use { scenario ->
@@ -43,7 +56,9 @@ class ShareActivityRecreationTest {
                 return value
             }
 
-            fun pickerTitle() = hasText(label(R.string.share_send_attachments_to)) and hasAnyAncestor(isDialog())
+            fun pickerTitle() = hasText(label(
+                if (isText) R.string.voice_choose_session else R.string.share_send_attachments_to,
+            )) and hasAnyAncestor(isDialog())
 
             fun awaitPicker() {
                 val title = pickerTitle()
@@ -51,6 +66,7 @@ class ShareActivityRecreationTest {
                     compose.onAllNodes(title, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNode(title, useUnmergedTree = true).assertIsDisplayed()
+                if (isText) compose.onNodeWithText(label(R.string.attachment_count_single)).assertDoesNotExist()
             }
 
             fun awaitHomeWithoutPicker() {

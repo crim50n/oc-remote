@@ -1,4 +1,4 @@
-name: Build Full APK and Play Bundle
+name: Build Full APKs and Play Bundle
 
 on:
   workflow_dispatch:
@@ -12,8 +12,9 @@ on:
   push:
     tags:
       - 'v*'
-      # This Full-only release is signed and published separately.
+      # These Full-only releases are signed and published separately.
       - '!v2.0.0'
+      - '!v2.1.0'
 
 permissions:
   contents: read
@@ -90,36 +91,8 @@ jobs:
           ./gradlew --no-daemon :app:assembleFullRelease :app:bundlePlayRelease :app:assemblePlayRelease \
             :app:testFullDebugUnitTest :app:testPlayDebugUnitTest :app:lintFullRelease :app:lintPlayRelease
 
-      - name: Verify exact APK and AAB outputs
-        env:
-          VERSION: ${{ steps.version.outputs.name }}
-          VERSION_CODE: ${{ steps.version.outputs.code }}
-        run: |
-          set -euo pipefail
-          python3 scripts/ci_verify_android.py verify app/build/outputs/apk/full/release/app-full-release.apk \
-            --flavor full --version "$VERSION" --version-code "$VERSION_CODE" --signer-sha256 "$FULL_SIGNING_CERT_SHA256"
-          python3 scripts/ci_verify_android.py verify app/build/outputs/apk/play/release/app-play-release.apk \
-            --flavor play --version "$VERSION" --version-code "$VERSION_CODE" --signer-sha256 "$PLAY_UPLOAD_CERT_SHA256"
-          python3 scripts/ci_verify_android.py verify app/build/outputs/bundle/playRelease/app-play-release.aab \
-            --flavor play --version "$VERSION" --version-code "$VERSION_CODE" --signer-sha256 "$PLAY_UPLOAD_CERT_SHA256" \
-            --bundletool "$RUNNER_TEMP/bundletool.jar"
-
-      - name: Stage verified artifacts and full-only update feed
-        env:
-          VERSION: ${{ steps.version.outputs.name }}
-        run: |
-          set -euo pipefail
-          mkdir release-artifacts
-          cp app/build/outputs/apk/full/release/app-full-release.apk "release-artifacts/oc-remote-$VERSION.apk"
-          cp app/build/outputs/bundle/playRelease/app-play-release.aab "release-artifacts/oc-remote-play-$VERSION.aab"
-          cp app/build/outputs/apk/play/release/app-play-release.apk "release-artifacts/oc-remote-play-$VERSION.apk"
-          python3 scripts/ci_release.py feed
-
-      - name: Record artifact checksums
-        working-directory: release-artifacts
-        env:
-          VERSION: ${{ steps.version.outputs.name }}
-        run: sha256sum "oc-remote-$VERSION.apk" "oc-remote-play-$VERSION.aab" "oc-remote-play-$VERSION.apk" update.json > SHA256SUMS
+      - name: Verify and stage four Full APKs, Play artifacts, update feed and checksums
+        run: python3 scripts/ci_release.py stage --bundletool "$RUNNER_TEMP/bundletool.jar"
 
       - name: Retain verified release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -148,15 +121,37 @@ jobs:
             git tag -a "$TAG" -m "$TAG"
             git push origin "$TAG"
           fi
-          assets=("release-artifacts/oc-remote-$VERSION.apk" "release-artifacts/oc-remote-play-$VERSION.aab"
-                  "release-artifacts/oc-remote-play-$VERSION.apk" release-artifacts/update.json release-artifacts/SHA256SUMS)
+          # The staging helper exclusively creates this directory after every binary passes verification.
+          (
+            cd release-artifacts
+            sha256sum "oc-remote-$VERSION-"*.apk update.json > SHA256SUMS
+          )
+          assets=(release-artifacts/"oc-remote-$VERSION-"*.apk release-artifacts/{update.json,SHA256SUMS})
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            published="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            if grep -Fxq "oc-remote-$VERSION.apk" <<< "$published"; then
+              echo "::error::Existing release has a legacy universal APK; refusing to alter it"
+              exit 1
+            fi
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${assets[@]}" --clobber
-          elif [ -f "release-notes/RELEASE_NOTES_$VERSION.md" ]; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$VERSION" \
-              --notes-file "release-notes/RELEASE_NOTES_$VERSION.md" "${assets[@]}"
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$VERSION" --generate-notes "${assets[@]}"
+            notes="$RUNNER_TEMP/release-notes.md"
+            cat > "$notes" <<'EOF'
+          ## Download the GitHub edition
+
+          Install one Full APK from Assets: `arm64-v8a` (64-bit ARM), `armeabi-v7a` (32-bit ARM), `x86` (32-bit Intel), or `x86_64` (64-bit Intel). If unsure, run `adb shell getprop ro.product.cpu.abilist` and choose the first listed ABI with an APK.
+
+          Upgrading from GitHub version 2.0.0? Use **About → View release** (or open this page in your browser) and install the matching APK over the existing app without uninstalling it. Later in-app updates select your ABI automatically.
+
+          EOF
+            options=()
+            if [ -f "release-notes/RELEASE_NOTES_$VERSION.md" ]; then
+              cat "release-notes/RELEASE_NOTES_$VERSION.md" >> "$notes"
+            else
+              options+=(--generate-notes)
+            fi
+            gh release create "$TAG" --verify-tag --repo "$GITHUB_REPOSITORY" --title "$VERSION" \
+              --notes-file "$notes" "${options[@]}" "${assets[@]}"
           fi
 
       - name: Remove signing material

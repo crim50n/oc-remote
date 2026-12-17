@@ -50,9 +50,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
+import dev.minios.ocremote.data.api.FamilyBackgroundJob
 import dev.minios.ocremote.data.repository.ScopedSubagentEvidence
 import dev.minios.ocremote.domain.model.BackgroundCommand
 import dev.minios.ocremote.domain.model.ServerShellJob
+import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
 import dev.minios.ocremote.domain.model.SubagentJob
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
@@ -91,8 +93,15 @@ class BackgroundWorkPopoverTest {
 
     private fun projectState(jobs: List<SubagentJob>) = ChatUiState(
         sessionLoaded = true,
-        activeBackgroundSubagents = activeBackgroundSubagentJobs(
-            "A", "parent", ScopedSubagentEvidence("A"), BackgroundSubagentSnapshot("A", "parent", jobs),
+        activeBackgroundSubagents = activeBackgroundSubagents(
+            "A", "parent", ScopedSubagentEvidence("A", sessions = (
+                listOf(Session("parent", serverId = "A", time = Session.Time(1, 1))) +
+                    jobs.map { Session(it.childSessionId, parentId = it.parentSessionId, serverId = "A",
+                        time = Session.Time(1, 1)) }
+                ).associateBy { it.id }),
+            BackgroundJobSnapshot("A", "parent", jobs.map {
+                FamilyBackgroundJob(it.id, it.parentSessionId, it.status, it.started, it.completed, it)
+            }),
         ),
     )
 
@@ -205,7 +214,7 @@ class BackgroundWorkPopoverTest {
         render(state, onOpenAgent = { openedAgents += it }, onOpenCommand = { openedCommands += it })
 
         compose.onAllNodesWithTag("background-work-activity").assertCountEquals(1)
-        compose.onNodeWithTag("background-work-activity").assertTextContains("2 subagents · 1 command").performClick()
+        compose.onNodeWithTag("background-work-activity").assertTextContains(expectedWorkBadge(2, 1)).performClick()
         compose.onAllNodesWithTag("background-work-popover").assertCountEquals(1)
         val title = context.getString(R.string.chat_background_work_title)
         compose.onNodeWithTag("background-work-popover")
@@ -279,7 +288,7 @@ class BackgroundWorkPopoverTest {
             job("tablet").copy(agent = "build", title = "Check tablet"),
         )))
         render(state)
-        compose.onNodeWithTag("background-work-activity").assertTextContains("2 subagents · 2 commands").performClick()
+        compose.onNodeWithTag("background-work-activity").assertTextContains(expectedWorkBadge(2, 2)).performClick()
         val firstRow = compose.onNodeWithTag("background-work-command-phone-job")
         firstRow.assertTextContains(first.command).assertTextContains("Check phone")
         compose.onAllNodesWithTag("background-work-command-phone-job").assertCountEquals(1)
@@ -602,9 +611,9 @@ class BackgroundWorkPopoverTest {
         val initialHeader = header.getUnclippedBoundsInRoot()
         val list = compose.onNodeWithTag("background-work-list")
         assertTrue(initialHeader.bottom <= list.getUnclippedBoundsInRoot().top)
-        compose.onNodeWithTag("background-agent-child-30").assertIsDisplayed()
+        compose.onNodeWithTag("background-agent-child-1").assertIsDisplayed()
         list.performTouchInput { swipeUp() }
-        compose.onNodeWithTag("background-agent-child-30").assertIsNotDisplayed()
+        compose.onNodeWithTag("background-agent-child-1").assertIsNotDisplayed()
         assertEquals(initialHeader, header.getUnclippedBoundsInRoot())
         compose.onNodeWithTag("background-work-close").assertIsDisplayed().performClick()
 
@@ -683,7 +692,7 @@ class BackgroundWorkPopoverTest {
         for (dismissal in listOf("close", "outside")) {
             val category = "mixed-$dismissal"
             val badge = compose.onNodeWithTag("background-work-activity")
-                .assertTextContains("2 subagents · 2 commands")
+                .assertTextContains(expectedWorkBadge(2, 2))
             val badgeNode = badge.fetchSemanticsNode()
             val anchor = compose.runOnIdle { badgeNode.screenBounds() }
             val frames = WorkImeFrames("multi-$category", badgeNode)
@@ -738,7 +747,7 @@ class BackgroundWorkPopoverTest {
             }
             val draft = openNativeKeyboard()
             val badge = compose.onNodeWithTag("background-work-activity")
-                .assertTextContains(if (category == "agents") "1 subagent" else "1 command")
+                .assertTextContains(if (category == "agents") expectedWorkBadge(1, 0) else expectedWorkBadge(0, 1))
             val badgeNode = badge.fetchSemanticsNode()
             val initialIme = compose.runOnIdle { nativeImeBottom() }
             val openFrames = WorkImeFrames("single-$category-open", badgeNode)

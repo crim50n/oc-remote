@@ -15,7 +15,7 @@ class NavGraphTest {
             shouldReopenSharePicker(
                 waitingForConnection = true,
                 pickerVisible = false,
-                hasPendingAttachments = true,
+                hasPendingShare = true,
                 targetSessionId = "session-1",
                 hasConnectedServers = true,
             ),
@@ -25,7 +25,7 @@ class NavGraphTest {
             shouldReopenSharePicker(
                 waitingForConnection = true,
                 pickerVisible = false,
-                hasPendingAttachments = true,
+                hasPendingShare = true,
                 targetSessionId = null,
                 hasConnectedServers = true,
             ),

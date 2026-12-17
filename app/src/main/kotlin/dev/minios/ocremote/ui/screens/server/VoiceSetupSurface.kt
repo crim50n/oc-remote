@@ -53,6 +53,7 @@ internal fun VoiceSetupForm(
         onShowBackendAnswers = onShowBackendAnswers,
         onVoice = owner::selectVoice,
         onStandbyEnabled = owner::standbyEnabled,
+        onResponsesEnabled = owner::responsesEnabled,
         doneEnabled = doneEnabled?.invoke(phone) ?: voiceCanFinishSetup(setup, state, phone),
         modifier = modifier,
         showHeader = showHeader,
@@ -79,6 +80,7 @@ internal fun VoiceSetupSurface(
     showHeader: Boolean = true,
     fillHeight: Boolean = false,
     lockConfiguration: Boolean = false,
+    onResponsesEnabled: (Boolean) -> Unit = {},
 ) {
     val desktop = LocalSettingsDesktopLayout.current
     val editable = !lockConfiguration && setup.preferencesLoaded && !setup.targetLoading && state.phase == VoicePhase.IDLE
@@ -112,6 +114,19 @@ internal fun VoiceSetupSurface(
                     modifier = Modifier.testTag("voiceSetupRefresh"))
             }
             VoiceSettingSection(stringResource(R.string.voice_transcript_assistant), Lucide.Brain) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("voiceResponsesSwitch")
+                    .toggleable(value = setup.voiceOptions.responsesEnabled, enabled = editable,
+                        role = Role.Switch, onValueChange = onResponsesEnabled)
+                    .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.voice_responses_label), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.voice_responses_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AppSwitch(checked = setup.voiceOptions.responsesEnabled, onCheckedChange = null, enabled = editable)
+                }
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(value = showBackendAnswers, role = Role.Switch, onValueChange = onShowBackendAnswers)
                     .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,

@@ -136,6 +136,8 @@ internal fun DesktopSessionTabs(
                                         if (working) dev.minios.ocremote.ui.components.ActivityIndicator(Modifier.size(18.dp), width = 18.dp, height = 12.dp)
                                         else if (tab.serverId != null && tab.serverId !in connected) Icon(Lucide.WifiOff, stringResource(R.string.session_tabs_offline), Modifier.size(14.dp))
                                         else if (tab.key in attention) Icon(Lucide.CircleAlert, stringResource(R.string.session_tabs_attention), Modifier.size(14.dp))
+                                        else if (tab is SessionTab && tab.sessionId in dev.minios.ocremote.ui.components.LocalUnreadSessions.current[tab.serverId].orEmpty())
+                                            dev.minios.ocremote.ui.components.UnreadReplyDot()
                                         else if (tab.pinned) Icon(Lucide.Pin, stringResource(R.string.tabs_pin), Modifier.size(14.dp))
                                         else if (tab is PageTab) Icon(workspacePageIcon(tab.page), null, Modifier.size(16.dp))
                                         if (!compactPinned) Column(Modifier.weight(1f)) {

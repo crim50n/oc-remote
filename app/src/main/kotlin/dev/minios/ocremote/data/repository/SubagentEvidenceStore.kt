@@ -21,6 +21,7 @@ internal data class ScopedSubagentEvidence(
     val messages: Map<String, List<Message>> = emptyMap(),
     val parts: Map<String, List<Part>> = emptyMap(),
     val revision: Long = 0,
+    val endedJobs: Set<BackgroundJobRun> = emptySet(),
 )
 
 /** Auxiliary projection only: the existing general reducer's ID/storage contracts are unchanged. */
@@ -192,6 +193,14 @@ internal class SubagentEvidenceStore {
             is SseEvent.SessionError -> event.sessionId?.let {
                 status(server, it, SessionStatus.Idle, event.timestamp, "failed")
             }
+            is SseEvent.BackgroundJobEnded -> {
+                val old = snapshot(server)
+                if (event.run !in old.endedJobs) {
+                    // This is independent of session status; a stale REST job response may arrive after the event.
+                    val retained = old.endedJobs.toList().takeLast(511) + event.run
+                    mutable.value = mutable.value + (server to old.copy(endedJobs = retained.toSet()))
+                }
+            }
             is SseEvent.PermissionAsked -> add(PendingInteraction.Permission(event))
             is SseEvent.QuestionAsked -> add(PendingInteraction.Question(event))
             is SseEvent.PermissionReplied -> remove(event.sessionId, event.requestId, true)
@@ -213,7 +222,8 @@ internal class SubagentEvidenceStore {
         childRevisions.keys.filter { it.first == server }.forEach { advance(it.first, it.second) }
         if (transient) histories[server]?.clearTransientForServer(server) else histories.remove(server)
         publish(server, if (transient) old.copy(statuses = emptyMap(),
-            unknownStatuses = old.sessions.keys + old.executions.keys + old.statuses.keys, pending = emptyList())
+            unknownStatuses = old.sessions.keys + old.executions.keys + old.statuses.keys, pending = emptyList(),
+            endedJobs = emptySet())
             else ScopedSubagentEvidence(server))
     }
     fun clearAll() = synchronized(lock) {

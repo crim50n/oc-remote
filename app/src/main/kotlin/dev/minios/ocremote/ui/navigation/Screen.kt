@@ -20,6 +20,8 @@ internal enum class ServerRouteArgument(val key: String, val default: Any? = nul
     FILE_PATH("filePath", ""),
     WORKSPACE_ID("workspaceId", ""),
     INITIAL_PATH("initialPath", ""),
+    PROFILE_REVISION("profileRevision"),
+    LOCATION_REVISION("locationRevision"),
 }
 
 /** A server-relative URL path, never a URL, authority, query, fragment, or traversal. */
@@ -147,6 +149,30 @@ internal sealed class Screen(val route: String) {
         fun createRoute(serverId: String) = serverRoute(serverId)
     }
 
+    /** A chat excursion, not a restorable server-wide desktop tab. */
+    data object ChatMcp : ServerScoped(
+        "chat_mcp", ServerRouteArgument.SESSION_ID, ServerRouteArgument.DIRECTORY,
+        ServerRouteArgument.PROFILE_REVISION, ServerRouteArgument.LOCATION_REVISION,
+    ) {
+        fun createRoute(
+            serverId: String,
+            sessionId: String,
+            directory: String,
+            profileRevision: String?,
+            locationRevision: Long,
+        ): String? {
+            if (sessionId.isBlank() || sessionId.any(Char::isISOControl) || locationRevision < 0L) return null
+            if (!validChatMcpDirectory(directory) || profileRevision.isNullOrBlank()) return null
+            return serverRoute(
+                serverId,
+                ServerRouteArgument.SESSION_ID to sessionId,
+                ServerRouteArgument.DIRECTORY to directory,
+                ServerRouteArgument.PROFILE_REVISION to profileRevision,
+                ServerRouteArgument.LOCATION_REVISION to locationRevision,
+            )
+        }
+    }
+
     data object ServerExtensions : ServerScoped("server_extensions") {
         fun createRoute(serverId: String) = serverRoute(serverId)
     }
@@ -157,3 +183,6 @@ internal sealed class Screen(val route: String) {
     data object Diagnostics : Screen("diagnostics")
     data object About : Screen("about")
 }
+
+internal fun validChatMcpDirectory(directory: String?): Boolean =
+    !directory.isNullOrBlank() && directory.none(Char::isISOControl)

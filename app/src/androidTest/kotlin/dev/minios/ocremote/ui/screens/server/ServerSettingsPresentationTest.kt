@@ -215,6 +215,49 @@ class ServerSettingsPresentationTest {
         command.assertDoesNotExist()
     }
 
+    @Test fun chatMcpScopeIsReadOnlyAndKeepsBackInDesktopTabs() {
+        val directory = "/projects/current-checkout"
+        var backs = 0
+        render {
+            CompositionLocalProvider(LocalSettingsTabNavigation provides true) {
+                McpSettingsContent(
+                    state = ServerMcpUiState(
+                        isLoading = false,
+                        directory = directory,
+                        v2 = true,
+                        servers = listOf(McpServerItem("docs", "connected"), McpServerItem("android-bridge", "connected")),
+                    ),
+                    clientBridge = ClientMcpState(enabled = true, name = "android-bridge", directory = "/other"),
+                    additionalApiFeatures = true,
+                    connected = true,
+                    connecting = false,
+                    onBack = { backs++ },
+                    onReconnect = {},
+                    onRefresh = {},
+                    onDirectory = null,
+                    onAdd = null,
+                    onResources = {},
+                    onConnect = {},
+                    onDisconnect = {},
+                    onAuthenticate = {},
+                    onPrepareRemoval = { false },
+                    onCancelRemoval = {},
+                    onRemove = {},
+                    onEnableBridge = {},
+                    onDisableBridge = {},
+                )
+            }
+        }
+        text("current-checkout").performClick()
+        text(directory).assertIsDisplayed()
+        node(R.string.websearch_directory).assertDoesNotExist()
+        node(R.string.client_mcp_title).assertDoesNotExist()
+        text("android-bridge").assertDoesNotExist()
+        text("docs").assertIsDisplayed()
+        description(R.string.back).performClick()
+        compose.runOnIdle { assertEquals(1, backs) }
+    }
+
     @Test fun environmentKeepsCurrentShellAndRequiresGuardedConfirmation() {
         val personal = ConsoleOrganization("acct_fixture_1", "demo@example.invalid", "", "org_fixture_1", "Личная", true)
         val working = ConsoleOrganization("acct_fixture_2", "demo@example.invalid", "", "org_fixture_2", "Команда", false)

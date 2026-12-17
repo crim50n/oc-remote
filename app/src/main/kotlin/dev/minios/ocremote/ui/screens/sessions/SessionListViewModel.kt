@@ -201,7 +201,8 @@ class SessionListViewModel @AssistedInject constructor(
     private val connectionStateRepository: ServerConnectionStateRepository,
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     private val json: kotlinx.serialization.json.Json,
-    @Assisted server: ServerConfig,
+    @Assisted private val server: ServerConfig,
+    private val sessionUnread: dev.minios.ocremote.data.repository.SessionUnreadRepository? = null,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
@@ -269,6 +270,14 @@ class SessionListViewModel @AssistedInject constructor(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Log.e(TAG, "Unable to create workspace session", e); _error.value = e.message }
         }
+    }
+
+    internal val sessionSort = settingsRepository.sessionListSort.map { id ->
+        SessionSort.entries.firstOrNull { it.name == id } ?: SessionSort.UPDATED
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SessionSort.UPDATED)
+
+    internal fun setSessionSort(sort: SessionSort) {
+        viewModelScope.launch { settingsRepository.setSessionListSort(sort.name) }
     }
 
     val groupSessionsByProject: StateFlow<Boolean> = settingsRepository.groupSessionsByProject.stateIn(
@@ -679,6 +688,7 @@ class SessionListViewModel @AssistedInject constructor(
             try {
                 val success = api.deleteSession(conn, sessionId)
                 if (success) {
+                    sessionUnread?.forgetSession(server, sessionId)
                     settingsRepository.setSessionFavorite(serverId, sessionId, false)
                     settingsRepository.setSessionCategory(serverId, sessionId, null)
                     if (BuildConfig.DEBUG) Log.d(TAG, "Deleted session $sessionId")
@@ -704,11 +714,16 @@ class SessionListViewModel @AssistedInject constructor(
         _selectedIds.value = emptySet()
     }
 
-    fun selectAll() {
-        val allIds = uiState.value.sessionGroups
-            .flatMap { group -> group.sessions.map { it.session.id } }
-            .toSet()
-        _selectedIds.value = allIds
+    private fun sessionIds(groups: List<ProjectSessionGroup>) =
+        groups.asSequence().flatMap { it.sessions }.map { it.session.id }.toSet()
+
+    fun selectAll(groups: List<ProjectSessionGroup>) {
+        _selectedIds.value = sessionIds(groups)
+    }
+
+    fun retainSelection(groups: List<ProjectSessionGroup>) {
+        val matching = sessionIds(groups)
+        _selectedIds.update { it.intersect(matching) }
     }
 
     fun deleteSelected() {
@@ -726,6 +741,7 @@ class SessionListViewModel @AssistedInject constructor(
                 }
                 val failed = results.filterNot { it.second }
                 results.filter { it.second }.forEach { (id, _) ->
+                    sessionUnread?.forgetSession(server, id)
                     settingsRepository.setSessionFavorite(serverId, id, false)
                     settingsRepository.setSessionCategory(serverId, id, null)
                 }

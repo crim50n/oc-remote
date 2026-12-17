@@ -89,6 +89,9 @@ class EventReducer(private val collectScopedEvidence: Boolean = true) {
     private val _sessionDetailsChanges = kotlinx.coroutines.flow.MutableSharedFlow<String?>(extraBufferCapacity = 64,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
     val sessionDetailsChanges: kotlinx.coroutines.flow.SharedFlow<String?> = _sessionDetailsChanges
+    private val _runningJobs = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 64,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    internal val runningJobs: kotlinx.coroutines.flow.SharedFlow<Pair<String, String>> = _runningJobs
     private val pendingLock = Any()
     private var pendingRevision = 0L
     private val v2InboxLock = Any()
@@ -204,6 +207,11 @@ class EventReducer(private val collectScopedEvidence: Boolean = true) {
         scopedSubagents?.event(serverId, event)
         when (event) {
             is SseEvent.SessionDetailsChanged -> { _sessionDetailsChanges.tryEmit(event.sessionId) }
+            is SseEvent.BackgroundJobRunning -> {
+                _runningJobs.tryEmit(serverId to event.sessionId)
+                if (event.shell) _sessionDetailsChanges.tryEmit(event.sessionId)
+            }
+            is SseEvent.BackgroundJobEnded -> { if (event.shell) _sessionDetailsChanges.tryEmit(null) }
             is SseEvent.ArtifactsChanged -> { _artifactChanges.tryEmit(event.directory) }
             is SseEvent.ServerCatalogChanged -> Unit
             is SseEvent.PersistentTerminalsChanged -> { _terminalChanges.tryEmit(serverId to event.sessionId) }

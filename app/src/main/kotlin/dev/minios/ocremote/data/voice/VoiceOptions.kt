@@ -1,10 +1,11 @@
 package dev.minios.ocremote.data.voice
 
-/** Named Live voice and automatic standby settings captured when a call starts. */
+/** Live settings captured when a call starts. */
 data class VoiceOptions(
     val voice: String = DEFAULT_VOICE,
     val standbyEnabled: Boolean = true,
     val standbyIdleTimeoutSeconds: Int = DEFAULT_IDLE_TIMEOUT_SECONDS,
+    val responsesEnabled: Boolean = true,
 ) {
     init {
         require(supportsVoice(voice)) { "Unsupported Live voice" }

@@ -64,6 +64,7 @@ internal fun NavHostController.currentChildEntry(): NavBackStackEntry? = try {
 }
 
 internal fun NavHostController.leaveChildSessions() {
+    if (currentDestination?.route == Screen.ChatMcp.routePattern) popBackStack()
     // A file/settings page can cover a child chat. Browser-level switching discards
     // that excursion too, while ordinary Back still walks the actual origin chain.
     val child = currentChildEntry()
@@ -215,6 +216,11 @@ internal fun NavGraphBuilder.sessionDestinations(
             isServerConnected = isConnected(serverId),
             isServerConnecting = isConnecting(serverId),
             onConnectServer = { connect(entry, server) },
+            onOpenServerSettings = {
+                if (nav.currentBackStackEntry?.id == entry.id) {
+                    nav.navigate(Screen.ServerSettings.createRoute(serverId)) { launchSingleTop = true }
+                }
+            },
             onNavigateToChat = { sessionId, openTerminal ->
                 nav.navigate(Screen.Chat.createRoute(serverId, sessionId, openTerminal))
             },
@@ -310,8 +316,6 @@ internal fun NavGraphBuilder.sessionDestinations(
         }
         val openTerminal = entry.arguments?.getBoolean(ServerRouteArgument.OPEN_TERMINAL.key) ?: false
 
-        // Acknowledge only this delivery to this exact session.
-        val shareDelivery = shares.forSession(serverId, sessionId)
         val activeVoiceCall = remember(voiceCallRuntime) {
             voiceCallRuntime?.state?.map { it != null && it.status.phase != VoiceCallPhase.STOPPING }
                 ?.distinctUntilChanged()
@@ -323,6 +327,8 @@ internal fun NavGraphBuilder.sessionDestinations(
         }
         val key = "$serverId:$sessionId"
         val currentEntry by nav.currentBackStackEntryAsState()
+        // A transition can compose multiple entries for the same route at once.
+        val shareDelivery = if (currentEntry?.id == entry.id) shares.forSession(serverId, sessionId) else null
         ChatRoute(
             requestedTabAction = chrome.requestedTabAction(key),
             onTabActionHandled = { chrome.onTabActionHandled(key) },
@@ -379,6 +385,15 @@ internal fun NavGraphBuilder.sessionDestinations(
                     ),
                 ) { launchSingleTop = true }
             },
+            onOpenMcp = { directory, locationRevision ->
+                val route = Screen.ChatMcp.createRoute(
+                    serverId, sessionId, directory, server.localConnectionRevision, locationRevision,
+                )
+                if (route == null || nav.currentBackStackEntry?.id != entry.id) false else {
+                    nav.navigate(route)
+                    true
+                }
+            },
             onOpenServerFile = { directory, href, workspaceId ->
                 nav.openWorkspaceLink(entry, directory, href, workspaceId)
             },
@@ -389,6 +404,12 @@ internal fun NavGraphBuilder.sessionDestinations(
                     uris = delivery.uris,
                     onHandled = { uri -> shares.handled(delivery.id, uri) },
                     onConsumed = { shares.clear(delivery.id) },
+                    text = delivery.text,
+                    onTextHandled = { shares.handledText(delivery.id) },
+                    isCurrent = {
+                        nav.currentBackStackEntry?.id == entry.id &&
+                            shares.forSession(serverId, sessionId)?.id == delivery.id
+                    },
                 )
             },
             readTracking = readSession?.let {

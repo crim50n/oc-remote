@@ -36,6 +36,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -51,12 +52,20 @@ private const val MAX_APK_BYTES = UpdatePolicy.MAX_APK_BYTES
 private const val TAG = "UpdateRepository"
 
 @Singleton
-class UpdateRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
+class UpdateRepository internal constructor(
+    private val context: Context,
     private val client: HttpClient,
     private val json: Json,
     private val dataStore: DataStore<Preferences>,
+    private val supportedAbis: List<String>,
 ) {
+    @Inject constructor(
+        @ApplicationContext context: Context,
+        client: HttpClient,
+        json: Json,
+        dataStore: DataStore<Preferences>,
+    ) : this(context, client, json, dataStore, Build.SUPPORTED_ABIS.orEmpty().asList())
+
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
     private val operationMutex = Mutex()
@@ -113,7 +122,8 @@ class UpdateRepository @Inject constructor(
         val discovered = fetchUpdateOrNull { fetchManifest(RICH_UPDATE_MANIFEST_URL) }
             ?: fetchUpdateOrNull { fetchManifest(UPDATE_MANIFEST_URL) }
             ?: fetchUpdateOrNull { fetchLatestGitHubRelease() }
-        return discovered?.let { recoverInstallMetadata(preferCachedRelease(it, cached)) }
+        val deviceCached = cached?.let { UpdatePolicy.forDevice(it, supportedAbis) }
+        return discovered?.let { recoverInstallMetadata(preferCachedRelease(it, deviceCached)) }
     }
 
     private fun preferCachedRelease(discovered: AvailableUpdate, cached: AvailableUpdate?): AvailableUpdate {
@@ -140,7 +150,7 @@ class UpdateRepository @Inject constructor(
         // Never enrich a raw/cached version with /latest: it may describe another release.
         return fetchUpdateOrNull {
             val dto = fetchGitHubRelease("https://api.github.com/repos/crim50n/oc-remote/releases/tags/v${release.versionName}")
-            val enriched = UpdatePolicy.withGitHubApk(release, dto)
+            val enriched = UpdatePolicy.withGitHubApk(release, dto, supportedAbis)
             if (UpdatePolicy.isInstallable(enriched)) return@fetchUpdateOrNull enriched
             val manifestUrl = UpdatePolicy.manifestAssetUrl(release, dto) ?: return@fetchUpdateOrNull enriched
             val manifest = fetchManifest(manifestUrl)
@@ -173,7 +183,7 @@ class UpdateRepository @Inject constructor(
 
     suspend fun prepareInstall(release: AvailableUpdate) = operationMutex.withLock {
         dev.minios.ocremote.distribution.DistributionPolicy.requireSelfUpdate()
-        if (!UpdatePolicy.isInstallable(release)) {
+        if (!UpdatePolicy.isInstallable(UpdatePolicy.forDevice(release, supportedAbis))) {
             _state.value = UpdateState.Error("This update cannot be installed automatically", release)
             return@withLock
         }
@@ -205,7 +215,7 @@ class UpdateRepository @Inject constructor(
         }.execute { response ->
             response.requireBoundedSuccess()
             val dto = json.decodeFromString<UpdateManifestDto>(response.readBounded(MAX_MANIFEST_CHARS))
-            requireNotNull(UpdatePolicy.manifestToRelease(dto)) { "Invalid update manifest" }
+            requireNotNull(UpdatePolicy.manifestToRelease(dto, supportedAbis)) { "Invalid update manifest" }
         }
     }
 
@@ -230,6 +240,7 @@ class UpdateRepository @Inject constructor(
         return runCatching { json.decodeFromString(AvailableUpdate.serializer(), value) }
             .getOrNull()
             ?.takeIf(UpdatePolicy::isInstallableOrDiscoveryOnly)
+            ?.let { UpdatePolicy.forDevice(it, supportedAbis) }
     }
 
     suspend fun loadReleaseNotes(release: AvailableUpdate): AvailableUpdate = notesMutex.withLock {
@@ -268,7 +279,7 @@ class UpdateRepository @Inject constructor(
         val updatesDir = File(context.cacheDir, "updates")
         require(updatesDir.exists() || updatesDir.mkdirs()) { "Unable to create update directory" }
         val tempFile = File.createTempFile("update-", ".apk.part", updatesDir)
-        val targetFile = File(updatesDir, "oc-remote-${release.versionName}.apk")
+        val targetFile = File(updatesDir, UpdatePolicy.apkFileName(release.versionName, release.apkAbi))
         try {
             // Execute in streaming scope: get() buffers the entire APK before exposing its body.
             client.prepareGet(requireNotNull(release.apkUrl)) {
@@ -340,6 +351,14 @@ class UpdateRepository @Inject constructor(
         val installed = context.packageManager.getPackageInfo(context.packageName, flags)
         require(signingCertificates(archive).intersect(signingCertificates(installed)).isNotEmpty()) {
             "APK signing certificate does not match the installed app"
+        }
+        release.apkAbi?.let { abi ->
+            ZipFile(apk).use { zip ->
+                val packagedAbis = zip.entries().asSequence().map { it.name }
+                    .filter { it.startsWith("lib/") && it.endsWith(".so") }
+                    .map { it.removePrefix("lib/").substringBefore('/') }.toSet()
+                require(packagedAbis == setOf(abi)) { "APK native libraries do not match the selected ABI" }
+            }
         }
     }
 

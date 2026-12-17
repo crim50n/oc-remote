@@ -164,6 +164,7 @@ private fun ServerRefreshEdge(
 internal fun SessionListScreen(
     onNavigateToChat: (sessionId: String, openTerminal: Boolean) -> Unit,
     onNavigateBack: () -> Unit,
+    onOpenServerSettings: () -> Unit,
     isServerConnected: Boolean = true,
     isServerConnecting: Boolean = false,
     onConnectServer: () -> Unit = {},
@@ -176,6 +177,9 @@ internal fun SessionListScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val groupByProject by viewModel.groupSessionsByProject.collectAsState()
+    val sort by viewModel.sessionSort.collectAsState()
+    val unread = dev.minios.ocremote.ui.components.LocalUnreadSessions.current[viewModel.serverId].orEmpty()
+    var filter by rememberSaveable(uiState.showingArchived) { mutableStateOf(SessionFilter.ALL) }
     val recentDirectoryCount by viewModel.recentDirectoryCount.collectAsState()
     val isAmoled = isAmoledTheme()
     val newSessionEnabled = canCreateSession(isServerConnected, uiState.showingArchived, uiState.isSelectionMode)
@@ -212,33 +216,32 @@ internal fun SessionListScreen(
     var deleteSessionId by remember { mutableStateOf("") }
     var deleteSessionTitle by remember { mutableStateOf("") }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.isSelectionMode) {
+        if (!uiState.isSelectionMode) showDeleteSelectedDialog = false
+    }
 
     // Project picker dialog state
     var showOpenProject by remember { mutableStateOf(false) }
     var showQuickNewSession by remember { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var collapsedProjects by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    val filtering = searchQuery.isNotBlank() || filter != SessionFilter.ALL
+    var collapsedResults by rememberSaveable(filter, searchQuery) { mutableStateOf(emptySet<String>()) }
     val sessionListState = rememberLazyListState()
-    val topSessionId = uiState.sessionGroups.firstOrNull()?.sessions?.firstOrNull()?.session?.id
-    var previousTopSessionId by remember { mutableStateOf<String?>(null) }
-    val visibleGroups = remember(uiState.sessionGroups, searchQuery) {
-        val query = searchQuery.trim()
-        if (query.isEmpty()) {
-            uiState.sessionGroups
-        } else {
-            uiState.sessionGroups.mapNotNull { group ->
-                val projectMatches = group.projectName.contains(query, ignoreCase = true) ||
-                    group.directory.contains(query, ignoreCase = true) ||
-                    group.branch?.contains(query, ignoreCase = true) == true
-                val sessions = if (projectMatches) group.sessions else group.sessions.filter { item ->
-                    item.session.title?.contains(query, ignoreCase = true) == true ||
-                        item.session.id.contains(query, ignoreCase = true) ||
-                        item.session.directory.contains(query, ignoreCase = true)
-                }
-                group.copy(sessions = sessions).takeIf { sessions.isNotEmpty() }
-            }
-        }
+    val visibleGroups = remember(uiState.sessionGroups, searchQuery, sort, filter, unread, groupByProject) {
+        visibleSessionGroups(uiState.sessionGroups, searchQuery, sort, filter, unread, groupByProject)
     }
+    LaunchedEffect(visibleGroups, uiState.isSelectionMode) {
+        if (uiState.isSelectionMode && filtering) viewModel.retainSelection(visibleGroups)
+    }
+    val recentSessions = remember(visibleGroups, groupByProject, sort, unread) {
+        if (groupByProject) emptyList() else visibleGroups
+            .flatMap { group -> group.sessions.map { group to it } }
+            .sortedWith(compareBy(sessionOrder(sort, unread)) { it.second })
+    }
+    val topSessionId = if (groupByProject) visibleGroups.firstOrNull()?.sessions?.firstOrNull()?.session?.id
+        else recentSessions.firstOrNull()?.second?.session?.id
+    var previousTopSessionId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(topSessionId, searchQuery.isNotBlank()) {
         if (shouldRevealPromotedSession(
@@ -257,7 +260,8 @@ internal fun SessionListScreen(
         viewModel.clearSelection()
     }
 
-    val allSessions = uiState.sessionGroups.flatMap { it.sessions }
+    val allSessions = remember(uiState.sessionGroups) { uiState.sessionGroups.flatMap { it.sessions } }
+    val favoriteCount = remember(allSessions) { allSessions.count { it.isFavorite } }
     val refreshTriggerDistance = 80.dp
     val swipeRefreshState = rememberSwipeRefreshState(uiState.isLoading && allSessions.isNotEmpty())
 
@@ -279,7 +283,7 @@ internal fun SessionListScreen(
                         }
                     },
                     actions = {
-                        TextButton(onClick = { viewModel.selectAll() }) {
+                        TextButton(onClick = { viewModel.selectAll(visibleGroups) }) {
                             Text(stringResource(R.string.sessions_select_all))
                         }
                         IconButton(
@@ -304,7 +308,9 @@ internal fun SessionListScreen(
                             Text(
                                 text = dev.minios.ocremote.ui.navigation.LocalNavigationServer.current?.displayName
                                     ?: uiState.serverName.ifEmpty { stringResource(R.string.sessions_title) },
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             if (uiState.showingArchived) Text(stringResource(R.string.sessions_archive),
                                 style = MaterialTheme.typography.bodySmall)
@@ -328,14 +334,22 @@ internal fun SessionListScreen(
                         }
                          Box {
                              IconButton(onClick = { serverActions = true }) { Icon(Lucide.EllipsisVertical, stringResource(R.string.session_import_more)) }
-                             dev.minios.ocremote.ui.components.AppDropdownMenu(serverActions, { serverActions = false }) {
-                                 dev.minios.ocremote.ui.components.AppDropdownMenuItem(
+                             DropdownMenu(serverActions, { serverActions = false }) {
+                                 DropdownMenuItem(
+                                     text = { Text(stringResource(R.string.server_settings_title)) },
+                                     leadingIcon = { Icon(Lucide.Settings, null) },
+                                     onClick = { serverActions = false; onOpenServerSettings() },
+                                 )
+                                 DropdownMenuItem(
                                      text = { Text(stringResource(if (groupByProject) R.string.sessions_view_single_list else R.string.sessions_view_projects)) },
+                                     leadingIcon = { Icon(if (groupByProject) Lucide.List else Lucide.Folder, null) },
                                      onClick = { serverActions = false; viewModel.setGroupSessionsByProject(!groupByProject) })
-                                 if (additionalApiFeatures && viewModel.supportsSessionImport) dev.minios.ocremote.ui.components.AppDropdownMenuItem(
+                                 if (additionalApiFeatures && viewModel.supportsSessionImport) DropdownMenuItem(
+                                     leadingIcon = { Icon(Lucide.FileInput, null) },
                                      text = { Text(stringResource(R.string.session_import_title)) }, enabled = isServerConnected,
                                      onClick = { serverActions = false; viewModel.sessionImport.open(uiState.projects.firstOrNull()?.worktree.orEmpty()) })
-                                 if (viewModel.supportsLegacyWorkspaces) dev.minios.ocremote.ui.components.AppDropdownMenuItem(
+                                 if (viewModel.supportsLegacyWorkspaces) DropdownMenuItem(
+                                     leadingIcon = { Icon(Lucide.Folders, null) },
                                      text = { Text(stringResource(R.string.legacy_workspaces_title)) }, enabled = isServerConnected,
                                      onClick = { serverActions = false; viewModel.legacyWorkspaces.open() })
                              }
@@ -488,17 +502,37 @@ internal fun SessionListScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item(key = "session-search") {
-                            ServerSettingSearch(
-                                query = searchQuery,
-                                onQueryChange = { searchQuery = it },
-                                label = stringResource(R.string.search_sessions),
-                                modifier = Modifier.padding(bottom = 4.dp),
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ServerSettingSearch(
+                                    query = searchQuery,
+                                    onQueryChange = { searchQuery = it },
+                                    label = stringResource(R.string.search_sessions),
+                                    modifier = Modifier.weight(1f),
+                                    enabled = !uiState.isSelectionMode,
+                                )
+                                if (!uiState.isSelectionMode) SessionOptions(
+                                    sort, filter, allSessions.count { it.session.id in unread },
+                                    onSort = { sessionListState.requestScrollToItem(0); viewModel.setSessionSort(it) },
+                                    onFilter = { sessionListState.requestScrollToItem(0); filter = it },
+                                )
+                            }
+                        }
+                        if (filter != SessionFilter.ALL) item(key = "active-filter") {
+                            InputChip(
+                                selected = true, onClick = { filter = SessionFilter.ALL },
+                                enabled = !uiState.isSelectionMode,
+                                label = { Text(stringResource(filter.label)) },
+                                trailingIcon = { Icon(Lucide.X, stringResource(R.string.close), Modifier.size(16.dp)) },
                             )
                         }
                         if (visibleGroups.isEmpty()) {
                             item(key = "no-search-results") {
                                 Text(
-                                    text = stringResource(R.string.sessions_no_search_results),
+                                    text = stringResource(when {
+                                        searchQuery.isNotBlank() -> R.string.sessions_no_search_results
+                                        filter == SessionFilter.UNREAD -> R.string.sessions_no_unread
+                                        else -> R.string.sessions_none_running
+                                    }),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(vertical = 40.dp),
@@ -508,21 +542,15 @@ internal fun SessionListScreen(
                             }
                         }
                         if (!groupByProject) {
-                            val recentSessions = visibleGroups
-                                .flatMap { group -> group.sessions.map { group to it } }
-                                .sortedWith(
-                                    compareByDescending<Pair<ProjectSessionGroup, SessionItem>> { (_, item) -> item.isFavorite }
-                                        .thenBy { (_, item) -> item.favoriteIndex ?: Int.MAX_VALUE }
-                                        .thenByDescending { (_, item) -> item.session.time.updated }
-                                )
                             items(recentSessions, key = { (_, item) -> item.session.id }) { (group, item) ->
                                 val untitledLabel = stringResource(R.string.session_untitled)
                                 SessionRow(
                                     item = item,
+                                    unread = item.session.id in unread,
                                     projectName = group.sessionDirLabels[item.session.id] ?: group.directory,
                                     isSelectionMode = uiState.isSelectionMode,
                                     isSelected = item.session.id in uiState.selectedIds,
-                                    favoriteCount = allSessions.count { it.isFavorite },
+                                    favoriteCount = favoriteCount,
                                     categories = uiState.categories,
                                     onClick = {
                                         if (uiState.isSelectionMode) viewModel.toggleSelection(item.session.id)
@@ -553,20 +581,19 @@ internal fun SessionListScreen(
                             }
                         } else {
                             for (group in visibleGroups) {
-                                val expanded = searchQuery.isNotBlank() || group.projectId !in collapsedProjects
+                                val collapsed = if (filtering) collapsedResults else collapsedProjects
+                                val expanded = group.projectId !in collapsed
                                 item(key = "project-${group.projectId}") {
                                 ProjectHeader(
                                     name = group.projectName,
                                     directory = group.directory,
                                     branch = group.branch,
                                     sessionCount = group.sessions.size,
+                                    unreadCount = group.sessions.count { it.session.id in unread },
                                     expanded = expanded,
                                     onToggle = {
-                                        collapsedProjects = if (group.projectId in collapsedProjects) {
-                                            collapsedProjects - group.projectId
-                                        } else {
-                                            collapsedProjects + group.projectId
-                                        }
+                                        val updated = if (expanded) collapsed + group.projectId else collapsed - group.projectId
+                                        if (filtering) collapsedResults = updated else collapsedProjects = updated
                                     },
                                      onNewSession = { viewModel.createNewSession(group.directory, creationRequest()) },
                                      newSessionEnabled = newSessionEnabled,
@@ -578,10 +605,11 @@ internal fun SessionListScreen(
                                     ?.takeIf { item.session.directory.trimEnd('/') != group.directory.trimEnd('/') }
                                 SessionRow(
                                     item = item,
+                                    unread = item.session.id in unread,
                                     projectName = dirLabel,
                                     isSelectionMode = uiState.isSelectionMode,
                                     isSelected = item.session.id in uiState.selectedIds,
-                                    favoriteCount = allSessions.count { it.isFavorite },
+                                    favoriteCount = favoriteCount,
                                     categories = uiState.categories,
                                     onClick = {
                                         if (uiState.isSelectionMode) {
@@ -741,6 +769,7 @@ private fun ProjectHeader(
     directory: String,
     branch: String?,
     sessionCount: Int,
+    unreadCount: Int,
     expanded: Boolean,
     onToggle: () -> Unit,
     onNewSession: () -> Unit,
@@ -791,6 +820,7 @@ private fun ProjectHeader(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        if (!expanded) UnreadSessionCount(unreadCount)
         IconButton(onClick = onNewSession, enabled = newSessionEnabled) {
             Icon(Lucide.Plus, contentDescription = stringResource(R.string.sessions_new_in_project))
         }
@@ -1356,6 +1386,7 @@ private fun NewSessionQuickDialog(
 @Composable
 private fun SessionRow(
     item: SessionItem,
+    unread: Boolean,
     projectName: String? = null,
     isSelectionMode: Boolean,
     isSelected: Boolean,
@@ -1419,6 +1450,7 @@ private fun SessionRow(
             Column {
                 SessionCardContent(
                     session = item.session,
+                    unread = unread,
                     status = item.status,
                     isFavorite = item.isFavorite,
                     category = item.category,

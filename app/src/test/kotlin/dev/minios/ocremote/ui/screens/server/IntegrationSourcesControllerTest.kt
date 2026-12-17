@@ -51,6 +51,46 @@ class IntegrationSourcesControllerTest {
     private suspend fun IntegrationSourcesController.idle() = withTimeout(5000) { state.first { !it.busy } }
     private suspend fun McpOAuthController.ready() = withTimeout(5000) { state.first { !it.busy && it.methods.isNotEmpty() } }
 
+    @Test fun signInSkipsEnvironmentAndRetriesStatusWithoutRerunningCommand() = runBlocking {
+        var starts = 0
+        var checks = 0
+        fixture({ request ->
+            when (request.url.encodedPath) {
+                "/api/integration/$encodedId" -> FixtureResponse(
+                    """{"data":{"id":"$actualId","methods":[{"type":"key"},{"type":"env"},{"id":"login","type":"command"}]}}"""
+                )
+                "/api/integration/$encodedId/connect/command" -> {
+                    starts++
+                    FixtureResponse("""{"data":{"attemptID":"a"}}""")
+                }
+                "/api/integration/$encodedId/connect/command/a" -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    when (++checks) {
+                        1 -> FixtureResponse(status = 503)
+                        2 -> FixtureResponse(status = 403)
+                        else -> FixtureResponse("""{"data":{"status":"complete"}}""")
+                    }
+                }
+                else -> error("Unexpected request: ${request.url.encodedPath}")
+            }
+        }) { api, _ ->
+            val auth = McpOAuthController(this, api, conn, { true }, {})
+            auth.openIntegration("Source", actualId, "/repo")
+            val ready = auth.ready()
+            assertEquals(listOf("command", "key"), ready.methods.map { it.type })
+            assertEquals(0, starts)
+            auth.setActive(true)
+            auth.select(ready.methods.first())
+            withTimeout(7000) { auth.state.first { it.error } }
+            assertEquals(2, checks)
+            auth.retryCommandStatus()
+            withTimeout(7000) { auth.state.first { it.status == "complete" } }
+            assertEquals(1, starts)
+            assertEquals(3, checks)
+            auth.close()
+        }
+    }
+
     @Test fun failedPostRetainsInputAndRetryRefreshesMethodsWithActualId() = runBlocking {
         var posts = 0
         var reads = 0
@@ -150,11 +190,157 @@ class IntegrationSourcesControllerTest {
                 val ready = auth.ready()
                 auth.select(ready.methods.single())
                 if (type == "key") auth.begin(null, key = "fixture-key")
-                val started = withTimeout(5000) { auth.state.first { !it.busy && it.challenge != null } }
+                val started = withTimeout(5000) { auth.state.first { !it.busy && (it.challenge != null || it.status == "complete") } }
                 assertFalse(started.error)
-                assertEquals(if (type in listOf("key", "external")) "complete" else "pending", started.status)
-                assertEquals(if (type in listOf("key", "external")) 1 else 0, completed)
+                if (type in listOf("key", "external")) {
+                    assertEquals("complete", started.status)
+                    assertFalse(started.visible)
+                    assertNull(started.challenge)
+                    withTimeout(5000) { while (completed == 0) yield() }
+                    assertEquals(1, completed)
+                } else {
+                    assertEquals("pending", started.status)
+                    assertTrue(started.visible)
+                    assertEquals(0, completed)
+                }
                 auth.close()
+            }
+        }
+    }
+
+    @Test fun acknowledgedCodePollsPendingAcrossResumeWithoutAnotherPost() = runBlocking {
+        val firstRead = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Unit>()
+        var online = true
+        var approved = false
+        val path = "/api/integration/$encodedId/connect/oauth"
+        fixture({ request ->
+            when (request.url.encodedPath) {
+                "/api/integration/$encodedId" -> FixtureResponse("""{"data":${entry.replace("command", "oauth")}}""")
+                path -> FixtureResponse("""{"data":{"attemptID":"a","mode":"code","url":"https://login.example"}}""")
+                "$path/a/complete" -> {
+                    assertEquals("fixture-code", request.jsonBody(json)["code"]?.jsonPrimitive?.content)
+                    FixtureResponse("", 204)
+                }
+                "$path/a" -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    firstRead.complete(Unit)
+                    FixtureResponse("""{"data":{"status":"${if (approved) "complete" else "pending"}"}}""")
+                }
+                else -> error("Unexpected ${request.method} ${request.url.encodedPath}")
+            }
+        }) { api, engine ->
+            val auth = McpOAuthController(this, api, conn, { online }, { done.complete(Unit) })
+            auth.openIntegration("Source", actualId, "/repo")
+            auth.setActive(true)
+            auth.select(auth.ready().methods.single())
+            withTimeout(5000) { auth.state.first { !it.busy && it.challenge != null } }
+            assertFalse(engine.requests.any { it.url.encodedPath == "$path/a" })
+            auth.complete("fixture-code")
+            auth.complete("fixture-code")
+            withTimeout(5000) { firstRead.await() }
+            assertTrue(auth.state.value.awaitingStatus)
+            auth.setActive(false)
+            online = false
+            auth.connectionChanged(false)
+            auth.setActive(true) // Lifecycle is resumed before the foreground stream reconnects.
+            approved = true
+            assertTrue(auth.state.value.visible)
+            assertEquals("pending", auth.state.value.status)
+            online = true
+            auth.complete("fixture-code") // Even after the POST's busy state clears, it must not be sent again.
+            auth.connectionChanged(true)
+            withTimeout(5000) { done.await() }
+            assertFalse(auth.state.value.visible)
+            assertFalse(auth.state.value.awaitingStatus)
+            assertNull(auth.state.value.challenge)
+            auth.close()
+            assertEquals(1, engine.requests.count { it.url.encodedPath == "$path/a/complete" })
+            assertTrue(engine.requests.none { it.method == HttpMethod.Delete })
+        }
+    }
+
+    @Test fun autoPasteSendsFullRedirectAndRetryOnlyChecksStatus() = runBlocking {
+        val done = CompletableDeferred<Unit>()
+        val path = "/api/integration/$encodedId/connect/oauth"
+        val redirect = "http://localhost:1455/auth/callback?code=fixture-code&state=s&extra=keep"
+        var submitted = false
+        var checksAfterSubmit = 0
+        fixture({ request ->
+            when (request.url.encodedPath) {
+                "/api/integration/$encodedId" -> FixtureResponse("""{"data":${entry.replace("command", "oauth")}}""")
+                path -> FixtureResponse("""{"data":{"attemptID":"a","mode":"auto","paste":true,"url":"https://login.example?state=s"}}""")
+                "$path/a/complete" -> {
+                    assertEquals(redirect, request.jsonBody(json)["code"]?.jsonPrimitive?.content)
+                    submitted = true
+                    FixtureResponse("", 204)
+                }
+                "$path/a" -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    when {
+                        !submitted -> FixtureResponse("""{"data":{"status":"pending"}}""")
+                        ++checksAfterSubmit == 1 -> FixtureResponse("", 403)
+                        else -> FixtureResponse("""{"data":{"status":"complete"}}""")
+                    }
+                }
+                else -> error("Unexpected ${request.method} ${request.url.encodedPath}")
+            }
+        }) { api, engine ->
+            val auth = McpOAuthController(this, api, conn, { true }, { done.complete(Unit) })
+            auth.openIntegration("Source", actualId, null)
+            auth.setActive(true)
+            auth.select(auth.ready().methods.single())
+            val state = withTimeout(5000) { auth.state.first { !it.busy && it.challenge != null } }
+            assertTrue(state.challenge!!.paste)
+            auth.complete(redirect.replace("state=s", "state=stale"))
+            assertTrue(auth.state.value.error)
+            assertFalse(submitted)
+            auth.complete(redirect)
+            withTimeout(5000) { auth.state.first { it.awaitingStatus && it.error } }
+            auth.retryStatus()
+            withTimeout(5000) { done.await() }
+            assertEquals(1, engine.requests.count { it.url.encodedPath == "$path/a/complete" })
+            assertEquals(2, checksAfterSubmit)
+            assertFalse(auth.state.value.visible)
+        }
+    }
+
+    @Test fun invalidKeyOrIncompleteFormNeverMutatesAndSuccessClearsForm() = runBlocking {
+        for (hasForm in listOf(false, true)) {
+            val form = if (hasForm) ""","form":[{"key":"region","type":"string","required":true}]""" else ""
+            val path = "/api/integration/$encodedId"
+            val done = CompletableDeferred<Unit>()
+            fixture({ request ->
+                when (request.url.encodedPath) {
+                    path -> FixtureResponse("""{"data":{"id":"$actualId","methods":[{"type":"key"$form}]}}""")
+                    "$path/connect/key" -> {
+                        val body = request.jsonBody(json)
+                        assertEquals("fixture-key", body["key"]?.jsonPrimitive?.content)
+                        assertNull(body["methodID"])
+                        assertEquals(if (hasForm) buildJsonObject { put("region", "eu") } else null, body["answer"])
+                        FixtureResponse("", 204)
+                    }
+                    else -> error("Unexpected ${request.method} ${request.url.encodedPath}")
+                }
+            }) { api, engine ->
+                val auth = McpOAuthController(this, api, conn, { true }, { done.complete(Unit) })
+                auth.openIntegration("Source", actualId, null)
+                val ready = auth.ready()
+                assertEquals("key", ready.selected?.type)
+                auth.begin(null, key = " \t ")
+                assertTrue(auth.state.value.error)
+                if (hasForm) {
+                    auth.begin(null, key = "fixture-key")
+                    auth.begin(buildJsonObject {}, key = "fixture-key")
+                    assertTrue(auth.state.value.error)
+                }
+                assertTrue(engine.requests.none { it.method == HttpMethod.Post })
+                auth.begin(if (hasForm) buildJsonObject { put("region", "eu") } else null, key = "  fixture-key  ")
+                withTimeout(5000) { done.await() }
+                assertFalse(auth.state.value.visible)
+                assertNull(auth.state.value.selected)
+                assertTrue(auth.state.value.methods.isEmpty())
+                assertEquals(1, engine.requests.count { it.method == HttpMethod.Post })
             }
         }
     }

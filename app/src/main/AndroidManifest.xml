@@ -78,6 +78,13 @@
             </intent-filter>
         </activity>
 
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <service android:name=".service.PushMessagingService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".service.VoiceCallService"
             android:exported="false"
@@ -91,6 +98,10 @@
 
         <receiver
             android:name=".service.PermissionActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".service.TurnReplyReceiver"
             android:exported="false" />
 
         <activity

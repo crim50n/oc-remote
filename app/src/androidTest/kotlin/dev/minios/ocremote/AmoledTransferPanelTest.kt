@@ -22,6 +22,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.ui.components.AppSnackbarHost
 import dev.minios.ocremote.ui.components.LocalAmoledTheme
 import dev.minios.ocremote.ui.components.TransferProgressBar
@@ -52,7 +53,7 @@ class AmoledTransferPanelTest {
         val accent = mutableStateOf(AppAccentColor.TEAL)
         var container = Color.Unspecified
         compose.setContent {
-            OpenCodeTheme(darkTheme = true, accentColor = accent.value) {
+            OpenCodeTheme(darkTheme = true, palette = AppPalette.CLASSIC, accentColor = accent.value) {
                 val applied = MaterialTheme.colorScheme.primaryContainer
                 SideEffect { container = applied }
                 Box(Modifier.width(300.dp).testTag("panel")) {

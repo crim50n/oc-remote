@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputContentInfo
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -96,6 +98,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.chat.NativeChatLoopbackServer.Companion.ANSWER_ID
@@ -598,16 +601,30 @@ class NativeChatPathRegressionTest {
     }
 
     @Test
-    fun shareAcknowledgesEachUriOnceAndOnlyPopulatesTheDraft() {
+    fun shareAcknowledgesEachUriOnceAndOnlyPopulatesTheDraft() = checkShareImport()
+
+    @Test
+    fun shareCaptionAndPhotoAppendToLiveDraftWithoutSending() = checkShareImport("Shared photo caption")
+
+    private fun checkShareImport(caption: String? = null) {
         val fixture = Fixture()
-        val accepted = temporaryChatDocument()
+        val accepted = if (caption == null) temporaryChatDocument() else temporaryChatDocument(".png").apply {
+            val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+            try {
+                outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+        }
         val rejected = temporaryChatDocument(suffix = ".bin")
         val held = HeldChatDocument(InstrumentationRegistry.getInstrumentation().targetContext)
         val validUris = listOf(chatDocumentUri(accepted), held.uri)
         val uris = validUris + chatDocumentUri(rejected)
         val pending = mutableStateOf(uris)
         val visible = mutableStateOf(true)
+        val pendingText = mutableStateOf(caption)
         val acknowledged = mutableListOf<Uri>()
+        var textAcknowledgements = 0
         var consumed = 0
         val handingOff = mutableStateOf(false)
         try {
@@ -632,13 +649,23 @@ class NativeChatPathRegressionTest {
                                 consumed++
                                 handingOff.value = false
                             },
+                            text = pendingText.value,
+                            onTextHandled = {
+                                textAcknowledgements++
+                                pendingText.value = null
+                            },
                         ),
                     )
                 }
             }
             compose.onNodeWithText(label(R.string.connect)).performClick()
             fixture.awaitReady()
-            val original = fixture.vm.draftText.value
+            val original = if (caption != null) {
+                val edited = "Unsent edit made before sharing"
+                composer().performTextReplacement(edited)
+                edited
+            } else fixture.vm.draftText.value
+            val expectedText = if (caption == null) original else "$original\n\n$caption"
             val send = compose.onNodeWithContentDescription(label(R.string.chat_send)).assertIsDisplayed()
             compose.runOnIdle { handingOff.value = true }
             // Mutating snapshot state does not mean the Share effect has started. Drive Compose
@@ -649,8 +676,10 @@ class NativeChatPathRegressionTest {
                 assertEquals(validUris.take(1).map(Uri::toString), fixture.vm.draftAttachmentUris.value)
                 assertEquals(uris.drop(1), pending.value)
                 assertEquals(0, consumed)
+                assertEquals(expectedText, fixture.vm.draftText.value)
+                if (caption != null) assertEquals(expectedText, fixture.persistedDraft()?.text)
             }
-            composer().assertTextEquals(original)
+            composer().assertTextEquals(expectedText)
             send.assertDoesNotExist()
 
             held.release()
@@ -664,8 +693,9 @@ class NativeChatPathRegressionTest {
                 assertEquals(uris, acknowledged)
                 assertTrue(pending.value.isEmpty())
                 assertEquals(1, consumed)
+                assertEquals(if (caption == null) 0 else 1, textAcknowledgements)
             }
-            composer().assertTextEquals(original)
+            composer().assertTextEquals(expectedText)
             assertTrue(fixture.peer.requests.none { it.method == "POST" })
         } finally {
             held.release()
@@ -913,6 +943,108 @@ class NativeChatPathRegressionTest {
                 compose.runOnIdle { visible.value = false }
                 compose.waitForIdle()
             } finally { fixture.close() }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun nativeQuoteSelectionSendsStructuredContextAndRetainsDraftOnRejection() {
+        val fixture = Fixture()
+        val visible = mutableStateOf(true)
+        val displayed = "Prefix fixable suffix."
+        val quoteText = "fixable"
+        val comment = "Check this path"
+        var phase = "load the quote source"
+        var failure: AssertionError? = null
+        try {
+            fixture.peer.seedQuoteSource("Prefix **fixable** suffix.")
+            fixture.start()
+            configureComposerActivity()
+            compose.setContent {
+                val connected by fixture.connections.connectedServerIdsFor(fixture.conn).collectAsState()
+                OpenCodeTheme(darkTheme = false, dynamicColor = false) {
+                    if (visible.value) ChatRoute(
+                        onNavigateBack = {},
+                        isServerConnected = fixture.server.id in connected,
+                        onConnectServer = fixture::connectSse,
+                        viewModel = fixture.vm,
+                    )
+                }
+            }
+            compose.onNodeWithText(label(R.string.connect)).performClick()
+            fixture.awaitReady()
+            phase = "select and quote assistant text"
+            NativeSelectionToolbar().let { toolbar ->
+                val source = compose.onNodeWithText(displayed)
+                val layouts = mutableListOf<TextLayoutResult>()
+                source.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                source.performTouchInput { down(layouts.single().getBoundingBox(displayed.indexOf(quoteText) + 2).center) }
+                val hold = ViewConfiguration.getLongPressTimeout().toLong() + 180
+                SystemClock.sleep(hold)
+                source.performTouchInput { advanceEventTime(hold); up() }
+                val quoteAction = label(R.string.chat_quote_action)
+                compose.waitUntil(TIMEOUT_MS) { toolbar.find(quoteAction) != null }
+                assertTrue(requireNotNull(toolbar.find(quoteAction)).click())
+            }
+            compose.waitUntil(TIMEOUT_MS) { fixture.vm.draftQuotes.value.singleOrNull()?.text == quoteText }
+            composer().assertTextEquals(SAVED_DRAFT)
+            phase = "save the per-quote comment"
+            compose.onNodeWithText(label(R.string.chat_quote_add_comment)).performClick()
+            compose.onNodeWithTag("chat-quote-comment-field").performTextReplacement(comment)
+            compose.onNodeWithText(label(R.string.server_save)).performClick()
+            val draft = requireNotNull(fixture.persistedDraft())
+            assertEquals(comment, draft.quotes.single().comment)
+            assertEquals(SAVED_DRAFT, draft.text)
+            phase = "reopen the composer and wait for send readiness"
+            compose.runOnIdle { visible.value = false }
+            compose.waitForIdle()
+            compose.runOnIdle { visible.value = true }
+            compose.onNodeWithText(comment).assertIsDisplayed()
+            composer().assertTextEquals(SAVED_DRAFT)
+            fixture.awaitReady()
+
+            phase = "send and receive explicit rejection"
+            fixture.peer.rejectNextPrompt()
+            compose.onNodeWithContentDescription(label(R.string.chat_send)).performClick()
+            fixture.awaitState { fixture.promptWrites() == 1 && !it.isSending && it.error != null }
+            assertEquals(draft, fixture.persistedDraft())
+            compose.onNodeWithText(comment).assertIsDisplayed()
+            composer().assertTextEquals(SAVED_DRAFT)
+
+            phase = "resend the retained draft and observe V2 admission"
+            compose.onNodeWithContentDescription(label(R.string.chat_send)).performClick()
+            fixture.awaitAdmission()
+            fixture.peer.startAnswer()
+            compose.waitUntil(TIMEOUT_MS) { fixture.vm.draftQuotes.value.isEmpty() && fixture.vm.draftText.value.isEmpty() }
+            val request = fixture.peer.requests.last { it.method == "POST" && it.uri.path == "$SESSION_PATH/prompt" }
+            val body = fixture.json.parseToJsonElement(request.body).jsonObject
+            val posted = body.getValue("metadata").jsonObject
+            assertEquals(SAVED_DRAFT, posted.getValue("displayText").jsonPrimitive.content)
+            val quote = (posted.getValue("comments") as kotlinx.serialization.json.JsonArray).single().jsonObject
+            assertEquals("quote", quote.getValue("type").jsonPrimitive.content)
+            assertEquals(quoteText, quote.getValue("text").jsonPrimitive.content)
+            assertEquals(comment, quote.getValue("comment").jsonPrimitive.content)
+            assertTrue(body.getValue("text").jsonPrimitive.content.contains("\n> $quoteText\n\n"))
+            assertEquals(2, fixture.promptWrites())
+            phase = "render the authoritative quote metadata"
+            compose.waitUntil(TIMEOUT_MS) {
+                fixture.peer.historyResponses.any { comment in it } &&
+                    compose.onAllNodesWithText(comment).fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithText(comment).assertIsDisplayed()
+        } catch (error: Throwable) {
+            throw AssertionError(
+                "Native quote fixture failed while trying to $phase (${fixture.promptWrites()} prompt requests)", error,
+            ).also { failure = it }
+        } finally {
+            try {
+                try {
+                    compose.runOnIdle { visible.value = false }
+                    compose.waitForIdle()
+                } finally { fixture.close() }
+            } catch (cleanup: Throwable) {
+                failure?.addSuppressed(cleanup) ?: throw cleanup
+            }
         }
     }
 

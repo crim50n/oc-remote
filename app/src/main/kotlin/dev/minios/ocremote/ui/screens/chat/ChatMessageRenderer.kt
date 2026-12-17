@@ -52,6 +52,10 @@ import dev.minios.ocremote.ui.components.forwardIcon
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.components.undoIcon
 import dev.minios.ocremote.ui.theme.CodeTypography
+import dev.minios.ocremote.ui.theme.CustomBubbleColors
+import dev.minios.ocremote.ui.theme.customBubbleColors
+import dev.minios.ocremote.ui.theme.standardBubbleBackground
+import dev.minios.ocremote.ui.theme.standardBubbleForeground
 import java.util.Locale
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -64,6 +68,7 @@ internal fun toolOutputContainerColor(isAmoled: Boolean): Color {
     val colors = MaterialTheme.colorScheme
     return when {
         isAmoled -> Color.Black
+        LocalConversationBubbleColors.current?.legacyStyling == true -> colors.secondaryContainer
         // Use the palette actually drawing this screen, including a forced light/dark theme.
         colors.surface.luminance() < 0.5f -> colors.secondaryContainer
         else -> colors.secondaryContainer.copy(alpha = 0.82f)
@@ -177,6 +182,7 @@ internal fun ChatMessageBubble(
     val isUser = chatMessage.isUser
     val isAmoled = isAmoledTheme()
     val alignment = if (isUser) Alignment.End else Alignment.Start
+    val customColors = customBubbleColors(isUser)
     val backgroundColor = conversationBubbleColor(isUser)
     val textColor = conversationBubbleTextColor(isUser)
     val bubbleBorder = conversationBubbleBorder(isUser)
@@ -197,6 +203,9 @@ internal fun ChatMessageBubble(
     }
 
     val userMessage = chatMessage.message as? Message.User
+    val quotedReplies = remember(chatMessage.parts, userMessage) {
+        if (userMessage?.role == "user") chatMessage.repliedQuotes() else emptyList()
+    }
     val assistantMessage = chatMessages.mapNotNull { it.message as? Message.Assistant }.lastOrNull()
     val assistantErrorText = chatMessages.firstNotNullOfOrNull {
         formatAssistantErrorMessage((it.message as? Message.Assistant)?.error)
@@ -209,26 +218,22 @@ internal fun ChatMessageBubble(
         null
     }
 
-    // Tool cards belong in the response timeline. Each card owns its own collapse state.
-    val contentParts: List<Part>
-    val stepParts: List<Part>
-    if (!isUser) {
-        contentParts = visibleParts.filter { part ->
-            part is Part.Text || part is Part.Reasoning || part is Part.Patch ||
-                    part is Part.File || part is Part.Permission || part is Part.Question ||
-                    part is Part.Abort || part is Part.Retry || part is Part.Tool
-        }
-        stepParts = emptyList()
-    } else {
-        contentParts = visibleParts
-        stepParts = emptyList()
+    // Only groups that actually draw content participate in turn dividers.
+    val hideToolDetails = LocalHideToolDetails.current
+    val contentGroups = chatMessages.mapNotNull { message ->
+        message.parts.filter { isBubbleRenderablePart(it, hideToolDetails) }
+            .takeIf { it.isNotEmpty() }
+            ?.let { message.message.id to it }
     }
+    // Tool cards belong in the response timeline. Each card owns its own collapse state.
+    val stepParts = emptyList<Part>()
 
-    val hasRenderableUserPart = contentParts.any(::isBubbleRenderablePart)
-    val hasRenderableUserContent = !isUser || hasRenderableUserPart || userFallbackText != null || userCommandLabel != null
+    val hasRenderableUserPart = contentGroups.isNotEmpty()
+    val hasRenderableUserContent = !isUser || hasRenderableUserPart || quotedReplies.isNotEmpty() ||
+        userFallbackText != null || userCommandLabel != null
     val inboxDelivery = chatMessage.pendingInboxDelivery
     val hasRenderableAssistantContent = isUser ||
-            contentParts.isNotEmpty() ||
+            contentGroups.isNotEmpty() ||
             stepParts.isNotEmpty() ||
             assistantErrorText != null
     if ((!hasRenderableUserContent && inboxDelivery == null) || !hasRenderableAssistantContent) {
@@ -259,6 +264,7 @@ internal fun ChatMessageBubble(
             shape = conversationBubbleShape(isUser),
             color = backgroundColor,
             border = bubbleBorder,
+            customColors = customColors,
             modifier = modifier.fillMaxWidth()
         ) {
             val compact = LocalCompactMessages.current
@@ -292,13 +298,13 @@ internal fun ChatMessageBubble(
                                     imageVector = if (stepsExpanded) Lucide.ChevronUp else Lucide.ChevronDown,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
-                                    tint = textColor.copy(alpha = 0.5f)
+                                    tint = customColors?.muted ?: textColor.copy(alpha = 0.5f)
                                 )
                             }
                             Text(
                                 text = if (stepsExpanded) stringResource(R.string.chat_hide_steps) else stepsStatus,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = textColor.copy(alpha = 0.6f)
+                                color = customColors?.muted ?: textColor.copy(alpha = 0.6f)
                             )
                         }
 
@@ -319,39 +325,34 @@ internal fun ChatMessageBubble(
                         }
                     }
 
-                    val contentGroups = if (isUser) {
-                        listOf(contentParts)
-                    } else {
-                        chatMessages.map { message ->
-                            message.parts.filter { part ->
-                                part is Part.Text || part is Part.Reasoning || part is Part.Patch ||
-                                    part is Part.File || part is Part.Permission || part is Part.Question ||
-                                    part is Part.Abort || part is Part.Retry || part is Part.Tool
-                            }
-                        }.filter { it.isNotEmpty() }
+                    quotedReplies.forEachIndexed { index, quote ->
+                        key(index, quote) {
+                            ChatComposerQuote(text = quote.text, comment = quote.comment, bubbleInk = textColor,
+                                modifier = Modifier.padding(vertical = 2.dp))
+                        }
                     }
-                    var renderedContent = false
-                    contentGroups.forEachIndexed { groupIndex, groupParts ->
-                        val imageFiles = groupParts.filterIsInstance<Part.File>()
-                            .filter { it.mime.startsWith("image/") && !it.url.isNullOrBlank() }
-                        val renderableParts = groupParts.filter { part ->
-                            !(part is Part.File && part.mime.startsWith("image/") && !part.url.isNullOrBlank())
-                        }.filter(::isBubbleRenderablePart)
-                        if (imageFiles.isNotEmpty()) {
-                            ImageThumbnailRow(imageFiles = imageFiles)
-                            renderedContent = true
+                    var renderedContent = quotedReplies.isNotEmpty()
+                    contentGroups.forEachIndexed { groupIndex, (messageId, groupParts) ->
+                        key(messageId) {
+                            val imageFiles = groupParts.filterIsInstance<Part.File>()
+                                .filter { it.mime.startsWith("image/") && !it.url.isNullOrBlank() }
+                            if (imageFiles.isNotEmpty()) {
+                                ImageThumbnailRow(imageFiles = imageFiles)
+                            }
+                            groupParts.filterNot { it in imageFiles }.forEach { part ->
+                                key(part.id) {
+                                    PartContent(
+                                        part = part,
+                                        textColor = textColor,
+                                        isUser = isUser,
+                                        onNavigateToChildSession = onNavigateToChildSession,
+                                        currentSessionId = chatMessage.message.sessionId,
+                                        onOpenSessionMention = onOpenSessionMention,
+                                    )
+                                }
+                            }
                         }
-                        renderableParts.forEach { part ->
-                            PartContent(
-                                part = part,
-                                textColor = textColor,
-                                isUser = isUser,
-                                onNavigateToChildSession = onNavigateToChildSession,
-                                currentSessionId = chatMessage.message.sessionId,
-                                onOpenSessionMention = onOpenSessionMention,
-                            )
-                            renderedContent = true
-                        }
+                        renderedContent = true
                         if (!isUser && LocalShowTurnDividers.current && groupIndex < contentGroups.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(vertical = 4.dp),
@@ -369,19 +370,23 @@ internal fun ChatMessageBubble(
                                 imageVector = Lucide.MessageSquareText,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
-                                tint = textColor.copy(alpha = 0.7f)
+                                tint = customColors?.muted ?: textColor.copy(alpha = 0.7f)
                             )
                             Text(
                                 text = userCommandLabel,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = textColor.copy(alpha = 0.85f)
+                                color = customColors?.muted ?: textColor.copy(alpha = 0.85f)
                             )
                         }
                     }
 
                     if (!isUser && assistantErrorText != null) {
                         Surface(
-                            color = if (isAmoled) Color.Black else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f),
+                            color = when {
+                                customColors?.legacyStyling == true -> MaterialTheme.colorScheme.errorContainer
+                                isAmoled -> Color.Black
+                                else -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)
+                            },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = if (isAmoled) 0.75f else 0.35f)),
                             tonalElevation = 0.dp,
@@ -389,18 +394,19 @@ internal fun ChatMessageBubble(
                             ErrorPayloadContent(
                                 text = assistantErrorText,
                                 textStyle = MaterialTheme.typography.bodySmall,
-                                textColor = MaterialTheme.colorScheme.error,
+                                textColor = if (customColors?.legacyStyling != true) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             )
                         }
                     }
 
                     // If text parts are absent but server provided a summary, render it.
-                    if (visibleParts.isEmpty() && isUser && userFallbackText != null) {
+                    if (visibleParts.isEmpty() && isUser && quotedReplies.isEmpty() && userFallbackText != null) {
                         Text(
                             text = userFallbackText,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = textColor.copy(alpha = 0.5f)
+                            color = customColors?.muted ?: textColor.copy(alpha = 0.5f)
                         )
                     }
 
@@ -449,18 +455,31 @@ private fun ChatBubbleSurface(
     shape: androidx.compose.ui.graphics.Shape,
     color: Color,
     border: BorderStroke?,
+    customColors: CustomBubbleColors?,
     modifier: Modifier,
     content: @Composable () -> Unit,
 ) {
-    if (clipContent) {
-        Surface(modifier = modifier, shape = shape, color = color, border = border, content = content)
-    } else {
-        // Keep the rounded drawing separate from the hit region of a tall user message.
-        // Its content and footer are already inset by conversationBubblePadding.
-        val outline = if (border == null) Modifier else Modifier.border(border, shape)
-        val contentColor = contentColorFor(color)
-        CompositionLocalProvider(LocalContentColor provides contentColor) {
-            Box(modifier.then(outline).background(color, shape), propagateMinConstraints = true) { content() }
+    val defaultText = MaterialTheme.colorScheme.standardBubbleForeground(user = !clipContent, amoled = isAmoledTheme())
+    val contentColor = customColors?.takeIf { it.legacyStyling || it.foreground != defaultText }?.foreground
+        ?: contentColorFor(color)
+    val editedFill = customColors != null && color != MaterialTheme.colorScheme.standardBubbleBackground(
+        user = !clipContent, amoled = isAmoledTheme(),
+    )
+    val elevation = if (customColors?.legacyStyling == true || editedFill) 0.dp else LocalAbsoluteTonalElevation.current
+    CompositionLocalProvider(
+        LocalConversationBubbleColors provides customColors,
+        LocalAbsoluteTonalElevation provides elevation,
+    ) {
+        if (clipContent) {
+            Surface(modifier = modifier, shape = shape, color = color, contentColor = contentColor,
+                border = border, content = content)
+        } else {
+            // Keep the rounded drawing separate from the hit region of a tall user message.
+            // Its content and footer are already inset by conversationBubblePadding.
+            val outline = if (border == null) Modifier else Modifier.border(border, shape)
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                Box(modifier.then(outline).background(color, shape), propagateMinConstraints = true) { content() }
+            }
         }
     }
 }
@@ -474,6 +493,8 @@ private fun MessageMetadataRow(
     onRevert: (() -> Unit)?,
     onCopyText: (() -> Unit)?,
 ) {
+    val customColors = LocalConversationBubbleColors.current
+    fun muted(alpha: Float) = customColors?.muted ?: textColor.copy(alpha = alpha)
     val hapticView = LocalView.current
     val hapticOn = LocalHapticFeedbackEnabled.current
     val timestamp = remember(message.time.created) {
@@ -501,7 +522,7 @@ private fun MessageMetadataRow(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(timestamp, style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.42f))
+        Text(timestamp, style = MaterialTheme.typography.labelSmall, color = muted(0.42f))
         inboxStatus?.invoke()
         if (delivery != null) {
             Surface(
@@ -522,13 +543,13 @@ private fun MessageMetadataRow(
         if (!agent.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = textColor.copy(alpha = 0.12f),
+                color = if (customColors?.legacyStyling != true) textColor.copy(alpha = 0.12f) else Color.Transparent,
             ) {
                 Text(
                     agent.replaceFirstChar { it.uppercase() },
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = textColor.copy(alpha = 0.68f),
+                    color = muted(0.68f),
                 )
             }
         }
@@ -536,14 +557,14 @@ private fun MessageMetadataRow(
             Text(
                 model,
                 style = MaterialTheme.typography.labelSmall,
-                color = textColor.copy(alpha = 0.48f),
+                color = muted(0.48f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.weight(1f))
         if (tokenSummary != null) {
-            Text(tokenSummary, style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.42f))
+            Text(tokenSummary, style = MaterialTheme.typography.labelSmall, color = muted(0.42f))
         }
         if (onRevert != null) {
             Box(
@@ -562,7 +583,7 @@ private fun MessageMetadataRow(
                     undoIcon(),
                     contentDescription = stringResource(R.string.chat_revert),
                     modifier = Modifier.size(13.dp),
-                    tint = textColor.copy(alpha = 0.58f),
+                    tint = muted(0.58f),
                 )
             }
         }
@@ -584,24 +605,26 @@ private fun MessageMetadataRow(
                     Lucide.Copy,
                     contentDescription = stringResource(R.string.chat_copy),
                     modifier = Modifier.size(13.dp),
-                    tint = textColor.copy(alpha = 0.42f),
+                    tint = muted(0.42f),
                 )
             }
         }
     }
 }
 
-private fun isBubbleRenderablePart(part: Part): Boolean {
+private fun isBubbleRenderablePart(part: Part, hideToolDetails: Boolean): Boolean {
     return when (part) {
-        is Part.Text,
-        is Part.Reasoning,
+        is Part.Text -> part.isVisibleChatText()
+        is Part.Reasoning -> part.text.isNotBlank()
+        // A hidden todoread header can still have visible completed attachments.
+        is Part.Tool -> part.tool != "todoread" ||
+            (!hideToolDetails && (part.state as? ToolState.Completed)?.attachments?.isNotEmpty() == true)
         is Part.Patch,
         is Part.File,
         is Part.Permission,
         is Part.Question,
         is Part.Abort,
-        is Part.Retry,
-        is Part.Tool -> true
+        is Part.Retry -> true
         else -> false
     }
 }
@@ -660,16 +683,20 @@ private fun PartContent(
     currentSessionId: String? = null,
     onOpenSessionMention: ((String) -> Unit)? = null,
 ) {
+    val customColors = LocalConversationBubbleColors.current
     when (part) {
         is Part.Text -> {
             // Hide synthetic/ignored text parts (internal system content)
             if (part.isVisibleChatText()) {
+                val requestQuote = LocalChatQuoteRequest.current
                 MarkdownContent(
                     markdown = part.text,
                     textColor = textColor,
                     isUser = isUser,
                     currentSessionId = currentSessionId,
                     onOpenSessionMention = onOpenSessionMention,
+                    onQuote = requestQuote,
+                    customColors = customColors,
                 )
             }
         }
@@ -743,28 +770,28 @@ private fun PartContent(
             Text(
                 text = stringResource(R.string.chat_permission_label, part.message),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.tertiary
+                color = customColors?.warning ?: MaterialTheme.colorScheme.tertiary
             )
         }
         is Part.Question -> {
             Text(
                 text = stringResource(R.string.chat_question_inline, part.question),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.tertiary
+                color = customColors?.warning ?: MaterialTheme.colorScheme.tertiary
             )
         }
         is Part.Abort -> {
             Text(
                 text = stringResource(R.string.chat_aborted, part.reason),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = customColors?.error ?: MaterialTheme.colorScheme.error
             )
         }
         is Part.Retry -> {
             Text(
                 text = stringResource(R.string.chat_retry, part.attempt, part.errorMessage),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = customColors?.error ?: MaterialTheme.colorScheme.error
             )
         }
         // Ignore less relevant parts
@@ -775,6 +802,7 @@ private fun PartContent(
 
 @Composable
 private fun ReasoningBlock(part: Part.Reasoning) {
+    val customColors = LocalConversationBubbleColors.current
     val expandByDefault = LocalExpandReasoning.current
     var expanded by rememberSaveable(part.id, expandByDefault) { mutableStateOf(expandByDefault) }
     val extractedTitle = extractReasoningTitle(part.text)
@@ -810,12 +838,15 @@ private fun ReasoningBlock(part: Part.Reasoning) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                    .background(
+                        customColors?.takeIf { it.legacyStyling }?.link ?: MaterialTheme.colorScheme.primary,
+                        CircleShape,
+                    ),
             )
             Text(
                 text = reasoningTitle,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = customColors?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
             if (hasReasoningBody) {
@@ -823,15 +854,16 @@ private fun ReasoningBlock(part: Part.Reasoning) {
                     imageVector = if (expanded) Lucide.ChevronUp else Lucide.ChevronDown,
                     contentDescription = stringResource(if (expanded) R.string.chat_collapse else R.string.chat_expand),
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                    tint = customColors?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
                 )
             }
         }
         AnimatedVisibility(visible = expanded && hasReasoningBody) {
             MarkdownContent(
                 markdown = reasoningBody,
-                textColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                textColor = customColors?.muted ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                 isUser = false,
+                customColors = customColors,
             )
         }
     }

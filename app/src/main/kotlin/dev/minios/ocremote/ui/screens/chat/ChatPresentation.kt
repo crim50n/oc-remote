@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import dev.minios.ocremote.data.api.PromptPart
 import dev.minios.ocremote.data.repository.ChatViewSnapshot
+import dev.minios.ocremote.data.repository.DraftQuote
 import dev.minios.ocremote.data.repository.PendingPromptRecord
 import dev.minios.ocremote.domain.model.WebOpeningPreference
 import dev.minios.ocremote.ui.components.AppHapticConfig
@@ -86,6 +87,7 @@ internal fun collectChatPreferences(viewModel: ChatViewModel, compressImages: Bo
 
 internal data class ChatComposerState(
     val savedText: String,
+    val quotes: List<DraftQuote>,
     val fileSearchResults: List<String>,
     val confirmedFilePaths: Set<String>,
     val uncertainPrompts: List<PendingPromptRecord>,
@@ -93,14 +95,18 @@ internal data class ChatComposerState(
 
 internal class ChatComposerActions(
     val revertedDrafts: Flow<RevertedDraftPayload>,
+    val currentDraftText: () -> String,
     val updateDraftText: (String) -> Unit,
+    val addDraftQuote: (String) -> Unit,
+    val removeDraftQuote: (String) -> Unit,
+    val commentOnDraftQuote: (String, String?) -> Unit,
     val clearDraft: () -> Unit,
     val confirmPath: (String) -> Unit,
     val clearConfirmedPaths: () -> Unit,
     val searchFiles: (String) -> Unit,
     val clearFileSearch: () -> Unit,
     val getSessionDirectory: () -> String?,
-    val send: (List<PromptPart>, List<PromptPart>) -> Boolean,
+    val send: (String, List<PromptPart>, List<PromptPart>) -> ChatComposerSendResult,
     val stop: () -> Unit,
     val runShell: (String, (Boolean) -> Unit) -> Unit,
     val executeCommand: (String, (Boolean) -> Unit) -> Unit,
@@ -110,6 +116,8 @@ internal class ChatComposerActions(
     val copyPending: (String) -> Unit,
     val dismissPending: (String) -> Unit,
 )
+
+internal enum class ChatComposerSendResult { REJECTED, SCHEDULED, WAITING_FOR_QUOTE_ACCEPTANCE }
 
 internal class ChatHistoryActions(
     val reload: () -> Unit,

@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -33,6 +34,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +50,18 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+internal val LocalUnreadSessions = compositionLocalOf<Map<String, Set<String>>> { emptyMap() }
+
+@Composable
+internal fun UnreadReplyDot() {
+    val description = stringResource(R.string.sessions_unread_reply)
+    Box(
+        Modifier.size(9.dp)
+            .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape)
+            .semantics { contentDescription = description },
+    )
+}
+
 @Composable
 fun SessionCardContent(
     session: Session,
@@ -55,6 +71,7 @@ fun SessionCardContent(
     contextLabel: String,
     contextDetail: String? = null,
     isOffline: Boolean = false,
+    unread: Boolean = false,
     leadingContent: @Composable () -> Unit = {},
     trailingContent: @Composable () -> Unit,
 ) {
@@ -144,6 +161,7 @@ fun SessionCardContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (unread) UnreadReplyDot()
                 if (isFavorite) {
                     Icon(
                         Lucide.Star,
@@ -172,6 +190,7 @@ fun SessionCardContent(
                     text = session.title?.takeIf(String::isNotBlank) ?: stringResource(R.string.session_untitled),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (unread) FontWeight.SemiBold else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

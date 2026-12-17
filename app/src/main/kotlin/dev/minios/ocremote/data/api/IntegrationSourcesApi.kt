@@ -38,8 +38,9 @@ internal fun isIntegrationSourceUrl(value: String): Boolean = runCatching {
         uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null
 }.getOrDefault(false)
 
+private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
+
 internal fun decodeIntegration(info: JsonObject): ServerIntegration {
-    fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
     val id = info.text("id").also { require(it.isNotBlank()) }
     val connections = (info["connections"] as? JsonArray).orEmpty().map { entry ->
         val connection = entry.jsonObject
@@ -55,9 +56,15 @@ internal fun decodeIntegration(info: JsonObject): ServerIntegration {
         )
     }
     return ServerIntegration(id, info.text("name").ifBlank { id }, info.getValue("methods").jsonArray.map { entry ->
-        val method = entry.jsonObject
-        val type = method.text("type")
-        McpOAuthMethod(method.text("id"), method.text("label").ifBlank { type }, method["form"] as? JsonArray, type)
+        decodeIntegrationMethod(entry.jsonObject)
     }, source = (info["metadata"] as? JsonObject)?.text("source")?.ifBlank { null },
         connectionTypes = connections.map { it.type }.toSet(), connections = connections)
+}
+
+internal fun decodeIntegrationMethod(method: JsonObject): McpOAuthMethod {
+    val type = method.text("type")
+    return McpOAuthMethod(
+        method.text("id"), method.text("label").ifBlank { type }, method["form"] as? JsonArray, type,
+        command = (method["command"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content },
+    )
 }

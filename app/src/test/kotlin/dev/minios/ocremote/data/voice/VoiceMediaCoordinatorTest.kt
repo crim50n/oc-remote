@@ -10,7 +10,7 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Realtime function-round regressions. Live's retired Responses expectations are replaced separately. */
+/** Function-round and transport-writer ownership regressions. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceMediaCoordinatorTest {
     private class Repository : VoiceDelegationRepository {
@@ -110,6 +110,35 @@ class VoiceMediaCoordinatorTest {
         assertEquals("coding answer", h.output()["text"]!!.jsonPrimitive.content)
         h.finished(); h.tool(); runCurrent()
         assertEquals(1, h.repository.admitted.size); assertEquals(1, h.sent.size); h.close()
+    }
+
+    @Test fun retiringEmbeddedResponsesStopsItsWriterDropsQueuedTextAndDoesNotEndMedia() = runTest {
+        val repository = Repository()
+        val media = VoiceMediaCoordinator(this, repository, VoiceDelegationProtocol(Json), report = {})
+        val call = VoiceCallIdentity("live-fixture", 1)
+        val results = mutableListOf<VoiceTextResult>()
+        var audioRetained = false
+        val attachment = media.attach(
+            call, null, VoiceEngine.LIVE, "webrtc", { true }, {}, { fail("A backend rejection is not End") },
+            textResult = { results += it },
+            embeddedResponses = VoiceLiveResponsesConfig({ "fixture" }, JsonArray(emptyList())) { _, _, _ ->
+                error("Retired writer must not invoke native tools")
+            },
+        )
+        val pump = launch {
+            attachment.pump { error("Queued text must not be sent after rejection") }
+            assertTrue("The audio owner is retained before the writer exits", audioRetained)
+        }
+        try {
+            runCurrent()
+            assertTrue(media.submitText(call, "queued", "Hello"))
+            attachment.retireResponses { audioRetained = true }
+            runCurrent()
+            assertTrue(pump.isCompleted && !pump.isCancelled)
+            assertFalse(media.submitText(call, "late", "Again"))
+            assertEquals(VoiceTextProblem.UNCERTAIN, (results.single() as VoiceTextResult.Failed).problem)
+            assertTrue(repository.admitted.isEmpty())
+        } finally { media.close() }
     }
 
     @Test fun nativeTranscriptAndSocketAudioProgressKeepOnlyTheirOwnGenerationAlive() = runTest {

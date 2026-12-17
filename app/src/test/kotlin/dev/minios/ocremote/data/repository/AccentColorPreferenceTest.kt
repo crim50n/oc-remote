@@ -26,17 +26,17 @@ class AccentColorPreferenceTest {
     fun defaultsForMissingAndUnknownIdsAndPersistsStableChoicesAfterReopen() = runBlocking {
         val file = temporary.root.resolve("accent.preferences_pb")
         withStore(file) { settings, store ->
-            assertEquals(AppAccentColor.DEFAULT, settings.accentColor.first())
+            assertEquals(AppAccentColor.DEFAULT, settings.interfaceColors.first().accentColor)
             store.edit { it[SettingsRepository.ACCENT_COLOR_KEY] = "future-accent" }
         }
         withStore(file) { settings, _ ->
-            assertEquals(AppAccentColor.DEFAULT, settings.accentColor.first())
+            assertEquals(AppAccentColor.DEFAULT, settings.interfaceColors.first().accentColor)
         }
 
         for (accent in AppAccentColor.entries) {
             withStore(file) { settings, _ -> settings.setAccentColor(accent) }
             withStore(file) { settings, store ->
-                assertEquals(accent, settings.accentColor.first())
+                assertEquals(accent, settings.interfaceColors.first().accentColor)
                 assertEquals(accent.id, store.data.first()[SettingsRepository.ACCENT_COLOR_KEY])
             }
         }
@@ -59,7 +59,7 @@ class AccentColorPreferenceTest {
             assertEquals("light", settings.appTheme.first())
             assertEquals(false, settings.dynamicColor.first())
             assertEquals(false, settings.amoledDark.first())
-            assertEquals(AppAccentColor.TEAL, settings.accentColor.first())
+            assertEquals(AppAccentColor.TEAL, settings.interfaceColors.first().accentColor)
         }
     }
 

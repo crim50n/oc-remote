@@ -1,5 +1,6 @@
 package dev.minios.ocremote.data.api
 
+import dev.minios.ocremote.domain.model.BackgroundJobRun
 import dev.minios.ocremote.domain.model.SubagentJob
 import io.ktor.client.HttpClient
 import io.ktor.client.request.*
@@ -10,16 +11,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
+internal val familyBackgroundJobKinds = setOf("subagent", "shell", "codemode", "image", "video")
+
+internal data class FamilyBackgroundJob(
+    val id: String,
+    val sessionId: String,
+    val status: String,
+    val started: Long,
+    val completed: Long?,
+    val subagent: SubagentJob? = null,
+) {
+    val isRunning: Boolean get() = status == "running" && completed == null
+    val ownerSessionId: String get() = subagent?.childSessionId ?: sessionId
+    val run: BackgroundJobRun get() = BackgroundJobRun(id, ownerSessionId, started)
+}
+
 /** Null means a genuinely unsupported endpoint, not an empty list or an authentication failure. */
-internal suspend fun listV2SubagentJobs(
+internal suspend fun listV2FamilyBackgroundJobs(
     client: HttpClient,
     json: Json,
     conn: ServerConnection,
     parentSessionId: String,
-): List<SubagentJob>? = client.prepareGet("${conn.baseUrl}/api/experimental/job") {
+): List<FamilyBackgroundJob>? = client.prepareGet("${conn.baseUrl}/api/experimental/job") {
     conn.authHeader?.let { header(HttpHeaders.Authorization, it) }
     parameter("sessionID", parentSessionId)
-    parameter("kind", "subagent")
     parameter("descendants", "true")
 }.execute { response ->
     if (response.status.value in setOf(405, 501)) return@execute null
@@ -48,27 +63,38 @@ internal suspend fun listV2SubagentJobs(
     requireOpenCodeResponse(response, json)
     val value = withContext(Dispatchers.IO) {
         V2LimitedInputStream(response.bodyAsChannel().toInputStream(), 524_288).reader(Charsets.UTF_8).use {
-            readV2Response(json, it, "/subagent-jobs", V2ResponseLimits(
+            readV2Response(json, it, "/family-jobs", V2ResponseLimits(
                 maxNodes = 16_384, maxRetainedChars = 524_288, maxLiteralChars = 16_384, maxDepth = 16,
             ))
         }
     }
     val data = (value as? JsonObject)?.get("data") as? JsonArray
-        ?: throw java.io.IOException("Invalid subagent jobs response")
-    require(data.size <= 512) { "Too many subagent jobs" }
+        ?: throw java.io.IOException("Invalid background jobs response")
+    require(data.size <= 512) { "Too many background jobs" }
     data.mapNotNull { element ->
-        val job = element as? JsonObject ?: throw java.io.IOException("Invalid subagent job")
-        fun text(name: String) = (job[name] as? JsonPrimitive)?.contentOrNull
-        if (text("kind") != "subagent") return@mapNotNull null
+        val job = element as? JsonObject ?: throw java.io.IOException("Invalid background job")
+        fun text(name: String) = (job[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val kind = text("kind")
+        if (kind !in familyBackgroundJobKinds) return@mapNotNull null
         fun required(name: String) = text(name)?.takeIf(String::isNotBlank)
-            ?: throw java.io.IOException("Incomplete subagent job")
-        val time = job["time"] as? JsonObject ?: throw java.io.IOException("Missing subagent job time")
-        SubagentJob(
-            id = required("id"), parentSessionId = required("sessionID"), childSessionId = required("childSessionID"),
-            agent = required("agent"), description = text("description").orEmpty(), title = text("title"),
-            status = required("status"),
-            started = (time["started"] as? JsonPrimitive)?.longOrNull ?: throw java.io.IOException("Missing job start"),
-            completed = (time["completed"] as? JsonPrimitive)?.longOrNull,
+            ?: throw java.io.IOException("Incomplete background job")
+        val time = job["time"] as? JsonObject ?: throw java.io.IOException("Missing background job time")
+        val started = (time["started"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+            ?: throw java.io.IOException("Missing background job start")
+        val completed = (time["completed"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+        val completion = time["completed"]
+        if (completion != null && completion != JsonNull && completed == null)
+            throw java.io.IOException("Invalid background job completion")
+        val id = required("id")
+        val sessionId = required("sessionID")
+        val status = required("status")
+        FamilyBackgroundJob(
+            id, sessionId, status, started, completed,
+            subagent = if (kind == "subagent") SubagentJob(
+                id = id, parentSessionId = sessionId, childSessionId = required("childSessionID"),
+                agent = text("agent").orEmpty(), description = text("description").orEmpty(), title = text("title"),
+                status = status, started = started, completed = completed,
+            ) else null,
         )
     }
 }

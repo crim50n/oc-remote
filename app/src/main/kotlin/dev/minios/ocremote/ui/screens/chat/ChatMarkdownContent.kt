@@ -3,16 +3,13 @@ package dev.minios.ocremote.ui.screens.chat
 import android.view.MotionEvent
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -23,21 +20,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.composables.icons.lucide.*
-import com.mikepenz.markdown.coil2.Coil2ImageTransformerImpl
 import com.mikepenz.markdown.compose.components.markdownComponents
-import com.mikepenz.markdown.compose.elements.MarkdownImage
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.DefaultMarkdownAnnotator
-import com.mikepenz.markdown.model.ImageData
-import com.mikepenz.markdown.model.ImageTransformer
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.downloadMarkdownImage
 import dev.minios.ocremote.ui.components.isAmoledTheme
 import dev.minios.ocremote.ui.theme.CodeTypography
+import dev.minios.ocremote.ui.theme.CustomBubbleColors
 import kotlinx.coroutines.launch
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
@@ -158,8 +151,10 @@ internal fun MarkdownContent(
     allowImageSaving: Boolean = true,
     currentSessionId: String? = null,
     onOpenSessionMention: ((String) -> Unit)? = null,
+    onQuote: ((String) -> Unit)? = null,
+    customColors: CustomBubbleColors? = null,
 ) {
-    var previewImageUrl by remember { mutableStateOf<String?>(null) }
+    var previewImage by remember(allowServerFileLinks) { mutableStateOf<MarkdownImagePreview?>(null) }
     val requestSaveImage = LocalImageSaveRequest.current
     val coroutineScope = rememberCoroutineScope()
     val normalizedMarkdown = remember(markdown) {
@@ -178,7 +173,8 @@ internal fun MarkdownContent(
         }
     }
     val isAmoled = isAmoledTheme()
-    val linkColor = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+    val linkColor = customColors?.mention
+        ?: if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
     val openSessionMention by rememberUpdatedState(onOpenSessionMention)
     val sessionMentionsEnabled = onOpenSessionMention != null && "ses_" in markdown
     val sessionMentionTouch = remember { SessionMentionTouch() }
@@ -189,7 +185,7 @@ internal fun MarkdownContent(
     }
 
     // Inline code: keep text styling, but no opaque background so selection remains visible.
-    val inlineCodeFg = when {
+    val inlineCodeFg = customColors?.inlineCode ?: when {
         isAmoled -> MaterialTheme.colorScheme.onSurface
         isUser -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.primary
@@ -226,7 +222,7 @@ internal fun MarkdownContent(
         text = textColor,
         codeText = codeBlockFg,
         inlineCodeText = inlineCodeFg,
-        linkText = when {
+        linkText = customColors?.link ?: when {
             isAmoled -> MaterialTheme.colorScheme.primary
             isUser -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.primary
@@ -261,7 +257,7 @@ internal fun MarkdownContent(
             fontWeight = FontWeight.SemiBold
         ),
         h6 = MaterialTheme.typography.bodyMedium.copy(
-            color = textColor.copy(alpha = 0.8f),
+            color = customColors?.muted ?: textColor.copy(alpha = 0.8f),
             fontWeight = FontWeight.Medium
         ),
         text = bodyStyle,
@@ -272,7 +268,7 @@ internal fun MarkdownContent(
             fontWeight = FontWeight.Medium
         ),
         quote = bodyStyle.copy(
-            color = textColor.copy(alpha = 0.65f),
+            color = customColors?.muted ?: textColor.copy(alpha = 0.65f),
             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
         ),
         paragraph = bodyStyle,
@@ -280,67 +276,28 @@ internal fun MarkdownContent(
         bullet = bodyStyle,
         list = bodyStyle,
         link = bodyStyle.copy(
-            color = MaterialTheme.colorScheme.primary,
+            color = customColors?.linkStyle ?: MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Medium
         )
     )
 
+    val imageTransformer = remember(allowServerFileLinks, textColor) {
+        ChatMarkdownImageTransformer(allowServerFileLinks, textColor) { previewImage = it }
+    }
     val components = markdownComponents(
         codeBlock = safeHighlightedCodeBlock,
         codeFence = safeHighlightedCodeFence,
         image = { model ->
-            val imageUrl = remember(model.content, model.node, allowServerFileLinks) {
-                markdownImageUrl(model.content, model.node)?.takeIf {
-                    allowServerFileLinks || it.startsWith("https://", true) || it.startsWith("http://", true)
-                }
+            val link = remember(model.content, model.node) {
+                markdownImageUrl(model.content, model.node)
             }
-            Box(
-                modifier = Modifier.clickable(enabled = imageUrl != null) {
-                    previewImageUrl = imageUrl
-                },
-            ) {
-                MarkdownImage(model.content, model.node)
-                if (imageUrl != null) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color.Black.copy(alpha = 0.58f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
-                    ) {
-                        IconButton(
-                            onClick = { previewImageUrl = imageUrl },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                Lucide.Maximize,
-                                contentDescription = stringResource(R.string.chat_image),
-                                modifier = Modifier.size(21.dp),
-                                tint = Color.White,
-                            )
-                        }
-                    }
-                }
-            }
+            if (link != null) imageTransformer.BlockImage(link)
         },
         table = horizontallyScrollableMarkdownTable,
     )
-    val clickableImageTransformer = remember(allowServerFileLinks) {
-        object : ImageTransformer by Coil2ImageTransformerImpl {
-            @Composable
-            override fun transform(link: String): ImageData? {
-                if (!allowServerFileLinks && !link.startsWith("https://", true) && !link.startsWith("http://", true)) return null
-                val image = Coil2ImageTransformerImpl.transform(link) ?: return null
-                return image.copy(
-                    modifier = image.modifier.clickable { previewImageUrl = link },
-                )
-            }
-        }
-    }
 
     CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides uriHandler) {
-        SelectionContainer {
+        ChatQuoteSelection(onQuote) {
             Markdown(
                 content = normalizedMarkdown,
                 colors = colors,
@@ -350,21 +307,21 @@ internal fun MarkdownContent(
                     annotator, linkColor, allowServerFileLinks,
                 ),
                 components = components,
-                imageTransformer = clickableImageTransformer,
+                imageTransformer = imageTransformer,
                 modifier = Modifier.fillMaxWidth().let { if (sessionMentionsEnabled) sessionMentionTouch.observe(it) else it },
             )
         }
     }
 
-    previewImageUrl?.let { imageUrl ->
+    previewImage?.let { image ->
         ImagePreviewDialog(
-            imageModel = imageUrl,
+            imageModel = image.drawable,
             contentDescription = null,
-            onDismiss = { previewImageUrl = null },
+            onDismiss = { previewImage = null },
             onSave = if (allowImageSaving) ({
                 coroutineScope.launch {
-                    downloadMarkdownImage(imageUrl)?.let { image ->
-                        requestSaveImage(image.bytes, image.mime, image.filename)
+                    downloadMarkdownImage(image.source)?.let { downloaded ->
+                        requestSaveImage(downloaded.bytes, downloaded.mime, downloaded.filename)
                     }
                 }
             }) else null,

@@ -7,10 +7,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import struct
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 
-from ci_verify_android import fingerprint, require, sha256
+from ci_verify_android import ANDROID_ABIS, fingerprint, require, sha256, verify_artifact
 
 
 def metadata(root):
@@ -24,6 +28,8 @@ def metadata(root):
 def validate_metadata(root, publish):
     version, code = metadata(root)
     if publish:
+        require(tuple(map(int, version.split("."))) > (2, 0, 0) and code > 33,
+                "Only future releases may be published by this workflow; v2.0.0 stays unchanged")
         repository = os.environ["GITHUB_REPOSITORY"]
         ref_type, ref = os.environ["GITHUB_REF_TYPE"], os.environ["GITHUB_REF_NAME"]
         require(ref_type == "tag" and ref == f"v{version}" or
@@ -35,8 +41,8 @@ def validate_metadata(root, publish):
                 "Source update.json must match the shared Gradle version")
         require(manifest.get("releaseUrl") == f"https://github.com/{repository}/releases/tag/v{version}",
                 "Source update.json releaseUrl mismatch")
-        if "packageName" in manifest:
-            require(manifest["packageName"] == "dev.minios.ocremote", "Update feed must remain full-only")
+        require(manifest.keys() == {"versionName", "versionCode", "releaseUrl"},
+                "The source update.json must contain only discovery fields")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a") as stream:
@@ -102,27 +108,60 @@ def prepare_signing(root):
     print("Independent full/upload keystores prepared; configured certificate identities verified")
 
 
-def write_feed(root):
-    version, code = metadata(root)
-    repository = os.environ["GITHUB_REPOSITORY"]
-    name = f"oc-remote-{version}.apk"
-    apk = root / "release-artifacts" / name
-    require(apk.is_file(), "Missing staged full APK; refusing to use another flavor")
+def write_feed(directory, version, code, repository):
+    download = f"https://github.com/{repository}/releases/download/v{version}"
+    # 2.0.0 ignores the new field. Keep the three old rich fields absent so it
+    # announces the release but does not offer a single APK to every device.
     feed = {"versionName": version, "versionCode": code,
             "releaseUrl": f"https://github.com/{repository}/releases/tag/v{version}",
-            "packageName": "dev.minios.ocremote",
-            "apkUrl": f"https://github.com/{repository}/releases/download/v{version}/{name}",
-            "sha256": sha256(apk)}
-    with (root / "release-artifacts/update.json").open("w") as stream:
+            "apkByAbi": {}}
+    for abi in ANDROID_ABIS:
+        name = f"oc-remote-{version}-{abi}.apk"
+        apk = directory / name
+        require(apk.is_file(), f"Missing staged Full APK for {abi}")
+        feed["apkByAbi"][abi] = {"apkUrl": f"{download}/{name}", "sha256": sha256(apk)}
+    with (directory / "update.json").open("x") as stream:
         json.dump(feed, stream, indent=2)
         stream.write("\n")
-    print("Generated full-only update.json from the verified staged full APK")
+    print("Generated update.json from the four verified Full APKs")
+
+
+def verify_and_stage(root, bundletool):
+    version, code = metadata(root)
+    repository = os.environ["GITHUB_REPOSITORY"]
+    outputs = root / "app/build/outputs"
+    full_dir = outputs / "apk/full/release"
+    full_apks = {abi: full_dir / f"app-full-{abi}-release.apk" for abi in ANDROID_ABIS}
+    require(set(full_dir.glob("*.apk")) == set(full_apks.values()),
+            "Expected exactly four standalone Full APK outputs (no universal APK)")
+    full_signer = env_secret("FULL_SIGNING_CERT_SHA256")
+    play_signer = env_secret("PLAY_UPLOAD_CERT_SHA256")
+    staged = {}
+    for abi, path in full_apks.items():
+        verify_artifact(path, "full", version, code, signer_sha256=full_signer, abi=abi)
+        staged[f"oc-remote-{version}-{abi}.apk"] = path
+    for suffix, source in (
+        ("aab", outputs / "bundle/playRelease/app-play-release.aab"),
+        ("apk", outputs / "apk/play/release/app-play-universal-release.apk"),
+    ):
+        verify_artifact(source, "play", version, code, signer_sha256=play_signer, bundletool=bundletool)
+        staged[f"oc-remote-play-{version}.{suffix}"] = source
+
+    directory = root / "release-artifacts"
+    directory.mkdir()  # Do not reuse stale or unverified assets.
+    for name, source in staged.items():
+        shutil.copyfile(source, directory / name)
+    write_feed(directory, version, code, repository)
+    with (directory / "SHA256SUMS").open("x") as stream:
+        for name in (*staged, "update.json"):
+            stream.write(f"{sha256(directory / name)}  {name}\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("metadata", "signing", "feed"))
+    parser.add_argument("command", choices=("metadata", "signing", "stage"))
     parser.add_argument("--publish", action="store_true")
+    parser.add_argument("--bundletool")
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args()
     if args.command == "metadata":
@@ -130,14 +169,20 @@ def main():
     elif args.command == "signing":
         prepare_signing(args.root)
     else:
-        write_feed(args.root)
+        require(args.bundletool, "Staging Play release requires --bundletool")
+        verify_and_stage(args.root, args.bundletool)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
-        # Do not dump subprocess output or secret-bearing property values on signing failures.
-        print(f"::error::{error if not isinstance(error, subprocess.CalledProcessError) else 'Keystore access failed'}",
-              file=sys.stderr)
+    except (ValueError, OSError, KeyError, ET.ParseError, struct.error, zipfile.BadZipFile,
+            subprocess.CalledProcessError) as error:
+        if isinstance(error, subprocess.CalledProcessError):
+            # Do not dump signing preparation subprocess output or secret-bearing properties.
+            if "signing" in sys.argv[1:]:
+                error = "Keystore access failed"
+            else:
+                print(error.stderr, file=sys.stderr)
+        print(f"::error::{error}", file=sys.stderr)
         sys.exit(1)

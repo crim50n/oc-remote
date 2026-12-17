@@ -20,6 +20,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.voice.*
+import dev.minios.ocremote.domain.model.AppAccentColor
+import dev.minios.ocremote.domain.model.AppPalette
 import dev.minios.ocremote.ui.screens.server.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -55,7 +57,7 @@ class VoiceOptionsSetupUiTest {
         val current = mutableStateOf(setup())
         val visible = mutableStateOf(true)
         compose.setContent { dev.minios.ocremote.ui.theme.OpenCodeTheme(
-            darkTheme = true, accentColor = dev.minios.ocremote.domain.model.AppAccentColor.TEAL,
+            darkTheme = true, palette = AppPalette.CLASSIC, accentColor = AppAccentColor.TEAL,
         ) {
             val scope = rememberCoroutineScope()
             if (visible.value) androidx.compose.material3.Surface(Modifier.fillMaxSize()) {

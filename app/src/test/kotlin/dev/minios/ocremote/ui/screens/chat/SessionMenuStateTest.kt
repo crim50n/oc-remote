@@ -251,7 +251,7 @@ class SessionMenuStateTest {
                     SessionMenuCapabilities(schedules = FeatureAvailability.AVAILABLE, artifacts = FeatureAvailability.AVAILABLE), true)
                 assertEquals(listOf(SessionMenuAction.COMPRESS_IMAGES) +
                     if (v2) listOf(SessionMenuAction.GENERATE_CONTEXT) else emptyList(), actions(SessionMenuSection.MESSAGE))
-                assertEquals(listOf(SessionMenuAction.FILES, SessionMenuAction.TERMINAL, SessionMenuAction.EXTENSIONS),
+                assertEquals(listOf(SessionMenuAction.FILES, SessionMenuAction.TERMINAL, SessionMenuAction.MCP, SessionMenuAction.EXTENSIONS),
                     actions(SessionMenuSection.WORKSPACE))
                 assertEquals((if (v2) listOf(SessionMenuAction.SCHEDULES, SessionMenuAction.ARTIFACTS) else emptyList()) +
                     (if (v2) listOf(SessionMenuAction.SESSION_DETAILS) else emptyList()) +
@@ -269,6 +269,17 @@ class SessionMenuStateTest {
                 assertEquals(all.size, all.distinct().size)
                 if (v2 && desktop) assertEquals(SessionMenuAction.entries.toSet(), all.toSet())
             }
+        }
+    }
+
+    @Test fun mcpIsDirectOnPhoneAndDesktopForLoadedRootAndChildChatsWithoutAdditionalFeatures() {
+        for (desktop in listOf(false, true)) for (root in listOf(false, true)) for (v2 in listOf(false, true)) {
+            val actions = sessionMenuActions(
+                SessionMenuSection.WORKSPACE, root, desktop, v2, v2,
+                SessionMenuCapabilities(), additionalFeatures = false, mcpVisible = true,
+            )
+            assertTrue(SessionMenuAction.MCP in actions)
+            if (!root) assertEquals(listOf(SessionMenuAction.MCP), actions)
         }
     }
 

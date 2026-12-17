@@ -30,6 +30,43 @@ class SessionPanelContextTest {
         return OpenCodeApi(client, json, SettingsRepository(store, json, context), MessageImageCache(context))
     }
 
+    @Test fun legacyNotificationReplyKeepsTheVerifiedWorkspaceThroughReadback() = runBlocking {
+        ServerProtocolRegistry.clear()
+        val requests = mutableListOf<String>()
+        val engine = FixtureEngine { request ->
+            when (val path = request.url.encodedPath) {
+                "/api/info" -> FixtureResponse("{}", 404)
+                "/global/health" -> FixtureResponse("""{"healthy":true,"version":"1.19.5"}""")
+                else -> {
+                    requests.add(path)
+                    assertEquals("ws_target", request.url.parameters["workspace"])
+                    assertEquals("/repo", request.headers["x-opencode-directory"])
+                    when (path) {
+                        "/session/s" -> FixtureResponse("""{"id":"s","directory":"/repo","workspaceID":"ws_target","time":{"created":1,"updated":1}}""")
+                        "/session/s/prompt_async" -> FixtureResponse("", 204)
+                        "/session/s/message/msg_reply" -> FixtureResponse(
+                            """{"info":{"id":"msg_reply","sessionID":"s","role":"user","time":{"created":2}},"parts":[]}"""
+                        )
+                        else -> error("Unexpected reply request $path")
+                    }
+                }
+            }
+        }
+        try {
+            fixtureClient(engine, json).use { client ->
+                val api = api(client)
+                val session = api.getSession(conn, "s", "/repo", "ws_target")
+                api.promptAsync(conn, session.id, "msg_reply", listOf(PromptPart("text", text = "Continue")),
+                    directory = session.directory, workspaceId = session.workspaceId)
+                val reply = api.getMessage(conn, session.id, "msg_reply", session.directory, session.workspaceId)
+                assertEquals("msg_reply", reply.info.id)
+                assertEquals(listOf("/session/s", "/session/s/prompt_async", "/session/s/message/msg_reply"), requests)
+            }
+        } finally {
+            ServerProtocolRegistry.clear()
+        }
+    }
+
     @Test fun movedArtifactEditorKeepsTextAndBlocksPublication() = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         var connected = false

@@ -1,78 +1,82 @@
 package dev.minios.ocremote.ui.screens.chat
 
+import dev.minios.ocremote.data.api.FamilyBackgroundJob
 import dev.minios.ocremote.data.repository.ScopedSubagentEvidence
+import dev.minios.ocremote.domain.model.BackgroundSubagentRow
+import dev.minios.ocremote.domain.model.Session
 import dev.minios.ocremote.domain.model.SessionStatus
-import dev.minios.ocremote.domain.model.SubagentJob
-import dev.minios.ocremote.domain.model.SubagentLifecycle
 
-/** A response to kind=subagent&descendants=true, attributed at the exact request ingress. */
-internal data class BackgroundSubagentSnapshot(
+/** A response to sessionID=<selected>&descendants=true, attributed at the request ingress. */
+internal data class BackgroundJobSnapshot(
     val serverId: String,
     val parentSessionId: String,
-    val jobs: List<SubagentJob>,
+    val jobs: List<FamilyBackgroundJob>,
 )
 
-/**
- * Membership comes from the background-job endpoint, not descendants or visible tool cards.
- * Its descendant filter includes jobs owned by nested sessions, even after their owner went idle.
- */
-internal fun activeBackgroundSubagentJobs(
+/** A job response can be overbroad; only server-attributed, known ancestry creates a panel row. */
+internal fun backgroundFamily(
     serverId: String,
     parentSessionId: String,
     evidence: ScopedSubagentEvidence,
-    snapshot: BackgroundSubagentSnapshot?,
-): List<SubagentJob> {
-    if (serverId.isBlank() || parentSessionId.isBlank() || evidence.serverId != serverId ||
-        snapshot == null || snapshot.serverId != serverId || snapshot.parentSessionId != parentSessionId) return emptyList()
-    val jobs = snapshot.jobs
-    val owners = jobs.groupBy { it.childSessionId }
-    fun belongs(job: SubagentJob): Boolean {
-        if (job.childSessionId == parentSessionId || job.childSessionId == job.parentSessionId) return false
-        evidence.sessions[job.childSessionId]?.let {
-            if (it.serverId != serverId || it.parentId != job.parentSessionId || it.isArchived) return false
+): Map<String, Session> {
+    if (serverId.isBlank() || parentSessionId.isBlank() || evidence.serverId != serverId) return emptyMap()
+    val root = evidence.sessions[parentSessionId]
+        ?.takeIf { it.id == parentSessionId && it.serverId == serverId && !it.isArchived } ?: return emptyMap()
+    val children = evidence.sessions.values.filter { it.serverId == serverId && !it.isArchived }
+        .groupBy { it.parentId }
+    val family = linkedMapOf(root.id to root)
+    val pending = ArrayDeque<String>().apply { add(root.id) }
+    while (pending.isNotEmpty()) {
+        children[pending.removeFirst()].orEmpty().forEach { child ->
+            if (family.putIfAbsent(child.id, child) == null) pending.add(child.id)
         }
-        val seen = mutableSetOf<String>()
-        var owner = job.parentSessionId
-        while (owner != parentSessionId) {
-            if (!seen.add(owner)) return false
-            val session = evidence.sessions[owner]
-            if (session != null) {
-                if (session.serverId != serverId) return false
-                owner = session.parentId ?: return false
-            } else {
-                // The scoped endpoint already proves membership if a bounded family load
-                // has not reached this owner. Reject known contradictions, never invent it
-                // from a bare-ID/global session map.
-                owner = owners[owner]?.maxByOrNull { it.started }?.parentSessionId ?: return true
-            }
-        }
-        return true
     }
-    return jobs.filter(::belongs).groupBy { it.childSessionId }.mapNotNull { (id, history) ->
-        val job = history.maxWithOrNull(compareBy<SubagentJob> { it.started }
-            .thenBy { it.completed ?: Long.MIN_VALUE }
-            .thenBy { it.status != "running" })!!
-        val child = evidence.sessions[id]
-        val execution = evidence.executions[id]
-        val idle = maxOf(child?.time?.idle ?: 0, execution?.idle ?: 0)
-        val busy = maxOf(child?.time?.busy ?: 0, execution?.busy ?: 0)
-        // A settled job can still be draining a busy execution. Idle/unknown status and a
-        // later execution end also beat a stale job snapshot until reconciliation catches up.
-        job.takeIf {
-            job.status == "running" && job.completed == null && id !in evidence.unknownStatuses &&
-                evidence.statuses[id] !is SessionStatus.Idle &&
-                !(idle > 0 && idle >= busy && idle >= job.started) &&
-                subagentLifecycle(id, child, evidence, job) == SubagentLifecycle.RUNNING
-        }
-    }.sortedByDescending { it.started }
+    // A selected session can itself have a parent, but that parent cannot also be below it.
+    return if (root.parentId in family) emptyMap() else family
 }
 
-internal fun activeBackgroundSubagentCount(
+/** Busy descendants stand alone; only *jobs* keep their otherwise idle ancestors visible. */
+internal fun activeBackgroundSubagents(
     serverId: String,
     parentSessionId: String,
     evidence: ScopedSubagentEvidence,
-    snapshot: BackgroundSubagentSnapshot?,
-): Int = activeBackgroundSubagentJobs(serverId, parentSessionId, evidence, snapshot).size
+    snapshot: BackgroundJobSnapshot?,
+): List<BackgroundSubagentRow> {
+    val family = backgroundFamily(serverId, parentSessionId, evidence)
+    if (family.size <= 1) return emptyList()
+    val jobs = snapshot?.takeIf { it.serverId == serverId && it.parentSessionId == parentSessionId }
+        ?.jobs.orEmpty().filter { job ->
+            val owner = family[job.ownerSessionId] ?: return@filter false
+            job.subagent == null || (owner.id != parentSessionId && owner.parentId == job.sessionId)
+        }
+    val latest = compareBy<FamilyBackgroundJob> { it.started }.thenBy { !it.isRunning }
+    val distinctJobs = jobs.groupBy { it.id }.values.mapNotNull { it.maxWithOrNull(latest) }
+    val running = distinctJobs.filter { it.isRunning && it.run !in evidence.endedJobs }
+    val subagentJobs = running.filter { it.subagent != null }.groupBy { it.ownerSessionId }
+        .mapValues { (_, history) -> history.maxWithOrNull(latest)?.subagent }
+    val jobBacked = mutableSetOf<String>()
+    for (job in running) {
+        var id: String? = job.ownerSessionId
+        while (id != null && id != parentSessionId && jobBacked.add(id)) {
+            id = family[id]?.parentId
+        }
+    }
+    val pending = evidence.pending.mapTo(mutableSetOf()) { it.sessionId }
+    return family.values.asSequence().filter { child ->
+        child.id != parentSessionId && (child.id in jobBacked ||
+            child.id !in evidence.unknownStatuses && (evidence.statuses[child.id] is SessionStatus.Busy ||
+                evidence.statuses[child.id] is SessionStatus.Retry))
+    }.map { child ->
+        val job = subagentJobs[child.id]
+        BackgroundSubagentRow(
+            sessionId = child.id,
+            agent = child.agent?.takeIf(String::isNotBlank) ?: job?.agent,
+            title = child.title?.takeIf(String::isNotBlank) ?: job?.title?.takeIf(String::isNotBlank)
+                ?: job?.description?.takeIf(String::isNotBlank),
+            waiting = child.id in pending || evidence.statuses[child.id] is SessionStatus.Retry,
+        )
+    }.sortedBy { it.sessionId }.toList()
+}
 
 internal enum class ComposerActivity { HIDDEN, FOREGROUND, BACKGROUND }
 

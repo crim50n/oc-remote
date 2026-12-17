@@ -12,18 +12,22 @@ class SubagentJobsApiTest {
     private val json = Json { ignoreUnknownKeys = true }
     private val conn = ServerConnection("https://subagent-fixture.example", "Bearer fixture-only")
 
-    @Test fun exactExperimentalFilterIncludesDescendantsAndAllStatusesWithoutDirectoryGuessing() = runBlocking {
+    @Test fun exactExperimentalFilterIncludesAllDescendantJobKindsAndStatusesWithoutDirectoryGuessing() = runBlocking {
         val engine = FixtureEngine { request ->
             assertEquals(HttpMethod.Get, request.method)
             assertEquals("/api/experimental/job", request.url.encodedPath)
             assertEquals("parent /?%", request.url.parameters["sessionID"])
-            assertEquals("subagent", request.url.parameters["kind"])
+            assertNull(request.url.parameters["kind"])
             assertEquals("true", request.url.parameters["descendants"])
             assertNull(request.url.parameters["status"])
             assertNull(request.headers["x-opencode-directory"])
             assertEquals(conn.authHeader, request.headers[HttpHeaders.Authorization])
             FixtureResponse("""{"data":[
-                {"kind":"shell","id":"ignored"},
+                {"kind":"shell","id":"shell","sessionID":"child","status":"running","time":{"started":10}},
+                {"kind":"codemode","id":"code","sessionID":"grandchild","status":"running","time":{"started":11}},
+                {"kind":"image","id":"image","sessionID":"child","status":"running","time":{"started":11}},
+                {"kind":"video","id":"video","sessionID":"child","status":"error","time":{"started":11}},
+                {"kind":"future-job","id":"ignored"},
                 {"kind":"subagent","id":"job","sessionID":"parent /?%","childSessionID":"child",
                  "agent":"sol-developer","description":"Task","title":"Job title","status":"running",
                  "time":{"started":12}},
@@ -32,13 +36,16 @@ class SubagentJobsApiTest {
             ]}""")
         }
         fixtureClient(engine, json).use { client ->
-            val jobs = listV2SubagentJobs(client, json, conn, "parent /?%")!!
-            assertEquals(listOf("job", "nested"), jobs.map { it.id })
-            assertEquals("child", jobs[0].childSessionId)
-            assertEquals("sol-developer", jobs[0].agent)
-            assertEquals("running", jobs[0].status)
-            assertNull(jobs[0].completed)
-            assertEquals(14L, jobs[1].completed)
+            val jobs = listV2FamilyBackgroundJobs(client, json, conn, "parent /?%")!!
+            assertEquals(listOf("shell", "code", "image", "video", "job", "nested"), jobs.map { it.id })
+            assertEquals(listOf("child", "grandchild", "child", "child", "child", "grandchild"),
+                jobs.map { it.ownerSessionId })
+            assertEquals(listOf("shell", "code", "image", "job"), jobs.filter { it.isRunning }.map { it.id })
+            val subagents = jobs.mapNotNull { it.subagent }
+            assertEquals("child", subagents[0].childSessionId)
+            assertEquals("sol-developer", subagents[0].agent)
+            assertNull(subagents[0].completed)
+            assertEquals(14L, subagents[1].completed)
         }
         assertEquals(1, engine.requests.size)
     }
@@ -49,7 +56,7 @@ class SubagentJobsApiTest {
                 "sessionID":"parent","childSessionID":"child","agent":"a","description":"d",
                 "status":"$status","time":{"started":1,"completed":2}}]}""") }
             fixtureClient(engine, json).use { client ->
-                assertEquals(status, listV2SubagentJobs(client, json, conn, "parent")!!.single().status)
+                assertEquals(status, listV2FamilyBackgroundJobs(client, json, conn, "parent")!!.single().subagent?.status)
             }
         }
     }
@@ -58,11 +65,11 @@ class SubagentJobsApiTest {
         for (response in listOf(FixtureResponse("Not Found", 404),
             FixtureResponse("""{"message":"Not Found"}""", 404), FixtureResponse("", 405), FixtureResponse("", 501))) {
             fixtureClient(FixtureEngine { response }, json).use { client ->
-                assertNull(listV2SubagentJobs(client, json, conn, "parent"))
+                assertNull(listV2FamilyBackgroundJobs(client, json, conn, "parent"))
             }
         }
         fixtureClient(FixtureEngine { FixtureResponse("""{"data":[]}""") }, json).use { client ->
-            assertEquals(emptyList<Any>(), listV2SubagentJobs(client, json, conn, "parent"))
+            assertEquals(emptyList<Any>(), listV2FamilyBackgroundJobs(client, json, conn, "parent"))
         }
     }
 
@@ -75,7 +82,7 @@ class SubagentJobsApiTest {
         )) {
             fixtureClient(FixtureEngine { response }, json).use { client ->
                 try {
-                    listV2SubagentJobs(client, json, conn, "parent")
+                    listV2FamilyBackgroundJobs(client, json, conn, "parent")
                     fail("HTTP ${response.status} must propagate rather than silently disable the endpoint")
                 } catch (error: ServerAuthenticationException) {
                     assertEquals(401, response.status)
@@ -91,7 +98,7 @@ class SubagentJobsApiTest {
         for (body in listOf("{}", """{"data":[{"kind":"subagent"}]}""",
             """{"data":[{"kind":"subagent","description":"${"x".repeat(20_000)}"}]}""")) {
             fixtureClient(FixtureEngine { FixtureResponse(body) }, json).use { client ->
-                try { listV2SubagentJobs(client, json, conn, "parent"); fail("Invalid evidence accepted") }
+                try { listV2FamilyBackgroundJobs(client, json, conn, "parent"); fail("Invalid evidence accepted") }
                 catch (_: java.io.IOException) { }
             }
         }
@@ -99,7 +106,7 @@ class SubagentJobsApiTest {
 
     @Test fun cancellationPropagatesWithoutDisablingTheEndpoint() = runBlocking {
         fixtureClient(FixtureEngine { throw CancellationException("fixture cancellation") }, json).use { client ->
-            try { listV2SubagentJobs(client, json, conn, "parent"); fail("Cancellation swallowed") }
+            try { listV2FamilyBackgroundJobs(client, json, conn, "parent"); fail("Cancellation swallowed") }
             catch (_: CancellationException) { }
         }
     }

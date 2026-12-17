@@ -29,7 +29,6 @@ import dev.minios.ocremote.data.repository.LocalServerManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -120,7 +119,7 @@ data class ModelToggle(
 
 @HiltViewModel(assistedFactory = ServerSettingsViewModel.Factory::class)
 class ServerSettingsViewModel @AssistedInject constructor(
-    @Assisted server: ServerConfig,
+    @Assisted private val server: ServerConfig,
     private val api: OpenCodeApi,
     private val settingsRepository: SettingsRepository,
     private val diagnosticLogRepository: DiagnosticLogRepository,
@@ -136,10 +135,14 @@ class ServerSettingsViewModel @AssistedInject constructor(
     private val serverName = server.displayName
 
     private val conn = ServerConnection.from(server.url, server.username, server.password)
-    private fun isServerConnected(): Boolean = serverId in connectionStateRepository.connectedServerIdsFor(conn).value
+    private fun connectionSnapshot() = connectionStateRepository.connectionSnapshot(serverId, conn)
+    private fun profileIsCurrent() = connectionSnapshot().matchesConfiguration &&
+        connectionStateRepository.matchesSavedProfileRevision(server)
+    private fun isServerConnected(): Boolean = connectionSnapshot().connected && profileIsCurrent()
     val integrationAuth = McpOAuthController(viewModelScope, api, conn, ::isServerConnected,
         onCompleted = { refreshProviderSettings() },
-        configurationRevision = { connectionStateRepository.configurationRevision(serverId) })
+        configurationRevision = { connectionStateRepository.configurationRevision(serverId) },
+        profileCurrent = { profileIsCurrent() && ServerProtocolRegistry.knownProtocol(conn) != ServerProtocol.V1 })
 
     fun openIntegrationConnection(integrationId: String) {
         if (!isServerConnected() || _uiState.value.isLoading || providerConnectionsScope != readScope() ||
@@ -156,7 +159,8 @@ class ServerSettingsViewModel @AssistedInject constructor(
     }
 
     fun isProviderAccountScopeCurrent(scope: ProviderAccountScope): Boolean =
-        isServerConnected() && scope == accountScope() && _uiState.value.accountScope == scope
+        isServerConnected() && scope == accountScope() && _uiState.value.accountScope == scope &&
+            providerConnectionsScope == readScope()
 
     fun refreshProviderAccounts(scope: ProviderAccountScope) {
         if (isServerConnected() && scope == accountScope()) refreshProviderSettings()
@@ -202,8 +206,8 @@ class ServerSettingsViewModel @AssistedInject constructor(
     private var providerConnectionsScope: ReadScope? = null
     private val providerAuthGuard = ProviderAuthGuard()
 
-    private data class ReadScope(val connectionGeneration: Long, val revision: Long)
-    private fun readScope() = ReadScope(connectionGeneration, connectionStateRepository.configurationRevision(serverId))
+    private data class ReadScope(val connectionGeneration: Long, val revision: Long, val transportRevision: Long)
+    private fun readScope() = connectionSnapshot().let { ReadScope(connectionGeneration, it.configurationRevision, it.connectionRevision) }
     private fun isCurrent(scope: ReadScope) = isServerConnected() && scope == readScope()
     private fun accountScope() = ProviderAccountScope(connectionGeneration, connectionStateRepository.configurationRevision(serverId))
 
@@ -235,7 +239,7 @@ class ServerSettingsViewModel @AssistedInject constructor(
                         connectionIntegrations = emptyList(), accountGroups = emptyList(), accountScope = null,
                         accountMutationAcknowledged = false, pendingOauth = null, hasLoadedProviders = false,
                         providerCatalogFresh = false, isSaving = false) }
-                    integrationAuth.close()
+                    integrationAuth.invalidate()
                     rebuildUi()
                     if (isServerConnected()) {
                         loadProviders()
@@ -263,19 +267,20 @@ class ServerSettingsViewModel @AssistedInject constructor(
         }
         viewModelScope.launch {
             var previousRevision: Long? = null
-            combine(
-                connectionStateRepository.connectedServerIdsFor(conn),
-                connectionStateRepository.configurationRevisions.map { it[serverId] ?: 0L },
-            ) { connectedIds, revision -> (serverId in connectedIds) to revision }
+            connectionStateRepository.connectionChanges
+                .map { connectionSnapshot() to profileIsCurrent() }
                 .distinctUntilChanged()
-                .collect { (connected, revision) ->
+                .collect { (snapshot, profileCurrent) ->
+                    val revision = snapshot.configurationRevision
+                    val connected = snapshot.connected && profileCurrent
                     val revisionChanged = previousRevision != null && previousRevision != revision
+                    val profileChanged = revisionChanged || !profileCurrent
                     previousRevision = revision
                     connectionGeneration++
                     providersGeneration++
                     providersRefreshPending = false
                     providerConnectionsScope = null
-                    if (revisionChanged) {
+                    if (profileChanged) {
                         providerAuthGuard.invalidate()
                         _allProviders.value = emptyList()
                         _providerCatalog.value = emptyList()
@@ -291,14 +296,17 @@ class ServerSettingsViewModel @AssistedInject constructor(
                             accountGroups = emptyList(),
                             accountScope = null,
                             providerCatalogFresh = false,
-                            hasLoadedProviders = if (revisionChanged) false else it.hasLoadedProviders,
-                            pendingOauth = if (revisionChanged) null else it.pendingOauth,
-                            isSaving = if (revisionChanged) false else it.isSaving,
-                            providerPostAuthError = if (revisionChanged) false else it.providerPostAuthError,
+                            hasLoadedProviders = if (profileChanged) false else it.hasLoadedProviders,
+                            pendingOauth = if (profileChanged) null else it.pendingOauth,
+                            isSaving = false,
+                            providerPostAuthError = if (profileChanged) false else it.providerPostAuthError,
                             accountMutationAcknowledged = false,
                         )
                     }
-                    integrationAuth.close()
+                    // A remote server can hand SSE off to push while the browser is in front.
+                    // Retire stale catalogs, but keep the exact provider attempt for this profile.
+                    if (profileChanged) integrationAuth.invalidate()
+                    else integrationAuth.connectionChanged(connected)
                     if (connected) {
                         loadProviders()
                         loadConfig()
@@ -657,25 +665,26 @@ class ServerSettingsViewModel @AssistedInject constructor(
     }
 
     fun activateProviderAccount(credential: ServerCredential, scope: ProviderAccountScope) =
-        mutateProviderAccount(credential, scope) { api.activateCredential(conn, credential.id) }
+        mutateProviderAccount(credential, scope) { canMutate -> api.activateCredential(conn, credential.id, canMutate) }
 
     fun removeProviderAccount(credential: ServerCredential, scope: ProviderAccountScope, onAcknowledged: () -> Unit = {}) =
-        mutateProviderAccount(credential, scope, onAcknowledged) { api.removeCredential(conn, credential.id) }
+        mutateProviderAccount(credential, scope, onAcknowledged) { canMutate -> api.removeCredential(conn, credential.id, canMutate) }
 
     fun renameProviderAccount(credential: ServerCredential, scope: ProviderAccountScope, label: String, onAcknowledged: () -> Unit) {
         if (label.isBlank()) return
-        mutateProviderAccount(credential, scope, onAcknowledged) { api.renameCredential(conn, credential.id, label.trim()) }
+        mutateProviderAccount(credential, scope, onAcknowledged) { canMutate ->
+            api.renameCredential(conn, credential.id, label.trim(), canMutate)
+        }
     }
 
     private fun mutateProviderAccount(
         credential: ServerCredential,
         scope: ProviderAccountScope,
         onAcknowledged: () -> Unit = {},
-        mutation: suspend () -> Unit,
+        mutation: suspend (() -> Boolean) -> Unit,
     ) {
         val state = _uiState.value
-        if (!isServerConnected() || state.isLoading || state.isSaving || !state.usesIntegrationCatalog ||
-            state.accountScope != scope || accountScope() != scope ||
+        if (state.isLoading || state.isSaving || !state.usesIntegrationCatalog || !isProviderAccountScopeCurrent(scope) ||
             state.accountGroups.none { group -> group.integrationId == credential.integrationId &&
                 group.accounts.any { it.id == credential.id } }) return
         val read = readScope()
@@ -683,7 +692,7 @@ class ServerSettingsViewModel @AssistedInject constructor(
         viewModelScope.launch {
             try {
                 if (!isCurrent(read) || accountScope() != scope) return@launch
-                mutation()
+                mutation { isCurrent(read) && ServerProtocolRegistry.knownProtocol(conn) == ServerProtocol.V2 }
                 currentCoroutineContext().ensureActive()
                 if (!isCurrent(read)) return@launch
                 _uiState.update { it.copy(accountMutationAcknowledged = true) }

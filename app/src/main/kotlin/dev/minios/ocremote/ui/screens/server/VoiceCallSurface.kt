@@ -72,7 +72,7 @@ internal fun VoiceCallSurface(
         var expanded by placement.reveal
         val active = state.phase == VoicePhase.ACTIVE
         val inCall = state.phase in setOf(VoicePhase.CONNECTING, VoicePhase.ACTIVE, VoicePhase.STOPPING)
-        val canComposeBeforeCall = state.isPreCall && (canStart || pendingStart ||
+        val canComposeBeforeCall = state.isPreCall && setup.voiceOptions.responsesEnabled && (canStart || pendingStart ||
             setup.preferencesLoaded && setup.preferredModel != null && state.credentialReady)
         var preCallExpanded by rememberSaveable(state.isPreCall) { mutableStateOf(false) }
         val transcriptRows = remember(state.transcript, state.backendAnswers, showBackendAnswers) {
@@ -139,14 +139,14 @@ internal fun VoiceCallSurface(
                                 onSend = { focus.clearFocus(); onStartWithText() },
                                 maxLines = composerLines, preCall = true, canStart = canStart, pendingStart = pendingStart,
                                 showHints = !shortViewport)
-                        } else if (textMode) {
+                        } else if (textMode && !state.liveResponsesUnavailable) {
                             VoiceTextComposer(editorState, onTextChanged, onSendText,
                                 maxLines = composerLines, showHints = !shortViewport)
                         }
                     },
                 ) {
                     VoiceCallNotices(state, setup, canStart, inCall, pendingStart, onSetup, onOpenSession)
-                    if (shortViewport && textMode && (canComposeBeforeCall || active)) {
+                    if (shortViewport && textMode && !state.liveResponsesUnavailable && (canComposeBeforeCall || active)) {
                         VoiceTextComposerHints(editorState, preCall = canComposeBeforeCall)
                     }
                     if (transcriptRows.isNotEmpty()) {
@@ -403,6 +403,11 @@ private fun VoiceCallNotices(
         state.textProblem == VoiceTextProblem.FAILED -> stringResource(R.string.voice_target_failed_short)
         state.playbackLimited -> stringResource(R.string.voice_playback_limited_short)
         else -> null
+    }
+    if (inCall && state.liveResponsesUnavailable) {
+        Text(stringResource(R.string.voice_responses_unavailable),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
     var showDetails by remember(details) { mutableStateOf(false) }
     if (summary != null) {

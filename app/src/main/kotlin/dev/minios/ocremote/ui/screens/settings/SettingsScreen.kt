@@ -19,12 +19,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -36,9 +38,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import dev.minios.ocremote.R
+import dev.minios.ocremote.OpenCodeApp
+import dev.minios.ocremote.data.repository.BackgroundDelivery
 import dev.minios.ocremote.data.repository.LocalServerManager
 import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.domain.model.AppPalette
+import dev.minios.ocremote.domain.model.CustomTheme
+import dev.minios.ocremote.domain.model.InterfaceColors
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.ui.components.AppPrimaryButton
 import dev.minios.ocremote.ui.components.AppSettingsDialog
@@ -59,6 +65,7 @@ import dev.minios.ocremote.ui.components.sessionCategoryColor
 import dev.minios.ocremote.ui.components.sessionCategoryIcon
 import dev.minios.ocremote.data.repository.SyncStatus
 import dev.minios.ocremote.ui.theme.accentSwatchColor
+import dev.minios.ocremote.ui.theme.appThemeUsesDarkColors
 import dev.minios.ocremote.ui.theme.paletteSwatchColor
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -81,19 +88,10 @@ fun SettingsScreen(
     val additionalApiFeatures by viewModel.additionalApiFeatures.collectAsState()
     val currentTheme by viewModel.appTheme.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
-    val accentColor by viewModel.accentColor.collectAsState()
-    val palette by viewModel.palette.collectAsState()
-    val interfaceColors = InterfaceColorChoice(
-        palette = palette,
-        accentColor = if (palette == AppPalette.DEFAULT) accentColor else AppAccentColor.DEFAULT,
-    )
+    val interfaceColors by viewModel.interfaceColors.collectAsState()
+    val savedCustomTheme by viewModel.savedCustomTheme.collectAsState()
+    val customThemeSaveState by viewModel.customThemeSaveState.collectAsState()
     val usesWallpaper = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val paletteDark = palette.isDark.takeUnless { usesWallpaper }
-    val displayedTheme = when (paletteDark) {
-        true -> "dark"
-        false -> "light"
-        null -> currentTheme
-    }
     val chatFontSize by viewModel.chatFontSize.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
 
@@ -136,6 +134,7 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showInterfaceColorsDialog by remember(usesWallpaper) { mutableStateOf(false) }
     var interfaceColorsSaveFailed by remember { mutableStateOf(false) }
+    var showCustomThemeBuilder by rememberSaveable { mutableStateOf(false) }
     var showFontSizeDialog by remember { mutableStateOf(false) }
     var showMessageCountDialog by remember { mutableStateOf(false) }
     var showMessageHistoryResponseLimitDialog by remember { mutableStateOf(false) }
@@ -145,6 +144,13 @@ fun SettingsScreen(
     var showTerminalFontSizeDialog by remember { mutableStateOf(false) }
     var showImageMaxSideDialog by remember { mutableStateOf(false) }
     var showImageQualityDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showCustomThemeBuilder, customThemeSaveState) {
+        if (showCustomThemeBuilder && customThemeSaveState == CustomThemeSaveState.Saved) {
+            showCustomThemeBuilder = false
+            viewModel.clearCustomThemeSaveState()
+        }
+    }
 
     val isAmoled = isAmoledTheme()
     val settingsView = LocalView.current
@@ -304,6 +310,9 @@ fun SettingsScreen(
             // ======== Notifications ========
             SectionHeader(stringResource(R.string.settings_section_notifications))
 
+            val delivery by viewModel.backgroundDelivery.collectAsState()
+            BackgroundDeliverySetting(delivery, viewModel::setBackgroundDelivery)
+
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_notifications)) },
                 supportingContent = { Text(stringResource(R.string.settings_notifications_desc)) },
@@ -347,10 +356,10 @@ fun SettingsScreen(
             // Theme
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_theme)) },
-                supportingContent = { Text(getThemeDisplayName(displayedTheme)) },
+                supportingContent = { Text(getThemeDisplayName(currentTheme)) },
                 leadingContent = {
                     Icon(
-                        imageVector = when (displayedTheme) {
+                        imageVector = when (currentTheme) {
                             "light" -> Lucide.Sun
                             "dark" -> Lucide.Moon
                             else -> Lucide.SunMoon
@@ -358,8 +367,7 @@ fun SettingsScreen(
                         contentDescription = null,
                     )
                 },
-                modifier = Modifier.alpha(if (paletteDark != null) 0.55f else 1f)
-                    .clickable(enabled = paletteDark == null) { showThemeDialog = true }
+                modifier = Modifier.clickable { showThemeDialog = true }
             )
 
             ListItem(
@@ -387,6 +395,16 @@ fun SettingsScreen(
                         interfaceColorsSaveFailed = false
                         showInterfaceColorsDialog = true
                     },
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_theme_builder)) },
+                supportingContent = { Text(stringResource(R.string.settings_theme_builder_desc)) },
+                leadingContent = { Icon(Lucide.SlidersHorizontal, contentDescription = null) },
+                modifier = Modifier.clickable(role = Role.Button) {
+                    viewModel.clearCustomThemeSaveState()
+                    showCustomThemeBuilder = true
+                },
             )
 
             // Dynamic colors (only on Android 12+)
@@ -804,11 +822,29 @@ fun SettingsScreen(
         if (showInterfaceColorsDialog && !usesWallpaper) {
             InterfaceColorPickerDialog(
                 currentChoice = interfaceColors,
+                savedCustomTheme = interfaceColors.customTheme ?: savedCustomTheme,
+                amoledDark = amoledDark,
                 onSelect = { choice ->
                     showInterfaceColorsDialog = false
                     viewModel.setInterfaceColors(choice.palette, choice.accentColor) { interfaceColorsSaveFailed = true }
                 },
                 onDismiss = { showInterfaceColorsDialog = false },
+            )
+        }
+
+        if (showCustomThemeBuilder) {
+            CustomThemeBuilderDialog(
+                savedTheme = interfaceColors.customTheme ?: savedCustomTheme,
+                activeChoice = interfaceColors,
+                initiallyDark = appThemeUsesDarkColors(currentTheme),
+                wallpaperActive = usesWallpaper,
+                amoledEnabled = amoledDark,
+                saveState = customThemeSaveState,
+                onSave = { viewModel.saveCustomTheme(it, replaceWallpaper = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) },
+                onDismiss = {
+                    showCustomThemeBuilder = false
+                    viewModel.clearCustomThemeSaveState()
+                },
             )
         }
 
@@ -1445,8 +1481,48 @@ internal fun <K> SettingsPickerDialog(
     )
 }
 
+@Composable
+private fun BackgroundDeliverySetting(mode: BackgroundDelivery, onChange: (BackgroundDelivery) -> Unit) {
+    val transport = (LocalContext.current.applicationContext as? OpenCodeApp)?.pushTransport
+    val status = transport?.status?.collectAsState()?.value
+    val configured = transport?.configured == true
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val labels = mapOf(
+        BackgroundDelivery.AUTO to stringResource(R.string.delivery_auto),
+        BackgroundDelivery.PUSH to stringResource(R.string.delivery_push),
+        BackgroundDelivery.PERSISTENT to stringResource(R.string.delivery_persistent),
+    )
+    val description = when {
+        mode == BackgroundDelivery.PERSISTENT -> R.string.delivery_persistent_desc
+        !configured -> R.string.delivery_no_config
+        mode == BackgroundDelivery.PUSH -> R.string.delivery_push_desc
+        else -> R.string.delivery_auto_desc
+    }
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.settings_delivery)) },
+        leadingContent = { Icon(Lucide.Radio, contentDescription = null) },
+        supportingContent = {
+            Column {
+                Text(labels.getValue(mode), color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(description))
+                if (configured && mode != BackgroundDelivery.PERSISTENT && status != null && status.total > 0) {
+                    Text(stringResource(R.string.delivery_status, status.registered, status.total))
+                }
+            }
+        },
+        modifier = Modifier.clickable { picking = true },
+    )
+    if (picking) SettingsPickerDialog(
+        title = stringResource(R.string.settings_delivery),
+        options = labels.filterKeys { configured || it != BackgroundDelivery.PUSH }.toList(),
+        selectedKey = mode,
+        onSelect = { picking = false; onChange(it) },
+        onDismiss = { picking = false },
+    )
+}
+
 private fun AppAccentColor.labelResource(): Int = when (this) {
-    AppAccentColor.DEFAULT -> R.string.settings_accent_default
+    AppAccentColor.DEFAULT -> R.string.settings_palette_classic
     AppAccentColor.BLUE -> R.string.settings_accent_blue
     AppAccentColor.TEAL -> R.string.settings_accent_teal
     AppAccentColor.ROSE -> R.string.settings_accent_rose
@@ -1456,16 +1532,18 @@ private fun AppAccentColor.labelResource(): Int = when (this) {
 }
 
 private fun AppPalette.labelResource(): Int = when (this) {
-    AppPalette.DEFAULT -> R.string.settings_accent_default
+    AppPalette.OC_MINT -> R.string.settings_palette_oc_mint
+    AppPalette.OC_MINT_MONO -> R.string.settings_palette_oc_mint_mono
+    AppPalette.CUSTOM -> R.string.settings_palette_custom
+    AppPalette.CLASSIC -> R.string.settings_palette_classic
     AppPalette.CATPPUCCIN_LATTE -> R.string.settings_palette_latte
     AppPalette.CATPPUCCIN_FRAPPE -> R.string.settings_palette_frappe
     AppPalette.CATPPUCCIN_MACCHIATO -> R.string.settings_palette_macchiato
     AppPalette.CATPPUCCIN_MOCHA -> R.string.settings_palette_mocha
     AppPalette.DRACULA -> R.string.settings_palette_dracula
     AppPalette.NORD -> R.string.settings_palette_nord
-    AppPalette.SOLARIZED_LIGHT -> R.string.settings_palette_solarized_light
-    AppPalette.SOLARIZED_DARK -> R.string.settings_palette_solarized_dark
-    AppPalette.GRUVBOX_DARK -> R.string.settings_palette_gruvbox_dark
+    AppPalette.SOLARIZED_LIGHT, AppPalette.SOLARIZED_DARK -> R.string.settings_palette_solarized
+    AppPalette.GRUVBOX_DARK -> R.string.settings_palette_gruvbox
 }
 
 @Composable
@@ -1478,29 +1556,45 @@ private fun ColorSwatch(color: Color) {
     )
 }
 
-private data class InterfaceColorChoice(val palette: AppPalette, val accentColor: AppAccentColor) {
-    fun labelResource(): Int = if (palette == AppPalette.DEFAULT) accentColor.labelResource() else palette.labelResource()
-}
+internal fun InterfaceColors.labelResource(): Int =
+    if (accentColor != AppAccentColor.DEFAULT) accentColor.labelResource() else palette.labelResource()
 
-private val INTERFACE_COLOR_CHOICES =
-    AppAccentColor.entries.map { InterfaceColorChoice(AppPalette.DEFAULT, it) } +
-        AppPalette.entries.filter { it != AppPalette.DEFAULT }.map { InterfaceColorChoice(it, AppAccentColor.DEFAULT) }
+internal fun interfaceColorChoices(
+    savedTheme: CustomTheme?,
+    selectedPalette: AppPalette = AppPalette.DEFAULT,
+): List<InterfaceColors> = buildList {
+    for (palette in AppPalette.entries) {
+        if (palette != palette.representative) continue
+        when (palette) {
+            AppPalette.CUSTOM -> {
+                if (savedTheme != null) add(InterfaceColors(palette, customTheme = savedTheme))
+            }
+            AppPalette.CLASSIC -> AppAccentColor.entries.forEach { add(InterfaceColors(palette, it)) }
+            // Reflect an existing selection by its exact saved ID even if its colors share a row.
+            else -> add(InterfaceColors(if (selectedPalette.representative == palette) selectedPalette else palette))
+        }
+    }
+}
 
 @Composable
 private fun InterfaceColorPickerDialog(
-    currentChoice: InterfaceColorChoice,
-    onSelect: (InterfaceColorChoice) -> Unit,
+    currentChoice: InterfaceColors,
+    savedCustomTheme: CustomTheme?,
+    amoledDark: Boolean,
+    onSelect: (InterfaceColors) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val choices = interfaceColorChoices(savedCustomTheme, currentChoice.palette)
     SettingsPickerDialog(
         title = stringResource(R.string.settings_color_palette),
-        options = INTERFACE_COLOR_CHOICES.map { it to stringResource(it.labelResource()) },
+        options = choices.map { it to stringResource(it.labelResource()) },
         selectedKey = currentChoice,
         onSelect = onSelect,
         onDismiss = onDismiss,
         leadingContent = {
             ColorSwatch(
-                if (it.palette == AppPalette.DEFAULT) accentSwatchColor(it.accentColor) else paletteSwatchColor(it.palette),
+                if (it.accentColor == AppAccentColor.DEFAULT) paletteSwatchColor(it.palette, it.customTheme, amoledDark)
+                else accentSwatchColor(it.accentColor),
             )
         },
     )

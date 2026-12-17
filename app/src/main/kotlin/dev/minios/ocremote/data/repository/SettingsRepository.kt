@@ -13,11 +13,14 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dev.minios.ocremote.data.sync.SyncSettings
 import dev.minios.ocremote.domain.model.AppAccentColor
 import dev.minios.ocremote.domain.model.AppPalette
+import dev.minios.ocremote.domain.model.CustomTheme
+import dev.minios.ocremote.domain.model.InterfaceColors
 import dev.minios.ocremote.domain.model.FavoriteSessionSnapshot
 import dev.minios.ocremote.domain.model.SessionCategory
 import dev.minios.ocremote.domain.model.SessionReadMarker
 import dev.minios.ocremote.domain.model.WebOpeningPreference
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -47,6 +50,7 @@ class SettingsRepository @Inject constructor(
         internal val WEB_OPENING_PREFERENCE_KEY = stringPreferencesKey("web_opening_preference")
         internal val ACCENT_COLOR_KEY = stringPreferencesKey("app_accent_color")
         internal val PALETTE_KEY = stringPreferencesKey("app_palette")
+        internal val CUSTOM_THEME_KEY = stringPreferencesKey("custom_theme")
 
         internal fun additionalApiFeaturesEnabled(preferences: Preferences): Boolean =
             preferences[ADDITIONAL_API_FEATURES_KEY] ?: false
@@ -71,6 +75,7 @@ class SettingsRepository @Inject constructor(
         private val SHOW_TURN_DIVIDERS_KEY = booleanPreferencesKey("show_turn_dividers")
         private val SHOW_VOICE_BACKEND_ANSWERS_KEY = booleanPreferencesKey("show_voice_backend_answers")
         private val GROUP_SESSIONS_BY_PROJECT_KEY = booleanPreferencesKey("group_sessions_by_project")
+        private val SESSION_SORT_KEY = stringPreferencesKey("session_list_sort")
         private val FAVORITES_ENABLED_KEY = booleanPreferencesKey("favorites_enabled")
         private val CATEGORIES_ENABLED_KEY = booleanPreferencesKey("categories_enabled")
         private val TABS_ENABLED_KEY = booleanPreferencesKey("tabs_enabled")
@@ -86,6 +91,7 @@ class SettingsRepository @Inject constructor(
         private val READING_HIDE_STATUS_KEY = booleanPreferencesKey("reading_hide_status")
         private val READING_HIDE_NAVIGATION_KEY = booleanPreferencesKey("reading_hide_navigation")
         private val SILENT_NOTIFICATIONS_KEY = booleanPreferencesKey("silent_notifications")
+        private val DELIVERY_KEY = stringPreferencesKey("background_delivery")
         private val COMPRESS_IMAGE_ATTACHMENTS_KEY = booleanPreferencesKey("compress_image_attachments")
         private val IMAGE_ATTACHMENT_MAX_LONG_SIDE_KEY = intPreferencesKey("image_attachment_max_long_side")
         private val IMAGE_ATTACHMENT_WEBP_QUALITY_KEY = intPreferencesKey("image_attachment_webp_quality")
@@ -356,34 +362,44 @@ class SettingsRepository @Inject constructor(
         preferences[THEME_KEY] ?: "system"
     }
 
-    /** Local appearance override, intentionally excluded from settings sync. */
-    val accentColor: Flow<AppAccentColor> = dataStore.data.map { preferences ->
-        if (AppPalette.fromStoredId(preferences[PALETTE_KEY]) == AppPalette.DEFAULT) {
-            AppAccentColor.fromStoredId(preferences[ACCENT_COLOR_KEY])
-        } else {
-            AppAccentColor.DEFAULT
+    /** Palette, accent, and any active custom colors are intentionally excluded from settings sync. */
+    val interfaceColors: Flow<InterfaceColors> = dataStore.data.map { preferences ->
+        val palette = preferences[PALETTE_KEY]
+        Triple(palette, preferences[ACCENT_COLOR_KEY], preferences[CUSTOM_THEME_KEY].takeIf { palette == AppPalette.CUSTOM.id })
+    }.distinctUntilChanged().map { (palette, accent, custom) ->
+        InterfaceColors.fromStoredIds(palette, accent, CustomTheme.fromStoredValue(custom))
+    }
+
+    /** Retain the builder's last saved colors even when another palette is selected. */
+    val savedCustomTheme: Flow<CustomTheme?> = dataStore.data.map { it[CUSTOM_THEME_KEY] }
+        .distinctUntilChanged().map { CustomTheme.fromStoredValue(it) }
+
+    suspend fun saveCustomTheme(theme: CustomTheme, replaceWallpaper: Boolean = false) {
+        dataStore.edit { preferences ->
+            preferences[CUSTOM_THEME_KEY] = theme.toStoredValue()
+            preferences[PALETTE_KEY] = AppPalette.CUSTOM.id
+            preferences[ACCENT_COLOR_KEY] = AppAccentColor.DEFAULT.id
+            if (replaceWallpaper && dynamicColorEnabled(preferences)) preferences[DYNAMIC_COLOR_KEY] = false
         }
     }
 
     suspend fun setAccentColor(accentColor: AppAccentColor) {
-        setInterfaceColors(AppPalette.DEFAULT, accentColor)
-    }
-
-    /** Local appearance palette, intentionally excluded from settings sync. */
-    val palette: Flow<AppPalette> = dataStore.data.map { preferences ->
-        AppPalette.fromStoredId(preferences[PALETTE_KEY])
+        setInterfaceColors(AppPalette.CLASSIC, accentColor)
     }
 
     suspend fun setPalette(palette: AppPalette) {
         setInterfaceColors(palette, AppAccentColor.DEFAULT)
     }
 
-    /** A named palette and a manual accent are alternative choices, stored together. */
+    /** A palette and any Classic accent are stored together. */
     suspend fun setInterfaceColors(palette: AppPalette, accentColor: AppAccentColor) {
         dataStore.edit { preferences ->
+            if (palette == AppPalette.CUSTOM) {
+                checkNotNull(CustomTheme.fromStoredValue(preferences[CUSTOM_THEME_KEY]))
+            }
             preferences[PALETTE_KEY] = palette.id
             preferences[ACCENT_COLOR_KEY] =
-                if (palette == AppPalette.DEFAULT) accentColor.id else AppAccentColor.DEFAULT.id
+                if (palette.supportsStandaloneAccent) accentColor.id else AppAccentColor.DEFAULT.id
         }
     }
 
@@ -456,6 +472,15 @@ class SettingsRepository @Inject constructor(
         dataStore.edit { preferences ->
             preferences[NOTIFICATIONS_KEY] = enabled
         }
+    }
+
+    // Transport support depends on this installation, not the synced account.
+    val backgroundDelivery = dataStore.data.map { preferences ->
+        BackgroundDelivery.entries.firstOrNull { it.name == preferences[DELIVERY_KEY] } ?: BackgroundDelivery.AUTO
+    }
+
+    suspend fun setBackgroundDelivery(mode: BackgroundDelivery) {
+        dataStore.edit { it[DELIVERY_KEY] = mode.name }
     }
 
     /**
@@ -623,6 +648,12 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setGroupSessionsByProject(enabled: Boolean) {
         dataStore.edit { preferences -> preferences[GROUP_SESSIONS_BY_PROJECT_KEY] = enabled }
+    }
+
+    val sessionListSort: Flow<String?> = dataStore.data.map { it[SESSION_SORT_KEY] }
+
+    suspend fun setSessionListSort(sort: String) {
+        dataStore.edit { it[SESSION_SORT_KEY] = sort }
     }
 
     /**

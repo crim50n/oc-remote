@@ -36,13 +36,15 @@ internal fun voiceSession(
             }
         }
         VoiceEngine.LIVE -> {
-            put("instructions", instructions)
+            put("instructions", if (options.responsesEnabled) instructions else
+                listOf(instructions, "Hold a spoken conversation. No backend or app tools are connected; " +
+                    "do not delegate or claim to perform app actions.").filter(String::isNotBlank).joinToString("\n\n"))
             putJsonObject("audio") { putJsonObject("output") { put("voice", options.voice) } }
             if (options.standbyEnabled) {
                 putJsonObject("wake_policy") { put("type", "speech") }
                 put("idle_timeout_s", options.standbyIdleTimeoutSeconds)
             }
-            // The existing linked coding session is the client backend; no auxiliary model/key.
+            // Client mode declares no auxiliary model. A standalone call does not run other work.
             putJsonObject("delegation") { put("type", "client") }
         }
         VoiceEngine.REALTIME, VoiceEngine.GROK -> {
@@ -142,9 +144,11 @@ internal class VoiceClientRejection(
     val requestId: String?,
     val diagnostic: VoiceDiagnostic,
     val correlation: VoiceRejectionCorrelation,
+    val responsesUnavailable: Boolean = false,
 ) {
     fun atStage(stage: VoiceStage) =
-        VoiceClientRejection(requestId, diagnostic.copy(stage = diagnostic.stage ?: stage), correlation)
+        VoiceClientRejection(requestId, diagnostic.copy(stage = diagnostic.stage ?: stage), correlation,
+            responsesUnavailable)
 
     override fun toString() = "VoiceClientRejection(redacted)"
 }
@@ -157,13 +161,15 @@ internal class VoiceClientRejection(
  * declares nested error.client_event_id. Use that alias only after the existing two fields.
  *
  * Recover only the known invalid_request_error class. Unknown classes/malformed envelopes remain
- * fail-closed, rather than guessing that a service/session failure is harmless. Before readiness,
- * or without an owning coordinator, even a known request rejection remains a call failure.
+ * fail-closed, rather than guessing that a service/session failure is harmless. Ordinary
+ * command rejections require readiness and an owner. Documented asynchronous configuration
+ * failures can also be handled before readiness by the owning direct Responses session.
  */
 internal fun voiceClientRejection(
     engine: VoiceEngine,
     root: JsonObject,
     allowLiveRejections: Boolean = false,
+    allowLiveResponsesUnavailable: Boolean = false,
 ): VoiceClientRejection? {
     val type = (root["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content
     val value = root["error"]
@@ -197,15 +203,20 @@ internal fun voiceClientRejection(
     if (eventId?.isBlank() == true || nestedClientId?.isBlank() == true || fallback?.isBlank() == true)
         throw VoiceFailure(VoiceFailure.Reason.PROTOCOL)
     val failure = voiceProviderFailure(root)
+    // Managed validation happens after session creation and is explicitly non-fatal to audio.
+    // Only the owner of embedded Responses may handle it; never downgrade an audio-model error.
+    val responsesUnavailable = allowLiveResponsesUnavailable &&
+        (code == "responses_validation_failed" && errorType in setOf(null, "invalid_request_error") ||
+            rejectsEmbeddedLiveModel(error))
     // Handshake/standalone errors already fail closed; retain an actionable classification
     // for the exact credential/project model-access denial instead of calling it a network fault.
-    if (!allowLiveRejections &&
+    if (!responsesUnavailable && !allowLiveRejections &&
         failure.diagnostic.providerDetail?.reason == VoiceProviderReason.MODEL_ACCESS_DENIED)
         throw VoiceFailure(VoiceFailure.Reason.MODEL_ACCESS_DENIED, voiceDiagnostic(failure))
-    if (!allowLiveRejections || code in setOf("responses_validation_failed",
-            "session_expired", "invalid_api_key", "insufficient_quota",
-            "billing_hard_limit_reached") || errorType in setOf("authentication_error", "permission_error") ||
-        errorType != "invalid_request_error") throw failure
+    if (!responsesUnavailable && (!allowLiveRejections || code in setOf("responses_validation_failed",
+             "session_expired", "invalid_api_key", "insufficient_quota",
+             "billing_hard_limit_reached") || errorType in setOf("authentication_error", "permission_error") ||
+        errorType != "invalid_request_error")) throw failure
     val source = when {
         eventId != null -> VoiceCorrelationSource.ERROR_EVENT_ID
         fallback != null -> VoiceCorrelationSource.ROOT_CLIENT_EVENT_ID
@@ -221,7 +232,7 @@ internal fun voiceClientRejection(
     }
     return VoiceClientRejection(eventId ?: fallback ?: nestedClientId, voiceDiagnostic(failure),
         VoiceRejectionCorrelation(source, error.containsKey("event_id"), root.containsKey("client_event_id"),
-            error.containsKey("client_event_id"), parameter))
+            error.containsKey("client_event_id"), parameter), responsesUnavailable)
 }
 
 /** Unknown events are ignored; provider errors and bodies never escape into UI or logs. */
@@ -231,12 +242,15 @@ internal fun voiceEvent(
     raw: String,
     allowLiveRejections: Boolean = false,
     rejectionCapture: VoiceRejectionCapture.Session? = null,
+    allowLiveResponsesUnavailable: Boolean = false,
 ): VoiceEvent {
     try {
         require(raw.length <= 512 * 1024)
         val root = voiceEnvelope(json, raw)
         rejectionCapture?.capture(engine, root)
-        voiceClientRejection(engine, root, allowLiveRejections)?.let { return VoiceEvent(rejection = it) }
+        voiceClientRejection(engine, root, allowLiveRejections, allowLiveResponsesUnavailable)?.let {
+            return VoiceEvent(rejection = it)
+        }
         if (engine == VoiceEngine.GEMINI) {
             if (root["goAway"] != null) throw VoiceFailure(VoiceFailure.Reason.CONNECTION)
             val content = root["serverContent"] as? JsonObject

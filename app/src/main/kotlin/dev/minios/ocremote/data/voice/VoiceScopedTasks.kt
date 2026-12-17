@@ -201,7 +201,16 @@ internal class VoiceScopedTasks(
         return VoiceBackgroundTaskNotice(task.id, task.server, task.session, status, excerpt)
     }
 
-    /** Native draft recovery waits briefly for the same POST's ACK; never admits or retries work. */
+    /** Return the actual admission if it settles promptly, otherwise the existing local receipt. */
+    suspend fun sendAndObserveAdmission(serverId: String, sessionId: String, text: String, delivery: String): String {
+        val receipt = send(serverId, sessionId, text, delivery)
+        val data = json.parseToJsonElement(receipt).jsonObject
+        val taskId = data["task_id"]?.jsonPrimitive?.content
+        return if (data["status"] == JsonPrimitive("queued") && taskId != null)
+            waitForAdmission(taskId, serverId, sessionId) else receipt
+    }
+
+    /** Wait briefly for the same POST's ACK; never admits or retries work. */
     suspend fun waitForAdmission(taskId: String, serverId: String, sessionId: String, waitMs: Long = 1500): String {
         require(waitMs in 0..1500)
         if (!current()) return error("call_closed")

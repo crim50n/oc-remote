@@ -154,7 +154,7 @@ internal enum class SessionMenuSection { MESSAGE, WORKSPACE, ACTIVITY, SESSION, 
 internal fun sessionMenuActionEnabled(action: SessionMenuAction, connected: Boolean): Boolean = when (action) {
     SessionMenuAction.RELOAD, SessionMenuAction.RENAME, SessionMenuAction.DELETE, SessionMenuAction.NEW, SessionMenuAction.FORK,
     SessionMenuAction.COMPACT, SessionMenuAction.REVIEW, SessionMenuAction.EXPORT, SessionMenuAction.BACKGROUND,
-    SessionMenuAction.EXTENSIONS, SessionMenuAction.SCHEDULES,
+    SessionMenuAction.MCP, SessionMenuAction.EXTENSIONS, SessionMenuAction.SCHEDULES,
     SessionMenuAction.ARTIFACTS, SessionMenuAction.SESSION_DETAILS,
     SessionMenuAction.GENERATE_CONTEXT -> connected
     else -> true
@@ -171,6 +171,7 @@ internal fun sessionMenuActions(
     additionalFeatures: Boolean = false,
     deleteVisible: Boolean = sessionActions,
     backgroundWorkVisible: Boolean = sessionActions,
+    mcpVisible: Boolean = sessionActions,
 ): List<SessionMenuAction> = buildList {
     if (section == SessionMenuSection.DATA) {
         add(SessionMenuAction.COPY_ID)
@@ -178,6 +179,7 @@ internal fun sessionMenuActions(
     if (!sessionActions && section != SessionMenuSection.APP) {
         if (section == SessionMenuSection.SESSION && deleteVisible) add(SessionMenuAction.DELETE)
         if (section == SessionMenuSection.ACTIVITY && backgroundWorkVisible) add(SessionMenuAction.BACKGROUND_WORK)
+        if (section == SessionMenuSection.WORKSPACE && mcpVisible) add(SessionMenuAction.MCP)
         return@buildList
     }
     when (section) {
@@ -188,6 +190,7 @@ internal fun sessionMenuActions(
         SessionMenuSection.WORKSPACE -> {
             add(SessionMenuAction.FILES)
             add(SessionMenuAction.TERMINAL)
+            if (mcpVisible) add(SessionMenuAction.MCP)
             add(SessionMenuAction.EXTENSIONS)
         }
         SessionMenuSection.ACTIVITY -> {

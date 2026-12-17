@@ -107,7 +107,7 @@ class ChatSessionMenuTest {
             R.string.session_menu_capabilities).forEach { text(it).assertDoesNotExist() }
         text(R.string.persistent_title).assertDoesNotExist()
         listOf(R.string.side_question_title, R.string.tool_terminal,
-            R.string.extensions_title, R.string.menu_workspace_files,
+            R.string.server_mcp_title, R.string.extensions_title, R.string.menu_workspace_files,
               R.string.menu_copy_session_id).forEach { text(it).assertIsEnabled() }
         text(R.string.menu_copy_session_link).assertDoesNotExist()
         text(R.string.session_link_private_hint).assertDoesNotExist()
@@ -140,6 +140,7 @@ class ChatSessionMenuTest {
         headers.forEach { label ->
             compose.onNodeWithText(label).assert(hasAnyAncestor(hasScrollAction() and overflowing))
         }
+        text(R.string.server_mcp_title).performScrollTo().assertIsDisplayed().assertIsEnabled()
         text(R.string.gui_prototype_title).performScrollTo().assertIsDisplayed()
         text(R.string.chat_attach).assertDoesNotExist()
         text(R.string.menu_export_session).assertExists()
@@ -251,6 +252,7 @@ class ChatSessionMenuTest {
             R.string.side_question_title to SessionMenuAction.GENERATE_CONTEXT,
             R.string.menu_workspace_files to SessionMenuAction.FILES,
             R.string.tool_terminal to SessionMenuAction.TERMINAL,
+            R.string.server_mcp_title to SessionMenuAction.MCP,
             R.string.extensions_title to SessionMenuAction.EXTENSIONS,
             R.string.schedules_title to SessionMenuAction.SCHEDULES,
             R.string.artifacts_title to SessionMenuAction.ARTIFACTS,

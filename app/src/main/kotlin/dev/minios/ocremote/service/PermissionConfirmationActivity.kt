@@ -6,7 +6,6 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -17,11 +16,11 @@ import androidx.compose.ui.res.stringResource
 import dagger.hilt.android.AndroidEntryPoint
 import dev.minios.ocremote.R
 import dev.minios.ocremote.data.repository.SettingsRepository
-import dev.minios.ocremote.domain.model.AppAccentColor
-import dev.minios.ocremote.domain.model.AppPalette
+import dev.minios.ocremote.domain.model.InterfaceColors
 import dev.minios.ocremote.ui.components.AppDialogActions
 import dev.minios.ocremote.ui.components.AppSettingsDialog
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import dev.minios.ocremote.ui.theme.appThemeUsesDarkColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -69,20 +68,15 @@ class PermissionConfirmationActivity : ComponentActivity() {
                 val appTheme by settings.appTheme.collectAsState(initial = "system")
                 val dynamic by settings.dynamicColor.collectAsState(initial = SettingsRepository.DEFAULT_DYNAMIC_COLOR)
                 val amoled by settings.amoledDark.collectAsState(initial = false)
-                val accent by settings.accentColor.collectAsState(initial = AppAccentColor.DEFAULT)
-                val palette by settings.palette.collectAsState(initial = AppPalette.DEFAULT)
-                val dark = when (appTheme) {
-                    "light" -> false
-                    "dark" -> true
-                    else -> isSystemInDarkTheme()
-                }
+                val interfaceColors by settings.interfaceColors.collectAsState(initial = InterfaceColors())
                 var confirmed by remember { mutableStateOf(false) }
                 OpenCodeTheme(
-                    darkTheme = dark,
+                    darkTheme = appThemeUsesDarkColors(appTheme),
                     dynamicColor = dynamic,
                     amoledDark = amoled,
-                    accentColor = accent,
-                    palette = palette,
+                    accentColor = interfaceColors.accentColor,
+                    palette = interfaceColors.palette,
+                    customTheme = interfaceColors.customTheme,
                 ) {
                     AppSettingsDialog(
                         title = stringResource(R.string.permission_always_confirm_title),

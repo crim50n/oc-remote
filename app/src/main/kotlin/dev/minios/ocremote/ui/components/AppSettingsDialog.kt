@@ -1,6 +1,7 @@
 package dev.minios.ocremote.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -36,11 +37,12 @@ internal fun AppSettingsDialog(
     actionsModifier: Modifier = Modifier,
     modalClose: (() -> Unit)? = null,
     modalCloseEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     AppSettingsDialogLayout(title, onDismissRequest, modifier, maxHeight, actions, titleModifier, actionsModifier, modalClose, modalCloseEnabled) {
         Column(
-            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scrollState)
                 .padding(horizontal = horizontalContentPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(bodySpacing),
             content = content,

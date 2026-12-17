@@ -26,7 +26,7 @@ import dev.minios.ocremote.domain.model.FeatureAvailability
 internal enum class SessionMenuAction {
     COMPRESS_IMAGES, TERMINAL, FILES, WEB, RELOAD, RENAME, DELETE, NEW, FORK,
     COMPACT, REVIEW, EXPORT, FULL_WIDTH, SETTINGS, SERVERS, ABOUT, ADD_SERVER,
-    EXTENSIONS,
+    MCP, EXTENSIONS,
     SCHEDULES,
     ARTIFACTS,
     SESSION_DETAILS,
@@ -56,6 +56,7 @@ private fun SessionMenuAction.label(): Int = when (this) {
     SessionMenuAction.SERVERS -> R.string.menu_servers_sessions
     SessionMenuAction.ABOUT -> R.string.about_title
     SessionMenuAction.ADD_SERVER -> R.string.home_add_server
+    SessionMenuAction.MCP -> R.string.server_mcp_title
     SessionMenuAction.EXTENSIONS -> R.string.extensions_title
     SessionMenuAction.SCHEDULES -> R.string.schedules_title
     SessionMenuAction.ARTIFACTS -> R.string.artifacts_title
@@ -86,6 +87,7 @@ private fun SessionMenuAction.icon(): ImageVector = when (this) {
     SessionMenuAction.SETTINGS -> Lucide.Settings
     SessionMenuAction.SERVERS, SessionMenuAction.CAPABILITIES -> Lucide.Server
     SessionMenuAction.ABOUT -> Lucide.Info
+    SessionMenuAction.MCP -> Lucide.Plug
     SessionMenuAction.EXTENSIONS, SessionMenuAction.GUI_PROTOTYPE -> Lucide.Puzzle
     SessionMenuAction.SCHEDULES -> Lucide.CalendarClock
     SessionMenuAction.ARTIFACTS -> Lucide.AppWindow
@@ -109,6 +111,7 @@ internal fun ChatSessionMenu(
     deleteVisible: Boolean = sessionActions,
     deleteEnabled: Boolean = true,
     backgroundWorkVisible: Boolean = sessionActions,
+    mcpVisible: Boolean = sessionActions,
 ) {
     val openDownloads = dev.minios.ocremote.ui.components.LocalOpenFileTransfers.current
     @Composable
@@ -135,7 +138,7 @@ internal fun ChatSessionMenu(
     AppDropdownMenu(expanded, onDismiss) {
         val sections = SessionMenuSection.entries.mapNotNull { section ->
             val actions = sessionMenuActions(section, sessionActions, desktop, v2Supported, persistentSupported, capabilities,
-                additionalFeatures, deleteVisible, backgroundWorkVisible)
+                additionalFeatures, deleteVisible, backgroundWorkVisible, mcpVisible)
             actions.takeIf { it.isNotEmpty() }?.let { section to it }
         }
         sections.forEachIndexed { index, (section, actions) ->

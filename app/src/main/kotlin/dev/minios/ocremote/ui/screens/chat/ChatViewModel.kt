@@ -1,6 +1,7 @@
 package dev.minios.ocremote.ui.screens.chat
 
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 
 import dev.minios.ocremote.logging.AppLogger as Log
@@ -32,6 +33,11 @@ import dev.minios.ocremote.data.repository.V2InboxState
 import dev.minios.ocremote.data.repository.DraftRepository
 import dev.minios.ocremote.data.repository.Draft
 import dev.minios.ocremote.data.repository.DraftImageDetails
+import dev.minios.ocremote.data.repository.DraftQuote
+import dev.minios.ocremote.data.api.PromptQuote
+import dev.minios.ocremote.data.api.quotePromptMetadata
+import dev.minios.ocremote.data.api.promptQuotes
+import dev.minios.ocremote.data.api.quotedDisplayText
 import dev.minios.ocremote.data.repository.EventReducer
 import dev.minios.ocremote.data.repository.PendingPromptRecord
 import dev.minios.ocremote.data.repository.PromptDeliveryInfo
@@ -43,6 +49,8 @@ import dev.minios.ocremote.data.repository.observeAdditionalApiFeatures
 import dev.minios.ocremote.data.repository.AdditionalApiFeature
 import dev.minios.ocremote.data.repository.additionalApiFeatureAllowed
 import dev.minios.ocremote.data.repository.ServerConnectionStateRepository
+import dev.minios.ocremote.data.repository.AssistantReply
+import dev.minios.ocremote.data.repository.SessionUnreadRepository
 import dev.minios.ocremote.domain.model.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,7 +114,7 @@ data class ChatUiState(
     val sessionStatus: SessionStatus = SessionStatus.Idle,
     val pendingInteractions: List<PendingInteraction> = emptyList(),
     val subagentActivities: Map<String, SubagentActivity> = emptyMap(),
-    val activeBackgroundSubagents: List<SubagentJob> = emptyList(),
+    val activeBackgroundSubagents: List<BackgroundSubagentRow> = emptyList(),
     val isLoading: Boolean = false,
     val error: String? = null,
     val isSending: Boolean = false,
@@ -132,8 +140,7 @@ data class ChatUiState(
     val lastContextTokens: Int = 0,
     val contextUsage: ContextUsageDetails = ContextUsageDetails(),
 ) {
-    // The badge and its live dialog share one scoped snapshot, including nested jobs
-    // whose invocation/tool card has never appeared in the loaded transcript.
+    // The badge and its live dialog share one projection, independent of transcript tool cards.
     val activeBackgroundSubagentCount: Int get() = activeBackgroundSubagents.size
 }
 
@@ -191,6 +198,16 @@ data class ChatMessage(
     val isAssistant: Boolean get() = message is Message.Assistant
 }
 
+internal data class RenderedAssistantReply(val id: String, val createdAt: Long, val completedAt: Long)
+
+internal fun List<ChatMessage>.latestRenderedAssistantReply(): RenderedAssistantReply? =
+    asReversed().firstNotNullOfOrNull { item ->
+        val message = item.message as? Message.Assistant ?: return@firstNotNullOfOrNull null
+        message.replyTime(item.parts)?.let { RenderedAssistantReply(message.id, message.time.created, it) }
+    }
+
+internal data class ReplyTerminalEvidence(val busy: Long?, val idle: Long?, val outcome: String?)
+
 enum class MessageDelivery { QUEUED, PROMOTED }
 
 data class ChatTurn(val messages: List<ChatMessage>) {
@@ -233,10 +250,15 @@ private fun PendingPromptRecord.toChatMessage(delivery: MessageDelivery = Messag
     return ChatMessage(message, toLocalParts(), delivery)
 }
 
-private fun PendingPromptRecord.toLocalParts(): List<Part> =
-    parts.mapIndexedNotNull { index, part ->
+private fun PendingPromptRecord.toLocalParts(): List<Part> {
+    val quotedDisplay = metadata.quotedDisplayText()
+    val quoted = if (metadata.promptQuotes().isNotEmpty()) {
+        listOf(Part.Text("$messageId-local-quote", sessionId, messageId,
+            text = quotedDisplay ?: parts.mapNotNull { it.text }.joinToString("\n"), metadata = metadata))
+    } else emptyList()
+    return quoted + parts.mapIndexedNotNull { index, part ->
         when (part.type) {
-            "text" -> part.text?.takeIf { it.isNotBlank() }?.let {
+            "text" -> part.text?.takeIf { quoted.isEmpty() && it.isNotBlank() }?.let {
                 Part.Text("$messageId-local-$index", sessionId, messageId, text = it)
             }
             "file" -> Part.File(
@@ -251,6 +273,7 @@ private fun PendingPromptRecord.toLocalParts(): List<Part> =
             else -> null
         }
     }
+}
 
 private data class ChatSessionContext(val directory: String, val workspaceId: String?)
 private data class ChatContextReadiness(val context: ChatSessionContext?, val directory: String? = null, val ready: Boolean? = null)
@@ -271,6 +294,7 @@ class ChatViewModel @AssistedInject constructor(
     private val json: kotlinx.serialization.json.Json,
     private val globalTransfers: dev.minios.ocremote.data.repository.GlobalFileTransferManager,
     @Assisted private val server: ServerConfig,
+    private val sessionUnread: SessionUnreadRepository? = null,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
@@ -512,6 +536,7 @@ class ChatViewModel @AssistedInject constructor(
             }
             invalidateHistoryLoad()
             sessionWorkspace.removeDeletedSession(target.serverId, target.session.id)
+            sessionUnread?.forgetSession(server, target.session.id, ::sameProfile)
             clearDeletedSessionPreferences(target, ::sameProfile)
             sameProfile()
         },
@@ -580,6 +605,27 @@ class ChatViewModel @AssistedInject constructor(
             sessionMenu.cancelRefresh()
             saveDraft()
         }
+    }
+
+    internal val replyTerminalEvidence = eventReducer.sessions.map { sessions ->
+        sessions.firstOrNull { it.id == sessionId }?.let {
+            ReplyTerminalEvidence(it.time.busy, it.time.idle, it.outcome)
+        }
+    }.distinctUntilChanged()
+
+    internal val replyConnection = scopedConnectedIds.map { serverId in it }.distinctUntilChanged()
+
+    internal suspend fun markRenderedReplyRead(rendered: RenderedAssistantReply, terminal: ReplyTerminalEvidence?) {
+        // An older cached message must not inherit the timestamp of an unseen newer turn.
+        val idle = terminal?.idle?.takeIf {
+            val busy = terminal.busy
+            terminal.outcome == "succeeded" && busy != null && busy > 0 &&
+                busy <= rendered.createdAt && rendered.completedAt <= it
+        }
+        sessionUnread?.markRead(
+            server, AssistantReply(sessionId, idle ?: rendered.completedAt, rendered.id),
+            current = ::isServerConnected,
+        )
     }
     private var messageLoadJob: Job? = null
     private val _error = MutableStateFlow<String?>(null)
@@ -713,6 +759,8 @@ class ChatViewModel @AssistedInject constructor(
     /** Draft text for the input field — survives navigation / app restart. */
     private val _draftText = MutableStateFlow("")
     val draftText: StateFlow<String> = _draftText
+    private val _draftQuotes = MutableStateFlow<List<DraftQuote>>(emptyList())
+    internal val draftQuotes = _draftQuotes.asStateFlow()
 
     /** One-shot event: emits reverted draft payload (text + image attachments) for ChatScreen. */
     private val _revertedDraftEvent = MutableSharedFlow<RevertedDraftPayload>(extraBufferCapacity = 1)
@@ -796,7 +844,7 @@ class ChatViewModel @AssistedInject constructor(
     private val _hasOlderMessages = MutableStateFlow(false)
     /** Whether a "load older" request is in flight. */
     private val _isLoadingOlder = MutableStateFlow(false)
-    private val _subagentJobs = MutableStateFlow<BackgroundSubagentSnapshot?>(null)
+    private val _subagentJobs = MutableStateFlow<BackgroundJobSnapshot?>(null)
     private var subagentJobsSupported: Boolean? = null
     private val subagentRefreshBudget = SubagentRefreshBudget()
     private val subagentRefreshMutex = kotlinx.coroutines.sync.Mutex()
@@ -844,6 +892,9 @@ class ChatViewModel @AssistedInject constructor(
         _subagentJobs,
         eventReducer.subagentEvidence,
         eventReducer.v2Inbox,
+        contextReadiness,
+        scopedConnectedIds,
+        _screenActive,
     ) { args ->
         @Suppress("UNCHECKED_CAST")
         val statuses = args[3] as Map<String, SessionStatus>
@@ -868,11 +919,14 @@ class ChatViewModel @AssistedInject constructor(
         val hiddenModels = args[20] as Set<String>
         val defaultsReady = args[21] as Boolean
         val historyComplete = args[22] as Boolean
-        val subagentSnapshot = args[23] as BackgroundSubagentSnapshot?
-        val subagentJobs = subagentSnapshot?.jobs.orEmpty()
+        val subagentSnapshot = args[23] as BackgroundJobSnapshot?
+        val subagentJobs = subagentSnapshot?.jobs.orEmpty().mapNotNull { it.subagent }
         val subagentEvidence = (args[24] as Map<String, dev.minios.ocremote.data.repository.ScopedSubagentEvidence>)[serverId]
             ?: dev.minios.ocremote.data.repository.ScopedSubagentEvidence(serverId)
         val inbox = args[25] as Map<String, V2InboxInfo>
+        val backgroundReady = (args[26] as ChatContextReadiness).let {
+            it.ready == true && it.context == currentSessionContext()
+        } && serverId in (args[27] as Set<*>) && args[28] == true
         fun deliveryFor(messageId: String) = when (promptDeliveries[messageId]?.state) {
             PromptDeliveryState.PROMOTED -> MessageDelivery.PROMOTED
             else -> MessageDelivery.QUEUED
@@ -997,8 +1051,8 @@ class ChatViewModel @AssistedInject constructor(
             subagentActivities = projectSubagentActivities(serverId, sessionId,
                 chatMessages.flatMap { it.parts }.filterIsInstance<Part.Tool>(),
                 subagentEvidence, subagentJobs),
-            activeBackgroundSubagents = if (isV2Connection())
-                activeBackgroundSubagentJobs(serverId, sessionId, subagentEvidence, subagentSnapshot) else emptyList(),
+            activeBackgroundSubagents = if (backgroundReady && isV2Connection())
+                activeBackgroundSubagents(serverId, sessionId, subagentEvidence, subagentSnapshot) else emptyList(),
             isLoading = loading,
             error = error,
             isSending = sending,
@@ -1056,6 +1110,8 @@ class ChatViewModel @AssistedInject constructor(
                 connectionStateRepository.configurationRevisions, catalogRevision) { _, _, _, _ -> Unit }
                 .collect { sideQuestions.contextChanged() }
         }
+        // Restore before collecting admission events, which may immediately acknowledge a draft.
+        restoreComposerDraft()
         _pendingPrompts.value = pendingPromptRepository.getForSession(serverId, sessionId)
         viewModelScope.launch {
             combine(eventReducer.messages, eventReducer.v2Inbox) { messages, inbox -> messages to inbox }
@@ -1066,6 +1122,12 @@ class ChatViewModel @AssistedInject constructor(
                 }.keys
                 val confirmedPending = _pendingPrompts.value.filter {
                     it.messageId in confirmedIds || it.messageId in cancelledIds
+                }
+                _pendingPrompts.value.forEach { pending ->
+                    if (pending.messageId in confirmedIds || inbox[pending.messageId]?.let {
+                            it.sessionId == sessionId && it.state != V2InboxState.CANCELLED
+                        } == true
+                    ) acceptQuotedDraft(pending)
                 }
                 if (confirmedPending.isNotEmpty()) {
                     val reconciledIds = confirmedPending.mapTo(mutableSetOf()) { it.messageId }
@@ -1088,25 +1150,6 @@ class ChatViewModel @AssistedInject constructor(
                     }
                     _pendingPrompts.value = (_pendingPrompts.value + restored).sortedBy { it.createdAt }
                 }
-            }
-        }
-
-        // Restore draft from disk
-        val draft = draftRepository.getDraft(workspaceKey)
-        if (draft != null) {
-            val model = if (draft.selectedProviderId != null && draft.selectedModelId != null) {
-                ModelSelection(draft.selectedProviderId, draft.selectedModelId)
-            } else null
-            _modelChoice.value = ChatModelChoice(model, draft.selectedVariant?.takeIf { it.isNotBlank() })
-            _draftText.value = draft.text
-            _draftAttachmentUris.value = draft.imageUris
-            draftAttachmentSources = draft.attachmentSources
-            _draftImageDetails.value = draft.imageDetails
-            if (draft.confirmedFilePaths.isNotEmpty()) {
-                _confirmedFilePaths.value = draft.confirmedFilePaths.toSet()
-            }
-            if (!draft.selectedAgent.isNullOrBlank()) {
-                _selectedAgent.value = draft.selectedAgent to true
             }
         }
 
@@ -1215,11 +1258,21 @@ class ChatViewModel @AssistedInject constructor(
                 if (available && ready.ready == true && ready.context == currentSessionContext()) {
                     subagentJobsSupported = null
                     subagentRefreshBudget.reset()
-                    while (kotlin.coroutines.coroutineContext.isActive) {
+                    val periodic = kotlinx.coroutines.flow.flow {
+                        while (true) {
+                            emit(Unit)
+                            delay(15_000)
+                        }
+                    }
+                    val started = eventReducer.runningJobs.filter { (server, owner) ->
+                        server == serverId && (owner == sessionId || eventReducer.subagentEvidence.value[serverId]?.let {
+                            owner in backgroundFamily(serverId, sessionId, it)
+                        } == true)
+                    }.map { Unit }
+                    kotlinx.coroutines.flow.merge(periodic, started).conflate().collect {
                         // Independent of parent activity and other reconciliation; no request can
                         // keep this screen-owned pass alive indefinitely.
                         withTimeoutOrNull(12_000) { reconcileSubagents() }
-                        delay(15_000)
                     }
                 }
             }
@@ -1269,21 +1322,29 @@ class ChatViewModel @AssistedInject constructor(
             if (!_screenActive.value || !isServerConnected()) return
             val directory = getSessionDirectory() ?: return
             val context = currentSessionContext()
-            val configuration = connectionStateRepository.configurationRevision(serverId)
+            val connection = connectionStateRepository.connectionSnapshot(serverId, conn)
+            val locationRevision = eventReducer.sessionLocationRevisions.value[sessionId]
+            val screen = backgroundCommandScreenState.value
             fun current() = _screenActive.value && isServerConnected() &&
-                configuration == connectionStateRepository.configurationRevision(serverId) &&
+                connection == connectionStateRepository.connectionSnapshot(serverId, conn) &&
+                screen == backgroundCommandScreenState.value &&
+                locationRevision == eventReducer.sessionLocationRevisions.value[sessionId] &&
                 context == currentSessionContext() && directory == getSessionDirectory()
-            // The background endpoint is authoritative even without a currently loaded
-            // invocation card (bounded history, nested work, or parent already idle).
-            if (isV2Connection() && subagentJobsSupported != false) {
+            val v2 = isV2Connection()
+            // A failed job read must not suppress live descendant reconciliation.
+            if (v2 && subagentJobsSupported != false) {
                 try {
-                    val jobs = api.listSubagentJobs(conn, sessionId)
+                    val result = withTimeoutOrNull(5_000) {
+                        // Wrap so a genuinely unsupported endpoint is distinct from a timeout.
+                        api.listFamilyBackgroundJobs(conn, sessionId).let { it to Unit }
+                    }
                     if (!current()) return
-                    subagentJobsSupported = jobs != null
-                    _subagentJobs.value = jobs?.let { BackgroundSubagentSnapshot(serverId, sessionId, it) }
+                    if (result != null) subagentJobsSupported = result.first != null
+                    _subagentJobs.value = result?.first?.let { BackgroundJobSnapshot(serverId, sessionId, it) }
                 } catch (e: Exception) {
                     e.rethrowCancellation()
                     Log.e(TAG, "Failed to reconcile subagent jobs", e)
+                    if (!current()) return
                     _subagentJobs.value = null
                 }
             }
@@ -1296,28 +1357,34 @@ class ChatViewModel @AssistedInject constructor(
             if (evidence.sessions[sessionId]?.let {
                 it.directory == context?.directory && it.workspaceId == context?.workspaceId
             } != true) return
-            val jobs = _subagentJobs.value?.jobs.orEmpty()
+            val jobSnapshot = _subagentJobs.value?.jobs.orEmpty()
+            val jobs = jobSnapshot.mapNotNull { it.subagent }
             val activities = projectSubagentActivities(serverId, sessionId, tools, evidence, jobs)
-            val backgroundIds = jobs.filter { it.status == "running" && it.completed == null }
-                .map { it.childSessionId }.distinct()
-            val candidates = subagentRefreshBudget.select(activities, invocations, backgroundIds)
-            if (candidates.isEmpty()) return
-            val children = subagentRecoveryChildren(serverId, evidence, candidates, isV2Connection(),
+            val family = if (v2) backgroundFamily(serverId, sessionId, evidence) else emptyMap()
+            val expectedParents = jobSnapshot.asSequence().filter { it.isRunning && it.run !in evidence.endedJobs }
+                .mapNotNull { it.subagent }
+                .filter { it.parentSessionId in family &&
+                    it.childSessionId != sessionId && it.childSessionId != it.parentSessionId }
+                .filter { job -> evidence.sessions[job.childSessionId]?.let {
+                    it.serverId == serverId && it.parentId == job.parentSessionId && !it.isArchived
+                } ?: true }
+                .groupBy { it.childSessionId }.mapValues { (_, history) -> history.maxByOrNull { it.started }!!.parentSessionId }
+            val candidates = subagentRefreshBudget.select(activities, invocations, expectedParents.keys.toList())
+            val children = subagentRecoveryChildren(serverId, evidence, candidates, v2,
                 directory, context?.workspaceId)
-            if (children.isEmpty()) return
-            val statusChildren = (children.filter { it.statusInParentScope }.map { it.sessionId } +
-                backgroundIds).toSet()
+            val statusChildren = if (v2) family.keys - sessionId else children.filter { it.statusInParentScope }
+                .mapTo(mutableSetOf()) { it.sessionId }
             if (statusChildren.isNotEmpty()) {
                 val revision = eventReducer.captureSubagentRevision(serverId)
                 try {
                     val statuses = api.listSessionStatuses(conn, directory, context?.workspaceId)
                     if (!current()) return
-                    val values = if (isV2Connection()) statusChildren.associateWith { statuses[it] ?: SessionStatus.Idle }
+                    val values = if (v2) statusChildren.associateWith { statuses[it] ?: SessionStatus.Idle }
                         else statuses.filterKeys { it in statusChildren }
                     // V1 omission is unknown, never an Idle observation, and out-of-location
                     // children are not part of this response's reconciliation set at all.
                     eventReducer.reconcileSubagentStatuses(serverId, revision, values,
-                        if (isV2Connection()) emptySet() else statusChildren - values.keys)
+                        if (v2) emptySet() else statusChildren - values.keys)
                 } catch (e: Exception) {
                     e.rethrowCancellation()
                     Log.e(TAG, "Failed to reconcile child session statuses", e)
@@ -1330,8 +1397,7 @@ class ChatViewModel @AssistedInject constructor(
                 try {
                     val child = api.getSession(conn, childId, target.directory, target.workspaceId)
                     if (!current()) return
-                    val expectedParent = jobs.filter { it.childSessionId == childId }
-                        .maxByOrNull { it.started }?.parentSessionId ?: sessionId
+                    val expectedParent = expectedParents[childId] ?: sessionId
                     if (child.id == childId && child.parentId == expectedParent)
                         eventReducer.reconcileChildSession(serverId, child, sessionRevision)
                 } catch (e: Exception) {
@@ -1390,6 +1456,7 @@ class ChatViewModel @AssistedInject constructor(
                 })
         } ?: return
         if (!current()) return
+        _pendingPrompts.value.filter { it.messageId in confirmed }.forEach(::acceptQuotedDraft)
         val removed = confirmed.filterTo(mutableSetOf()) { pendingPromptRepository.remove(serverId, it) }
         if (removed.isNotEmpty()) {
             _pendingPrompts.update { records -> records.filterNot { it.messageId in removed } }
@@ -1954,6 +2021,48 @@ class ChatViewModel @AssistedInject constructor(
         _draftText.value = text
     }
 
+    internal fun appendSharedDraftText(text: String): String {
+        val current = _draftText.value
+        val merged = if (current.isEmpty()) text else "$current\n\n$text"
+        _draftText.value = merged
+        clearFileSearch()
+        saveDraft()
+        return merged
+    }
+
+    internal fun addDraftQuote(text: String) {
+        if (text.isBlank()) return
+        _draftQuotes.value += DraftQuote(java.util.UUID.randomUUID().toString(), text)
+        saveDraft()
+    }
+
+    internal fun removeDraftQuote(id: String) {
+        _draftQuotes.value = _draftQuotes.value.filterNot { it.id == id }
+        saveDraft()
+    }
+
+    internal fun commentOnDraftQuote(id: String, comment: String?) {
+        _draftQuotes.value = _draftQuotes.value.map {
+            if (it.id == id) it.copy(comment = comment?.takeIf(String::isNotBlank)) else it
+        }
+        saveDraft()
+    }
+
+    private fun restoreComposerDraft() {
+        val draft = draftRepository.getDraft(workspaceKey) ?: return
+        val model = if (draft.selectedProviderId != null && draft.selectedModelId != null) {
+            ModelSelection(draft.selectedProviderId, draft.selectedModelId)
+        } else null
+        _modelChoice.value = ChatModelChoice(model, draft.selectedVariant?.takeIf { it.isNotBlank() })
+        _draftText.value = draft.text
+        _draftQuotes.value = draft.quotes
+        _draftAttachmentUris.value = draft.imageUris
+        draftAttachmentSources = draft.attachmentSources
+        _draftImageDetails.value = draft.imageDetails
+        _confirmedFilePaths.value = draft.confirmedFilePaths.toSet()
+        if (!draft.selectedAgent.isNullOrBlank()) _selectedAgent.value = draft.selectedAgent to true
+    }
+
     /** Add an attachment URI to the draft. */
     fun addDraftAttachment(uri: String) {
         _draftAttachmentUris.value = _draftAttachmentUris.value + uri
@@ -1975,27 +2084,56 @@ class ChatViewModel @AssistedInject constructor(
         _draftAttachmentUris.value = emptyList()
         _draftImageDetails.value = emptyList()
         draftAttachmentSources = emptyMap()
-        draftRepository.clearDraft(workspaceKey)
-        sessionWorkspace.updateDraft(workspaceKey, false)
+        if (_draftQuotes.value.isEmpty()) {
+            draftRepository.clearDraft(workspaceKey)
+            sessionWorkspace.updateDraft(workspaceKey, false)
+        } else {
+            saveDraft()
+        }
     }
 
-    /** Persist current draft to disk. */
-    private fun saveDraft() {
+    private fun captureDraft(): Draft {
         val agentPair = _selectedAgent.value
         val modelChoice = _modelChoice.value
-        val draft = dev.minios.ocremote.data.repository.Draft(
+        return Draft(
             text = _draftText.value,
             imageUris = _draftAttachmentUris.value,
             attachmentSources = draftAttachmentSources.filterKeys { it in _draftAttachmentUris.value },
             imageDetails = _draftImageDetails.value,
+            quotes = _draftQuotes.value,
             confirmedFilePaths = _confirmedFilePaths.value.toList(),
             selectedAgent = agentPair.first.takeIf { agentPair.second },
             selectedVariant = modelChoice.variant,
             selectedProviderId = modelChoice.model?.providerId,
             selectedModelId = modelChoice.model?.modelId,
         )
+    }
+
+    /** Persist current draft to disk. */
+    private fun saveDraft(draft: Draft = captureDraft()) {
         draftRepository.saveDraft(workspaceKey, draft)
-        sessionWorkspace.updateDraft(workspaceKey, draft.text.isNotBlank() || draft.imageUris.isNotEmpty())
+        sessionWorkspace.updateDraft(
+            workspaceKey, draft.text.isNotBlank() || draft.imageUris.isNotEmpty() || draft.quotes.isNotEmpty(),
+        )
+    }
+
+    private fun acceptQuotedDraft(pending: PendingPromptRecord) {
+        if (pending.serverId != serverId || pending.sessionId != sessionId) return
+        val submitted = pending.quotedDraft ?: return
+        val current = captureDraft()
+        val remaining = consumeAcceptedQuoteDraft(current, submitted)
+        if (remaining == current) return
+        _draftQuotes.value = remaining.quotes
+        _draftText.value = remaining.text
+        _draftAttachmentUris.value = remaining.imageUris
+        _draftImageDetails.value = remaining.imageDetails
+        draftAttachmentSources = remaining.attachmentSources
+        _confirmedFilePaths.value = remaining.confirmedFilePaths.toSet()
+        saveDraft(remaining)
+        if (current.text != remaining.text) {
+            clearFileSearch()
+            _revertedDraftEvent.tryEmit(RevertedDraftPayload(remaining.text, remaining.imageUris))
+        }
     }
 
     override fun onCleared() {
@@ -2042,7 +2180,28 @@ class ChatViewModel @AssistedInject constructor(
         return sendParts(parts)
     }
 
-    private fun sendParts(originalParts: List<PromptPart>): Boolean {
+    internal fun sendComposerMessage(
+        rawText: String, promptParts: List<PromptPart>, attachments: List<PromptPart>,
+    ): ChatComposerSendResult {
+        if (_draftQuotes.value.isEmpty()) {
+            return if (sendMessage(promptParts, attachments)) ChatComposerSendResult.SCHEDULED
+            else ChatComposerSendResult.REJECTED
+        }
+        if (_draftText.value != rawText || sideQuestionCommand(rawText) != null || isObsoleteSessionSharingPrompt(rawText)) {
+            return ChatComposerSendResult.REJECTED
+        }
+        val draft = captureDraft()
+        // An unknown outcome still owns these quote IDs. Reconcile or explicitly discard
+        // the pending copy before permitting a second submission of the same captured quote.
+        if (_pendingPrompts.value.any { pending ->
+                pending.quotedDraft?.quotes.orEmpty().any { sent -> draft.quotes.any { it.id == sent.id } }
+            }
+        ) return ChatComposerSendResult.REJECTED
+        return if (sendParts(promptParts + attachments, draft)) ChatComposerSendResult.WAITING_FOR_QUOTE_ACCEPTANCE
+        else ChatComposerSendResult.REJECTED
+    }
+
+    private fun sendParts(originalParts: List<PromptPart>, quotedDraft: Draft? = null): Boolean {
         // /btw is reserved locally even if a caller bypasses the composer or V2 is unavailable.
         // Do this before pending storage, attachment staging or any server prompt/history mutation.
         val text = originalParts.filter { it.type == "text" }.joinToString("") { it.text.orEmpty() }
@@ -2063,6 +2222,9 @@ class ChatViewModel @AssistedInject constructor(
         val sessionModel = eventReducer.sessions.value.firstOrNull { it.id == sessionId }?.model
         val variant = modelChoice.variantFor(model, sessionModel, _providers.value.chatModelVariants(model))
         val messageId = MessageIdGenerator.next()
+        val metadata = quotedDraft?.let { draft ->
+            quotePromptMetadata(draft.text, draft.quotes.map { PromptQuote(it.text, it.comment) })
+        }
         val pending = PendingPromptRecord(
             serverId = serverId,
             messageId = messageId,
@@ -2073,8 +2235,11 @@ class ChatViewModel @AssistedInject constructor(
             variant = variant,
             directory = sessionDirectory,
             createdAt = System.currentTimeMillis(),
+            metadata = metadata,
+            quotedDraft = quotedDraft,
         )
         try {
+            if (quotedDraft != null) saveDraft(quotedDraft)
             pendingPromptRepository.save(pending)
         } catch (e: Exception) {
             Log.e(TAG, "Unable to persist outgoing prompt", e)
@@ -2087,7 +2252,10 @@ class ChatViewModel @AssistedInject constructor(
 
         viewModelScope.launch {
             try {
-                if (!isServerConnected() || configuration != connectionStateRepository.configurationRevision(serverId)) return@launch
+                if (!isServerConnected() || configuration != connectionStateRepository.configurationRevision(serverId)) {
+                    if (quotedDraft != null) dismissPendingCopy(messageId)
+                    return@launch
+                }
                 api.promptAsync(
                     conn = conn,
                     sessionId = sessionId,
@@ -2096,10 +2264,12 @@ class ChatViewModel @AssistedInject constructor(
                     model = requestModel,
                     agent = requestAgent,
                     variant = variant,
-                    directory = pending.directory
+                    directory = pending.directory,
+                    metadata = pending.metadata,
                 )
                 kotlin.coroutines.coroutineContext.ensureActive()
                 if (!isServerConnected() || configuration != connectionStateRepository.configurationRevision(serverId)) return@launch
+                acceptQuotedDraft(pending)
                 eventReducer.updateSessionStatus(sessionId, SessionStatus.Busy)
                 reconcileV2Inbox()
                 if (BuildConfig.DEBUG) Log.d(TAG, "Sent prompt to session $sessionId (${parts.size} parts)")
@@ -2114,7 +2284,10 @@ class ChatViewModel @AssistedInject constructor(
                     (e is RuntimeException && e.message?.startsWith("prompt_async failed:") == true)
                 if (definiteHttpFailure) {
                     eventReducer.updateSessionStatus(sessionId, SessionStatus.Idle)
-                    markPendingUncertain(setOf(messageId))
+                    if (quotedDraft != null &&
+                        (e as? dev.minios.ocremote.data.api.OpenCodeHttpException)?.statusCode !in setOf(408, 409)
+                    ) dismissPendingCopy(messageId)
+                    else markPendingUncertain(setOf(messageId))
                 } else {
                     reconcilePendingMessage(messageId)
                 }
@@ -2178,8 +2351,15 @@ class ChatViewModel @AssistedInject constructor(
 
     fun copyPendingToDraft(messageId: String) {
         val pending = _pendingPrompts.value.firstOrNull { it.messageId == messageId } ?: return
-        val text = pending.parts.filter { it.type == "text" }.mapNotNull { it.text }.joinToString("\n")
-        _draftText.value = listOf(_draftText.value, text).filter { it.isNotBlank() }.joinToString("\n\n")
+        val text = pending.metadata.quotedDisplayText()
+            ?: pending.parts.filter { it.type == "text" }.mapNotNull { it.text }.joinToString("\n")
+        if (pending.quotedDraft == null || _draftText.value != text) {
+            _draftText.value = listOf(_draftText.value, text).filter { it.isNotBlank() }.joinToString("\n\n")
+        }
+        val quotes = pending.quotedDraft?.quotes ?: pending.metadata.promptQuotes().map {
+            DraftQuote(java.util.UUID.randomUUID().toString(), it.text, it.comment)
+        }
+        _draftQuotes.value += quotes.filter { quote -> _draftQuotes.value.none { it.id == quote.id } }
         val previousUris = _draftAttachmentUris.value
         val recoveredUris = pending.parts.filter { it.type == "file" }.mapNotNull { it.url }.distinct()
         _draftAttachmentUris.value = previousUris + recoveredUris.filterNot { it in previousUris }
@@ -2441,6 +2621,7 @@ class ChatViewModel @AssistedInject constructor(
 
     private fun restoreRevertedDraft(payload: RevertedDraftPayload) {
         _draftText.value = payload.text
+        _draftQuotes.value += payload.quotes
         _draftImageDetails.value = payload.imageDetails
         _draftAttachmentUris.value = payload.attachmentUris
         draftAttachmentSources = emptyMap()

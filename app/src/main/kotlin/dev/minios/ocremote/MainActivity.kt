@@ -8,13 +8,11 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import dev.minios.ocremote.logging.AppLogger as Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,14 +33,16 @@ import dev.minios.ocremote.data.repository.ServerRepository
 import dev.minios.ocremote.data.repository.ServerEventStore
 import dev.minios.ocremote.data.voice.PhoneVoiceKeyStore
 import dev.minios.ocremote.data.voice.VoicePreferences
-import dev.minios.ocremote.domain.model.AppAccentColor
-import dev.minios.ocremote.domain.model.AppPalette
+import dev.minios.ocremote.domain.model.InterfaceColors
 import dev.minios.ocremote.service.OpenCodeConnectionService
+import dev.minios.ocremote.ui.navigation.ACTION_OPEN_PUSH_SESSION
 import dev.minios.ocremote.ui.navigation.NavGraph
 import dev.minios.ocremote.ui.navigation.SessionNotificationDelivery
 import dev.minios.ocremote.ui.navigation.notificationSessionTarget
+import dev.minios.ocremote.ui.navigation.pushNotificationSessionTarget
 import dev.minios.ocremote.ui.screens.chat.ChatTouchTraceWindow
 import dev.minios.ocremote.ui.theme.OpenCodeTheme
+import dev.minios.ocremote.ui.theme.appThemeUsesDarkColors
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.combine
@@ -53,16 +53,13 @@ import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 
-private const val TAG = "MainActivity"
-
-/** Unresolved ID-only target from a notification tap. */
+/** Unresolved saved-profile target from a notification tap. Push taps also carry their enrollment revision. */
 data class SessionDeepLink(
     val serverId: String,
     val sessionId: String,
     val deliveryId: String,
+    val profileRevision: String? = null,
 )
-
-data class SharedAttachmentIntent(val deliveryId: String, val uris: List<Uri>)
 
 /**
  * Main Activity - Single Activity architecture with Jetpack Compose
@@ -87,6 +84,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var serverRepository: ServerRepository
+
+    @Inject
+    lateinit var sessionUnread: dev.minios.ocremote.data.repository.SessionUnreadRepository
 
     @Inject
     lateinit var sessionWorkspace: dev.minios.ocremote.data.repository.SessionWorkspaceRepository
@@ -127,9 +127,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Shared flow for attachments received via ACTION_SEND / ACTION_SEND_MULTIPLE.
-     * NavGraph / ChatScreen consumes these to pre-populate attachments.
-     * Uses replay=1 so a late subscriber (ChatScreen opened after share) still gets the URIs.
+     * Replay the latest incoming share until navigation takes ownership of the draft handoff.
      */
     private val _sharedAttachmentsFlow = MutableSharedFlow<SharedAttachmentIntent>(replay = 1)
     private var pendingShareIntent: SharedAttachmentIntent? = null
@@ -207,31 +205,30 @@ class MainActivity : ComponentActivity() {
                 initial = SettingsRepository.DEFAULT_DYNAMIC_COLOR,
             )
             val amoledDark by settingsRepository.amoledDark.collectAsState(initial = false)
-            val accentColor by settingsRepository.accentColor.collectAsState(initial = AppAccentColor.DEFAULT)
-            val palette by settingsRepository.palette.collectAsState(initial = AppPalette.DEFAULT)
+            val interfaceColors by settingsRepository.interfaceColors.collectAsState(initial = InterfaceColors())
             val sessionFeatures by settingsRepository.sessionFeatures.collectAsState(
                 initial = null,
             )
             val connectedServerIds by serverConnectionStateRepository.connectedServerIds.collectAsState()
             val connectingServerIds by serverConnectionStateRepository.connectingServerIds.collectAsState()
             
-            // Determine if dark theme should be used
-            val systemDarkTheme = isSystemInDarkTheme()
-            val darkTheme = when (appTheme) {
-                "light" -> false
-                "dark" -> true
-                else -> systemDarkTheme
-            }
-            
             OpenCodeTheme(
-                darkTheme = darkTheme,
+                darkTheme = appThemeUsesDarkColors(appTheme),
                 dynamicColor = dynamicColor,
                 amoledDark = amoledDark,
-                accentColor = accentColor,
-                palette = palette,
+                accentColor = interfaceColors.accentColor,
+                palette = interfaceColors.palette,
+                customTheme = interfaceColors.customTheme,
             ) {
                 // Match the rendered background: a palette can override the saved light/dark mode.
-                val lightBackground = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                val wallpaperActive = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                val custom = interfaceColors.customTheme
+                val legacyChatStyling = custom?.colors(appThemeUsesDarkColors(appTheme), amoledDark)?.let {
+                    !it.isFullPalette || it.legacyChatStyling
+                } == true
+                val lightBackground = if (!wallpaperActive && legacyChatStyling) {
+                    MaterialTheme.colorScheme.onBackground == Color.Black
+                } else MaterialTheme.colorScheme.background.luminance() > 0.5f
                 SideEffect {
                     val window = this.window
                     window.statusBarColor = Color.Transparent.toArgb()
@@ -248,7 +245,9 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
+                        val unreadSessions by sessionUnread.unreadByServer.collectAsState(emptyMap())
                         if (sessionFeatures != null) androidx.compose.runtime.CompositionLocalProvider(
+                            dev.minios.ocremote.ui.components.LocalUnreadSessions provides unreadSessions,
                             dev.minios.ocremote.ui.components.LocalSessionFeatures provides requireNotNull(sessionFeatures),
                         ) {
                             val transfersRequested by showFileTransfers.collectAsState()
@@ -323,20 +322,26 @@ class MainActivity : ComponentActivity() {
         outState.putString(STATE_PENDING_CALL, _voiceCallFlow.replayCache.lastOrNull())
         outState.putBoolean(STATE_PENDING_TRANSFERS, showFileTransfers.value)
         sessionNotifications.pending.value?.link?.let {
-            outState.putStringArrayList(STATE_PENDING_SESSION, arrayListOf(it.deliveryId, it.serverId, it.sessionId))
+            val fields = arrayListOf(it.deliveryId, it.serverId, it.sessionId)
+            it.profileRevision?.let(fields::add)
+            outState.putStringArrayList(STATE_PENDING_SESSION, fields)
         }
         pendingShareIntent?.let {
             outState.putStringArrayList(STATE_PENDING_SHARE, ArrayList(listOf(it.deliveryId) + it.uris.map(Uri::toString)))
+            outState.putString(STATE_PENDING_SHARE_TEXT, it.text)
         }
         super.onSaveInstanceState(outState)
     }
 
     private fun restorePendingNavigation(state: Bundle?) {
-        state?.getStringArrayList(STATE_PENDING_SESSION)?.takeIf { it.size == 3 }?.let {
-            sessionNotifications.submit(SessionDeepLink(serverId = it[1], sessionId = it[2], deliveryId = it[0]))
+        state?.getStringArrayList(STATE_PENDING_SESSION)?.takeIf { it.size in 3..4 }?.let {
+            val revision = if (it.size == 4) it[3] ?: return@let else null
+            sessionNotifications.submit(SessionDeepLink(it[1], it[2], it[0], revision))
         }
-        state?.getStringArrayList(STATE_PENDING_SHARE)?.takeIf { it.size > 1 }?.let {
-            publishSharedAttachments(SharedAttachmentIntent(it.first(), it.drop(1).map(Uri::parse)))
+        state?.getStringArrayList(STATE_PENDING_SHARE)?.takeIf { it.isNotEmpty() }?.let {
+            sharedDraftDelivery(
+                this, it.first(), it.asSequence().drop(1).map(Uri::parse), state.getString(STATE_PENDING_SHARE_TEXT),
+            )?.let(::publishSharedDraft)
         }
     }
 
@@ -370,76 +375,34 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleSessionIntent(intent: Intent?, deliveryId: String) {
-        if (intent?.action != OpenCodeConnectionService.ACTION_OPEN_SESSION) return
-        val target = notificationSessionTarget(intent::getStringExtra) ?: return
-        sessionNotifications.submit(SessionDeepLink(target.serverId, target.sessionId, deliveryId))
+        intent ?: return
+        val target = when (intent.action) {
+            OpenCodeConnectionService.ACTION_OPEN_SESSION -> notificationSessionTarget(intent::getStringExtra)
+            ACTION_OPEN_PUSH_SESSION -> pushNotificationSessionTarget(intent.data)
+            else -> null
+        } ?: return
+        sessionNotifications.submit(SessionDeepLink(target.serverId, target.sessionId, deliveryId, target.profileRevision))
     }
 
     private fun handleSyncSettingsIntent(intent: Intent?) {
         if (intent?.action == ACTION_OPEN_SYNC_SETTINGS) _syncSettingsFlow.tryEmit(Unit)
     }
 
-    /**
-     * Handle ACTION_SEND and ACTION_SEND_MULTIPLE with stream content.
-     * Attachment type and size validation happens when ChatScreen reads each URI.
-     * The URIs are content:// URIs that remain readable while the Activity is alive.
-     */
     private fun handleShareIntent(intent: Intent?, deliveryId: String) {
-        if (intent == null) return
-
-        val uris = mutableListOf<Uri>()
-
-        when (intent.action) {
-            Intent.ACTION_SEND -> {
-                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
-                uri?.let { uris.add(it) }
-            }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-                }
-                list?.let { uris.addAll(it) }
-            }
-            else -> return
-        }
-
-        // Some share providers put streams only in ClipData.
-        intent.clipData?.let { clipData ->
-            for (index in 0 until clipData.itemCount) {
-                clipData.getItemAt(index).uri?.let { uri ->
-                    if (uri !in uris) uris.add(uri)
-                }
+        val share = intent?.sharedDraft(this, deliveryId) ?: return
+        for (uri in share.uris) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Some senders only provide a temporary read grant.
+            } catch (_: IllegalArgumentException) {
+                // Ignore a malformed grant; the draft text is independent of the URI.
             }
         }
-
-        val contentUris = uris.filter { it.scheme == "content" }.distinct()
-        if (contentUris.isNotEmpty()) {
-            // Take persistable read permission so URIs survive configuration changes
-            for (uri in contentUris) {
-                try {
-                    contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (e: SecurityException) {
-                    // Not all providers support persistable permissions — that's OK,
-                    // the temporary grant from the share intent is still valid.
-                }
-            }
-            Log.i(TAG, "Received ${contentUris.size} shared attachment(s)")
-            publishSharedAttachments(SharedAttachmentIntent(deliveryId, contentUris))
-        }
+        publishSharedDraft(share)
     }
 
-    private fun publishSharedAttachments(target: SharedAttachmentIntent) {
+    private fun publishSharedDraft(target: SharedAttachmentIntent) {
         pendingShareIntent?.let { acknowledgeNavigation(it.deliveryId) }
         pendingShareIntent = target
         _sharedAttachmentsFlow.tryEmit(target)
@@ -449,6 +412,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_SYNC_SETTINGS = "dev.minios.ocremote.OPEN_SYNC_SETTINGS"
         private const val STATE_PENDING_SESSION = "ocremote.pending_session_intent"
         private const val STATE_PENDING_SHARE = "ocremote.pending_share_intent"
+        private const val STATE_PENDING_SHARE_TEXT = "ocremote.pending_share_text"
         private const val STATE_PENDING_SYNC = "ocremote.pending_sync_intent"
         private const val STATE_PENDING_CALL = "ocremote.pending_call_intent"
         private const val STATE_PENDING_TRANSFERS = "ocremote.pending_transfers_intent"
